@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+image=${RAYDESK_IMAGE:-raydesk-test}
+if [ "${1:-}" = image ]; then
+    shift
+    exec docker build -f deploy/dev.Dockerfile -t "$image" "$@" .
+fi
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    "$0" image
+fi
+mkdir -p .cache/home .cache/cargo target dist
+if [ "${1:-}" = gpu ]; then
+    shift
+    set -- --gpus all -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility "$image" "$@"
+else
+    set -- "$image" "$@"
+fi
+exec docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" \
+    -e HOME=/src/.cache/home -e CARGO_HOME=/src/.cache/cargo \
+    -e CARGO_NET_RETRY=8 -v "$PWD:/src" -w /src "$@"

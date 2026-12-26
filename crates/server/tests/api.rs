@@ -1,0 +1,456 @@
+use raydesk_server::{Config, router};
+use reqwest::{Client, Response, StatusCode, header};
+use serde_json::{Value, json};
+use std::path::Path;
+use tokio::net::TcpListener;
+
+struct Server {
+    url: String,
+    client: Client,
+}
+
+impl Server {
+    async fn start(path: &Path) -> Self {
+        Self::configured(Config::local(path)).await
+    }
+
+    async fn configured(config: Config) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = router(config).unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            url,
+            client: Client::new(),
+        }
+    }
+
+    async fn post(&self, path: &str, cookie: &str, body: Value) -> Response {
+        self.client
+            .post(format!("{}{path}", self.url))
+            .header(header::COOKIE, cookie)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn get(&self, path: &str, cookie: &str) -> Response {
+        self.client
+            .get(format!("{}{path}", self.url))
+            .header(header::COOKIE, cookie)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn register(&self, name: &str) -> String {
+        let response = self
+            .post(
+                "/api/register",
+                "",
+                json!({"name":name,"password":"test-passphrase-long"}),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(value.contains("HttpOnly") && value.contains("SameSite=Strict"));
+        value.split(';').next().unwrap().to_owned()
+    }
+
+    async fn me(&self, cookie: &str) -> Value {
+        self.get("/api/me", cookie)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn registration_creates_a_private_organization_and_requires_a_session() {
+    let server = Server::start(Path::new(":memory:")).await;
+    assert_eq!(
+        server.get("/api/me", "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let cookie = server.register("alice").await;
+    let profile = server.me(&cookie).await;
+    assert_eq!(profile["name"], "alice");
+    assert_eq!(profile["orgs"][0]["role"], "owner");
+    assert_eq!(profile["orgs"][0]["devices"], json!([]));
+}
+
+#[tokio::test]
+async fn saved_account_survives_restart_and_logout_invalidates_only_that_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("accounts.db");
+    let server = Server::start(&db).await;
+    let first = server.register("alice").await;
+    let server = Server::start(&db).await;
+    let invalid = server
+        .post("/api/login", "", json!({"name":"alice","password":"wrong"}))
+        .await;
+    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+    let login = server
+        .post(
+            "/api/login",
+            "",
+            json!({"name":"alice","password":"test-passphrase-long"}),
+        )
+        .await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let second = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert_ne!(first, second);
+    assert_eq!(server.me(second).await, server.me(&first).await);
+    assert!(
+        server
+            .post("/api/logout", second, json!({}))
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        server.get("/api/me", second).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(server.me(&first).await["name"], "alice");
+}
+
+#[tokio::test]
+async fn only_the_owner_can_invite_and_remove_members_and_codes_are_single_use() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let owner = s.register("alice").await;
+    let member = s.register("bruce").await;
+    let new_org = s
+        .post("/api/orgs", &owner, json!({"name":"测试实验室"}))
+        .await;
+    assert_eq!(new_org.status(), StatusCode::OK);
+    let org = new_org.json::<Value>().await.unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/orgs/{org}/invites");
+    assert_eq!(
+        s.post(&path, &member, json!({})).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let invite = s
+        .post(&path, &owner, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let join = json!({"code":invite["code"]});
+    assert!(
+        s.post("/api/join", &member, join.clone())
+            .await
+            .status()
+            .is_success()
+    );
+    let joined = s.me(&member).await;
+    assert_eq!(joined["orgs"][1]["role"], "member");
+    assert_eq!(joined["orgs"][1]["name"], "测试实验室");
+    assert_eq!(
+        s.post(&path, &member, json!({})).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let remove = format!("{}/api/orgs/{org}/members/{}", s.url, joined["id"]);
+    let revoke = s
+        .client
+        .delete(&remove)
+        .header(header::COOKIE, &owner)
+        .send()
+        .await
+        .unwrap();
+    assert!(revoke.status().is_success());
+    assert_eq!(s.me(&member).await["orgs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        s.post("/api/join", &member, join).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+impl Server {
+    async fn pair(&self, cookie: &str, org: i64) -> Value {
+        let response = self
+            .post(&format!("/api/orgs/{org}/pairings"), cookie, json!({}))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let pairing = response.json::<Value>().await.unwrap();
+        let body = json!({"code":pairing["code"],"name":"Workstation"});
+        let enrollment = self
+            .post("/api/pair", "", body.clone())
+            .await
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(
+            self.post("/api/pair", "", body).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        enrollment
+    }
+}
+
+#[tokio::test]
+async fn paired_device_is_remembered_without_disclosing_its_token() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let bob = s.register("bob").await;
+    let device = s.pair(&alice, 1).await;
+    let secret = device["token"].as_str().unwrap();
+    assert!(secret.len() >= 32);
+    let profile = s.me(&alice).await;
+    assert_eq!(
+        profile["orgs"][0]["devices"][0],
+        json!({"id":device["id"],"name":"Workstation","online":false})
+    );
+    assert_eq!(profile["orgs"][0]["members"][0]["name"], "alice");
+    assert!(!profile.to_string().contains(secret));
+    assert_eq!(s.me(&bob).await["orgs"][0]["devices"], json!([]));
+    let path = format!("/api/devices/{}", device["id"]);
+    assert_eq!(
+        s.post(&path, &bob, json!({"name":"Changed"}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(
+        s.post(&path, &alice, json!({"name":"Studio"}))
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        s.me(&alice).await["orgs"][0]["devices"][0]["name"],
+        "Studio"
+    );
+    let delete = s
+        .client
+        .delete(format!("{}{path}", s.url))
+        .header(header::COOKIE, &alice)
+        .send()
+        .await
+        .unwrap();
+    assert!(delete.status().is_success());
+    assert_eq!(s.me(&alice).await["orgs"][0]["devices"], json!([]));
+}
+
+#[tokio::test]
+async fn cross_origin_requests_cannot_use_a_local_session() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let cookie = s.register("alice").await;
+    let url = format!("{}/api/orgs/1/pairings", s.url);
+    let res = s
+        .client
+        .post(&url)
+        .header(header::COOKIE, &cookie)
+        .header(header::ORIGIN, "https://other.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = s
+        .client
+        .post(&url)
+        .header(header::COOKIE, &cookie)
+        .header(header::HOST, "other.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = s
+        .client
+        .get(format!("{}/api/me", s.url))
+        .header(header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+}
+
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+impl Server {
+    async fn socket(&self, path: &str, auth: &str) -> Result<Socket, u16> {
+        let mut req = format!("{}{path}", self.url.replace("http://", "ws://"))
+            .into_client_request()
+            .unwrap();
+        let key = if path == "/api/host" {
+            header::AUTHORIZATION
+        } else {
+            header::COOKIE
+        };
+        req.headers_mut().insert(key, auth.parse().unwrap());
+        match connect_async(req).await {
+            Ok((ws, _)) => Ok(ws),
+            Err(tokio_tungstenite::tungstenite::Error::Http(res)) => Err(res.status().as_u16()),
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+async fn receive(ws: &mut Socket) -> Value {
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(s))) => return serde_json::from_str(&s).unwrap(),
+                Some(Ok(Message::Ping(_))) => ws.flush().await.unwrap(),
+                _ => return Value::Null,
+            }
+        }
+    })
+    .await
+    .expect("signaling timed out")
+}
+
+async fn send(ws: &mut Socket, msg: Value) {
+    ws.send(Message::text(msg.to_string())).await.unwrap();
+}
+
+#[tokio::test]
+async fn signaling_requires_membership_host_consent_and_an_active_login() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let bob = s.register("bob").await;
+    let device = s.pair(&alice, 1).await;
+    assert_eq!(
+        s.socket("/api/host", "Bearer invalid").await.unwrap_err(),
+        401
+    );
+    let mut host = s
+        .socket(
+            "/api/host",
+            &format!("Bearer {}", device["token"].as_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    assert_eq!(s.me(&alice).await["orgs"][0]["devices"][0]["online"], true);
+    assert_eq!(s.socket("/api/control/1", &bob).await.unwrap_err(), 403);
+    let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(
+        receive(&mut host).await,
+        json!({"type":"request","user":"alice"})
+    );
+    send(&mut host, json!({"type":"accept"})).await;
+    assert_eq!(receive(&mut viewer).await["type"], "start");
+    assert_eq!(receive(&mut host).await["type"], "start");
+    let offer = json!({"type":"offer","sdp":"v=0"});
+    send(&mut viewer, offer.clone()).await;
+    assert_eq!(receive(&mut host).await, offer);
+    s.post("/api/logout", &alice, json!({})).await;
+    assert_eq!(receive(&mut viewer).await, Value::Null);
+    assert_eq!(receive(&mut host).await, Value::Null);
+}
+
+#[tokio::test]
+async fn relay_only_sessions_get_distinct_short_lived_credentials_after_approval() {
+    let mut config = Config::local(Path::new(":memory:"));
+    config.ice_urls = vec![
+        "stun:turn.example:3478".into(),
+        "turn:turn.example:3478?transport=udp".into(),
+    ];
+    config.turn_secret = Some("local-test-turn-shared-secret-123456".into());
+    config.relay_only = true;
+    let s = Server::configured(config).await;
+    let cookie = s.register("alice").await;
+    let d = s.pair(&cookie, 1).await;
+    let mut host = s
+        .socket(
+            "/api/host",
+            &format!("Bearer {}", d["token"].as_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    receive(&mut host).await;
+    let mut control = s.socket("/api/control/1", &cookie).await.unwrap();
+    receive(&mut host).await;
+    send(&mut host, json!({"type":"accept"})).await;
+    let h = receive(&mut host).await;
+    let c = receive(&mut control).await;
+    assert_eq!(h["relay"], true);
+    let turn = &h["iceServers"][1];
+    assert!(turn["username"].as_str().unwrap().contains(':'));
+    assert_ne!(turn["credential"], c["iceServers"][1]["credential"]);
+    assert!(!h.to_string().contains("local-test-turn-shared-secret"));
+    assert!(h["iceServers"][0].get("username").is_none());
+}
+
+#[tokio::test]
+async fn registration_can_require_an_invitation_and_login_attempts_are_bounded() {
+    let mut config = Config::local(Path::new(":memory:"));
+    config.signup_key = Some("test-registration".into());
+    let s = Server::configured(config).await;
+    let mut input = json!({"name":"alice","password":"test-passphrase-long"});
+    assert_eq!(
+        s.post("/api/register", "", input.clone()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    input["signupKey"] = json!("test-registration");
+    assert_eq!(
+        s.post("/api/register", "", input).await.status(),
+        StatusCode::OK
+    );
+    for _ in 0..8 {
+        assert_eq!(
+            s.post(
+                "/api/login",
+                "",
+                json!({"name":"missing","password":"wrong"})
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name":"Missing","password":"wrong"})
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn server_program_serves_the_control_api_on_loopback() {
+    let free = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_raydesk-server"))
+        .env("RAYDESK_LISTEN", free.to_string())
+        .env("RAYDESK_DB", ":memory:")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut status = None;
+    for _ in 0..50 {
+        if let Ok(r) = reqwest::get(format!("http://{free}/api/me")).await {
+            status = Some(r.status());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    process.kill().await.unwrap();
+    assert_eq!(status, Some(StatusCode::UNAUTHORIZED));
+}
