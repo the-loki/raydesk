@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <string.h>
 #include <pthread.h>
+#include <errno.h>
 
 typedef struct {
     struct pw_thread_loop *loop;
@@ -14,6 +15,7 @@ typedef struct {
     struct spa_hook listener;
     struct spa_video_info_raw info;
     struct pw_buffer *held;
+    uint32_t overwritten;
     bool running, streaming, failed;
 } PortalStream;
 
@@ -27,6 +29,7 @@ static void format(void *data, uint32_t id, const struct spa_pod *param) {
     if (!param) return;
     if (spa_format_video_raw_parse(param, &p->info) < 0) {
         p->failed = true;
+        pw_thread_loop_signal(p->loop, false);
         return;
     }
     uint8_t storage[512];
@@ -43,7 +46,10 @@ static void changed(void *data, enum pw_stream_state old, enum pw_stream_state s
     (void)reason;
     PortalStream *p = data;
     if (state == PW_STREAM_STATE_STREAMING) p->streaming = true;
-    if (state == PW_STREAM_STATE_ERROR || (state == PW_STREAM_STATE_UNCONNECTED && p->streaming)) p->failed = true;
+    if (state == PW_STREAM_STATE_ERROR || (state == PW_STREAM_STATE_UNCONNECTED && p->streaming)) {
+        p->failed = true;
+        pw_thread_loop_signal(p->loop, false);
+    }
 }
 
 static void process(void *data) {
@@ -54,9 +60,13 @@ static void process(void *data) {
             pw_stream_queue_buffer(p->stream, buf);
             continue;
         }
-        if (p->held) pw_stream_queue_buffer(p->stream, p->held);
+        if (p->held) {
+            p->overwritten++;
+            pw_stream_queue_buffer(p->stream, p->held);
+        }
         p->held = buf;
     }
+    if (p->held) pw_thread_loop_signal(p->loop, false);
 }
 
 static const struct pw_stream_events events = {
@@ -93,6 +103,10 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
     if (!p->stream) goto fail;
     pw_stream_add_listener(p->stream, &p->listener, &events, p);
     uint8_t storage[1024];
+    // Leave room for variation between compositor refreshes. A frame a few
+    // microseconds early should not cost another full refresh on a fast panel.
+    // The capture worker still paces actual encoding at the requested rate.
+    uint32_t source_fps = fps + (fps + 9) / 10;
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
     const struct spa_pod *param = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
         SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
@@ -102,7 +116,7 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
             SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR),
         SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
         SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(fps,1)));
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(source_fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(source_fps,1)));
     if (pw_stream_connect(p->stream, PW_DIRECTION_INPUT, node,
             PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT, &param, 1) < 0)
         goto fail;
@@ -117,8 +131,18 @@ fail:
 
 // Hold the loop lock only while the Rust owner copies one frame. No borrowed
 // pointers escape to the encoder, and stale buffers never accumulate.
-int rd_pw_acquire(PortalStream *p, const uint8_t **data, uint32_t *w, uint32_t *h, int32_t *stride) {
+int rd_pw_acquire(PortalStream *p, int64_t wait_ns, const uint8_t **data, uint32_t *w, uint32_t *h, int32_t *stride) {
     pw_thread_loop_lock(p->loop);
+    if (!p->held && !p->failed && wait_ns > 0) {
+        struct timespec deadline;
+        if (pw_thread_loop_get_time(p->loop, &deadline, wait_ns) < 0) goto error;
+        while (!p->held && !p->failed) {
+            // Waiting releases the loop lock so the stream can publish a buffer.
+            int result = pw_thread_loop_timed_wait_full(p->loop, &deadline);
+            if (result == -ETIMEDOUT) break;
+            if (result < 0) goto error;
+        }
+    }
     if (p->failed) goto error;
     if (!p->held) {
         pw_thread_loop_unlock(p->loop);
@@ -152,4 +176,12 @@ void rd_pw_release(PortalStream *p) {
     pw_stream_queue_buffer(p->stream, p->held);
     p->held = NULL;
     pw_thread_loop_unlock(p->loop);
+}
+
+uint32_t rd_pw_take_overwritten(PortalStream *p) {
+    pw_thread_loop_lock(p->loop);
+    uint32_t count = p->overwritten;
+    p->overwritten = 0;
+    pw_thread_loop_unlock(p->loop);
+    return count;
 }

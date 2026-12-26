@@ -31,3 +31,11 @@ ImageDraw.Draw(bad).rectangle((2050,320,2500,1350),fill="black")
 assert score([(large,large)],0,4)==[1.0]
 assert score([(bad,large)],0,4)[0]<.9, "Missing lower-right detail in large desktop score"
 print("Full-resolution image comparison includes the lower-right region.")
+source=large.copy()
+for x in range(0,2560,31):
+    ImageDraw.Draw(source).line((x,0,x,1439),fill=(19,22,31),width=4)
+stamp=3531
+screen=ImageChops.offset(source,-stamp*8,0)
+screen.paste(image(stamp,0).crop((0,0,1920,140)))
+assert score([(screen,source)],0,8,from_origin=True)==[1.]
+print("A virtual desktop without an outer window can use its original wallpaper.")

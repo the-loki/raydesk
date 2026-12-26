@@ -1,5 +1,13 @@
 """Pool input samples, preserve the slow run and avoid averaging percentiles."""
-from results import combined
+from results import combined, capture_rates
+
+rates = capture_rates("""
+H.264 x264 1920x1080 60fps
+fps=60.0 capture=3.3ms encode=1.2ms video=2.2Mbit/s received=45.0 changed=38.5 overwritten=2.0
+fps=60.1 capture=3.1ms encode=1.1ms video=2.3Mbit/s received=44.8 changed=39.0 overwritten=2.2
+""")
+assert rates == {"encodedHz":[60.,60.1],"receivedHz":[45.,44.8],"changedHz":[38.5,39.],"overwrittenHz":[2.,2.2]}
+assert capture_rates("Waiting for a display") == {}
 
 def run(fps, delays, quality):
     return dict(distinctFps=fps, rt=delays, ssimY=quality, samples=len(delays),
@@ -8,9 +16,11 @@ def run(fps, delays, quality):
 
 a = run(55, [1,2,3,4,5], [.97,.98])
 b = run(59, [1,1,1,1,90], [.95,.96])
+a["wireMbps"], b["wireMbps"] = 10.75,17.86
 summary = combined([a,b])
 assert summary["runs"] == 2 and summary["samples"] == 10
 assert summary["fps"] == [55,59]
+assert summary["wireMbps"] == [10.75,17.86]
 assert summary["rt"]["p95"] == 90
 assert summary["ssimY"]["p50"] == .97
 assert summary["pssMiB"] == {"host":100,"controller":200}

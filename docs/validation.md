@@ -26,6 +26,8 @@
 
 测试程序在独立 X11 显示器中以 120 Hz 滚动桌面图案，顶端以格雷码标记不同帧，收到 X 键后立即切换色块并写入 8 位按键序号。观察器要求色块和序号同时匹配，过滤键盘自动重复，模拟网络时会校验延迟下界。被控端默认以 60 fps、30 Mbit/s 目标码率采集并编码。可用 `env FPS=120 MBPS=30` 在 `tests/perf.sh` 前切换到 120 fps，测试图案更新率随之提高到 240 Hz。实际帧率单独测量。窗口测试在第二个 X11 显示器读取一行像素，统计可区分的帧和输入反馈，采样间隔至少 0.5 ms。浏览器视频帧回调的时点还会受到合成和垂直同步影响，需与窗口观测分开解读。虚拟显示器没有物理扫描输出，不能测量鼠标硬件、物理显示或公网传播延迟。
 
+窗口测试的 `wireMbps` 基于按键采样期间容器所有网络接口发送字节数的增量，包含媒体、协议开销、信令和同时传输的文件。可用 `MAX_WIRE_MBPS` 设置上限。中继模式还包含中继服务器的转发流量。编码器日志的 `video` 记录压缩码流，可能包含 RTP 打包时移除的 H.264 填充数据，这两个数值不能直接比较。
+
 ## 画质对照
 
 `--headed` 和 `--native` 窗口模式在完成延迟采样后额外截取八对画面，用顶端格雷码恢复原始时刻，把已知的匀速滚动偏移还原到相同位置。以 FFmpeg 的 SSIM 滤镜比较转换为灰度的 1920×920 区域，排除顶端测试标记和窗口装饰，报告 `ssimY` 的原始数值及分位数。控制器上的光标等可见内容也会影响结果。该数值仅描述本组滚动图案的亮度保真度，不代表色度、所有应用或整段会话的平均画质。可用 `MIN_SSIM_Y` 检查中位数。
@@ -42,7 +44,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 `repaint` 组通过原生和浏览器主控测量静止后的首次输入回显。在上一次画面返回至少 1.9 秒后，再按键切换整张桌面。每次按键应对应唯一一次重绘和一次画面变化。该组的帧率只反映测试按键频率。可以在 `tests/perf.sh` 前设置 `BIN` 指向不同版本的程序目录，复用同一测试脚本对比两版。
 
-被控端只跳过逐字节相等的画面。关键帧和大幅画面变化后，最多用约 1.5 秒的帧数预算补充细节。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
+被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，最多用约 1.5 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
 
 ## 复测桌面门户
 
@@ -58,6 +60,24 @@ RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render e
 ```
 
 KWin 虚拟显示需要可用的 OpenGL 合成。将 `RAYDESK_RENDER_NODE` 改成当前机器上 Mesa 支持的渲染节点。这里的 AMD 节点通过，NVIDIA 容器的虚拟合成器在开启录屏时退出。GNOME 使用软件渲染。该组镜像基于 Debian 13，FFmpeg 主版本与默认测试镜像不同，使用单独的构建目录。
+
+### 门户动态画面
+
+```sh
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --release --workspace --bins
+RAYDESK_IMAGE=raydesk-gnome SAMPLES=100 REPEATS=3 tests/benchmarks.sh gnome
+RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 SAMPLES=100 REPEATS=3 tests/benchmarks.sh kde
+RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release SOURCE_HZ=120 tests/perf.sh --gnome --native --cpu --stages
+RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM_Y=.92 tests/perf.sh --gnome --native --cpu --idle
+```
+
+在 1920×1080 的独立合成器中显示动态 GTK 应用。两组都经过桌面授权和 PipeWire，用 x264 软件编码，控制端在另一块虚拟屏幕通过 GPUI 或 Chromium 操作。默认 60 Hz，可单独改变 GNOME 嵌套屏幕的刷新率。参见 [Mutter 虚拟显示配置](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-monitor-manager-dummy.c) 和 [KWin 虚拟显示](https://raw.githubusercontent.com/KDE/kwin/v6.3.6/src/backends/virtual/virtual_output.cpp)。
+
+虚拟输出并不总有外层可截图窗口。这两组以原始背景图为画质参照，依据主控窗口中的帧编号还原横向位移。应用绘制、合成器采样、编码和窗口显示的时刻可能不同。测试记录的 `sourceFps` 是应用画面编号变化频率，`distinctFps` 是主控窗口画面编号变化频率。延迟从主控实际按键计到该窗口出现对应像素。
+
+遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 10% 的余量，减少高刷新率下因微小时间偏差导致的跳帧，编码仍按所选档位限速。参见 [Mutter 录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 fps 两档。
+
+被控端约每五秒输出一次本地统计。`receivedHz` 包含后端接收的画面，`overwrittenHz` 计数被更新的 PipeWire 缓冲区替换的未读画面，`changedHz` 统计提交编码的不同画面，`encodedHz` 还包括关键帧重发、静止细节补充等。各项单位均为每秒帧数。采集耗时包含等待新图像的时间。日志时间段可包含预热阶段，与按键采样窗口不完全重合。可以在持续运动时设置 `MAX_REPEAT_HZ=5` 检查输出和变动帧率之差。
 
 ## 从 Linux 交叉构建 Windows 程序
 

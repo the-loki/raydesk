@@ -1,8 +1,17 @@
 """Pool repeated observations of the same scenario and preserve run-to-run variation."""
 import json
+import re
 from pathlib import Path
 from statistics import median
 import sys
+
+RATES = ("encodedHz", "receivedHz", "changedHz", "overwrittenHz")
+
+
+def capture_rates(trace):
+    lines = re.findall(r"^fps=([\d.]+) .* received=([\d.]+) changed=([\d.]+) overwritten=([\d.]+)$",
+                        trace,re.MULTILINE)
+    return {key:list(map(float,values)) for key,values in zip(RATES,zip(*lines))}
 
 
 def summary(values, digits=2):
@@ -26,12 +35,14 @@ def combined(runs):
     if any(str(r.get("route","")).split(" ")[0] != route for r in runs):
         raise ValueError("Different connection paths")
     result["route"] = route
-    for key in ("rt","intervals","sourceIntervals","toApp","redraw","toHost","toViewer","transferRt","ssimY"):
+    for key in ("rt","intervals","sourceIntervals","toApp","redraw","toHost","toViewer","transferRt","ssimY",*RATES):
+        if key in RATES and not all(key in r for r in runs):
+            continue
         if key in first:
             if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
                 raise ValueError("Incomplete sample count")
             result[key] = summary([x for r in runs for x in r[key]],4 if key=="ssimY" else 2)
-    for key in ("distinctFps","sourceFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY"):
+    for key in ("distinctFps","sourceFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY","wireMbps"):
         if key in first:
             values = [r[key] for r in runs]
             result["fps" if key == "distinctFps" else key] = [round(min(values),4),round(max(values),4)]

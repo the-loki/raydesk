@@ -16,7 +16,7 @@ def tick(image,top,divisor=1):
     return value
 
 
-def score(pairs,top,step,divisor=1):
+def score(pairs,top,step,divisor=1,from_origin=False):
     remaining=iter(pairs)
     first=next(remaining)
     width,height=first[1].size
@@ -33,7 +33,8 @@ def score(pairs,top,step,divisor=1):
                 assert host.size==(width,height)
                 assert screen.width>=w and screen.height>=top+height//divisor
                 # Correct the horizontal offset between the two captures, including clock wrap.
-                ticks=(tick(host,0)-tick(screen,top,divisor)+2048)%4096-2048
+                current=tick(screen,top,divisor)
+                ticks=-current if from_origin else (tick(host,0)-current+2048)%4096-2048
                 region=host.crop((0,160,width,height)).convert("L")
                 region=ImageChops.offset(region,ticks*step,0)
                 if divisor!=1:

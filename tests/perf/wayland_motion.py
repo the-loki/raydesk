@@ -45,6 +45,7 @@ def release(window,event):
 def draw(window,ctx):
     global previous,drawn
     tick=response*137 if still else int((time.monotonic()-start)*hz)
+    if "PORTAL_SOURCE" in os.environ:tick &= 4095
     ctx.set_source_surface(wallpaper,-(tick*(480//hz)%width),0)
     ctx.get_source().set_extend(cairo.EXTEND_REPEAT)
     ctx.paint()

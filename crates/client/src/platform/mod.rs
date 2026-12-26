@@ -28,6 +28,11 @@ pub trait Capture: Send {
     fn frame_timeout(&mut self, _wait: std::time::Duration) -> Result<Option<Captured>> {
         self.frame()
     }
+
+    // Frames replaced by a newer buffer before the capture worker read them.
+    fn take_overwritten(&mut self) -> u32 {
+        0
+    }
 }
 
 pub struct Desktop {

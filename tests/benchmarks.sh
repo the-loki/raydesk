@@ -55,6 +55,16 @@ for suite do
             sway)
                 SOURCE_HZ=60 measure native 60 30 --native --stages --sway
                 SOURCE_HZ=60 measure chromium 60 30 --headed --stages --sway ;;
+            gnome|kde)
+                adapter=
+                bin=target/trixie/release
+                if [ "$suite" = kde ]; then adapter=render; fi
+                SOURCE_HZ=60 measure native 60 30 --native --stages --cpu "--$suite"
+                SOURCE_HZ=60 measure chromium 60 30 --headed --stages --cpu "--$suite"
+                if [ "$suite" = gnome ]; then
+                    SOURCE_HZ=120 measure native120hz 60 30 --native --cpu --stages --gnome
+                    SOURCE_HZ=120 measure native120 120 30 --native --cpu --stages --gnome
+                fi ;;
             large)
                 VIDEO_SIZE=2560x1440 measure native1440 60 30 --native --stages
                 VIDEO_SIZE=3840x2160 measure native4k 60 30 --native --stages

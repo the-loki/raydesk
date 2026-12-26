@@ -2,7 +2,7 @@
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
 from usage import Usage, named
-from results import summary
+from results import summary, capture_rates
 from pathlib import Path
 from contextlib import nullcontext
 import json
@@ -23,6 +23,9 @@ SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
+PORTAL=os.getenv("PORTAL_SOURCE")
+WAYLAND=bool(PORTAL) or SWAY
+DESKTOP=os.environ["PORTAL_TEST_DESKTOP"].lower() if PORTAL else "sway" if SWAY else "x11"
 SIZE=os.getenv("VIDEO_SIZE","1920x1080")
 WIDTH,HEIGHT=map(int,SIZE.split("x"))
 
@@ -105,6 +108,9 @@ def browser(url,transfer):
         page.get_by_label("密码",exact=True).fill("test-passphrase-long")
         page.get_by_role("button",name="登录",exact=True).click()
         page.get_by_role("button",name="连接",exact=True).first.click(timeout=15000)
+        if PORTAL:
+            from portal_dialog import choose
+            choose(True)
         route="中继" if "--relay" in sys.argv else "直连"
         expect(page.locator("#route")).to_contain_text(route,timeout=15000)
         page.wait_for_function("([w,h])=>{const v=document.querySelector('video');return v.videoWidth===w && v.videoHeight===h}",arg=[WIDTH,HEIGHT])
@@ -160,12 +166,26 @@ def native(url,work,transfer):
                 d.close()
             if SCALED:xdo("windowsize","--sync",wid,WIDTH//2,HEIGHT//2+110)
             xdo("key","Return")
+            if PORTAL:
+                from portal_dialog import choose
+                choose(True)
             slow="--slow-display" in sys.argv
             with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
                 data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
             if transfer:
                 transfer.verify(data)
             return data
+
+
+def reference_image():
+    from PIL import Image, ImageGrab
+    if PORTAL:
+        return Image.frombytes("RGB",(WIDTH,HEIGHT),Path(os.environ["WALLPAPER"]).read_bytes(),"raw","BGRX")
+    return ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+
+
+def transmitted_bytes():
+    return sum(int(f.read_text()) for f in Path("/sys/class/net").glob("*/statistics/tx_bytes"))
 
 
 def idle_quality(top):
@@ -179,20 +199,20 @@ def idle_quality(top):
     def pictures():
         nonlocal usage
         start=time.monotonic()
-        source=ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        source=reference_image()
         for at in times:
             time.sleep(max(0,start+at-time.monotonic()))
             if at==3.5:measurements=start_usage()
             if at==times[-1]:usage=finish_usage(measurements)
-            traffic.append(sum(int(f.read_text()) for f in Path("/sys/class/net").glob("*/statistics/tx_bytes")))
+            traffic.append(transmitted_bytes())
             yield ImageGrab.grab(xdisplay=":92"),source
-    scores=score(pictures(),top,4)
+    scores=score(pictures(),top,480//SOURCE_HZ,from_origin=bool(PORTAL))
     sp.run(["xdotool","key","x"],env={**os.environ,"DISPLAY":":92"},check=True)
     time.sleep(1.5)
-    source=ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+    source=reference_image()
     screen=ImageGrab.grab(xdisplay=":92")
-    assert tick(source,0)==137 and tick(screen,top)==137, "The settled view did not change"
-    settled=score([(screen,source)],top,4)[0]
+    assert (PORTAL or tick(source,0)==137) and tick(screen,top)==137, "The settled view did not change"
+    settled=score([(screen,source)],top,480//SOURCE_HZ,from_origin=bool(PORTAL))[0]
     return {"width":WIDTH,"height":HEIGHT,"usage":usage,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
             "idleMbps":(traffic[-1]-traffic[4])*8e-6/(times[-1]-times[4])}
 
@@ -211,7 +231,7 @@ def observe(name,pid=None,begin=None):
     from Xlib.ext import xtest
     from PIL import ImageGrab
     d=display.Display(":92")
-    remote=display.Display() if STAGES and not SWAY else None
+    remote=display.Display() if STAGES and not WAYLAND else None
     root=d.screen().root
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
@@ -241,6 +261,7 @@ def observe(name,pid=None,begin=None):
         marker,stamp,press=sample()
         assert press == 0 and marker[2] > 190
         usage=start_usage()
+        initial_bytes=transmitted_bytes()
         last=time.monotonic()
         start=last
         delays=[]
@@ -284,19 +305,21 @@ def observe(name,pid=None,begin=None):
             if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}, no frame change for {now-last:.2f} s")
             time.sleep(.0005)
         elapsed=now-start
+        wire=(transmitted_bytes()-initial_bytes)*8e-6/elapsed
         usage=finish_usage(usage)
         memory=rss(pid) if pid else None
         from quality import score
+        reference=reference_image() if PORTAL else None
         def pictures():
             for _ in range(8):
-                yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+                yield ImageGrab.grab(xdisplay=":92"), reference if PORTAL else reference_image()
                 time.sleep(.075)
-        quality=score(pictures(),top,480//SOURCE_HZ,divisor)
+        quality=score(pictures(),top,480//SOURCE_HZ,divisor,from_origin=bool(PORTAL))
         return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
             "usage":usage,"pressed":presses,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
-            "controllerRSS_MiB":memory}
+            "controllerRSS_MiB":memory,"wireMbps":wire}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
         if remote:remote.close()
@@ -333,15 +356,22 @@ def main():
             if "--slow-source" in sys.argv: scene["SLOW_SOURCE"]="1"
             app=["target/qa/motion"]
             desktop={}
-            if SWAY:
+            if WAYLAND:
                 assert "--slow-source" not in sys.argv
-                desktop={"WAYLAND_DISPLAY":os.environ["SWAY_SOURCE"],"XDG_SESSION_TYPE":"wayland",
-                         "XDG_CURRENT_DESKTOP":"sway","DISPLAY":""}
+                desktop={"WAYLAND_DISPLAY":PORTAL or os.environ["SWAY_SOURCE"],"XDG_SESSION_TYPE":"wayland",
+                         "XDG_CURRENT_DESKTOP":os.getenv("PORTAL_TEST_DESKTOP","sway"),"DISPLAY":""}
+                if PORTAL:
+                    desktop["RAYDESK_CAPTURE"]="portal"
                 scene.update(desktop,GDK_BACKEND="wayland")
                 if STAGES:scene["DRAW_LOG"]=str(work/"draws")
                 app=[sys.executable,"tests/perf/wayland_motion.py"]
             with process(*app,env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log,env=desktop) as endpoint:
                 try:
+                    if DESKTOP=="gnome":
+                        from portal_dialog import xdo
+                        time.sleep(1)
+                        xdo("mousemove",WIDTH//2,HEIGHT//2,"key","Escape")
+                        time.sleep(.6)
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
                     data.pop("sentAt",None)
                     start=data.pop("startedAt",None)
@@ -354,7 +384,7 @@ def main():
                         times = [float(t) for t in (work/"presses").read_text().splitlines()]
                         assert len(times) == COUNT, "Source application received an unexpected press count"
                         data["toApp"] = [(b-a)*1000 for a,b in zip(pressed,times)]
-                        if SWAY:
+                        if WAYLAND:
                             # The outer X11 window and the Wayland capture can present in either order.
                             draws=[float(t) for t in (work/"draws").read_text().splitlines()]
                             assert len(draws)==COUNT
@@ -369,6 +399,8 @@ def main():
                 backend=re.search(rf"(?:H\.264|VP8) (\S+) {SIZE} (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
                 if SWAY:assert "wlroots" in trace, "Expected a native Wayland capture"
+                if PORTAL:assert "Wayland · 已授权" in trace, "Expected an authorized portal capture"
+                data.update(capture_rates(trace))
                 if engine == "cpu":
                     assert backend[1]==("libvpx" if FIREFOX else "OpenH264" if "--openh264" in sys.argv else "x264")
                 else:
@@ -379,7 +411,7 @@ def main():
                 if SOURCE_HZ!=DEFAULT_HZ:tag+=f"-{SOURCE_HZ}hz"
                 if WIDTH!=1920:tag+="-"+SIZE
                 if netem:tag+="-netem"
-                if SWAY:tag+="-sway"
+                if WAYLAND:tag+="-"+DESKTOP
                 if IDLE:tag+="-idle"
                 if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
@@ -390,7 +422,7 @@ def main():
                 base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
-                data["desktop"]="sway" if SWAY else "x11"
+                data["desktop"]=DESKTOP
                 data["workload"]="idle" if IDLE else "repaint" if REPAINT else "motion"
                 if REPAINT:
                     assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"
@@ -417,6 +449,12 @@ def main():
                     assert report["ssimY"]["p50"] >= float(os.environ["MIN_SSIM_Y"]), "Image quality too low"
                 if os.getenv("MIN_FPS"):
                     assert data["distinctFps"] >= float(os.environ["MIN_FPS"]), "Too few distinct frames"
+                if os.getenv("MAX_REPEAT_HZ"):
+                    assert "changedHz" in data, "Missing capture rates"
+                    repeat = [a-b for a,b in zip(data["encodedHz"],data["changedHz"])]
+                    assert max(repeat) <= float(os.environ["MAX_REPEAT_HZ"]), f"High repeat rate {repeat}"
+                if os.getenv("MAX_WIRE_MBPS"):
+                    assert data["wireMbps"]<=float(os.environ["MAX_WIRE_MBPS"]), "Excessive network traffic"
                 if os.getenv("MAX_P95_MS"):
                     if transfer:
                         assert report["transferRt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Too slow during transfer"

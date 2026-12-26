@@ -9,6 +9,12 @@ desktop=$1
 mode=${2:-host}
 geometry=1024x768
 if [ "$mode" = --native ]; then geometry=1200x820; fi
+if [ "$mode" = --perf ]; then
+    shift 2
+    geometry=$VIDEO_SIZE
+    export WALLPAPER="$HOME/pattern"
+    target/qa/motion --background > "$WALLPAPER"
+fi
 pipewire >"target/qa/$desktop-pipewire.log" 2>&1 &
 pw=$!
 i=0
@@ -28,9 +34,11 @@ case "$desktop" in
         kbuildsycoca6 --noincremental
         # Run KWin without the optional capabilities of the distribution binary.
         cp /usr/bin/kwin_wayland "$HOME/kwin_wayland"
-        set -- --virtual
-        if [ "$mode" = --native ]; then set -- --x11-display "$DISPLAY"; fi
-        "$HOME/kwin_wayland" "$@" --socket wayland-0 --width "${geometry%x*}" --height "${geometry#*x}" >target/qa/kde.log 2>&1 &
+        launch_kwin() {
+            if [ "$mode" = --native ]; then set -- --x11-display "$DISPLAY"; else set -- --virtual; fi
+            exec "$HOME/kwin_wayland" "$@" --socket wayland-0 --width "${geometry%x*}" --height "${geometry#*x}"
+        }
+        launch_kwin >target/qa/kde.log 2>&1 &
         compositor=$!
         export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 QT_QPA_PLATFORM=wayland
         dbus-update-activation-environment QT_LINUX_ACCESSIBILITY_ALWAYS_ON KDE_FULL_SESSION KDE_SESSION_VERSION QT_QPA_PLATFORM
@@ -40,7 +48,9 @@ case "$desktop" in
         export DBUS_SYSTEM_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
         dbus-update-activation-environment DBUS_SYSTEM_BUS_ADDRESS
         export NO_AT_BRIDGE=1 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
-        MUTTER_DEBUG_DUMMY_MODE_SPECS="$geometry" gnome-shell --wayland --nested --no-x11 --sm-disable \
+        spec=$geometry
+        if [ "$mode" = --perf ]; then spec="$geometry@${SOURCE_HZ}"; fi
+        MUTTER_DEBUG_DUMMY_MODE_SPECS="$spec" gnome-shell --wayland --nested --no-x11 --sm-disable \
             --wayland-display wayland-0 >target/qa/gnome.log 2>&1 &
         compositor=$!
         ;;
@@ -61,7 +71,13 @@ fi
 /usr/libexec/xdg-desktop-portal --replace >"target/qa/$desktop-portal.log" 2>&1 &
 sleep 1
 wayland-info >"target/qa/$desktop-protocols.txt"
-export TEST_DISPLAY="$DISPLAY"
+export TEST_DISPLAY="$DISPLAY" PORTAL_TEST_DESKTOP=$XDG_CURRENT_DESKTOP PORTAL_TEST_SIZE=$geometry
+if [ "$mode" = --perf ]; then
+    export PORTAL_SOURCE=$WAYLAND_DISPLAY
+    unset WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
+    python -u tests/perf.py "$@"
+    exit
+fi
 unset DISPLAY
 if [ "$mode" = --native ]; then
     export OUTER_DISPLAY=$TEST_DISPLAY

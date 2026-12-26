@@ -4,18 +4,21 @@ use std::{
     ffi::c_void,
     os::fd::{IntoRawFd, OwnedFd},
     ptr::{self, NonNull},
+    time::Duration,
 };
 
 unsafe extern "C" {
     fn rd_pw_open(fd: i32, node: u32, fps: u32) -> *mut c_void;
     fn rd_pw_acquire(
         p: *mut c_void,
+        wait_ns: i64,
         data: *mut *const u8,
         w: *mut u32,
         h: *mut u32,
         stride: *mut i32,
     ) -> i32;
     fn rd_pw_release(p: *mut c_void);
+    fn rd_pw_take_overwritten(p: *mut c_void) -> u32;
     fn rd_pw_close(p: *mut c_void);
 }
 
@@ -39,17 +42,29 @@ impl Drop for Borrowed<'_> {
 }
 
 impl Stream {
+    pub fn take_overwritten(&mut self) -> u32 {
+        unsafe { rd_pw_take_overwritten(self.0.as_ptr()) }
+    }
     pub fn open(fd: OwnedFd, node: u32, fps: u32) -> Result<Self> {
         let stream = unsafe { rd_pw_open(fd.into_raw_fd(), node, fps) };
         Ok(Self(NonNull::new(stream).ok_or_else(|| {
             anyhow::anyhow!("无法打开 PipeWire 桌面流")
         })?))
     }
-    pub fn read(&mut self) -> Result<Option<Captured>> {
+    pub fn read(&mut self, wait: Duration) -> Result<Option<Captured>> {
         let mut data = ptr::null();
         let (mut w, mut h, mut stride) = (0, 0, 0);
-        let format =
-            unsafe { rd_pw_acquire(self.0.as_ptr(), &mut data, &mut w, &mut h, &mut stride) };
+        let wait_ns = wait.as_nanos().min(i64::MAX as u128) as i64;
+        let format = unsafe {
+            rd_pw_acquire(
+                self.0.as_ptr(),
+                wait_ns,
+                &mut data,
+                &mut w,
+                &mut h,
+                &mut stride,
+            )
+        };
         if format == 0 {
             return Ok(None);
         }

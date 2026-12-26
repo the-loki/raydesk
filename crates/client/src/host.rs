@@ -329,6 +329,7 @@ fn produce(
     let mut refine = 0u32;
     let mut start = Instant::now();
     let mut samples = 0;
+    let (mut read, mut updates) = (0u32, 0u32);
     let mut encoded = 0u64;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
     let runtime = tokio::runtime::Handle::current();
@@ -353,9 +354,9 @@ fn produce(
         next = (next + period).max(now);
         // A display refreshing near our frame rate may repaint just after the timer.
         // Wait up to one interval before repeating the previous picture.
-        let frame = capture
-            .frame_timeout(period)?
-            .filter(|f| Some(f) != previous.as_ref());
+        let frame = capture.frame_timeout(period)?;
+        read += u32::from(frame.is_some());
+        let frame = frame.filter(|f| Some(f) != previous.as_ref());
         let repaint = frame
             .as_ref()
             .zip(previous.as_ref())
@@ -364,6 +365,7 @@ fn produce(
         let desired = target.load(Ordering::Relaxed);
         let moving = now - last_change < (period * 2).max(Duration::from_millis(125));
         if frame.is_some() {
+            updates += 1;
             last_change = now;
         }
         // Do not discard a sharp idle image to probe a higher bitrate.
@@ -407,9 +409,12 @@ fn produce(
         };
         let keyframe = force.swap(false, Ordering::Relaxed)
             || (moving && frame.is_some() && now - last_key >= Duration::from_secs(10));
+        // A single empty interval is common while waiting for a compositor.
+        // Save the extra detail frames for a screen that has actually stopped.
+        let refine_due = refine > 0 && now - last_change >= period + period / 2;
         let data = match &frame {
             Some(frame) => enc.encode(frame, keyframe)?,
-            None if keyframe || refine > 0 || now - last >= Duration::from_secs(1) => {
+            None if keyframe || refine_due || now - last >= Duration::from_secs(1) => {
                 enc.refresh(keyframe)?
             }
             None => continue,
@@ -453,15 +458,21 @@ fn produce(
         grab += grabbed - now;
         codec += grabbed.elapsed();
         if start.elapsed() >= Duration::from_secs(5) {
+            let elapsed = start.elapsed().as_secs_f64();
+            let overwritten = capture.take_overwritten();
             eprintln!(
-                "fps={:.1} capture={:.2}ms encode={:.2}ms video={:.2}Mbit/s",
-                samples as f64 / start.elapsed().as_secs_f64(),
+                "fps={:.1} capture={:.2}ms encode={:.2}ms video={:.2}Mbit/s received={:.1} changed={:.1} overwritten={:.1}",
+                samples as f64 / elapsed,
                 (grab / samples).as_secs_f64() * 1000.,
                 (codec / samples).as_secs_f64() * 1000.,
-                encoded as f64 * 8e-6 / start.elapsed().as_secs_f64(),
+                encoded as f64 * 8e-6 / elapsed,
+                (read + overwritten) as f64 / elapsed,
+                updates as f64 / elapsed,
+                overwritten as f64 / elapsed,
             );
             start = Instant::now();
             encoded = 0;
+            (read, updates) = (0, 0);
             (samples, grab, codec) = (0, Duration::ZERO, Duration::ZERO);
         }
     }

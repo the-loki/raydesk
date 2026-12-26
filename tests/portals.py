@@ -6,39 +6,9 @@ import sys
 import tempfile
 import time
 
-from PIL import ImageGrab
 from browser import ART, exchange_clipboard, exchange_files, expect, host, process, server, pixel, wait_for, sync_playwright
 from native import register
-
-desktop = os.environ["XDG_CURRENT_DESKTOP"]
-display = os.environ["TEST_DISPLAY"]
-
-
-def xdo(*args):
-    sp.run(["xdotool", *map(str, args)], check=True, env={**os.environ, "DISPLAY": display})
-
-
-def choose(allow):
-    if desktop == "KDE":
-        import pyatspi as spi
-        label = "Share" if allow else "Cancel"
-
-        def dialog_button():
-            return spi.findDescendant(spi.Registry.getDesktop(0),
-                lambda a: a.name == label and a.getRole() == spi.ROLE_PUSH_BUTTON)
-        assert wait_for(dialog_button).queryAction().doAction(0)
-        return
-    # The nested shell starts in overview mode. Its dialog has keyboard focus.
-    def dialog():
-        img = ImageGrab.grab(xdisplay=display)
-        if img.getpixel((258, 208))[0] > 220 and img.getpixel((770, 163))[0] < 120:
-            return img
-    wait_for(dialog).save(ART / "gnome-consent.png")
-    time.sleep(.35)
-    if allow:
-        xdo("key", "Tab", "space", "sleep", .3, "key", "shift+Tab", "shift+Tab", "space")
-    else:
-        xdo("key", "Escape")
+from portal_dialog import choose, desktop, xdo
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

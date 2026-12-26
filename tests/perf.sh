@@ -14,6 +14,11 @@ if [ "${1:-}" = --source ]; then
     exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" python -u tests/perf/check_source.py
 fi
 case " $* " in
+    *" --kde "*|*" --gnome "*)
+        desktop=gnome
+        case " $* " in *" --kde "*) desktop=kde ;; esac
+        export SOURCE_HZ=${SOURCE_HZ:-60}
+        exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" dbus-run-session -- tests/portals.sh "$desktop" --perf "$@" ;;
     *" --sway "*)
         export SOURCE_HZ=${SOURCE_HZ:-60}
         exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" dbus-run-session -- tests/wayland.sh --perf "$@" ;;

@@ -1,0 +1,42 @@
+"""Interact with the permission prompts inside the private test compositor."""
+import os
+import subprocess as sp
+import time
+from PIL import ImageGrab
+from browser import ART, wait_for
+
+desktop = os.environ["PORTAL_TEST_DESKTOP"]
+display = os.environ["TEST_DISPLAY"]
+
+
+def xdo(*args):
+    sp.run(["xdotool", *map(str, args)], check=True, env={**os.environ, "DISPLAY": display})
+
+
+def choose(allow):
+    if desktop == "KDE":
+        import pyatspi as spi
+        label = "Share" if allow else "Cancel"
+
+        def dialog_button():
+            return spi.findDescendant(spi.Registry.getDesktop(0),
+                lambda a: a.name == label and a.getRole() == spi.ROLE_PUSH_BUTTON)
+        assert wait_for(dialog_button).queryAction().doAction(0)
+        return
+    # The nested shell starts in overview mode. Its dialog has keyboard focus.
+    def dialog():
+        img = ImageGrab.grab(xdisplay=display)
+        w,h = map(int, os.environ["PORTAL_TEST_SIZE"].split("x"))
+        x, y = w//2, h//2
+        if img.getpixel((x-254, y-176))[0] > 220 and img.getpixel((x+258, y-221))[0] < 120:
+            return img
+    try:
+        wait_for(dialog).save(ART / "gnome-consent.png")
+    except TimeoutError:
+        ImageGrab.grab(xdisplay=display).save(ART / "gnome-dialog-timeout.png")
+        raise
+    time.sleep(.35)
+    if allow:
+        xdo("key", "Tab", "space", "sleep", .3, "key", "shift+Tab", "shift+Tab", "space")
+    else:
+        xdo("key", "Escape")

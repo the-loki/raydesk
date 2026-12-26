@@ -183,11 +183,17 @@ struct Screen {
 }
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Captured>> {
+        self.frame_timeout(Duration::ZERO)
+    }
+    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
         ensure!(
             !self.grant.stopped.load(Ordering::Acquire),
             "桌面共享权限已撤回"
         );
-        self.stream.read()
+        self.stream.read(wait)
+    }
+    fn take_overwritten(&mut self) -> u32 {
+        self.stream.take_overwritten()
     }
 }
 
