@@ -10,6 +10,15 @@ use webrtc::data_channel::{
 
 const TIMEOUT: Duration = Duration::from_secs(40);
 
+#[derive(Debug)]
+struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("对端拒绝或取消传输")
+    }
+}
+
 pub(crate) struct Wire {
     dc: Arc<RTCDataChannel>,
     rx: mpsc::Receiver<DataChannelMessage>,
@@ -81,7 +90,8 @@ impl Wire {
         let packet = self.read().await?;
         ensure!(packet.is_string, "需要传输状态消息");
         let data: Value = serde_json::from_slice(&packet.data)?;
-        ensure!(data["type"] == kind, "对端拒绝或取消传输");
+        ensure!(data["type"] != "error", Cancelled);
+        ensure!(data["type"] == kind, "传输顺序异常");
         Ok(data)
     }
 
@@ -93,7 +103,7 @@ impl Wire {
         let mut header = serde_json::to_value(&source.offer)?;
         header["type"] = json!("send");
         self.message(header).await?;
-        self.reply("ready").await?;
+        let flush = self.reply("ready").await?["flush"] == true;
         // Remote channels attach their SCTP stream after the data-channel callback.
         let low = Arc::new(Notify::new());
         let signal = low.clone();
@@ -104,12 +114,23 @@ impl Wire {
                 Box::pin(async {})
             }))
             .await;
+        let mut written = 0;
         while let Some(block) = source.next_chunk()? {
             while self.dc.buffered_amount().await + block.len() > CHUNK * 2 {
                 timeout(TIMEOUT, low.notified()).await?;
             }
             self.dc.send(&block).await?;
-            progress(source.offer.size - source.left, source.offer.size);
+            let sent = source.offer.size - source.left;
+            progress(sent, source.offer.size);
+            // A browser may drain SCTP long before a writable stream reaches disk.
+            if flush && sent - written >= 1024 * 1024 && source.left != 0 {
+                self.message(json!({"type":"sync"})).await?;
+                ensure!(
+                    self.reply("written").await?["bytes"] == sent,
+                    "接收进度不符"
+                );
+                written = sent;
+            }
         }
         self.message(json!({"type":"end"})).await?;
         self.reply("saved").await?;
@@ -139,7 +160,8 @@ impl Wire {
                         .await?;
                     continue;
                 }
-                ensure!(value["type"] == "end", "传输已取消");
+                ensure!(value["type"] != "error", Cancelled);
+                ensure!(value["type"] == "end", "传输顺序异常");
                 break;
             }
             target.push(&packet.data)?;
@@ -216,6 +238,11 @@ impl Wire {
             }
             if let Err(error) = self.handle(&mut receiver, value).await {
                 receiver.batch.clear();
+                // The peer has already finished this exchange. A second error
+                // would be interpreted as a response to its next request.
+                if error.is::<Cancelled>() {
+                    continue;
+                }
                 if self.dc.ready_state() != RTCDataChannelState::Open {
                     return Ok(());
                 }

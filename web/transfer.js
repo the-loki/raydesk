@@ -152,7 +152,10 @@ export function transfers(dc, on, notice, input, session) {
             signal({type:'saved'})
             progress('已接收 ' + file.name)
         } catch (e) {
-            if (writer) await writer.abort().catch(() => {})
+            if (writer) {
+                if (!session.aborted && dc.readyState === 'open') signal({type:'error'})
+                await writer.abort().catch(() => {})
+            }
             throw e
         }
     }
@@ -163,19 +166,31 @@ export function transfers(dc, on, notice, input, session) {
             signal({type:'error'})
             throw new Error('大小超出限制，请使用桌面端')
         }
-        signal({type:'ready'})
-        let received = 0
+        signal({type:'ready',flush:!!writer})
+        let received = 0, written = 0
         const parts = []
+        async function flush() {
+            await writer.write(new Blob(parts))
+            parts.length = 0
+            written = received
+        }
         for (;;) {
             const block = await receive()
             if (block.type === 'end') break
-            if (!(block instanceof ArrayBuffer) || received+block.byteLength > size) throw new Error('文件内容异常')
-            if (writer) await writer.write(block)
-            else parts.push(block)
+            if (writer && block.type === 'sync') {
+                if (parts.length) await flush()
+                signal({type:'written',bytes:written})
+                continue
+            }
+            if (!(block instanceof ArrayBuffer) || !block.byteLength || received+block.byteLength > size) throw new Error('文件内容异常')
+            parts.push(block)
             received += block.byteLength
+            // Older senders don't emit sync. Bound their pending data too.
+            if (writer && received-written > 1024*1024) await flush()
             if (received % (256*1024) === 0) progress('正在接收 ' + name, received, size)
         }
         if (received !== size) throw new Error('文件不完整')
+        if (writer && parts.length) await flush()
         return writer ? null : new Blob(parts, {type:offer.kind === 'png' ? 'image/png' : 'application/octet-stream'})
     }
     function save(blob, name) {

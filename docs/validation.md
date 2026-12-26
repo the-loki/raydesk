@@ -191,3 +191,11 @@ RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --rela
 ```
 
 Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接到该桌面，用鼠标定位、键盘输入、粘贴中文并保存 Mousepad 或 Pluma 的文件。测试读取磁盘内容并验证取回的剪贴板，检查首帧后的连接路径。加 `--native` 则在该桌面运行 GPUI 主控，控制另一个独立 X11 显示器并检查断开快捷键。
+
+## 浏览器大文件
+
+```sh
+./dev env BIN=target/release xvfb-run -a -s '-screen 0 800x600x24' python -u tests/large_files.py --relay
+```
+
+默认套件使用直连。上述命令强制中继。上传 65 MiB 加 4 字节的文件，比对收件箱内容，再用 Chromium 的源私有文件系统写回并比对文件名、长度和 SHA-256。测试替代系统文件选择器，使用真实可写文件流，在第一次写入延迟两秒，期间仍需通过点击和键盘反馈检查。再次下载时注入磁盘配额错误，验证旧文件仍在，并在同一连接上验证列表过期、刷新和重试。
