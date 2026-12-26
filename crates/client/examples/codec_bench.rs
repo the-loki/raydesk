@@ -1,0 +1,66 @@
+use anyhow::{Result, ensure};
+use raydesk_client::codec::{Acceleration, Decoder, Encoder, Frame};
+use std::time::Instant;
+
+fn main() -> Result<()> {
+    let backend = match std::env::args().nth(1).as_deref() {
+        Some("nvenc") => Acceleration::Nvidia,
+        Some("cpu") => Acceleration::Software,
+        _ => Acceleration::Auto,
+    };
+    let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, backend)?;
+    let mut dec = Decoder::new()?;
+    let mut frame = Frame {
+        width: 1920,
+        height: 1080,
+        bgra: vec![255; 1920 * 1080 * 4],
+    };
+    let mut encode = Vec::new();
+    let mut decode = Vec::new();
+    for (n, pixel) in frame.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (n % 1920, n / 1920);
+        pixel[..3].copy_from_slice(&[(x / 8) as u8, (y / 5) as u8, ((x ^ y) / 9) as u8]);
+    }
+    let mut size = 0;
+    for i in 0..630 {
+        frame.bgra.rotate_left(32 * 4);
+        let col = (i * 12) % 1440;
+        for y in 320..640 {
+            let offset = (y * 1920 + col) * 4;
+            frame.bgra[offset..offset + 480 * 4].fill(if i % 2 == 0 { 0 } else { 255 });
+        }
+        let a = Instant::now();
+        let data = enc.encode(&frame, i == 0)?;
+        let b = Instant::now();
+        let out = dec.decode(&data)?.expect("frame delayed");
+        let c = Instant::now();
+        ensure!(out.width == frame.width && out.height == frame.height);
+        let center = out.bgra[(480 * 1920 + col + 240) * 4];
+        ensure!(
+            if i % 2 == 0 {
+                center < 16
+            } else {
+                center > 239
+            },
+            "unexpected center pixel {center}"
+        );
+        if i >= 30 {
+            encode.push((b - a).as_secs_f64() * 1000.);
+            decode.push((c - b).as_secs_f64() * 1000.);
+            size += data.len();
+        }
+    }
+    println!(
+        "{} 1920x1080 60 Hz 600 frames {:.2} Mbit/s",
+        enc.backend,
+        size as f64 * 8. / 10_000_000.
+    );
+    for (stage, mut values) in [("encode", encode), ("decode", decode)] {
+        values.sort_by(f64::total_cmp);
+        println!(
+            "{stage} p50={:.2} ms  p95={:.2} ms  p99={:.2} ms  max={:.2} ms",
+            values[299], values[569], values[593], values[599]
+        );
+    }
+    Ok(())
+}

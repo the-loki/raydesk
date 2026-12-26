@@ -16,6 +16,6 @@ if [ "${1:-}" = gpu ]; then
 else
     set -- "$image" "$@"
 fi
-exec docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" \
+exec docker run --rm -i --init --shm-size=1g --user "$(id -u):$(id -g)" \
     -e HOME=/src/.cache/home -e CARGO_HOME=/src/.cache/cargo \
     -e CARGO_NET_RETRY=8 -v "$PWD:/src" -w /src "$@"

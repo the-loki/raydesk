@@ -1,5 +1,6 @@
 mod orgs;
 mod signal;
+mod web;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -94,6 +95,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
+        .merge(web::routes())
         .merge(orgs::routes())
         .merge(signal::routes())
         .layer(axum::extract::DefaultBodyLimit::max(8192))

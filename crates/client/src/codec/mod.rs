@@ -1,0 +1,79 @@
+use anyhow::{Result, ensure};
+use bytes::Bytes;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+
+pub use platform::Decoder;
+
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Acceleration {
+    Auto,
+    Software,
+    Nvidia,
+}
+
+pub struct Encoder {
+    width: u32,
+    height: u32,
+    inner: platform::Codec,
+    pub backend: &'static str,
+}
+
+pub fn frame_len(width: u32, height: u32) -> Result<usize> {
+    ensure!(
+        (16..=8192).contains(&width)
+            && (16..=8192).contains(&height)
+            && u64::from(width) * u64::from(height) <= 4096 * 2304,
+        "unsupported frame dimensions {width}x{height}"
+    );
+    Ok((width * height * 4) as usize)
+}
+
+impl Encoder {
+    pub fn new(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        acceleration: Acceleration,
+    ) -> Result<Self> {
+        frame_len(width, height)?;
+        ensure!(
+            width.is_multiple_of(2)
+                && height.is_multiple_of(2)
+                && (1..=120).contains(&fps)
+                && (100_000..=100_000_000).contains(&bitrate),
+            "invalid encoder settings"
+        );
+        let (inner, backend) = platform::Codec::open(width, height, fps, bitrate, acceleration)?;
+        Ok(Self {
+            width,
+            height,
+            inner,
+            backend,
+        })
+    }
+
+    pub fn encode(&mut self, frame: &Frame, keyframe: bool) -> Result<Bytes> {
+        ensure!(
+            frame.width == self.width
+                && frame.height == self.height
+                && frame.bgra.len() == frame_len(self.width, self.height)?,
+            "frame does not match encoder"
+        );
+        self.inner.encode(frame, keyframe)
+    }
+}

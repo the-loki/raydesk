@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --locked
+xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
+for mode in --direct --relay; do
+    xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
+done

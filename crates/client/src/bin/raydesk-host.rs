@@ -1,0 +1,130 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use raydesk_client::{
+    api::{Machine, Server, machine_path},
+    host::{self, HostEvent, HostOptions},
+};
+use std::path::PathBuf;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    sync::mpsc,
+    time::{Duration, sleep},
+};
+
+#[derive(Parser)]
+#[command(version, about = "Raydesk 被控端 · 关闭本程序即可停止共享")]
+struct Args {
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// 在本机输入组织所有者提供的一次性配对码
+    Pair {
+        #[arg(long)]
+        server: String,
+        #[arg(long)]
+        name: String,
+    },
+    /// 在当前用户的图形会话中共享桌面
+    Run {
+        /// 允许已配对组织的成员在本进程运行期间免确认控制
+        #[arg(long)]
+        unattended: bool,
+        #[arg(long)]
+        inbox: Option<PathBuf>,
+        #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=120))]
+        fps: u32,
+        /// 视频目标码率，单位 Mbit/s
+        #[arg(long,default_value_t=15,value_parser=clap::value_parser!(u32).range(1..=100))]
+        mbps: u32,
+        /// 关闭硬件编码
+        #[arg(long)]
+        cpu: bool,
+    },
+}
+
+#[tokio::main(worker_threads = 3)]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    let path = match args.config {
+        Some(p) => p,
+        None => machine_path()?,
+    };
+    match args.action {
+        Action::Pair { server, name } => {
+            let server = Server::new(&server)?;
+            eprintln!("请输入配对码。登记后，所在组织的成员可以请求控制本机。");
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            let m = server.pair(&name, &code, &path).await?;
+            println!(
+                "已登记到「{}」，设备编号 {}",
+                m.enrollment.organization, m.enrollment.id
+            );
+        }
+        Action::Run {
+            unattended,
+            inbox,
+            fps,
+            mbps,
+            cpu,
+        } => {
+            let machine = Machine::load(&path)?;
+            let mut options = HostOptions {
+                unattended,
+                fps,
+                mbps,
+                cpu,
+                ..Default::default()
+            };
+            if let Some(inbox) = inbox {
+                options.inbox = inbox
+            }
+            eprintln!(
+                "共享组织「{}」，{}。按 Ctrl+C 停止共享。",
+                machine.enrollment.organization,
+                if unattended {
+                    "已允许无人值守控制"
+                } else {
+                    "每次连接均需确认"
+                }
+            );
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut lines = BufReader::new(tokio::io::stdin()).lines();
+            loop {
+                let session = host::serve_once(&machine, options.clone(), tx.clone());
+                tokio::pin!(session);
+                let mut pending = None;
+                let result = loop {
+                    tokio::select! {
+                        result=&mut session=>break result,
+                        Some(event)=rx.recv()=>match event {
+                            HostEvent::Ready=>eprintln!("已上线，等待连接"),
+                            HostEvent::Request{user,reply}=>{
+                                eprintln!("「{user}」请求控制桌面、交换剪贴板和文件。输入 yes 允许本次连接，其他输入拒绝。");
+                                pending=Some(reply)
+                            }
+                            HostEvent::Active(user)=>eprintln!("正在与「{user}」共享桌面"),
+                        },
+                        line=lines.next_line(),if pending.is_some()=>{
+                            let _=pending.take().unwrap().send(line?.is_some_and(|s|s.trim()=="yes"));
+                        }
+                        _=tokio::signal::ctrl_c()=>return Ok(()),
+                    }
+                };
+                if let Err(err) = result {
+                    eprintln!("连接结束，{err:#}");
+                    sleep(Duration::from_secs(3)).await;
+                } else {
+                    eprintln!("已断开");
+                    sleep(Duration::from_millis(250)).await;
+                }
+            }
+        }
+    }
+    Ok(())
+}

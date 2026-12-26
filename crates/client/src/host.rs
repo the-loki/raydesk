@@ -1,0 +1,262 @@
+use crate::{
+    api::{Machine, Server},
+    codec::{Acceleration, Encoder},
+    peer::{self, Peer},
+    platform::{self, Capture, Input},
+    signal::Signal,
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::json;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+use webrtc::{
+    media::Sample, rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtp_transceiver::rtp_sender::RTCRtpSender,
+    track::track_local::track_local_static_sample::TrackLocalStaticSample,
+};
+
+#[derive(Clone)]
+pub struct HostOptions {
+    pub unattended: bool,
+    pub fps: u32,
+    pub mbps: u32,
+    pub cpu: bool,
+    pub inbox: PathBuf,
+}
+
+impl Default for HostOptions {
+    fn default() -> Self {
+        Self {
+            unattended: false,
+            fps: 60,
+            mbps: 15,
+            cpu: false,
+            inbox: dirs::download_dir()
+                .or_else(dirs::home_dir)
+                .unwrap_or_default()
+                .join("Raydesk"),
+        }
+    }
+}
+
+pub enum HostEvent {
+    Ready,
+    Request {
+        user: String,
+        reply: oneshot::Sender<bool>,
+    },
+    Active(String),
+}
+
+pub async fn serve_once(
+    machine: &Machine,
+    options: HostOptions,
+    events: mpsc::UnboundedSender<HostEvent>,
+) -> Result<()> {
+    let server = Server::new(&machine.server)?;
+    let token = format!("Bearer {}", machine.enrollment.token);
+    let mut link = Signal::connect(&server, "/api/host", "authorization", &token).await?;
+    link.expect("ready").await?;
+    events
+        .send(HostEvent::Ready)
+        .ok()
+        .context("本地窗口已关闭")?;
+    let request = link.expect("request").await?;
+    let user = request["user"]
+        .as_str()
+        .context("缺少主控账号")?
+        .to_string();
+    if !options.unattended {
+        let (reply, rx) = oneshot::channel();
+        events
+            .send(HostEvent::Request {
+                user: user.clone(),
+                reply,
+            })
+            .ok()
+            .context("本地窗口已关闭")?;
+        let allow = tokio::select! {
+            result=rx=>result.unwrap_or(false),
+            _=link.incoming.recv()=>false,
+        };
+        if !allow {
+            return Ok(());
+        }
+    }
+    link.outgoing.send(json!({"type":"accept"})).await?;
+    let start = link.expect("start").await?;
+    let mut peer = Peer::new(start, &link).await?;
+    let track = Arc::new(TrackLocalStaticSample::new(
+        peer::video_codec(),
+        "screen".into(),
+        "raydesk".into(),
+    ));
+    let sender = peer.pc.add_track(track.clone()).await?;
+    let (tx, mut input) = mpsc::channel::<Input>(256);
+    peer.pc.on_data_channel(Box::new(move |dc| {
+        let tx = tx.clone();
+        Box::pin(async move {
+            let pointer = dc.label() == "pointer";
+            if !pointer && dc.label() != "control" {
+                return;
+            }
+            dc.on_message(Box::new(move |msg| {
+                let tx = tx.clone();
+                Box::pin(async move {
+                    if msg.data.len() <= 512
+                        && let Ok(event) = serde_json::from_slice::<Input>(&msg.data)
+                        && matches!(event, Input::Move { .. }) == pointer
+                    {
+                        if pointer {
+                            let _ = tx.try_send(event);
+                        } else {
+                            let _ = tx.send(event).await;
+                        }
+                    }
+                })
+            }));
+        })
+    }));
+    tokio::time::timeout(Duration::from_secs(30), peer.negotiate(&mut link, false)).await??;
+    let (connected, ready) = oneshot::channel();
+    let run = async {
+        ready.await?;
+        events
+            .send(HostEvent::Active(user))
+            .ok()
+            .context("本地窗口已关闭")?;
+        let desktop = tokio::task::spawn_blocking(platform::open).await??;
+        let mut controls = desktop.input;
+        let stop = tokio_util::sync::CancellationToken::new();
+        let _release = stop.clone().drop_guard();
+        let mut inputs = tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Handle::current();
+            while let Some(event) = runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _=stop.cancelled()=>None,
+                    event=input.recv()=>event,
+                }
+            }) {
+                controls.apply(event)?;
+            }
+            Ok::<(), anyhow::Error>(())
+        });
+        let stream = stream(desktop.capture, options, track, sender);
+        tokio::select! {
+            result=&mut inputs=>result?,
+            result=stream=>result,
+        }
+    };
+    tokio::select! {
+        result=peer.monitor(&mut link,connected)=>result,
+        result=run=>result,
+        _=events.closed()=>Ok(()),
+    }
+}
+
+async fn stream(
+    capture: Box<dyn Capture>,
+    options: HostOptions,
+    track: Arc<TrackLocalStaticSample>,
+    sender: Arc<RTCRtpSender>,
+) -> Result<()> {
+    let keyframe = Arc::new(AtomicBool::new(true));
+    let force = keyframe.clone();
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut worker = tokio::task::spawn_blocking(move || produce(capture, options, tx, force));
+    loop {
+        tokio::select! {
+            result=&mut worker=>return result?,
+            feedback=sender.read_rtcp()=>{
+                let (packets,_)=feedback?;
+                if packets.iter().any(|p|p.as_any().is::<PictureLossIndication>()) {
+                    keyframe.store(true,Ordering::Relaxed);
+                }
+            },
+            Some(sample)=rx.recv()=>{
+                track.write_sample(&sample).await?;
+            }
+        }
+    }
+}
+
+fn produce(
+    mut capture: Box<dyn Capture>,
+    options: HostOptions,
+    tx: mpsc::Sender<Sample>,
+    force: Arc<AtomicBool>,
+) -> Result<()> {
+    ensure!(
+        (1..=120).contains(&options.fps) && (1..=100).contains(&options.mbps),
+        "无效的视频参数"
+    );
+    let period = Duration::from_secs_f64(1. / f64::from(options.fps));
+    let mut next = Instant::now();
+    let mut last = next - period;
+    let mut encoder = None;
+    let mut start = Instant::now();
+    let mut samples = 0;
+    let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
+    while !tx.is_closed() {
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        let now = Instant::now();
+        next = (next + period).max(now);
+        let Ok(slot) = tx.try_reserve() else { continue };
+        let Some(frame) = capture.frame()? else {
+            if encoder.is_none() && start.elapsed() > Duration::from_secs(10) {
+                bail!("桌面未返回画面")
+            }
+            continue;
+        };
+        let grabbed = Instant::now();
+        if encoder.is_none() {
+            let acc = if options.cpu {
+                Acceleration::Software
+            } else {
+                Acceleration::Auto
+            };
+            let enc = Encoder::new(
+                frame.width,
+                frame.height,
+                options.fps,
+                options.mbps * 1_000_000,
+                acc,
+            )?;
+            eprintln!(
+                "H.264 {} {}x{} {}fps",
+                enc.backend, frame.width, frame.height, options.fps
+            );
+            encoder = Some(enc);
+        }
+        let enc = encoder.as_mut().unwrap();
+        let data = enc.encode(&frame, force.swap(false, Ordering::Relaxed))?;
+        slot.send(Sample {
+            data,
+            duration: now - last,
+            ..Default::default()
+        });
+        last = now;
+        samples += 1;
+        grab += grabbed - now;
+        codec += grabbed.elapsed();
+        if start.elapsed() >= Duration::from_secs(5) {
+            eprintln!(
+                "fps={:.1} capture={:.2}ms encode={:.2}ms",
+                samples as f64 / start.elapsed().as_secs_f64(),
+                (grab / samples).as_secs_f64() * 1000.,
+                (codec / samples).as_secs_f64() * 1000.
+            );
+            start = Instant::now();
+            (samples, grab, codec) = (0, Duration::ZERO, Duration::ZERO);
+        }
+    }
+    Ok(())
+}

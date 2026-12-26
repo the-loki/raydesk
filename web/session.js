@@ -1,0 +1,158 @@
+const $ = id => document.getElementById(id)
+
+export function connect(device, finish, notice) {
+    const view = $('session')
+    const video = $('screen')
+    const url = new URL('/api/control/' + device.id, location.href)
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const signal = new WebSocket(url)
+    const lifecycle = new AbortController()
+    const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
+    let pc, control, pointer, timer, seq = 0, lastStats
+    const candidates = []
+    const pending = $('waiting')
+    pending.textContent = '等待被控端授权…'
+    pending.hidden = false
+    $('device-title').textContent = device.name
+    $('route').textContent = '正在连接'
+    $('quality').textContent = ''
+    view.hidden = false
+
+    function close(message) {
+        if (lifecycle.signal.aborted) return
+        lifecycle.abort()
+        clearInterval(timer)
+        signal.close()
+        pc?.close()
+        video.srcObject = null
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+        view.hidden = true
+        finish()
+        if (message) notice(message)
+    }
+
+    async function status() {
+        if (!pc || pc.connectionState !== 'connected') return
+        const stats = await pc.getStats()
+        for (const stat of stats.values()) {
+            if (stat.type === 'transport' && stat.selectedCandidatePairId) {
+                const pair = stats.get(stat.selectedCandidatePairId)
+                const types = [pair.localCandidateId, pair.remoteCandidateId].map(id => stats.get(id)?.candidateType)
+                const route = types.includes('relay') ? '中继' : '直连'
+                const rtt = Number.isFinite(pair.currentRoundTripTime) ? '  ' + Math.round(pair.currentRoundTripTime*1000) + ' ms' : ''
+                $('route').textContent = route + rtt
+            }
+            if (stat.type === 'inbound-rtp' && stat.kind === 'video' && stat.framesDecoded) {
+                const frames = stat.framesDecoded - (lastStats?.framesDecoded || 0)
+                const delta = stat.totalDecodeTime - (lastStats?.totalDecodeTime || 0)
+                const ms = frames ? (delta*1000/frames).toFixed(1) : '–'
+                $('quality').textContent = video.videoWidth + ' × ' + video.videoHeight + '   ' +
+                    (stat.framesPerSecond || 0) + ' fps   解码 ' + ms + ' ms'
+                lastStats = stat
+            }
+        }
+    }
+
+    async function handle(msg) {
+        if (msg.type === 'start' && !pc) {
+            pending.textContent = '正在建立加密连接…'
+            pc = new RTCPeerConnection({
+                iceServers: msg.iceServers, iceTransportPolicy: msg.relay ? 'relay' : 'all',
+                bundlePolicy: 'max-bundle'
+            })
+            pc.onicecandidate = ({candidate}) => {
+                if (candidate && signal.readyState === WebSocket.OPEN) {
+                    signal.send(JSON.stringify({type:'candidate',candidate}))
+                }
+            }
+            pc.onconnectionstatechange = () => {
+                if (pc.connectionState === 'failed') close('媒体连接失败，请检查中继配置')
+                if (pc.connectionState === 'connected') pending.textContent = '等待远端画面…'
+            }
+            pc.ontrack = ({track,receiver}) => {
+                if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0
+                if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0
+                video.srcObject = new MediaStream([track])
+                video.play().catch(() => notice('请点击视频播放'))
+            }
+            pc.addTransceiver('video', {direction:'recvonly'})
+            control = pc.createDataChannel('control')
+            pointer = pc.createDataChannel('pointer', {ordered:false, maxRetransmits:0})
+            const offer = await pc.createOffer()
+            await pc.setLocalDescription(offer)
+            signal.send(JSON.stringify(offer))
+            timer = setInterval(() => status().catch(() => {}), 1000)
+        } else if (msg.type === 'answer') {
+            await pc.setRemoteDescription(msg)
+            for (const c of candidates) await pc.addIceCandidate(c)
+            candidates.length = 0
+        } else if (msg.type === 'candidate') {
+            if (pc?.remoteDescription) await pc.addIceCandidate(msg.candidate)
+            else candidates.push(msg.candidate)
+        }
+    }
+
+    let chain = Promise.resolve()
+    signal.onmessage = event => {
+        chain = chain.then(() => handle(JSON.parse(event.data))).catch(error => {
+            console.error(error.message)
+            close('无法建立连接，请检查两端的媒体支持')
+        })
+    }
+    signal.onclose = () => close(pc ? '远程会话已结束' : '连接未获批准，或设备正在使用中')
+    on(video, 'playing', () => {
+        pending.hidden = true
+        video.focus({preventScroll:true})
+    })
+    on($('end'), 'click', () => close())
+    on(window,'pagehide', () => close())
+    on($('fullscreen'),'click', () => {
+        if (document.fullscreenElement) document.exitFullscreen()
+        else view.requestFullscreen().catch(() => notice('浏览器不支持全屏'))
+        video.focus()
+    })
+
+    function input(event) {
+        const channel = event.type === 'move' ? pointer : control
+        if (channel?.readyState !== 'open') return
+        if (channel === pointer && channel.bufferedAmount > 4096) return
+        channel.send(JSON.stringify(event))
+    }
+
+    function point(event) {
+        const r = video.getBoundingClientRect()
+        const scale = Math.min(r.width/video.videoWidth, r.height/video.videoHeight)
+        const axis = (value, size, pixels) => {
+            const shown = pixels*scale
+            return Math.min(65535, Math.max(0, Math.round(((value-(size-shown)/2)/shown)*65535)))
+        }
+        return {
+            x:axis(event.clientX-r.left, r.width,video.videoWidth),
+            y:axis(event.clientY-r.top, r.height,video.videoHeight),
+            seq:++seq >>> 0,
+        }
+    }
+    on(video,'contextmenu', e => e.preventDefault())
+    on(video,'pointermove', e => { if (video.videoWidth) input({type:'move',...point(e)}) })
+    for (const name of ['pointerdown','pointerup']) {
+        on(video,name, e => {
+            if (!video.videoWidth || e.button > 2) return
+            e.preventDefault()
+            video.focus()
+            if (video.paused) video.play()
+            if (name==='pointerdown') video.setPointerCapture(e.pointerId)
+            input({type:'button',...point(e),button:e.button,down:name==='pointerdown'})
+        })
+    }
+    on(video,'wheel', e => {
+        e.preventDefault()
+        input({type:'wheel',dx:Math.sign(e.deltaX),dy:Math.sign(e.deltaY)})
+    })
+    for (const name of ['keydown','keyup']) {
+        on(video,name,e => {
+            e.preventDefault()
+            if (!e.repeat) input({type:'key',code:e.code,down:name==='keydown'})
+        })
+    }
+    for (const name of ['blur','pointercancel']) on(video,name,()=>input({type:'reset'}))
+}

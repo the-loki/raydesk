@@ -1,0 +1,170 @@
+use crate::signal::Signal;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::watch;
+use webrtc::{
+    api::{
+        APIBuilder,
+        interceptor_registry::register_default_interceptors,
+        media_engine::{MIME_TYPE_H264, MediaEngine},
+    },
+    ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
+    interceptor::registry::Registry,
+    peer_connection::{
+        RTCPeerConnection, configuration::RTCConfiguration,
+        peer_connection_state::RTCPeerConnectionState as State,
+        policy::ice_transport_policy::RTCIceTransportPolicy,
+    },
+    rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType},
+};
+
+pub(crate) fn video_codec() -> RTCRtpCodecCapability {
+    RTCRtpCodecCapability {
+        mime_type: MIME_TYPE_H264.into(),
+        clock_rate: 90000,
+        sdp_fmtp_line: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
+            .into(),
+        ..Default::default()
+    }
+}
+
+pub(crate) struct Peer {
+    pub pc: Arc<RTCPeerConnection>,
+    state: watch::Receiver<State>,
+}
+
+impl Peer {
+    pub async fn new(start: Value, link: &Signal) -> Result<Self> {
+        let mut media = MediaEngine::default();
+        media.register_codec(
+            RTCRtpCodecParameters {
+                capability: video_codec(),
+                payload_type: 106,
+                ..Default::default()
+            },
+            RTPCodecType::Video,
+        )?;
+        let registry = register_default_interceptors(Registry::new(), &mut media)?;
+        let mut ice_servers = vec![];
+        for entry in start["iceServers"].as_array().context("无效的网络配置")? {
+            ice_servers.push(RTCIceServer {
+                urls: serde_json::from_value(entry["urls"].clone())?,
+                username: entry["username"].as_str().unwrap_or_default().to_owned(),
+                credential: entry["credential"].as_str().unwrap_or_default().to_owned(),
+            });
+        }
+        let config = RTCConfiguration {
+            ice_servers,
+            ice_transport_policy: if start["relay"] == true {
+                RTCIceTransportPolicy::Relay
+            } else {
+                RTCIceTransportPolicy::All
+            },
+            ..Default::default()
+        };
+        let api = APIBuilder::new()
+            .with_media_engine(media)
+            .with_interceptor_registry(registry)
+            .build();
+        let pc = Arc::new(api.new_peer_connection(config).await?);
+        let outgoing = link.outgoing.clone();
+        pc.on_ice_candidate(Box::new(move |candidate| {
+            let output = outgoing.clone();
+            Box::pin(async move {
+                if let Some(c) = candidate
+                    && let Ok(mut init) = c.to_json()
+                {
+                    // The bundled video m-line is first. An empty mid is invalid in browsers.
+                    init.sdp_mid = None;
+                    let _ = output
+                        .send(json!({"type":"candidate","candidate":init}))
+                        .await;
+                }
+            })
+        }));
+        let (states, state) = watch::channel(State::New);
+        pc.on_peer_connection_state_change(Box::new(move |next| {
+            states.send_replace(next);
+            Box::pin(async {})
+        }));
+        Ok(Self { pc, state })
+    }
+
+    pub async fn negotiate(&self, link: &mut Signal, offerer: bool) -> Result<()> {
+        let pc = &self.pc;
+        if offerer {
+            let offer = pc.create_offer(None).await?;
+            pc.set_local_description(offer.clone()).await?;
+            link.outgoing.send(serde_json::to_value(offer)?).await?;
+        }
+        let mut pending = Vec::new();
+        let kind = if offerer { "answer" } else { "offer" };
+        loop {
+            let msg = link.incoming.recv().await.context("信令已断开")?;
+            if msg["type"] == "candidate" && pending.len() < 64 {
+                pending.push(msg);
+                continue;
+            }
+            ensure!(msg["type"] == kind, "视频协商失败");
+            pc.set_remote_description(serde_json::from_value(msg)?)
+                .await?;
+            break;
+        }
+        for candidate in pending {
+            self.add(candidate).await?;
+        }
+        if !offerer {
+            let answer = pc.create_answer(None).await?;
+            pc.set_local_description(answer.clone()).await?;
+            link.outgoing.send(serde_json::to_value(answer)?).await?;
+        }
+        Ok(())
+    }
+
+    async fn add(&self, msg: Value) -> Result<()> {
+        ensure!(msg["type"] == "candidate", "不支持重新协商");
+        let candidate: RTCIceCandidateInit = serde_json::from_value(msg["candidate"].clone())?;
+        self.pc.add_ice_candidate(candidate).await?;
+        Ok(())
+    }
+
+    pub async fn monitor(
+        &mut self,
+        link: &mut Signal,
+        connected: tokio::sync::oneshot::Sender<()>,
+    ) -> Result<()> {
+        let mut ready = Some(connected);
+        let deadline = tokio::time::sleep(std::time::Duration::from_secs(30));
+        tokio::pin!(deadline);
+        loop {
+            let state = *self.state.borrow_and_update();
+            match state {
+                State::Failed | State::Closed | State::Disconnected => bail!("媒体连接已断开"),
+                State::Connected => {
+                    if let Some(notify) = ready.take() {
+                        let _ = notify.send(());
+                    }
+                }
+                _ => {}
+            }
+            tokio::select! {
+                _=&mut deadline, if ready.is_some()=>bail!("媒体连接超时，请检查中继配置"),
+                result=self.state.changed()=>result?,
+                msg=link.incoming.recv()=>match msg {
+                    Some(v)=>self.add(v).await?,
+                    None=>return Ok(()),
+                },
+            }
+        }
+    }
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        let pc = self.pc.clone();
+        tokio::spawn(async move {
+            let _ = pc.close().await;
+        });
+    }
+}

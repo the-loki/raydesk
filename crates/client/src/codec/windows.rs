@@ -1,0 +1,85 @@
+use super::*;
+use openh264::{
+    OpenH264API, decoder, encoder,
+    formats::{BgraSliceU8, YUVBuffer, YUVSource},
+};
+
+pub(super) struct Codec {
+    codec: encoder::Encoder,
+    yuv: YUVBuffer,
+}
+
+impl Codec {
+    pub(super) fn open(
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate: u32,
+        acceleration: Acceleration,
+    ) -> Result<(Self, &'static str)> {
+        use encoder::{
+            BitRate, Complexity, EncoderConfig, FrameRate, IntraFramePeriod, Profile,
+            RateControlMode, UsageType,
+        };
+        ensure!(
+            acceleration != Acceleration::Nvidia,
+            "NVENC unavailable on this build"
+        );
+        let config = EncoderConfig::new()
+            .usage_type(UsageType::ScreenContentRealTime)
+            .profile(Profile::Baseline)
+            .bitrate(BitRate::from_bps(bitrate))
+            .max_frame_rate(FrameRate::from_hz(fps as f32))
+            .intra_frame_period(IntraFramePeriod::from_num_frames(fps * 2))
+            .complexity(Complexity::Low)
+            .rate_control_mode(RateControlMode::Bitrate)
+            .skip_frames(false);
+        let codec = encoder::Encoder::with_api_config(OpenH264API::from_source(), config)?;
+        Ok((
+            Self {
+                codec,
+                yuv: YUVBuffer::new(w as usize, h as usize),
+            },
+            "OpenH264",
+        ))
+    }
+
+    pub(super) fn encode(&mut self, frame: &Frame, keyframe: bool) -> Result<Bytes> {
+        self.yuv.read_bgra8(BgraSliceU8::new(
+            &frame.bgra,
+            (frame.width as usize, frame.height as usize),
+        ));
+        if keyframe {
+            self.codec.force_intra_frame()
+        }
+        Ok(self.codec.encode(&self.yuv)?.to_vec().into())
+    }
+}
+
+pub struct Decoder(decoder::Decoder);
+impl Decoder {
+    pub fn new() -> Result<Self> {
+        Ok(Self(decoder::Decoder::new()?))
+    }
+    pub fn decode(&mut self, packet: &[u8]) -> Result<Option<Frame>> {
+        ensure!(
+            !packet.is_empty() && packet.len() <= 8 << 20,
+            "invalid video packet length"
+        );
+        let Some(yuv) = self.0.decode(packet)? else {
+            return Ok(None);
+        };
+        let (width, height) = yuv.dimensions();
+        let (width, height) = (width as u32, height as u32);
+        let mut bgra = vec![0; frame_len(width, height)?];
+        yuv.write_rgba8(&mut bgra);
+        for p in bgra.as_chunks_mut::<4>().0.iter_mut() {
+            p.swap(0, 2)
+        }
+        Ok(Some(Frame {
+            width,
+            height,
+            bgra,
+        }))
+    }
+}
