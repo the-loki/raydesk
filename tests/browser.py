@@ -281,6 +281,39 @@ def delayed_input(page, work):
     print("Out-of-order copies delivered the press once before delayed originals arrived.")
 
 
+def resize_desktop(page):
+    from Xlib import display
+    from Xlib.ext import randr
+    remote = display.Display()
+    root = remote.screen().root
+    resources = root.xrandr_get_screen_resources()
+    crtc = resources.crtcs[0]
+    # Xvfb has only one output mode. Detach it while resizing the live root.
+    result = remote.xrandr_set_crtc_config(crtc, resources.config_timestamp, 0, 0, 0, randr.Rotate_0, [])
+    assert result.status == 0
+    for w, h in [(640,360), (800,600)]:
+        root.xrandr_set_screen_size(w, h, w//4, h//4)
+        assert root.get_geometry().width == w
+        page.wait_for_function("""([w,h])=>{
+            const video = document.querySelector('video')
+            return video.videoWidth === w && video.videoHeight === h
+        }""", arg=[w,h], timeout=5000)
+        page.locator("video").click()
+        def centered():
+            p = root.query_pointer()
+            return abs(p.root_x-w/2) < 2 and abs(p.root_y-h/2) < 2
+        wait_for(centered,2)
+        pixel(page,1)
+        page.keyboard.press("x")
+        pixel(page,0)
+    resources = root.xrandr_get_screen_resources()
+    result = remote.xrandr_set_crtc_config(crtc, resources.config_timestamp, 0, 0,
+                                           resources.modes[0].id, randr.Rotate_0, resources.outputs)
+    assert result.status == 0
+    remote.close()
+    print("Live X11 resolution change preserved video, keyboard and pointer alignment.")
+
+
 def operate(page,work):
     connect = page.get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=8000)
@@ -308,6 +341,7 @@ def operate(page,work):
     page.get_by_role("button",name="退出全屏",exact=True).click(timeout=3000)
     page.wait_for_function("() => !document.fullscreenElement")
     print("Full screen browser video and overlay toolbar passed.")
+    resize_desktop(page)
     delayed_input(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work,check_paste=True)

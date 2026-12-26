@@ -1,6 +1,7 @@
 use super::*;
 use crate::codec::frame_len;
 use memmap2::Mmap;
+use std::sync::{Arc, Mutex};
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -17,8 +18,7 @@ use x11rb::{
 struct Screen {
     conn: RustConnection,
     root: Window,
-    width: u16,
-    height: u16,
+    size: Arc<Mutex<(u16, u16)>>,
     shared: Option<(u32, Mmap)>,
     cursor: bool,
     damage: Option<u32>,
@@ -29,7 +29,15 @@ struct Screen {
 pub(super) fn open() -> Result<Desktop> {
     let (conn, index) = x11rb::connect(None)?;
     let s = &conn.setup().roots[index];
-    let (width, height, root) = (s.width_in_pixels & !1, s.height_in_pixels & !1, s.root);
+    let root = s.root;
+    conn.change_window_attributes(
+        root,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+    )?
+    .check()?;
+    let geometry = conn.get_geometry(root)?.reply()?;
+    let (width, height) = (geometry.width & !1, geometry.height & !1);
+    let dimensions = Arc::new(Mutex::new((width, height)));
     ensure!(
         s.root_depth == 24 || s.root_depth == 32,
         "expected a true-color X11 display"
@@ -45,8 +53,7 @@ pub(super) fn open() -> Result<Desktop> {
     let capture = Box::new(Screen {
         conn,
         root,
-        width,
-        height,
+        size: dimensions.clone(),
         shared,
         cursor,
         damage,
@@ -58,8 +65,7 @@ pub(super) fn open() -> Result<Desktop> {
     let input = Controls::new(Pointer {
         conn,
         root,
-        width,
-        height,
+        size: dimensions,
     });
     Ok(Desktop {
         capture,
@@ -88,7 +94,50 @@ fn shared_memory(conn: &RustConnection, size: usize) -> Result<(u32, Mmap)> {
 
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Frame>> {
-        let (w, h) = (self.width, self.height);
+        let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
+        let mut size = *self.size.lock().unwrap();
+        while let Some(event) = self.conn.poll_for_event()? {
+            match event {
+                Event::DamageNotify(_) => changed = true,
+                Event::ConfigureNotify(e) => size = (e.width & !1, e.height & !1),
+                _ => {}
+            }
+        }
+        changed |= self.resize(size)?;
+        match self.read_frame(size, changed) {
+            Ok(frame) => Ok(frame),
+            Err(err) => {
+                // A shrink between the event poll and GetImage invalidates the rectangle.
+                let g = self.conn.get_geometry(self.root)?.reply()?;
+                if self.resize((g.width & !1, g.height & !1))? {
+                    Ok(None)
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+}
+
+impl Screen {
+    fn resize(&mut self, size: (u16, u16)) -> Result<bool> {
+        let mut current = self.size.lock().unwrap();
+        if *current == size {
+            return Ok(false);
+        }
+        let len = frame_len(size.0.into(), size.1.into())?;
+        if let Some((id, map)) = &self.shared
+            && map.len() < len
+        {
+            self.conn.shm_detach(*id)?;
+            self.shared = shared_memory(&self.conn, len).ok();
+        }
+        *current = size;
+        self.last = None;
+        Ok(true)
+    }
+
+    fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Frame>> {
         let len = usize::from(w) * usize::from(h) * 4;
         let cursor = if self.cursor {
             Some(self.conn.xfixes_get_cursor_image()?)
@@ -98,12 +147,6 @@ impl Capture for Screen {
         let mut cursor = cursor;
         let mut image = None;
         if let Some(damage) = self.damage {
-            let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
-            while let Some(event) = self.conn.poll_for_event()? {
-                if matches!(event, Event::DamageNotify(_)) {
-                    changed = true;
-                }
-            }
             if !changed {
                 // The cursor is composed separately and does not invalidate the root.
                 image = cursor.take().map(|cookie| cookie.reply()).transpose()?;
@@ -177,8 +220,7 @@ impl Capture for Screen {
 struct Pointer {
     conn: RustConnection,
     root: Window,
-    width: u16,
-    height: u16,
+    size: Arc<Mutex<(u16, u16)>>,
 }
 
 impl Pointer {
@@ -192,11 +234,12 @@ impl Pointer {
 
 impl Inject for Pointer {
     fn motion(&mut self, x: u16, y: u16) -> Result<()> {
+        let (width, height) = *self.size.lock().unwrap();
         self.event(
             MOTION_NOTIFY_EVENT,
             0,
-            pixel(x, self.width.into()) as i16,
-            pixel(y, self.height.into()) as i16,
+            pixel(x, width.into()) as i16,
+            pixel(y, height.into()) as i16,
         )
     }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
