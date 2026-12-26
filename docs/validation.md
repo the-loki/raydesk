@@ -121,9 +121,12 @@ export RAYDESK_RENDER_NODE=/dev/dri/renderD129
 ./dev render cargo test --locked -p raydesk-client --test codec vaapi -- --ignored
 ./dev render target/release/examples/codec_bench vaapi
 ./dev render tests/perf.sh --headed
+./dev env MAX_DECODE_MS=4 target/portable/release/examples/codec_bench cpu --half
 ```
 
 编解码基准在预热 30 帧后记录 600 帧耗时，包含像素格式转换、设备传输和编码器输出等待。每帧都由软件解码并验证测试色块。该结果不含采集、传输与窗口呈现时间。构建环境需要驱动支持，`./dev render` 把选定的渲染节点交给容器，`./dev gpu` 使用 NVIDIA 容器运行时。
+
+所有编解码基准均可追加 `--half`，把解码输出限制为 960×540。最后一条命令需要先运行上方的 OpenH264 构建。可选的 `MAX_ENCODE_MS` 和 `MAX_DECODE_MS` 会检查对应阶段的 P95 耗时。示例中的 4 毫秒是本次半尺寸优化的回归阈值。
 
 X11 采集端交替使用两块共享内存。只有旧帧的读取者全部释放后，X 服务器才能再次写入对应的缓冲区。没有可用缓冲区或 MIT-SHM 不可用时使用普通截图。NVENC 通过 FFmpeg 的只读缓冲区持有最新一帧，静止时也能响应关键帧请求。硬件测试逐帧检查旧缓冲区可用、新解码器能读到最新颜色，并检查关闭后的引用释放。
 

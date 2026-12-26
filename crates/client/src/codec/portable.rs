@@ -82,9 +82,13 @@ impl Decoder {
         };
         let (width, height) = yuv.dimensions();
         let (width, height) = (width as u32, height as u32);
-        let mut bgra = vec![0; frame_len(width, height)?];
-        yuv.write_rgba8(&mut bgra);
+        let len = frame_len(width, height)?;
         let target = fit(width, height, max_w, max_h);
+        if (target.0 * 2, target.1 * 2) == (width, height) {
+            return Ok(Some(half(&yuv, target)));
+        }
+        let mut bgra = vec![0; len];
+        yuv.write_rgba8(&mut bgra);
         if target != (width, height) {
             let source = image::RgbaImage::from_raw(width, height, bgra).unwrap();
             bgra = image::imageops::thumbnail(&source, target.0, target.1).into_raw();
@@ -98,5 +102,39 @@ impl Decoder {
             height,
             bgra,
         }))
+    }
+}
+
+// An I420 chroma pair already covers exactly one output pixel at half size.
+// Average its four luma samples before the limited-range BT.601 conversion.
+fn half(yuv: &impl YUVSource, (width, height): (u32, u32)) -> Frame {
+    let (ys, us, vs) = yuv.strides();
+    let w = width as usize;
+    let mut bgra = vec![0; w * height as usize * 4];
+    let channel = |value: i32| ((value + 128) >> 8).clamp(0, 255) as u8;
+    for (row, out) in bgra.chunks_exact_mut(w * 4).enumerate() {
+        let offset = 2 * row * ys;
+        let top = yuv.y()[offset..offset + 2 * w].as_chunks::<2>().0;
+        let bottom = yuv.y()[offset + ys..offset + ys + 2 * w].as_chunks::<2>().0;
+        let us = &yuv.u()[row * us..row * us + w];
+        let vs = &yuv.v()[row * vs..row * vs + w];
+        for (x, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let [a, b] = top[x].map(i32::from);
+            let [c, d] = bottom[x].map(i32::from);
+            let y = 298 * (((a + b + c + d + 2) >> 2) - 16);
+            let u = i32::from(us[x]) - 128;
+            let v = i32::from(vs[x]) - 128;
+            *pixel = [
+                channel(y + 516 * u),
+                channel(y - 100 * u - 208 * v),
+                channel(y + 409 * v),
+                255,
+            ];
+        }
+    }
+    Frame {
+        width,
+        height,
+        bgra,
     }
 }

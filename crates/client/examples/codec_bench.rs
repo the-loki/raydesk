@@ -10,6 +10,12 @@ fn main() -> Result<()> {
         Some("cpu") => Acceleration::Software,
         _ => Acceleration::Auto,
     };
+    let scale = if std::env::args().any(|arg| arg == "--half") {
+        2
+    } else {
+        1
+    };
+    let (width, height) = (1920 / scale, 1080 / scale);
     let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, backend)?;
     let mut dec = Decoder::new()?;
     let mut pixels = vec![255; 1920 * 1080 * 4];
@@ -35,10 +41,12 @@ fn main() -> Result<()> {
         let a = Instant::now();
         let data = enc.encode(&frame, i == 0)?;
         let b = Instant::now();
-        let out = dec.decode(&data)?.expect("frame delayed");
+        let out = dec
+            .decode_to_fit(&data, width, height)?
+            .expect("frame delayed");
         let c = Instant::now();
-        ensure!(out.width == frame.width && out.height == frame.height);
-        let center = out.bgra[(480 * 1920 + col + 240) * 4];
+        ensure!(out.width == width && out.height == height);
+        let center = out.bgra[(480 * width as usize + col + 240) / scale as usize * 4];
         ensure!(
             if i % 2 == 0 {
                 center < 16
@@ -54,7 +62,7 @@ fn main() -> Result<()> {
         }
     }
     println!(
-        "{} 1920x1080 60 Hz 600 frames {:.2} Mbit/s",
+        "{} 1920x1080 to {width}x{height} 60 Hz 600 frames {:.2} Mbit/s",
         enc.backend,
         size as f64 * 8. / 10_000_000.
     );
@@ -64,6 +72,12 @@ fn main() -> Result<()> {
             "{stage} p50={:.2} ms  p95={:.2} ms  p99={:.2} ms  max={:.2} ms",
             values[299], values[569], values[593], values[599]
         );
+        if let Ok(budget) = std::env::var(format!("MAX_{}_MS", stage.to_uppercase())) {
+            ensure!(
+                values[569] <= budget.parse::<f64>()?,
+                "{stage} p95 exceeded {budget} ms"
+            );
+        }
     }
     Ok(())
 }

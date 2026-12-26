@@ -74,6 +74,48 @@ fn decoding_for_a_window_tracks_its_size_without_enlarging_the_source() {
     }
 }
 
+#[test]
+fn half_size_output_averages_lines_and_preserves_chroma_on_padded_rows() {
+    let (width, height) = (638, 478);
+    let mut enc = Encoder::new(width, height, 60, 15_000_000, Acceleration::Software).unwrap();
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let base = if y % 2 == 0 { 38u8 } else { 152 };
+            let mut pixel = [base, base, base, 255];
+            pixel[if x < 320 { 0 } else { 2 }] += 50;
+            pixels.extend(pixel);
+        }
+    }
+    let data = enc
+        .encode(
+            &Captured {
+                width,
+                height,
+                bgra: pixels.into(),
+            },
+            true,
+        )
+        .unwrap();
+    let mut dec = Decoder::new().unwrap();
+    let frame = dec
+        .decode_to_fit(&data, width / 2, height / 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!((frame.width, frame.height), (319, 239));
+    for row in frame.bgra.as_chunks::<{ 319 * 4 }>().0 {
+        for (color, expected) in [
+            (row.first_chunk::<4>().unwrap(), [145, 95, 95, 255]),
+            (row.last_chunk::<4>().unwrap(), [95, 95, 145, 255]),
+        ] {
+            assert!(
+                color.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 10),
+                "{color:?}"
+            );
+        }
+    }
+}
+
 #[cfg(ffmpeg)]
 #[test]
 #[ignore = "needs a VA-API H.264 encoder"]
