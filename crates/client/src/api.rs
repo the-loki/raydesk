@@ -190,6 +190,20 @@ impl User {
         Ok(res.json().await?)
     }
 
+    pub async fn delete(&self, path: &str) -> Result<()> {
+        ensure!(path.starts_with("/api/"), "无效的请求路径");
+        checked(
+            self.server
+                .client
+                .delete(format!("{}{path}", self.server.origin))
+                .header(header::COOKIE, &self.cookie)
+                .send()
+                .await?,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn logout(&self) -> Result<()> {
         self.post("/api/logout", json!({})).await?;
         Ok(())

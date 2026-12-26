@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod field;
+mod management;
 mod remote;
 mod sharing;
 
@@ -100,6 +101,9 @@ struct Desk {
     status: String,
     account: Option<(User, Profile)>,
     org: usize,
+    management: bool,
+    dialog: Option<management::Dialog>,
+    revision: u64,
     remote: Option<Remote>,
     sharing: Option<sharing::Sharing>,
 }
@@ -123,24 +127,21 @@ impl Desk {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let Ok(account) = this.update(cx, |s, _| {
-                    if s.busy || s.remote.is_some() {
+                    if s.busy || s.remote.is_some() || s.dialog.is_some() {
                         return None;
                     }
-                    s.account.as_ref().map(|(user, _)| user.clone())
+                    s.account
+                        .as_ref()
+                        .map(|(user, _)| (user.clone(), s.revision))
                 }) else {
                     break;
                 };
-                if let Some(user) = account
+                if let Some((user, revision)) = account
                     && let Ok(Ok(data)) = tokio::spawn(async move { user.profile().await }).await
                 {
                     let _ = this.update(cx, |s, cx| {
-                        if let Some((_, p)) = &mut s.account
-                            && p.id == data.id
-                        {
-                            *p = data;
-                            if s.org >= p.orgs.len() {
-                                s.org = 0
-                            }
+                        if s.revision == revision {
+                            s.update_profile(data, None);
                             cx.notify()
                         }
                     });
@@ -159,6 +160,9 @@ impl Desk {
             status: String::new(),
             account: None,
             org: 0,
+            management: false,
+            dialog: None,
+            revision: 0,
             remote: None,
             sharing: None,
         }
@@ -212,6 +216,9 @@ impl Desk {
         }
         self.status.clear();
         self.org = 0;
+        self.management = false;
+        self.dialog = None;
+        self.revision += 1;
         self.registering = false;
         self.user.read(cx).focus_handle().focus(w, cx);
     }
@@ -229,6 +236,12 @@ impl Desk {
         if self.sharing.is_some() {
             if !e.is_held {
                 self.sharing_key(k, w, cx)
+            }
+            return;
+        }
+        if self.dialog.is_some() {
+            if !e.is_held {
+                self.dialog_key(k, w, cx)
             }
             return;
         }
@@ -253,7 +266,7 @@ impl Desk {
                 w.prevent_default();
             }
             (None, "enter") => self.auth(w, cx),
-            (Some((_, p)), "enter") if !e.is_held => {
+            (Some((_, p)), "enter") if !e.is_held && !self.management => {
                 if let Some(device) = p
                     .orgs
                     .get(self.org)
@@ -375,108 +388,6 @@ impl Desk {
                 ))),
         )
     }
-
-    fn devices(&self, p: &Profile, cx: &Context<Self>) -> Div {
-        let mut side = col()
-            .w(px(236.))
-            .h_full()
-            .p_6()
-            .gap_5()
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .bg(white())
-            .child(brand())
-            .child(label("工作空间"));
-        let mut choices = col().id("orgs").flex_1().overflow_y_scroll().gap_2();
-        for (i, org) in p.orgs.iter().enumerate() {
-            choices = choices.child(
-                button(("org", i), org.name.clone(), false, cx, move |s, _, _| {
-                    s.org = i;
-                    s.status.clear()
-                })
-                .justify_start()
-                .truncate()
-                .when(i != self.org, |el| el.bg(white()).text_color(rgb(MUTED))),
-            );
-        }
-        side = side
-            .child(choices)
-            .child(button("host", "本机共享", false, cx, Self::open_sharing))
-            .child(
-                row()
-                    .justify_between()
-                    .child(label(p.name.clone()).truncate())
-                    .child(button("logout", "退出", false, cx, Self::logout).bg(white())),
-            );
-        let mut content = col()
-            .flex_1()
-            .h_full()
-            .p_8()
-            .gap_5()
-            .child(heading("我的设备"));
-        let mut list = col().id("devices").overflow_y_scroll().flex_1().gap_3();
-        if let Some(org) = p.orgs.get(self.org) {
-            let n = org.devices.iter().filter(|d| d.online).count();
-            content = content.child(label(format!(
-                "{}  台设备     ·     {}  台在线",
-                org.devices.len(),
-                n
-            )));
-            for device in &org.devices {
-                let d = device.clone();
-                let light = if d.online { 0x17ad78 } else { 0xb9c4d4 };
-                list = list.child(
-                    row()
-                        .bg(white())
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(rgb(LINE))
-                        .p_5()
-                        .gap_4()
-                        .child(img("logo.svg").size(px(38.)))
-                        .child(
-                            col()
-                                .flex_1()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .truncate()
-                                        .child(d.name.clone()),
-                                )
-                                .child(
-                                    row()
-                                        .child(div().size_2().rounded_full().bg(rgb(light)))
-                                        .child(label(if d.online { "在线" } else { "离线" })),
-                                ),
-                        )
-                        .when(d.online, |el| {
-                            el.child(button(
-                                ("connect", d.id as usize),
-                                "连接",
-                                true,
-                                cx,
-                                move |s, w, cx| s.connect(d.clone(), w, cx),
-                            ))
-                        }),
-                );
-            }
-            if org.devices.is_empty() {
-                list = list.child(
-                    col()
-                        .items_center()
-                        .p_8()
-                        .child(img("desks.svg").w(px(280.)).h(px(235.)))
-                        .child(label("还没有添加设备")),
-                );
-            }
-        }
-        row()
-            .size_full()
-            .bg(rgb(WASH))
-            .child(side)
-            .child(content.child(list).child(label(self.status.clone())))
-    }
 }
 
 impl Render for Desk {
@@ -485,6 +396,8 @@ impl Render for Desk {
             remote.render(w, cx)
         } else if let Some(share) = &self.sharing {
             share.render(&self.server, self.busy, cx)
+        } else if let Some(dialog) = &self.dialog {
+            dialog.render(&self.status, self.busy, cx)
         } else if let Some((_, p)) = &self.account {
             self.devices(p, cx)
         } else {
