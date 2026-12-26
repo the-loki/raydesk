@@ -454,3 +454,25 @@ async fn server_program_serves_the_control_api_on_loopback() {
     process.kill().await.unwrap();
     assert_eq!(status, Some(StatusCode::UNAUTHORIZED));
 }
+
+#[tokio::test]
+async fn browser_can_bootstrap_without_spurious_login_errors() {
+    let server = Server::start(Path::new(":memory:")).await;
+    assert_eq!(
+        server.get("/api/session", "").await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let cookie = server.register("alice").await;
+    let data: Value = server
+        .get("/api/session", &cookie)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(data, server.me(&cookie).await);
+    server.post("/api/logout", &cookie, json!({})).await;
+    assert_eq!(
+        server.get("/api/session", &cookie).await.status(),
+        StatusCode::NO_CONTENT
+    );
+}

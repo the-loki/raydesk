@@ -126,3 +126,39 @@ dialog p { font-size: 14px; margin: 12px 0 0 }
 .clip-actions button { width:50%; min-height:42px; border-radius:9px; padding:0 4px }
 .clip-actions button:not(.primary) { background:#eaf0ff; color:#204ed1 }
 #clip-text { resize:vertical; margin-bottom:8px }
+.eyebrow { font-size:13px; margin-bottom:6px }
+#team-title, #edit-note, #code-note, #membership { overflow-wrap:anywhere }
+#invite { flex:none }
+.members { background:white; padding:24px; border:1px solid var(--line); border-radius:14px; margin:30px 0 18px }
+.members h2 { font-size:18px }
+#people { padding:0; margin:20px 0 0; list-style:none }
+#people li { display:flex; gap:16px; align-items:center; padding:18px 0; border-top:1px solid var(--line) }
+#people b { overflow-wrap:anywhere; flex:1 }
+#people span { width:36px; height:36px; display:grid; place-items:center; border-radius:50%; background:#eaf0ff; color:#224dc6; font-weight:600 }
+#people small { color:var(--muted); font-size:13px }
+#membership { margin-top:10px; font-size:14px }
+.team-actions, .dialog-actions { display:flex; gap:14px }
+.dialog-actions { margin-top:26px; justify-content:flex-end }
+.team-actions button, #edit-cancel { background:white; padding:8px 19px; border-radius:8px; border:1px solid #cbd6ec; color:#204ed1 }
+.team-actions button:hover, #edit-cancel:hover { background:#f1f5ff }
+#edit-go.danger { background:#b22d45 }
+#edit-error { color:#ae2d49 }
+#edit-error:empty { display:none }
+.machine { flex-wrap:wrap; align-content:start }
+.machine>div { min-width:75px }
+.machine .manage { display:flex; flex:1 0 100%; justify-content:flex-end; border-top:1px solid #eff2f8; gap:20px; padding-top:10px }
+.manage button, .remove-member { color:var(--muted); font-size:13px }
+.manage button:hover { color:var(--accent) }
+.remove-member:hover, .manage .forget:hover { color:#b22d45 }
+nav button:hover { background:#f0f5ff }
+@media(max-width:800px) {
+    .sidebar label { grid-column:1/-1 }
+    nav { grid-column:1/-1; grid-template-columns:1fr 1fr }
+    nav button { text-align:center; padding:8px }
+    .members { padding:16px }
+    #people li { gap:10px }
+    .identity { min-width:0 }
+    .sidebar footer { gap:6px }
+    #team header { flex-wrap:wrap }
+    .sidebar { gap:12px }
+}

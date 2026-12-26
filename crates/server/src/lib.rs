@@ -95,6 +95,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/session", get(current_session))
         .merge(web::routes())
         .merge(orgs::routes())
         .merge(signal::routes())
@@ -230,6 +231,13 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
     let response = new_session(&tx, id)?;
     tx.commit()?;
     Ok(response)
+}
+
+async fn current_session(app: State<App>, headers: HeaderMap) -> Result<Response> {
+    match me(app, headers).await {
+        Err(Error(StatusCode::UNAUTHORIZED, _)) => Ok(StatusCode::NO_CONTENT.into_response()),
+        profile => Ok(profile?.into_response()),
+    }
 }
 
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>> {

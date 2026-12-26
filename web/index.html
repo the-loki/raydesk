@@ -32,18 +32,35 @@
     <aside class="sidebar">
       <div class="wordmark"><img src="/logo.svg" alt="">Raydesk</div>
       <label>当前组织<select id="org"></select></label>
-      <nav><button id="devices-tab" class="selected">我的设备</button></nav>
+      <nav aria-label="工作空间">
+        <button id="devices-tab" class="selected" aria-pressed="true">我的设备</button>
+        <button id="org-tab" aria-pressed="false">组织管理</button>
+      </nav>
       <footer><div class="identity"><span id="avatar"></span><b id="account"></b></div>
         <button id="logout" class="link">退出登录</button>
       </footer>
     </aside>
-    <section class="workspace">
+    <section class="workspace" id="fleet">
       <header><h1>我的设备</h1><button id="pair" class="primary">添加设备</button></header>
       <div id="empty" hidden>
-        <img src="/desks.svg" alt=""><h2>添加第一台设备</h2>
-        <p>在被控机上打开 Raydesk，使用一次性配对码完成登记。</p>
+        <img src="/desks.svg" alt=""><h2 id="empty-title"></h2>
+        <p id="empty-note"></p>
       </div>
       <div id="devices"></div>
+    </section>
+    <section class="workspace" id="team" hidden>
+      <header><div><p class="eyebrow">当前组织</p><h1 id="team-title"></h1></div>
+        <button id="invite" class="primary">邀请成员</button>
+      </header>
+      <section class="members">
+        <h2 id="member-title">组织成员</h2>
+        <ul id="people"></ul>
+        <p id="membership"></p>
+      </section>
+      <div class="team-actions">
+        <button id="create-org">创建组织</button>
+        <button id="join-org">加入组织</button>
+      </div>
     </section>
   </main>
   <main id="session" hidden>
@@ -78,11 +95,24 @@
   </main>
   <dialog id="pairing">
     <button class="dismiss" aria-label="关闭">×</button>
-    <h2>添加设备</h2>
-    <p>在要控制的机器上打开 Raydesk，选择「本机共享」，输入下方配对码。</p>
-    <label>配对码<input readonly id="pair-code" spellcheck="false"></label>
-    <p>仅可使用一次，10 分钟内有效。请勿交给他人。</p>
+    <h2 id="code-title"></h2>
+    <p id="code-note"></p>
+    <label><span id="code-label"></span><input readonly id="pair-code" spellcheck="false" autocomplete="off"></label>
+    <p>仅可使用一次，10 分钟内有效。请通过可信渠道传递。</p>
     <button id="copy-code" class="primary wide">复制配对码</button>
+  </dialog>
+  <dialog id="edit" aria-labelledby="edit-title">
+    <button class="dismiss" aria-label="关闭">×</button>
+    <form id="edit-form">
+      <h2 id="edit-title"></h2>
+      <p id="edit-note"></p>
+      <label id="edit-field"><span id="edit-label"></span><input id="edit-value" maxlength="64" autocomplete="off"></label>
+      <p id="edit-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="edit-cancel">取消</button>
+        <button type="submit" id="edit-go" class="primary"></button>
+      </div>
+    </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
 </body>
