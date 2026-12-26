@@ -1,0 +1,58 @@
+name: raydesk
+x-runtime: &runtime
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging:
+    driver: local
+services:
+  server:
+    <<: *runtime
+    image: raydesk-server
+    build:
+      context: ..
+      dockerfile: deploy/server.Dockerfile
+    environment:
+      RAYDESK_ORIGIN: https://${RAYDESK_DOMAIN:?}
+      RAYDESK_SIGNUP_KEY: ${RAYDESK_SIGNUP_KEY:?}
+      RAYDESK_TURN_SECRET: ${RAYDESK_TURN_SECRET:?}
+      RAYDESK_RELAY_ONLY: ${RAYDESK_RELAY_ONLY:-0}
+      RAYDESK_ICE: stun:${RAYDESK_TURN_IP:?}:3478,turn:${RAYDESK_TURN_IP}:3478?transport=udp,turn:${RAYDESK_TURN_IP}:3478?transport=tcp
+    volumes:
+      - database:/data
+  edge:
+    <<: *runtime
+    image: raydesk-edge
+    build:
+      context: ..
+      dockerfile: deploy/edge.Dockerfile
+    environment:
+      RAYDESK_DOMAIN: ${RAYDESK_DOMAIN:?}
+    depends_on: [server]
+    cap_add: [NET_BIND_SERVICE]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - certificates:/data
+      - proxy:/config
+  turn:
+    <<: *runtime
+    image: raydesk-turn
+    build:
+      context: ..
+      dockerfile: deploy/turn.Dockerfile
+    environment:
+      RAYDESK_TURN_IP: ${RAYDESK_TURN_IP:?}
+      RAYDESK_TURN_SECRET: ${RAYDESK_TURN_SECRET:?}
+    ports:
+      - "3478:3478"
+      - "3478:3478/udp"
+      - "49160-49223:49160-49223/udp"
+volumes:
+  database:
+  certificates:
+  proxy:

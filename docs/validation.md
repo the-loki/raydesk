@@ -55,3 +55,7 @@ RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。
 
 Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制中继、Chromium 选中的链路为中继、两个窗口都能显示远端画面，并能通过点击和按键改变远端颜色。TCP 用例关闭 coturn 的 UDP 客户端监听端口，验证两端以 TCP 连接中继，TURN 分配间仍传送 UDP 数据报。
+
+## 复测部署
+
+执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。测试不发布端口，使用内部域名、临时 CA 和随机生成的凭据。Chromium 检查注册码和会话 Cookie，通过 HTTPS、WSS 和强制 TURN 控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。

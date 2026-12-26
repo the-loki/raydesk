@@ -4,3 +4,8 @@ target
 dist
 .env
 *.db*
+**/.env*
+**/*.pem
+**/*.key
+**/machine.json
+**/__pycache__

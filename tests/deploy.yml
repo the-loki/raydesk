@@ -1,0 +1,29 @@
+services:
+  edge:
+    ports: !reset []
+    networks:
+      default:
+        aliases: [desk.internal]
+  turn:
+    ports: !reset []
+    environment:
+      RAYDESK_TURN_IP: ""
+  probe:
+    command: [register]
+    image: ${RAYDESK_IMAGE:-raydesk-test}
+    working_dir: /src
+    init: true
+    shm_size: 1g
+    user: "${TEST_UID}:${TEST_GID}"
+    environment:
+      HOME: /tmp
+      BIN: ${BIN:-target/debug}
+      RAYDESK_SIGNUP_KEY: ${RAYDESK_SIGNUP_KEY:?}
+    volumes:
+      - ..:/src:ro
+      - ../target/qa:/src/target/qa
+      - ../target/qa/ca-${COMPOSE_PROJECT_NAME}.crt:/tmp/root.crt:ro
+    entrypoint: [xvfb-run, -a, -s, "-screen 0 800x600x24", python, -u, tests/deploy.py]
+networks:
+  default:
+    internal: true
