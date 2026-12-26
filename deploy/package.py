@@ -21,26 +21,21 @@ apps = {
 guide = Path("docs/start.md")
 
 
-def notices(target, path, portable=False):
+def notices(target, path, portable=False, package=None):
     flags = ["--features","raydesk-client/portable-h264"] if portable else []
     metadata = json.loads(sp.check_output(["cargo","metadata","--locked","--offline",
         "--format-version","1","--filter-platform",target,*flags]))
-    nodes = {n["id"]:n for n in metadata["resolve"]["nodes"]}
-    todo = list(metadata["workspace_members"])
-    seen = set()
-    while todo:
-        key = todo.pop()
-        if key in seen:
-            continue
-        seen.add(key)
-        for dep in nodes[key]["deps"]:
-            if any(entry["kind"] is None for entry in dep["dep_kinds"]):
-                todo.append(dep["pkg"])
+    # A Linux test dependency can also be a Windows runtime dependency. Let
+    # Cargo filter both the target and the dependency kind for each artifact.
+    selection = ["-p",package] if package else ["--workspace"]
+    tree = sp.check_output(["cargo","tree","--locked","--offline","--target",target,
+        "--edges","normal","--prefix","none","--format","{p}",*selection,*flags],text=True)
+    included = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
     sections = {}
     with path.open("w",encoding="utf-8") as out:
         print("Raydesk | Third-party dependencies and bundled notices",file=out)
         for pkg in metadata["packages"]:
-            if pkg["id"] not in seen or not pkg["source"]:
+            if not pkg["source"] or (pkg["name"],"v"+pkg["version"]) not in included:
                 continue
             name = f'{pkg["name"]} {pkg["version"]}'
             terms = pkg["license"] or "See included license"
@@ -61,7 +56,7 @@ def notices(target, path, portable=False):
             print("\n"+"="*72,*labels,"",text,sep="\n",file=out)
 
 
-def deb(app, binary, suite, work, terms):
+def deb(app, binary, suite, work):
     debian = work/"debian"
     root = debian/app
     doc = root/"usr/share/doc"/app
@@ -71,7 +66,8 @@ def deb(app, binary, suite, work, terms):
     (root/"usr/bin").mkdir()
     program = root/"usr/bin"/app
     shutil.copy2(binary,program)
-    shutil.copyfile(terms,doc/"copyright")
+    package = "raydesk-client" if app=="raydesk-host" else app
+    notices("x86_64-unknown-linux-gnu",doc/"copyright",package=package)
     shutil.copyfile(guide,doc/"README.md")
     dependencies = sp.check_output(["dpkg-shlibdeps","-O",program.relative_to(work)],
                                    cwd=work,text=True).strip().removeprefix("shlibs:Depends=")
@@ -115,7 +111,7 @@ def linux(work, portable=False):
         for app in apps:
             binary = bins/app
             if not portable:
-                deb(app,binary,suite,work,terms)
+                deb(app,binary,suite,work)
             bundle.add(binary,f"{name}/bin/{app}")
         bundle.add(guide,f"{name}/README.md")
         bundle.add(terms,f"{name}/{terms.name}")
@@ -125,7 +121,7 @@ def windows(work):
     target = "x86_64-pc-windows-gnu"
     name = f"raydesk-{version}-windows-x86_64"
     terms = work/"THIRD-PARTY.txt"
-    notices(target,terms)
+    notices(target,terms,package="raydesk")
     with zipfile.ZipFile(dist/f"{name}.zip","w",compression=zipfile.ZIP_DEFLATED) as bundle:
         for app in ("raydesk.exe","raydesk-host.exe"):
             bundle.write(Path("target")/target/"release"/app,f"{name}/{app}")
@@ -150,7 +146,7 @@ def services(work):
     recipe = work/"compose.yml"
     recipe.write_text(compose)
     terms = work/"THIRD-PARTY.txt"
-    notices("x86_64-unknown-linux-gnu",terms)
+    notices("x86_64-unknown-linux-gnu",terms,package="raydesk-server")
     with tarfile.open(dist/f"{name}.tar.gz","w:gz",compresslevel=4) as bundle:
         bundle.add(images, f"{name}/images.tar")
         bundle.add(recipe, f"{name}/deploy/compose.yml")

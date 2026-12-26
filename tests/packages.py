@@ -70,6 +70,10 @@ else:
             binary=root/"usr"/"bin"/app
             matches(binary.read_bytes(),bins/app)
             assert "not found" not in sp.check_output(["ldd",binary],text=True)
+            terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
+            assert (b"gpui 0." in terms) == (app=="raydesk")
+            assert (b"webrtc 0." in terms) == (app!="raydesk-server")
+            assert b"openh264-sys2" not in terms
             if app=="raydesk":
                 assert (root/"usr/share/applications/raydesk.desktop").exists()
                 assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()

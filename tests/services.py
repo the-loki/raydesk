@@ -37,5 +37,6 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(Path("dist")/f"{name}.ta
             assert all(images.getmember(layer).isfile() for layer in image["Layers"])
     sp.run(["deploy/init.sh", "desk.example.org", "203.0.113.5"], cwd=directory, check=True)
     assert (directory/"deploy/.env").stat().st_mode & 0o777 == 0o600
-    assert "axum " in (directory/"THIRD-PARTY.txt").read_text()
+    terms = (directory/"THIRD-PARTY.txt").read_text()
+    assert "axum " in terms and "gpui 0." not in terms and "webrtc 0." not in terms
     print("Offline images, non-root users, notices, Compose and setup passed.")
