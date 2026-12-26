@@ -1,5 +1,65 @@
 use super::*;
 
+fn tiles(n: u32) -> Bytes {
+    let mut rows = Vec::with_capacity(640 * 360 * 4);
+    for y in 0..15 {
+        let mut line = Vec::new();
+        for x in 0..40 {
+            let s = (x * 97 + y * 173 + n * 53) ^ (x * y + n);
+            line.extend([s as u8, (s * 5) as u8, (s * 11) as u8, 255].repeat(16));
+        }
+        rows.extend(line.repeat(24));
+    }
+    rows.into()
+}
+
+#[test]
+#[ignore = "needs an NVIDIA H.264 encoder"]
+fn nvenc_adapts_to_rate_changes_without_padding_idle_frames() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let period = Duration::from_secs_f64(1. / 60.);
+    let mut now = Instant::now();
+    let mut budget = crate::rate::VideoBudget::new(now, period);
+    let mut encoder = Encoder::new(640, 360, 60, 4_000_000, Acceleration::Nvidia)?;
+    let mut decoder = Decoder::new()?;
+    let mut rates = Vec::new();
+    for target in [4_000_000, 1_000_000, 8_000_000] {
+        assert!(encoder.bitrate(target));
+        let mut bytes = 0;
+        let mut start = now;
+        for n in 0..90 {
+            if n == 30 {
+                start = now;
+            }
+            let packet = encoder.encode(
+                &Captured {
+                    width: 640,
+                    height: 360,
+                    bgra: tiles(n),
+                },
+                false,
+            )?;
+            assert!(decoder.decode(&packet)?.is_some());
+            now = (now + period).max(budget.after_frame(now, packet.len(), target));
+            if n >= 30 {
+                bytes += packet.len();
+            }
+        }
+        rates.push(((bytes * 8) as f64 / (now - start).as_secs_f64()) as u32);
+    }
+    let mut idle = 0;
+    for _ in 0..60 {
+        let packet = encoder.refresh(false)?;
+        assert!(decoder.decode(&packet)?.is_some());
+        idle += packet.len() * 8;
+    }
+    eprintln!("NVENC bit/s {rates:?} and {idle} on repeated frames");
+    assert!(rates[1] < 1_400_000 && rates[1] * 2 < rates[0]);
+    assert!(rates[2] > rates[1] * 2 && rates[2] < 10_000_000);
+    assert!(idle < 500_000);
+    Ok(())
+}
+
 #[test]
 fn openh264_bounds_screen_traffic_and_sends_the_last_picture_after_pressure() -> Result<()> {
     let (width, height, fps, rate) = (640, 360, 60, 1_000_000);
@@ -15,16 +75,7 @@ fn openh264_bounds_screen_traffic_and_sends_the_last_picture_after_pressure() ->
     let mut bytes = 0;
     let mut frames = 0;
     for n in 0..fps * 3 {
-        let mut rows = Vec::new();
-        for y in 0..15 {
-            let mut line = Vec::new();
-            for x in 0..40 {
-                let s = (x * 97 + y * 173 + n * 53) ^ (x * y + n);
-                line.extend([s as u8, (s * 5) as u8, (s * 11) as u8, 255].repeat(16));
-            }
-            rows.extend(line.repeat(24));
-        }
-        let packet = enc.encode(Some(&rows.into()), n == 0)?;
+        let packet = enc.encode(Some(&tiles(n)), n == 0)?;
         if !packet.is_empty() {
             assert!(viewer.decode(&packet)?.is_some());
             bytes += packet.len();

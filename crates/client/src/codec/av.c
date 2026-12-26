@@ -89,7 +89,10 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
     } else if (nvenc) {
         av_opt_set(c->priv_data, "preset", "p1", 0);
         av_opt_set(c->priv_data, "tune", "ull", 0);
-        av_opt_set(c->priv_data, "rc", "cbr", 0);
+        // Avoid filler on simple pictures. Keep a live bitrate limit so
+        // congestion feedback can still reconfigure the encoder.
+        av_opt_set(c->priv_data, "rc", "vbr", 0);
+        c->qmin = 16;
         av_opt_set(c->priv_data, "delay", "0", 0);
         av_opt_set(c->priv_data, "zerolatency", "1", 0);
     } else if (va_device) {

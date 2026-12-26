@@ -1,6 +1,30 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use webrtc::rtcp::reception_report::ReceptionReport;
 
+// Some encoders exceed the target even at maximum quantization. Defer the
+// next capture rather than dropping encoded frames other pictures depend on.
+pub(crate) struct VideoBudget {
+    until: Instant,
+    burst: Duration,
+}
+
+impl VideoBudget {
+    pub fn new(now: Instant, period: Duration) -> Self {
+        Self {
+            until: now,
+            burst: (period * 2).max(Duration::from_millis(40)),
+        }
+    }
+
+    pub fn after_frame(&mut self, at: Instant, bytes: usize, bitrate: u32) -> Instant {
+        let cost = Duration::from_secs_f64(bytes as f64 * 8. / f64::from(bitrate));
+        // Permit short keyframe bursts. One huge frame must not stall input
+        // or keep the source asleep for seconds after the network recovers.
+        self.until = (self.until.max(at) + cost).min(at + self.burst + Duration::from_millis(150));
+        self.until - self.burst
+    }
+}
+
 struct Sample {
     at: Instant,
     sequence: u32,
@@ -151,6 +175,28 @@ fn round_trip(report: &ReceptionReport) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_frames_delay_capture_without_queuing_stale_pictures() {
+        let period = Duration::from_millis(10);
+        let rate = 8_000_000;
+        let start = Instant::now();
+        let mut now = start;
+        let mut budget = VideoBudget::new(start, period);
+        for bytes in [40_000, 1_000, 1_000, 1_000, 10_000] {
+            let next = budget.after_frame(now, bytes, rate);
+            assert!(next <= now + period);
+            now += period;
+        }
+        let begins = now;
+        for _ in 0..240 {
+            now = (now + period).max(budget.after_frame(now, 30_000, rate));
+        }
+        assert!((7.0..7.3).contains(&(now - begins).as_secs_f64()));
+        now += Duration::from_secs(5);
+        assert!(budget.after_frame(now, 10_000, rate) <= now + period);
+        assert!(budget.after_frame(now, 1 << 20, 500_000) <= now + Duration::from_millis(150));
+    }
 
     #[test]
     fn congestion_shrinks_the_rate_and_recovery_is_gradual_and_bounded() {

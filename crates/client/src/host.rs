@@ -320,6 +320,7 @@ fn produce(
     );
     let period = Duration::from_secs_f64(1. / f64::from(options.fps));
     let mut next = Instant::now();
+    let mut video_budget = crate::rate::VideoBudget::new(next, period);
     let mut last = next - period;
     let mut encoder: Option<Encoder> = None;
     let mut bitrate = target.load(Ordering::Relaxed);
@@ -448,6 +449,7 @@ fn produce(
             refine.saturating_sub(1)
         };
         encoded += data.len() as u64;
+        next = next.max(video_budget.after_frame(now, data.len(), bitrate));
         slot.send(Sample {
             data,
             duration: now - last,
