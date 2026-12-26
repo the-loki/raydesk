@@ -100,7 +100,7 @@ def browser(url,transfer):
         page.get_by_role("button",name="连接",exact=True).first.click(timeout=15000)
         route="中继" if "--relay" in sys.argv else "直连"
         expect(page.locator("#route")).to_contain_text(route,timeout=15000)
-        page.wait_for_function("document.querySelector('video').videoWidth === 1920")
+        page.wait_for_function("() => document.querySelector('video').videoWidth === 1920")
         if not IDLE:page.wait_for_timeout(2000)
         if headed:
             page.locator("video").focus()

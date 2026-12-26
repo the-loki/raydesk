@@ -51,17 +51,18 @@ export function connect(device, finish, notice) {
         for (const stat of stats.values()) {
             if (stat.type === 'transport' && stat.selectedCandidatePairId) {
                 const pair = stats.get(stat.selectedCandidatePairId)
+                if (!pair) continue
                 const types = [pair.localCandidateId, pair.remoteCandidateId].map(id => stats.get(id)?.candidateType)
                 const route = types.includes('relay') ? '中继' : '直连'
                 const rtt = Number.isFinite(pair.currentRoundTripTime) ? '  ' + Math.round(pair.currentRoundTripTime*1000) + ' ms' : ''
                 $('route').textContent = route + rtt
             }
-            if (stat.type === 'inbound-rtp' && stat.kind === 'video' && stat.framesDecoded) {
+            if (stat.type === 'inbound-rtp' && stat.kind === 'video' && stat.framesDecoded && video.videoWidth) {
                 const frames = stat.framesDecoded - (lastStats?.framesDecoded || 0)
                 const delta = stat.totalDecodeTime - (lastStats?.totalDecodeTime || 0)
-                const ms = frames ? (delta*1000/frames).toFixed(1) : '–'
+                const ms = frames && Number.isFinite(delta) ? (delta*1000/frames).toFixed(1) : '–'
                 $('quality').textContent = video.videoWidth + ' × ' + video.videoHeight + '   ' +
-                    (stat.framesPerSecond || 0) + ' fps   解码 ' + ms + ' ms'
+                    (stat.framesPerSecond ?? '–') + ' fps   解码 ' + ms + ' ms'
                 lastStats = stat
             }
         }
@@ -83,7 +84,11 @@ export function connect(device, finish, notice) {
             pc.onconnectionstatechange = () => {
                 if (lifecycle.signal.aborted) return
                 if (pc.connectionState === 'failed') close('媒体连接失败，请检查中继配置')
-                if (pc.connectionState === 'connected') pending.textContent = '等待远端画面…'
+                if (pc.connectionState === 'connected') {
+                    pending.textContent = '等待远端画面…'
+                    $('route').textContent = '已连接'
+                    status().catch(() => {})
+                }
             }
             pc.ontrack = ({track,receiver}) => {
                 if (lifecycle.signal.aborted) return
@@ -122,6 +127,7 @@ export function connect(device, finish, notice) {
     signal.onclose = () => close(pc ? '远程会话已结束' : '连接未获批准，或设备正在使用中')
     on(video, 'playing', () => {
         pending.hidden = true
+        status().catch(() => {})
         video.focus({preventScroll:true})
     })
     on($('end'), 'click', () => close())

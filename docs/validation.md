@@ -178,3 +178,16 @@ tests/packages.sh 13
 `dist/` 下的两个 Linux 压缩包分别对应 Debian 12、13 的动态库。每个版本同时生成桌面、命令行被控端和服务端三个可单独安装的 deb 包。安装命令行被控端会放置一个可选的 systemd 用户服务，默认不启用。Windows 压缩包包含桌面应用与命令行被控端。
 
 打包器从当前锁文件对应的目标依赖图提取组件名称、版本、上游地址和本地附带的授权文本。安装包测试解包后比对文件摘要和依赖。独立环境使用精简的 Debian 系镜像，安装 X11 测试依赖和本地产物，检查桌面文件与服务单元。运行时只挂载测试脚本和输出目录，调用 `/usr/bin` 中的程序。测试网络无公网出口，保留 ICE 需要的非回环接口。
+
+## X11 桌面实测
+
+```sh
+docker build -f deploy/x11.Dockerfile -t raydesk-xorg .
+for desktop in xfce mate; do
+    RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh "$desktop"
+    RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh "$desktop" --native
+done
+RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --relay
+```
+
+Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接到该桌面，用鼠标定位、键盘输入、粘贴中文并保存 Mousepad 或 Pluma 的文件。测试读取磁盘内容并验证取回的剪贴板，检查首帧后的连接路径。加 `--native` 则在该桌面运行 GPUI 主控，控制另一个独立 X11 显示器并检查断开快捷键。
