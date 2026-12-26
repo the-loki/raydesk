@@ -14,6 +14,9 @@ import time
 import subprocess as sp
 
 COUNT=int(os.getenv("SAMPLES","100"))
+DEFAULT_HZ=240 if int(os.getenv("FPS","60"))>60 else 120
+SOURCE_HZ=int(os.getenv("SOURCE_HZ",DEFAULT_HZ))
+assert SOURCE_HZ in (60,120,240)
 IDLE="--idle" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
@@ -286,10 +289,10 @@ def observe(name,pid=None,begin=None):
             for _ in range(8):
                 yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
                 time.sleep(.075)
-        quality=score(pictures(),top,2 if int(os.getenv("FPS","60"))>60 else 4,divisor)
+        quality=score(pictures(),top,480//SOURCE_HZ,divisor)
         return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
             "usage":usage,**({"toHost":inputs,"toViewer":returns,"pressed":presses} if remote else {}),
-            "presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
+            "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
     finally:
@@ -322,15 +325,20 @@ def main():
         if SCALED:assert viewer=="native" and not (transfer or IDLE)
         with network(work) as net,server(work,net) as url:
             code=register(url)
-            fast = {"FAST_MOTION":"1"} if fps > 60 else {}
-            if IDLE:fast["STILL_DESKTOP"]="1"
-            if STAGES: fast["KEY_LOG"]=str(work/"presses")
-            if "--slow-source" in sys.argv: fast["SLOW_SOURCE"]="1"
-            with process("target/qa/motion",env=fast), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
+            scene = {"SOURCE_HZ":str(SOURCE_HZ)}
+            if IDLE:scene["STILL_DESKTOP"]="1"
+            if STAGES: scene.update(KEY_LOG=str(work/"presses"),MOTION_LOG=str(work/"frames"))
+            if "--slow-source" in sys.argv: scene["SLOW_SOURCE"]="1"
+            with process("target/qa/motion",env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
                 try:
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
                     data.pop("sentAt",None)
+                    start=data.pop("startedAt",None)
                     if STAGES:
+                        frames = [float(t) for t in (work/"frames").read_text().splitlines()]
+                        visible = [t for t in frames if start < t <= start+data["elapsed"]]
+                        data["sourceFps"] = len(visible)/data["elapsed"]
+                        data["sourceIntervals"] = [(b-a)*1000 for a,b in zip(visible,visible[1:])]
                         times = [float(t) for t in (work/"presses").read_text().splitlines()]
                         assert len(times) == COUNT, "Source application received an unexpected press count"
                         data["toApp"] = [(b-a)*1000 for a,b in zip(data.pop("pressed"),times)]
@@ -348,6 +356,7 @@ def main():
                 if backend[1]=="VA-API":
                     engine="vaapi"
                 tag=f"-{fps}fps" if fps!=60 else ""
+                if SOURCE_HZ!=DEFAULT_HZ:tag+=f"-{SOURCE_HZ}hz"
                 if WIDTH!=1920:tag+="-"+SIZE
                 if netem:tag+="-netem"
                 if IDLE:tag+="-idle"
@@ -358,7 +367,7 @@ def main():
                 if transfer:tag+="-"+transfer.mode
                 base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
                 base.parent.mkdir(parents=True,exist_ok=True)
-                data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)
+                data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem

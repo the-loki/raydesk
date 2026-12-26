@@ -12,6 +12,7 @@ measure() {
     fps=$2
     mbps=$3
     shift 3
+    if [ "$fps" -gt 60 ]; then hz=240; else hz=120; fi
     path=$output/$suite/$scenario/$i
     mkdir -p "$output/$suite/$scenario"
     echo "$suite/$scenario $i/$rounds"
@@ -21,7 +22,7 @@ measure() {
                 tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
         *)
             ./dev $adapter env "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
-                tests/perf.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
+                "VIDEO_SIZE=${VIDEO_SIZE:-1920x1080}" "SOURCE_HZ=${SOURCE_HZ:-$hz}" tests/perf.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
     esac
 }
 
@@ -45,6 +46,13 @@ for suite do
                 measure chromium 60 30 --headed
                 measure native120 120 30 --native
                 measure scaled120 120 30 --native --scaled ;;
+            large)
+                VIDEO_SIZE=2560x1440 measure native1440 60 30 --native --stages
+                VIDEO_SIZE=3840x2160 measure native4k 60 30 --native --stages
+                VIDEO_SIZE=3840x2160 measure scaled4k 60 30 --native --scaled --stages
+                VIDEO_SIZE=3840x2160 measure chromium4k 60 30 --headed --stages
+                SOURCE_HZ=60 VIDEO_SIZE=3840x2160 measure native4k60hz 60 30 --native --stages
+                SOURCE_HZ=60 VIDEO_SIZE=3840x2160 measure chromium4k60hz 60 30 --headed --stages ;;
             relay)
                 measure native 60 30 --native --relay
                 measure chromium 60 30 --headed --relay ;;

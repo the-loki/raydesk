@@ -16,7 +16,7 @@ def summary(values, digits=2):
 def combined(runs):
     first = runs[0]
     result = {"runs":len(runs), "samples":sum(r["samples"] for r in runs)}
-    for key in ("targetFps","targetMbps","encoder","width","height","presentedWidth",
+    for key in ("targetFps","targetMbps","sourceHz","encoder","width","height","presentedWidth",
                 "presentedHeight","transfer","transferBytes","netem"):
         if any(r.get(key) != first.get(key) for r in runs):
             raise ValueError(f"Non-comparable {key}")
@@ -26,12 +26,12 @@ def combined(runs):
     if any(str(r.get("route","")).split(" ")[0] != route for r in runs):
         raise ValueError("Different connection paths")
     result["route"] = route
-    for key in ("rt","intervals","toApp","redraw","toHost","toViewer","transferRt","ssimY"):
+    for key in ("rt","intervals","sourceIntervals","toApp","redraw","toHost","toViewer","transferRt","ssimY"):
         if key in first:
             if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
                 raise ValueError("Incomplete sample count")
             result[key] = summary([x for r in runs for x in r[key]],4 if key=="ssimY" else 2)
-    for key in ("distinctFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY"):
+    for key in ("distinctFps","sourceFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY"):
         if key in first:
             values = [r[key] for r in runs]
             result["fps" if key == "distinctFps" else key] = [round(min(values),4),round(max(values),4)]

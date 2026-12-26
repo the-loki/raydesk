@@ -16,12 +16,16 @@ static int64_t ns(void){
 }
 
 int main(void){
-    const int hz=getenv("FAST_MOTION") ? 240 : 120;
+    const int hz=getenv("SOURCE_HZ") ? atoi(getenv("SOURCE_HZ")) : 120;
+    if (hz!=60 && hz!=120 && hz!=240) return 1;
     const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
     const int still=getenv("STILL_DESKTOP") != NULL;
     const char *log_path=getenv("KEY_LOG");
     FILE *events=log_path ? fopen(log_path,"w") : NULL;
     if(log_path && !events) return 4;
+    const char *motion_path=getenv("MOTION_LOG");
+    FILE *updates=motion_path ? fopen(motion_path,"w") : NULL;
+    if(motion_path && !updates) return 4;
     Display *d=XOpenDisplay(NULL);
     if(!d) return 2;
     int screen=DefaultScreen(d);
@@ -85,7 +89,8 @@ int main(void){
             }
         }
         int64_t t=ns();
-        if(t>=next){
+        const int animated=t>=next;
+        if(animated){
             unsigned long tick=still ? response*137UL : (unsigned long)((t-zero)*hz/1000000000);
             next=zero+(tick+1)*1000000000/hz;
             if(still) next=zero+3600LL*1000000000;
@@ -112,6 +117,10 @@ int main(void){
             // Bound the test app to one repaint in flight. Otherwise an
             // overloaded X server can queue hundreds of stale animation ticks.
             XSync(d,False);
+            if(updates && animated){
+                fprintf(updates,"%.9f\n",ns()/1e9);
+                fflush(updates);
+            }
         }
         int ms=(int)((next-ns()+999999)/1000000);
         if(ms>0 && !XPending(d)) poll(&input,1,ms);

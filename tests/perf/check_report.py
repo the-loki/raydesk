@@ -21,3 +21,9 @@ except ValueError:
 else:
     raise AssertionError("Different encoders mixed in one result")
 print("Pooled latency, comparable runs, memory and frame rate range passed.")
+try:
+    combined([dict(a,sourceHz=120),dict(b,sourceHz=60)])
+except ValueError:
+    pass
+else:
+    raise AssertionError("Different source refresh rates mixed in one result")

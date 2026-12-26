@@ -264,6 +264,12 @@ BIN=target/release tests/services.sh
 ./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --native --stages
 ./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --native --scaled --stages
 ./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --headed
+./dev gpu env VIDEO_SIZE=3840x2160 SOURCE_HZ=60 SAMPLES=90 tests/perf.sh --native --stages
+SAMPLES=90 REPEATS=3 tests/benchmarks.sh large
 ```
 
 `VIDEO_SIZE` 可选 1920×1080、2560×1440 和 3840×2160，使用小写 `x` 分隔宽高。默认以 60 fps、最高 30 Mbit/s 发送原始桌面分辨率。图案中的窗口和背景图块随屏幕面积增加。去除顶端 160 行标记后，在剩余整幅图像上比较亮度。`--scaled` 在原生主控上以一半宽高显示，4K 对应 1920×1080。
+
+`SOURCE_HZ` 可选 60、120、240，指定测试桌面尝试重绘的频率，滚动速度始终为每秒 480 像素。默认值取决于目标帧率，60 fps 及以下使用 120 Hz，更高帧率使用 240 Hz。X 服务器繁忙时源端可能跳过重绘。同一目标帧率下，60 Hz 源与 120 Hz 源的结果分开报告。可用 `FIRST_ROUND=2 REPEATS=3` 只运行第 2 和第 3 轮。
+
+在 `--stages` 窗口测试中，`sourceFps` 在 X 服务器处理完一次动画重绘后计数，`distinctFps` 只计算主控端窗口里的格雷码变化。两者使用相同的观测时间段，首尾可能差一帧。单独响应按键和补发同一画面都不增加动画计数。
