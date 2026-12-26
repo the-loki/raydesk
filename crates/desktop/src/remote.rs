@@ -26,6 +26,7 @@ pub(super) struct Remote {
     fps: u32,
     status: String,
     panel: bool,
+    overlay: bool,
     items: Vec<FileInfo>,
 }
 
@@ -137,6 +138,7 @@ impl Desk {
             fps: 0,
             status: String::new(),
             panel: false,
+            overlay: false,
             items: vec![],
         });
     }
@@ -255,12 +257,13 @@ impl Remote {
     fn area(&self, w: &Window) -> Bounds<Pixels> {
         let window = w.viewport_size();
         let width = (f32::from(window.width) - if self.panel { 292. } else { 0. }).max(1.);
-        let h = (f32::from(window.height) - 58.).max(1.);
+        let top = if w.is_fullscreen() { 0. } else { 58. };
+        let h = (f32::from(window.height) - top).max(1.);
         let (x, y) = self.dimensions;
         let ratio = (width / x.max(1) as f32).min(h / y.max(1) as f32);
         let (a, b) = (x as f32 * ratio, y as f32 * ratio);
         Bounds::new(
-            point(px((width - a) * 0.5), px(58. + (h - b) * 0.5)),
+            point(px((width - a) * 0.5), px(top + (h - b) * 0.5)),
             size(px(a), px(b)),
         )
     }
@@ -379,7 +382,7 @@ impl Remote {
 
     #[cfg(target_os = "linux")]
     fn native_rect(&self, w: &Window) -> Option<x11rb::protocol::xproto::Rectangle> {
-        if self.panel || !self.status.is_empty() || self.dimensions.0 == 0 {
+        if self.overlay || self.panel || !self.status.is_empty() || self.dimensions.0 == 0 {
             return None;
         }
         let area = self.area(w);
@@ -397,6 +400,8 @@ impl Remote {
     }
 
     pub fn render(&mut self, w: &Window, cx: &Context<Desk>) -> Div {
+        let full = w.is_fullscreen();
+        self.overlay &= full;
         #[cfg(target_os = "linux")]
         let direct = {
             let bounds = self.native_rect(w);
@@ -450,9 +455,13 @@ impl Remote {
                     }
                 }
             }))
-            .child(button("full", "全屏", false, cx, |_, w, _| {
-                w.toggle_fullscreen()
-            }))
+            .child(button(
+                "full",
+                if full { "退出全屏" } else { "全屏" },
+                false,
+                cx,
+                |_, w, _| w.toggle_fullscreen(),
+            ))
             .child(
                 button("close", "断开", false, cx, Desk::disconnect)
                     .bg(rgb(0xffe9eb))
@@ -543,33 +552,52 @@ impl Remote {
                     cx.notify()
                 }
             }));
-        col()
-            .size_full()
-            .relative()
-            .child(bar)
-            .child(
+        let mut view = col().size_full().relative().on_mouse_move(cx.listener(
+            |s, e: &MouseMoveEvent, w, cx| {
+                if w.is_fullscreen()
+                    && let Some(r) = &mut s.remote
+                {
+                    let near_top = e.position.y <= px(3.)
+                        && (e.position.x - w.viewport_size().width * 0.5).abs() < px(160.);
+                    let visible =
+                        (near_top && r.held == 0) || (r.overlay && e.position.y < px(76.));
+                    if r.overlay != visible {
+                        r.overlay = visible;
+                        cx.notify();
+                    }
+                }
+            },
+        ));
+        let mut overlay = None;
+        if !full {
+            view = view.child(bar);
+        } else if self.overlay {
+            overlay = Some(bar.absolute().left_0().top_0().occlude());
+        }
+        view.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(canvas)
+                .when(self.panel, |el| el.child(self.panel(cx))),
+        )
+        .children(overlay)
+        .when(!self.status.is_empty(), |el| {
+            el.child(
                 div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(canvas)
-                    .when(self.panel, |el| el.child(self.panel(cx))),
+                    .absolute()
+                    .bottom_4()
+                    .left_4()
+                    .rounded_md()
+                    .bg(rgb(INK))
+                    .text_color(white())
+                    .text_sm()
+                    .px_3()
+                    .py_2()
+                    .child(self.status.clone()),
             )
-            .when(!self.status.is_empty(), |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom_4()
-                        .left_4()
-                        .rounded_md()
-                        .bg(rgb(INK))
-                        .text_color(white())
-                        .text_sm()
-                        .px_3()
-                        .py_2()
-                        .child(self.status.clone()),
-                )
-            })
+        })
     }
 }
 

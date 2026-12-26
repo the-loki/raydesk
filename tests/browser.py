@@ -277,6 +277,18 @@ def operate(page,work):
     print("Selected ICE path",page.locator("#route").inner_text())
     page.screenshot(path=ART/("relay.png" if "--relay" in sys.argv else "session.png"))
     print("Real video, click and key feedback passed.")
+    page.get_by_role("button",name="全屏",exact=True).click()
+    page.wait_for_function("() => document.fullscreenElement === document.getElementById('session')")
+    page.mouse.move(700,400)
+    page.wait_for_function("""() => {
+        const r = document.querySelector('video').getBoundingClientRect()
+        return r.top===0 && r.height===innerHeight && r.width===innerWidth &&
+            document.querySelector('.toolbar').getBoundingClientRect().bottom<2
+    }""",timeout=3000)
+    page.mouse.move(690,1)
+    page.get_by_role("button",name="退出全屏",exact=True).click(timeout=3000)
+    page.wait_for_function("() => !document.fullscreenElement")
+    print("Full screen browser video and overlay toolbar passed.")
     delayed_input(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work,check_paste=True)

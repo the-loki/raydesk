@@ -186,20 +186,47 @@ def app(work,url):
         wait_for(lambda:not pixel(1))
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
 
+def fullscreen(work,url):
+    def top():
+        return ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((340, 12))
+    with process("openbox","--sm-disable"), login(work,url) as wid:
+        wait_for(lambda:pixel(2), 15)
+        xdo("mousemove","--window",wid,927,28,"click",1)
+        try:
+            wait_for(lambda:"1152x800" in xdo("getwindowgeometry",wid), 4)
+            wait_for(lambda:top()[0]<100 and top()[2]>170, 5)
+            xdo("mousemove",576,400,"click",1)
+            wait_for(lambda:pixel(1))
+            pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
+            assert "x:576 y:400" in pos,pos
+            xdo("mousemove",576,1)
+            wait_for(lambda:top()[0]>220, 5)
+            screenshot("overlay")
+            xdo("mousemove",1038,28,"click",1)
+            wait_for(lambda:"1040x712" in xdo("getwindowgeometry",wid), 4)
+            xdo("key","ctrl+alt+Escape")
+        except Exception:
+            screenshot("fullscreen-error")
+            raise
+    print("Full screen GPUI video filled the monitor with a recoverable overlay toolbar.")
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         work=Path(tmp)
         with network(work) as ice,server(work,ice) as url:
             code=register(url)
             os.environ["XDG_RUNTIME_DIR"]=tmp
-            with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
+            full = "--fullscreen" in sys.argv
+            size = "1152x800x24" if full else "800x600x24"
+            with process("Xvfb",":91","-screen","0",size,"-nolisten","tcp"):
                 wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
                 with process(sys.executable,"tests/surface.py",env={"DISPLAY":":91","TEST_PASTED":str(work/"pasted")}):
                     viewer_display=os.environ["DISPLAY"]
                     os.environ["DISPLAY"]=":91"
                     with host(work,url,code):
                         os.environ["DISPLAY"]=viewer_display
-                        app(work,url)
+                        (fullscreen if full else app)(work,url)
 
 if __name__=="__main__":
     main()

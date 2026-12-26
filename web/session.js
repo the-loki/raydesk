@@ -17,6 +17,8 @@ export function connect(device, finish, notice) {
     $('device-title').textContent = device.name
     $('route').textContent = '正在连接'
     $('quality').textContent = ''
+    view.classList.remove('show-bar')
+    $('fullscreen').textContent='全屏'
     view.hidden = false
     $('tools').hidden = true
     $('file-status').textContent = ''
@@ -124,6 +126,17 @@ export function connect(device, finish, notice) {
     })
     on($('end'), 'click', () => close())
     on(window,'pagehide', () => close())
+    on(document,'fullscreenchange', () => {
+        view.classList.remove('show-bar')
+        $('fullscreen').textContent = document.fullscreenElement === view ? '退出全屏' : '全屏'
+        video.focus({preventScroll:true})
+    })
+    on($('reveal'),'click', () => view.classList.add('show-bar'))
+    on(view, 'pointermove', e => {
+        if (document.fullscreenElement !== view) return
+        if (e.clientY <= 3 && Math.abs(e.clientX-innerWidth/2) < 160 && !e.buttons) view.classList.add('show-bar')
+        if (e.clientY > view.querySelector('.toolbar').offsetHeight+18) view.classList.remove('show-bar')
+    })
     on($('fullscreen'),'click', () => {
         if (document.fullscreenElement) document.exitFullscreen()
         else view.requestFullscreen().catch(() => notice('浏览器不支持全屏'))
