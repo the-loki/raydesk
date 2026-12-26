@@ -229,6 +229,39 @@ def exchange_clipboard(page,work,wayland=False,check_paste=False):
     print("Browser and system clipboard text, PNG and files passed.")
 
 
+def delayed_input(page, work):
+    # Reorder and repeat the fallback pair, then release the reliable originals.
+    page.locator("video").focus()
+    page.evaluate("""() => {
+        const send = RTCDataChannel.prototype.send
+        const reliable = [], copies = []
+        RTCDataChannel.prototype.send = function(data) {
+            if (typeof data === 'string' && this.label === 'control' && JSON.parse(data).code === 'KeyT') {
+                reliable.push(()=>send.call(this,data))
+                return
+            }
+            if (typeof data === 'string' && this.label === 'pointer' && JSON.parse(data).input?.code === 'KeyT') {
+                copies.push(()=>send.call(this,data))
+                if (copies.length === 2) for (const i of [1,0,0,1]) copies[i]()
+                return
+            }
+            return send.call(this,data)
+        }
+        window.releaseKeys = () => {
+            RTCDataChannel.prototype.send = send
+            reliable.forEach(f=>f())
+            return [reliable.length,copies.length]
+        }
+    }""")
+    page.keyboard.press("t")
+    typed = work / "typed"
+    wait_for(typed.exists, 2)
+    assert page.evaluate("window.releaseKeys()") == [2,2]
+    page.wait_for_timeout(250)
+    assert typed.read_text() == "t"
+    print("Out-of-order copies delivered the press once before delayed originals arrived.")
+
+
 def operate(page,work):
     connect = page.get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=8000)
@@ -244,6 +277,7 @@ def operate(page,work):
     print("Selected ICE path",page.locator("#route").inner_text())
     page.screenshot(path=ART/("relay.png" if "--relay" in sys.argv else "session.png"))
     print("Real video, click and key feedback passed.")
+    delayed_input(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work,check_paste=True)
     # An OS clipboard permission decision may finish long after disconnect.

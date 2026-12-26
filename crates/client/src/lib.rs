@@ -1,6 +1,7 @@
 pub mod api;
 pub mod codec;
 pub mod host;
+mod input_wire;
 mod peer;
 pub mod platform;
 mod repair;

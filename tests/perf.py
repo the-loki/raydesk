@@ -75,7 +75,16 @@ def native(url,work):
             xdo("key","Tab")
             xdo("type","test-passphrase-long")
             xdo("key","Return")
-            time.sleep(.8)
+            # Wait for the actual enabled Connect button, including under delayed signaling.
+            from Xlib import X, display
+            d=display.Display(":92")
+            def can_connect():
+                p=d.screen().root.get_image(1815,178,1,1,X.ZPixmap,0xffffffff).data
+                return p[0]>190 and p[1]<125 and p[2]<80
+            try:
+                wait_for(can_connect,15)
+            finally:
+                d.close()
             xdo("key","Return")
             return observe("native",controller.pid)
 

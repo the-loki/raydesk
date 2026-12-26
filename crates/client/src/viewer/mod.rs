@@ -1,6 +1,7 @@
 mod reorder;
 mod video;
 
+use crate::input_wire;
 use crate::{
     api::User, codec::Frame, peer::Peer, platform::Input, signal::Signal, transfer::wire::Wire,
 };
@@ -199,16 +200,34 @@ impl Session {
                 self.files,
                 self.events.clone(),
             )));
+            let mut order = 0u64;
+            let mut copies = std::collections::VecDeque::<(tokio::time::Instant, String)>::new();
             loop {
+                let deadline = copies
+                    .front()
+                    .map(|(time, _)| *time)
+                    .unwrap_or_else(tokio::time::Instant::now);
                 tokio::select! {
                     result=&mut files=>return result?,
+                    _=tokio::time::sleep_until(deadline), if !copies.is_empty()=> {
+                        let (_, copy) = copies.pop_front().unwrap();
+                        if pointer.buffered_amount().await <= 8192 {
+                            let _ = pointer.send_text(copy).await;
+                        }
+                    }
                     event=self.input.recv()=> {
                         let Some(event)=event else {return Ok(())};
-                        let channel=if matches!(&event,Input::Move{..}) {
-                            if pointer.buffered_amount().await>8192 {continue}
-                            &pointer
-                        } else { &control };
-                        channel.send_text(serde_json::to_string(&event)?).await?;
+                        let text=serde_json::to_string(&event)?;
+                        if matches!(&event,Input::Move{..}) {
+                            if pointer.buffered_amount().await<=8192 { pointer.send_text(text).await?; }
+                        } else {
+                            control.send_text(text).await?;
+                            order+=1;
+                            if copies.len()<input_wire::COPY_LIMIT {
+                                let copy = serde_json::to_string(&input_wire::Copy {order,input:event})?;
+                                copies.push_back((tokio::time::Instant::now()+Duration::from_millis(4),copy));
+                            }
+                        }
                     }
                 }
             }

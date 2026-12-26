@@ -9,7 +9,7 @@ export function connect(device, finish, notice) {
     const signal = new WebSocket(url)
     const lifecycle = new AbortController()
     const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
-    let pc, control, pointer, timer, seq = 0, lastStats
+    let pc, control, pointer, timer, seq = 0, order = 0, lastStats
     const candidates = []
     const pending = $('waiting')
     pending.textContent = '等待被控端授权…'
@@ -136,6 +136,14 @@ export function connect(device, finish, notice) {
         if (channel?.readyState !== 'open') return
         if (channel === pointer && channel.bufferedAmount > 4096) return
         channel.send(JSON.stringify(event))
+        if (channel === control) {
+            const copy = JSON.stringify({order:++order,input:event})
+            setTimeout(() => {
+                if (!lifecycle.signal.aborted && pointer.readyState === 'open' && pointer.bufferedAmount <= 8192) {
+                    pointer.send(copy)
+                }
+            }, 4)
+        }
     }
 
     function point(event) {

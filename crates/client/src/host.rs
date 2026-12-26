@@ -1,6 +1,7 @@
 use crate::{
     api::{Machine, Server},
     codec::{Acceleration, Encoder},
+    input_wire::{Message, Sequence},
     peer::{self, Peer},
     platform::{self, Capture, Input},
     repair,
@@ -104,7 +105,7 @@ pub async fn serve_once(
         "raydesk".into(),
     ));
     let sender = peer.pc.add_track(track.clone()).await?;
-    let (tx, mut input) = mpsc::channel::<Input>(256);
+    let (tx, mut input) = mpsc::channel::<Message>(256);
     let (file_tx, mut file_rx) = mpsc::channel(1);
     let (repair_tx, repair_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
@@ -127,10 +128,7 @@ pub async fn serve_once(
             dc.on_message(Box::new(move |msg| {
                 let tx = tx.clone();
                 Box::pin(async move {
-                    if msg.data.len() <= 512
-                        && let Ok(event) = serde_json::from_slice::<Input>(&msg.data)
-                        && matches!(event, Input::Move { .. }) == pointer
-                    {
+                    if let Some(event) = Message::parse(pointer, &msg.data) {
                         if pointer {
                             let _ = tx.try_send(event);
                         } else {
@@ -160,23 +158,27 @@ pub async fn serve_once(
         let (redraw, wake) = std::sync::mpsc::sync_channel(1);
         let mut inputs = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
-            while let Some(event) = runtime.block_on(async {
+            let mut order = Sequence::default();
+            while let Some(message) = runtime.block_on(async {
                 tokio::select! {
                     biased;
                     _=stop.cancelled()=>None,
                     event=input.recv()=>event,
                 }
             }) {
-                let pressed = matches!(
-                    &event,
-                    Input::Key { down: true, .. }
-                        | Input::Button { down: true, .. }
-                        | Input::Wheel { .. }
-                );
-                controls.apply(event)?;
-                if pressed {
-                    let _ = redraw.try_send(Instant::now());
-                }
+                order.deliver(message, |event| {
+                    let pressed = matches!(
+                        &event,
+                        Input::Key { down: true, .. }
+                            | Input::Button { down: true, .. }
+                            | Input::Wheel { .. }
+                    );
+                    controls.apply(event)?;
+                    if pressed {
+                        let _ = redraw.try_send(Instant::now());
+                    }
+                    Ok(())
+                })?;
             }
             Ok::<(), anyhow::Error>(())
         });

@@ -17,5 +17,9 @@ if path := os.getenv("TEST_PASTED"):
             text = "missing clipboard"
         Path(path).write_text(text)
     root.bind("<Control-v>", pasted)
+    def typed(e):
+        with Path(path).with_name("typed").open("a") as f:
+            f.write("t")
+    root.bind("<KeyPress-t>", typed)
 root.focus_force()
 root.mainloop()
