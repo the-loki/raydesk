@@ -13,4 +13,9 @@ if [ "${1:-}" = --source ]; then
     export SLOW_SOURCE=1
     exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" python -u tests/perf/check_source.py
 fi
+case " $* " in
+    *" --sway "*)
+        export SOURCE_HZ=${SOURCE_HZ:-60}
+        exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" dbus-run-session -- tests/wayland.sh --perf "$@" ;;
+esac
 exec xvfb-run -a -s "-screen 0 ${VIDEO_SIZE}x24" dbus-run-session -- python -u tests/perf.py "$@"

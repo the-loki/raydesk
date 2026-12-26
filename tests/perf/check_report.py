@@ -14,22 +14,12 @@ assert summary["fps"] == [55,59]
 assert summary["rt"]["p95"] == 90
 assert summary["ssimY"]["p50"] == .97
 assert summary["pssMiB"] == {"host":100,"controller":200}
-try:
-    combined([a,dict(b,encoder="x264")])
-except ValueError:
-    pass
-else:
-    raise AssertionError("Different encoders mixed in one result")
+for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
+                       ("workload","repaint","motion"), ("desktop","x11","sway")]:
+    try:
+        combined([{**a,key:left},{**b,key:right}])
+    except ValueError as e:
+        assert key in str(e)
+    else:
+        raise AssertionError(f"Mixed {key} in one result")
 print("Pooled latency, comparable runs, memory and frame rate range passed.")
-try:
-    combined([dict(a,sourceHz=120),dict(b,sourceHz=60)])
-except ValueError:
-    pass
-else:
-    raise AssertionError("Different source refresh rates mixed in one result")
-try:
-    combined([dict(a,workload="repaint"),dict(b,workload="motion")])
-except ValueError:
-    pass
-else:
-    raise AssertionError("A settled desktop cannot be mixed with a scrolling desktop")

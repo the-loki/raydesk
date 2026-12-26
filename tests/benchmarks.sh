@@ -46,6 +46,9 @@ for suite do
                 measure chromium 60 30 --headed
                 measure native120 120 30 --native
                 measure scaled120 120 30 --native --scaled ;;
+            sway)
+                SOURCE_HZ=60 measure native 60 30 --native --stages --sway
+                SOURCE_HZ=60 measure chromium 60 30 --headed --stages --sway ;;
             large)
                 VIDEO_SIZE=2560x1440 measure native1440 60 30 --native --stages
                 VIDEO_SIZE=3840x2160 measure native4k 60 30 --native --stages

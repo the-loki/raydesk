@@ -106,9 +106,9 @@ def pair_host(work, url, code):
 
 
 @contextmanager
-def host(work, url, code, extra=(), log=None):
+def host(work, url, code, extra=(), log=None, env=None):
     app=pair_host(work,url,code)
-    with process(*app, "run", "--unattended", "--inbox", work/"inbox", *extra, stderr=log) as host_process:
+    with process(*app, "run", "--unattended", "--inbox", work/"inbox", *extra, stderr=log, env=env) as host_process:
         yield host_process
 
 

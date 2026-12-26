@@ -22,6 +22,7 @@ REPAINT="--repaint" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
+SWAY="--sway" in sys.argv
 SIZE=os.getenv("VIDEO_SIZE","1920x1080")
 WIDTH,HEIGHT=map(int,SIZE.split("x"))
 
@@ -210,7 +211,7 @@ def observe(name,pid=None,begin=None):
     from Xlib.ext import xtest
     from PIL import ImageGrab
     d=display.Display(":92")
-    remote=display.Display() if STAGES else None
+    remote=display.Display() if STAGES and not SWAY else None
     root=d.screen().root
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
@@ -256,7 +257,7 @@ def observe(name,pid=None,begin=None):
             if sent is None and now>next_press:
                 sent=now
                 sent_at.append(time.time())
-                if remote:presses.append(sent)
+                if STAGES:presses.append(sent)
                 xtest.fake_input(d,X.KeyPress,key)
                 xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
@@ -292,7 +293,7 @@ def observe(name,pid=None,begin=None):
                 time.sleep(.075)
         quality=score(pictures(),top,480//SOURCE_HZ,divisor)
         return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
-            "usage":usage,**({"toHost":inputs,"toViewer":returns,"pressed":presses} if remote else {}),
+            "usage":usage,"pressed":presses,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
@@ -330,11 +331,21 @@ def main():
             if IDLE or REPAINT:scene["STILL_DESKTOP"]="1"
             if STAGES: scene.update(KEY_LOG=str(work/"presses"),MOTION_LOG=str(work/"frames"))
             if "--slow-source" in sys.argv: scene["SLOW_SOURCE"]="1"
-            with process("target/qa/motion",env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
+            app=["target/qa/motion"]
+            desktop={}
+            if SWAY:
+                assert "--slow-source" not in sys.argv
+                desktop={"WAYLAND_DISPLAY":os.environ["SWAY_SOURCE"],"XDG_SESSION_TYPE":"wayland",
+                         "XDG_CURRENT_DESKTOP":"sway","DISPLAY":""}
+                scene.update(desktop,GDK_BACKEND="wayland")
+                if STAGES:scene["DRAW_LOG"]=str(work/"draws")
+                app=[sys.executable,"tests/perf/wayland_motion.py"]
+            with process(*app,env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log,env=desktop) as endpoint:
                 try:
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
                     data.pop("sentAt",None)
                     start=data.pop("startedAt",None)
+                    pressed=data.pop("pressed",None)
                     if STAGES:
                         frames = [float(t) for t in (work/"frames").read_text().splitlines()]
                         visible = [t for t in frames if start < t <= start+data["elapsed"]]
@@ -342,7 +353,14 @@ def main():
                         data["sourceIntervals"] = [(b-a)*1000 for a,b in zip(visible,visible[1:])]
                         times = [float(t) for t in (work/"presses").read_text().splitlines()]
                         assert len(times) == COUNT, "Source application received an unexpected press count"
-                        data["toApp"] = [(b-a)*1000 for a,b in zip(data.pop("pressed"),times)]
+                        data["toApp"] = [(b-a)*1000 for a,b in zip(pressed,times)]
+                        if SWAY:
+                            # The outer X11 window and the Wayland capture can present in either order.
+                            draws=[float(t) for t in (work/"draws").read_text().splitlines()]
+                            assert len(draws)==COUNT
+                            data["toHost"]=[(b-a)*1000 for a,b in zip(pressed,draws)]
+                            data["toViewer"]=[rt-sent for rt,sent in zip(data["rt"],data["toHost"])]
+                            assert min(data["toViewer"])>=0
                         data["redraw"] = [a-b for a,b in zip(data["toHost"],data["toApp"])]
                         assert min(data["toApp"]) >= 0 and min(data["redraw"]) >= 0
                 finally:
@@ -350,6 +368,7 @@ def main():
                     print(trace)
                 backend=re.search(rf"(?:H\.264|VP8) (\S+) {SIZE} (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
+                if SWAY:assert "wlroots" in trace, "Expected a native Wayland capture"
                 if engine == "cpu":
                     assert backend[1]==("libvpx" if FIREFOX else "x264")
                 else:
@@ -360,6 +379,7 @@ def main():
                 if SOURCE_HZ!=DEFAULT_HZ:tag+=f"-{SOURCE_HZ}hz"
                 if WIDTH!=1920:tag+="-"+SIZE
                 if netem:tag+="-netem"
+                if SWAY:tag+="-sway"
                 if IDLE:tag+="-idle"
                 if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
@@ -370,6 +390,7 @@ def main():
                 base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
+                data["desktop"]="sway" if SWAY else "x11"
                 data["workload"]="idle" if IDLE else "repaint" if REPAINT else "motion"
                 if REPAINT:
                     assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"

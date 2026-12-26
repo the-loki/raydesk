@@ -280,3 +280,15 @@ SAMPLES=90 REPEATS=3 tests/benchmarks.sh large
 `SOURCE_HZ` 可选 60、120、240，指定测试桌面尝试重绘的频率，滚动速度始终为每秒 480 像素。默认值取决于目标帧率，60 fps 及以下使用 120 Hz，更高帧率使用 240 Hz。X 服务器繁忙时源端可能跳过重绘。同一目标帧率下，60 Hz 源与 120 Hz 源的结果分开报告。可用 `FIRST_ROUND=2 REPEATS=3` 只运行第 2 和第 3 轮。
 
 在 `--stages` 窗口测试中，`sourceFps` 在 X 服务器处理完一次动画重绘后计数，`distinctFps` 只计算主控端窗口里的格雷码变化。两者使用相同的观测时间段，首尾可能差一帧。单独响应按键和补发同一画面都不增加动画计数。
+
+## 原生 Wayland 动态桌面
+
+```sh
+./dev gpu env SAMPLES=100 tests/perf.sh --sway --native --stages
+./dev gpu env SAMPLES=100 tests/perf.sh --sway --headed --stages
+SAMPLES=100 REPEATS=3 tests/benchmarks.sh sway
+```
+
+该组在独立的 Xvfb 中运行嵌套 Sway，使用 Pixman 合成并禁用 XWayland。原生 GTK 测试程序与 Raydesk 被控端都只连接 Wayland。两者复用了 X11 组预先生成的背景图和相同的标记规则。默认测试频率为 60 Hz。主控在另一个 Xvfb 中，按键和回显仍在主控的实际窗口观测。日志须确认使用了 wlroots 采集接口。测试镜像中的 `python3-gi-cairo` 用于绘制测试图案。
+
+外层虚拟显示和录屏的更新顺序由合成器决定。Sway 组的 `sourceFps` 统计测试程序完成绘图的次数，`toHost` 在测试程序完成按键对应的绘图时取样，`toViewer` 包含后续合成和采集时间。该分界与 X11 组不同，原始记录按桌面分别汇总。窗口回显的计时起止点相同。

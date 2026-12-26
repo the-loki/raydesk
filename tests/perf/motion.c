@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <poll.h>
 #include <stdio.h>
+#include <string.h>
 
 static int64_t ns(void){
     struct timespec t;
@@ -15,7 +16,7 @@ static int64_t ns(void){
     return t.tv_sec*1000000000LL+t.tv_nsec;
 }
 
-int main(void){
+int main(int argc, char **argv){
     const int hz=getenv("SOURCE_HZ") ? atoi(getenv("SOURCE_HZ")) : 120;
     if (hz!=60 && hz!=120 && hz!=240) return 1;
     const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
@@ -66,6 +67,11 @@ int main(void){
         }
     }
     XCopyArea(d,background,background,gc,0,0,w,h,w,0);
+    if(argc==2 && strcmp(argv[1],"--background")==0) {
+        XImage *image=XGetImage(d,background,0,0,w,h,AllPlanes,ZPixmap);
+        if(!image || image->bits_per_pixel!=32 || image->bytes_per_line!=w*4) return 5;
+        return fwrite(image->data,(size_t)w*4,h,stdout)==(size_t)h ? 0 : 6;
+    }
     const unsigned int key=XKeysymToKeycode(d,XK_x);
     struct pollfd input={ConnectionNumber(d),POLLIN,0};
     int64_t zero=ns(),next=zero;
