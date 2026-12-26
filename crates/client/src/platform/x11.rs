@@ -25,14 +25,6 @@ struct Segment {
     map: Arc<MmapMut>,
 }
 
-struct Pixels(Arc<MmapMut>);
-
-impl AsRef<[u8]> for Pixels {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
 struct Screen {
     conn: RustConnection,
     root: Window,

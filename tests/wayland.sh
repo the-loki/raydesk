@@ -39,6 +39,20 @@ if test "${1:-}" = --perf; then
     exit
 fi
 unset DISPLAY
+if test "${1:-}" = --capture; then
+    GDK_BACKEND=wayland python tests/wayland_surface.py "$tmp/events" &
+    app=$!
+    i=0
+    until test -s "$tmp/events"; do
+        i=$((i+1))
+        if [ "$i" -gt 80 ] || ! kill -0 "$app";then exit 1;fi
+        sleep 0.05
+    done
+    cargo test --locked -p raydesk-client --test wayland -- --ignored
+    kill "$app" 2>/dev/null || true
+    wait "$app" 2>/dev/null || true
+    exit
+fi
 driver=tests/wayland.py
 if test "${1:-}" = --native; then
     shift

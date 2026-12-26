@@ -284,10 +284,13 @@ SAMPLES=90 REPEATS=3 tests/benchmarks.sh large
 ## 原生 Wayland 动态桌面
 
 ```sh
+./dev xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --capture
 ./dev gpu env SAMPLES=100 tests/perf.sh --sway --native --stages
 ./dev gpu env SAMPLES=100 tests/perf.sh --sway --headed --stages
 SAMPLES=100 REPEATS=3 tests/benchmarks.sh sway
 ```
+
+`--capture` 检查通用 BGRA 布局是否直接引用共享内存，以及保存的旧帧能否在下一次采集和关闭会话后保持原样。静止桌面应暂停重复截图，仅移动指针就能得到新画面。单击与按键分别触发两次不同的应用重绘。该用例随 `tests/linux.sh` 运行。
 
 该组在独立的 Xvfb 中运行嵌套 Sway，使用 Pixman 合成并禁用 XWayland。原生 GTK 测试程序与 Raydesk 被控端都只连接 Wayland。两者复用了 X11 组预先生成的背景图和相同的标记规则。默认测试频率为 60 Hz。主控在另一个 Xvfb 中，按键和回显仍在主控的实际窗口观测。日志须确认使用了 wlroots 采集接口。测试镜像中的 `python3-gi-cairo` 用于绘制测试图案。
 

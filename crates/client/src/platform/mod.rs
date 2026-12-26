@@ -12,6 +12,16 @@ mod wlr;
 #[cfg(target_os = "linux")]
 mod x11;
 
+#[cfg(target_os = "linux")]
+struct Pixels<T>(std::sync::Arc<T>);
+
+#[cfg(target_os = "linux")]
+impl<T: std::ops::Deref<Target = [u8]>> AsRef<[u8]> for Pixels<T> {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 pub trait Capture: Send {
     fn frame(&mut self) -> Result<Option<Captured>>;
 

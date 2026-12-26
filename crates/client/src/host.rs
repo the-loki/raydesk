@@ -331,6 +331,7 @@ fn produce(
     let mut samples = 0;
     let mut encoded = 0u64;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
+    let runtime = tokio::runtime::Handle::current();
     while !tx.is_closed() {
         let wait = next.saturating_duration_since(Instant::now());
         // Give applications time to repaint after input. Borrow at most half a frame
@@ -343,13 +344,17 @@ fn produce(
             );
             std::thread::sleep(before.saturating_duration_since(Instant::now()));
         }
+        // A slow grab can consume a whole interval. Resume as soon as the sender
+        // takes the previous picture so we don't skip another interval.
+        let Ok(slot) = runtime.block_on(tx.reserve()) else {
+            break;
+        };
         let now = Instant::now();
         next = (next + period).max(now);
-        let Ok(slot) = tx.try_reserve() else { continue };
         // A display refreshing near our frame rate may repaint just after the timer.
-        // Give it part of this interval before repeating the previous picture.
+        // Wait up to one interval before repeating the previous picture.
         let frame = capture
-            .frame_timeout(period / 2)?
+            .frame_timeout(period)?
             .filter(|f| Some(f) != previous.as_ref());
         let repaint = frame
             .as_ref()

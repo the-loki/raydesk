@@ -1,10 +1,12 @@
 use super::*;
 use crate::codec::frame_len;
 use anyhow::{Context, bail};
+use bytes::Bytes;
 use memmap2::Mmap;
 use std::{
     io::{Seek, Write},
     os::fd::{AsFd, AsRawFd},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -85,7 +87,8 @@ pub(super) fn open() -> Result<Desktop> {
         output,
         events,
         queue,
-        buffer: None,
+        buffers: Vec::new(),
+        pending: None,
     });
     eprintln!("Wayland · wlroots 屏幕共享");
     Ok(Desktop {
@@ -173,7 +176,7 @@ impl Dispatch<Copy, ()> for Events {
 struct Buffer {
     layout: Layout,
     object: WlBuffer,
-    bytes: Mmap,
+    bytes: Arc<Mmap>,
 }
 
 impl Drop for Buffer {
@@ -188,17 +191,18 @@ struct Screen {
     shm: WlShm,
     events: Events,
     queue: EventQueue<Events>,
-    buffer: Option<Buffer>,
+    buffers: Vec<Buffer>,
+    pending: Option<(Copy, usize)>,
 }
 
 impl Screen {
-    fn dispatch_until(&mut self, done: impl Fn(&Events) -> bool) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(2);
+    fn dispatch_until(&mut self, wait: Duration, done: impl Fn(&Events) -> bool) -> Result<bool> {
+        let start = Instant::now();
         loop {
             self.queue.dispatch_pending(&mut self.events)?;
             ensure!(!self.events.failed, "Wayland 拒绝了桌面捕获");
             if done(&self.events) {
-                return Ok(());
+                return Ok(true);
             }
             self.queue.flush()?;
             let Some(read) = self.queue.prepare_read() else {
@@ -209,22 +213,35 @@ impl Screen {
                 events: libc::POLLIN,
                 revents: 0,
             };
-            let timeout = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis() as i32;
+            let timeout = wait
+                .saturating_sub(start.elapsed())
+                .as_micros()
+                .div_ceil(1000)
+                .min(i32::MAX as u128) as i32;
             // The read guard keeps this single descriptor open for poll.
             let n = unsafe { libc::poll(&mut fd, 1, timeout) };
             if n < 0 {
-                return Err(std::io::Error::last_os_error().into());
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error.into());
             }
-            ensure!(n > 0, "Wayland 桌面未响应");
+            if n == 0 {
+                return Ok(false);
+            }
             read.read()?;
         }
     }
 
-    fn prepare(&mut self, layout: Layout) -> Result<()> {
-        if self.buffer.as_ref().is_some_and(|b| b.layout == layout) {
-            return Ok(());
+    fn prepare(&mut self, layout: Layout) -> Result<usize> {
+        self.buffers.retain(|b| b.layout == layout);
+        if let Some(index) = self
+            .buffers
+            .iter_mut()
+            .position(|b| Arc::get_mut(&mut b.bytes).is_some())
+        {
+            return Ok(index);
         }
         let Layout {
             width,
@@ -258,31 +275,73 @@ impl Screen {
         pool.destroy();
         // Only read the mapping between Ready and the next copy request.
         let bytes = unsafe { Mmap::map(&file) }?;
-        self.buffer = Some(Buffer {
+        // A retained frame keeps its mapping alive after the wl_buffer is retired.
+        if self.buffers.len() == 2 {
+            self.buffers.swap_remove(0);
+        }
+        self.buffers.push(Buffer {
             layout,
             object,
-            bytes,
+            bytes: Arc::new(bytes),
         });
-        Ok(())
+        Ok(self.buffers.len() - 1)
     }
 }
 
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Captured>> {
-        self.events = Events::default();
-        let copy = self
-            .copier
-            .capture_output(1, &self.output, &self.queue.handle(), ());
-        self.dispatch_until(|e| e.prepared)?;
-        let layout = self.events.layout.context("Wayland 未提供共享内存画面")?;
-        self.prepare(layout)?;
-        copy.copy(&self.buffer.as_ref().unwrap().object);
-        self.dispatch_until(|e| e.ready)?;
+        self.frame_timeout(Duration::from_millis(20))
+    }
+
+    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
+        let timeout = Duration::from_secs(2);
+        let (copy, index) = match self.pending.take() {
+            Some(pending) => pending,
+            None => {
+                self.events = Events::default();
+                let copy = self
+                    .copier
+                    .capture_output(1, &self.output, &self.queue.handle(), ());
+                ensure!(
+                    self.dispatch_until(timeout, |e| e.prepared)?,
+                    "Wayland 桌面未响应"
+                );
+                let layout = self.events.layout.context("Wayland 未提供共享内存画面")?;
+                let changed = copy.version() >= 2 && !self.buffers.is_empty();
+                let index = self.prepare(layout)?;
+                let object = &self.buffers[index].object;
+                if changed {
+                    copy.copy_with_damage(object);
+                } else {
+                    copy.copy(object);
+                    ensure!(
+                        self.dispatch_until(timeout, |e| e.ready)?,
+                        "Wayland 桌面未响应"
+                    );
+                }
+                (copy, index)
+            }
+        };
+        if !self.dispatch_until(wait, |e| e.ready)? {
+            // An idle capture stays armed. The compositor owns the buffer until Ready.
+            self.pending = Some((copy, index));
+            return Ok(None);
+        }
         copy.destroy();
+        let layout = self.buffers[index].layout;
         let width = layout.width & !1;
         let height = layout.height & !1;
-        let bytes = &self.buffer.as_ref().unwrap().bytes;
-        let mut bgra = Vec::with_capacity(frame_len(width, height)?);
+        let bytes = &self.buffers[index].bytes;
+        let len = frame_len(width, height)?;
+        let swap = matches!(layout.format, Format::Abgr8888 | Format::Xbgr8888);
+        if !self.events.flip && !swap && layout.stride == width * 4 {
+            return Ok(Some(Captured {
+                width,
+                height,
+                bgra: Bytes::from_owner(Pixels(bytes.clone())).slice(..len),
+            }));
+        }
+        let mut bgra = Vec::with_capacity(len);
         for row in 0..height {
             let y = if self.events.flip {
                 layout.height - row - 1
@@ -292,7 +351,7 @@ impl Capture for Screen {
             let begin = (layout.stride * y) as usize;
             bgra.extend_from_slice(&bytes[begin..begin + (width * 4) as usize]);
         }
-        if matches!(layout.format, Format::Abgr8888 | Format::Xbgr8888) {
+        if swap {
             for p in bgra.as_chunks_mut::<4>().0 {
                 p.swap(0, 2)
             }
