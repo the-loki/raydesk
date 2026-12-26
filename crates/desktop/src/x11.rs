@@ -1,7 +1,9 @@
 use anyhow::{Result, ensure};
-use gpui::Window;
+use gpui::{RenderImage, Window};
 use memmap2::MmapMut;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::sync::Arc;
+use tokio::sync::watch;
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -16,7 +18,12 @@ pub struct Output {
     display: RustConnection,
     window: xproto::Window,
     allow_shared: bool,
-    surface: Option<Surface>,
+    surface: Option<Presenter>,
+}
+
+struct Presenter {
+    rect: Rectangle,
+    latest: watch::Sender<Arc<RenderImage>>,
 }
 
 impl Output {
@@ -44,12 +51,12 @@ impl Output {
         self.surface.is_some()
     }
 
-    pub fn frame(&mut self, bounds: Option<Rectangle>, pixels: &[u8]) -> bool {
+    pub fn frame(&mut self, bounds: Option<Rectangle>, image: &Arc<RenderImage>) -> bool {
         let existing = self.active(bounds);
         if self.allow_shared
             && let Some(rect) = bounds
         {
-            if self.present(rect, pixels).is_ok() {
+            if self.present(rect, image).is_ok() {
                 return existing;
             }
             self.allow_shared = false;
@@ -74,12 +81,30 @@ impl Output {
         false
     }
 
-    fn present(&mut self, rect: Rectangle, pixels: &[u8]) -> Result<()> {
-        if self.surface.is_none() {
-            self.surface = Some(Surface::new(self.window, rect)?);
-            log::info!("X11 shared image {}x{}", rect.width, rect.height);
+    fn present(&mut self, rect: Rectangle, image: &Arc<RenderImage>) -> Result<()> {
+        if let Some(presenter) = &self.surface {
+            presenter.latest.send(image.clone())?;
+            return Ok(());
         }
-        self.surface.as_mut().unwrap().present(pixels)
+        let mut surface = Surface::new(self.window, rect)?;
+        let (latest, mut frames) = watch::channel(image.clone());
+        frames.mark_changed();
+        // X11 can block on a slow compositor. Never wait for it on the UI thread,
+        // and replace old pictures instead of queueing them while it is busy.
+        tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Handle::current();
+            while runtime.block_on(frames.changed()).is_ok() {
+                let frame = frames.borrow_and_update().clone();
+                if frames.has_changed().is_err()
+                    || surface.present(frame.as_bytes(0).unwrap()).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.surface = Some(Presenter { rect, latest });
+        log::info!("X11 shared image {}x{}", rect.width, rect.height);
+        Ok(())
     }
 }
 

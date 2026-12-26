@@ -227,3 +227,20 @@ REPEATS=1 tests/benchmarks.sh idle
 ```
 
 `nvenc`、`relay`、`stages`、`network`、`limited`、`transfer` 和 `idle` 使用 NVIDIA 容器运行时。网络组分别使用上文的 60 和 12 Mbit/s 条件，并发文件组使用 20 Mbit/s 条件。默认输出目录为 `target/qa/benchmarks`。汇总工具按场景核对编码器、尺寸、路径、带宽等条件，将多轮输入样本合并后排序，取最接近 `(样本数-1)×分位` 的下标，恰好居中时向上取整。帧率报告各轮最小值和最大值。资源用量取各轮中位数。独立帧率实验和分段实验不混合计算。
+
+## 主控显示服务器阻塞
+
+```sh
+./dev gpu env SAMPLES=110 FPS=120 MBPS=30 MAX_P95_MS=95 tests/perf.sh --native --stages --slow-display
+```
+
+这里仅在主控测试专用的 Xvfb 上周期性独占显示服务器 13 毫秒，随后释放至少 0.5 毫秒。被控桌面独立运行，目标为 120 fps。测试同时观察远端按键序号和主控显示序号。X11 请求和观察器本身也会等待显示服务器，因此分段时间包含这部分等待，不能推算实际显示器扫描时间。该实验专门检查画面更新持续堆积时是否还可操作，单独记录。
+
+## 测试应用重绘
+
+```sh
+./dev tests/perf.sh --source
+./dev gpu env SAMPLES=40 FPS=120 MBPS=30 tests/perf.sh --native --stages --slow-source
+```
+
+`--stages` 在测试应用收到每个按键时使用单调时钟记录时间，不记录键值。`toApp` 统计按键发出到测试应用收键，`redraw` 统计收键到测试桌面像素可见。两者之和即 `toHost`。测试动画在每次重绘后等待 X 服务器处理完成，避免绘图请求无限排队。应用的绘图与调度压力仍包含在延迟中。默认每帧绘制一遍背景，`--slow-source` 改为重复绘制 32 遍。`--source` 则只测测试应用，在独立虚拟显示器被阻塞再释放后验证能及时响应。

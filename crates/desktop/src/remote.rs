@@ -59,20 +59,20 @@ impl Desk {
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
                                 r.dimensions = (f.width, f.height);
-                                #[cfg(target_os = "linux")]
-                                let presented = {
-                                    let (width, height, _) = r.viewport(w);
-                                    let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
-                                    view.set_viewport(pixels(width), pixels(height));
-                                    let bounds = r.native_rect(w);
-                                    r.x11.as_mut().is_some_and(|o| o.frame(bounds, &f.bgra))
-                                };
                                 let Some(pix) =
                                     image::RgbaImage::from_raw(f.width, f.height, f.bgra)
                                 else {
                                     return;
                                 };
                                 let next = Arc::new(RenderImage::new(vec![image::Frame::new(pix)]));
+                                #[cfg(target_os = "linux")]
+                                let presented = {
+                                    let (width, height, _) = r.viewport(w);
+                                    let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
+                                    view.set_viewport(pixels(width), pixels(height));
+                                    let bounds = r.native_rect(w);
+                                    r.x11.as_mut().is_some_and(|o| o.frame(bounds, &next))
+                                };
                                 if let Some(old) = r.image.replace(next) {
                                     cx.drop_image(old, Some(w))
                                 }
@@ -121,6 +121,11 @@ impl Desk {
                     .is_err()
                 {
                     break;
+                }
+                // A frame can arrive while a slow display is still presenting
+                // the previous one. Let the window process input before the next.
+                if !view.events.is_empty() {
+                    tokio::task::yield_now().await;
                 }
             }
         });

@@ -152,7 +152,9 @@ def native(url,work,transfer):
                 d.close()
             if SCALED:xdo("windowsize","--sync",wid,960,650)
             xdo("key","Return")
-            data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
+            slow="--slow-display" in sys.argv
+            with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
+                data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
             if transfer:
                 transfer.verify(data)
             return data
@@ -236,6 +238,7 @@ def observe(name,pid=None,begin=None):
         delays=[]
         intervals=[]
         sent_at=[]
+        presses=[]
         arrived=[]
         inputs=[]
         returns=[]
@@ -246,6 +249,7 @@ def observe(name,pid=None,begin=None):
             if sent is None and now>next_press:
                 sent=now
                 sent_at.append(time.time())
+                if remote:presses.append(sent)
                 xtest.fake_input(d,X.KeyPress,key)
                 xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
@@ -281,7 +285,7 @@ def observe(name,pid=None,begin=None):
                 time.sleep(.075)
         quality=score(pictures(),top,2 if int(os.getenv("FPS","60"))>60 else 4,divisor)
         return {"sentAt":sent_at,"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
-            "usage":usage,**({"toHost":inputs,"toViewer":returns} if remote else {}),
+            "usage":usage,**({"toHost":inputs,"toViewer":returns,"pressed":presses} if remote else {}),
             "presentedWidth":1920//divisor,"presentedHeight":1080//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
@@ -317,10 +321,18 @@ def main():
             code=register(url)
             fast = {"FAST_MOTION":"1"} if fps > 60 else {}
             if IDLE:fast["STILL_DESKTOP"]="1"
+            if STAGES: fast["KEY_LOG"]=str(work/"presses")
+            if "--slow-source" in sys.argv: fast["SLOW_SOURCE"]="1"
             with process("target/qa/motion",env=fast), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
                 try:
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
                     data.pop("sentAt",None)
+                    if STAGES:
+                        times = [float(t) for t in (work/"presses").read_text().splitlines()]
+                        assert len(times) == COUNT, "Source application received an unexpected press count"
+                        data["toApp"] = [(b-a)*1000 for a,b in zip(data.pop("pressed"),times)]
+                        data["redraw"] = [a-b for a,b in zip(data["toHost"],data["toApp"])]
+                        assert min(data["toApp"]) >= 0 and min(data["redraw"]) >= 0
                 finally:
                     trace=(work/"host.log").read_text()
                     print(trace)
@@ -337,6 +349,8 @@ def main():
                 if IDLE:tag+="-idle"
                 if SCALED:tag+="-scaled"
                 if STAGES:tag+="-stages"
+                if "--slow-display" in sys.argv:tag+="-slow"
+                if "--slow-source" in sys.argv:tag+="-overdraw"
                 if transfer:tag+="-"+transfer.mode
                 base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
                 base.parent.mkdir(parents=True,exist_ok=True)

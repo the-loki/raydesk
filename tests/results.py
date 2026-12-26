@@ -26,7 +26,7 @@ def combined(runs):
     if any(str(r.get("route","")).split(" ")[0] != route for r in runs):
         raise ValueError("Different connection paths")
     result["route"] = route
-    for key in ("rt","intervals","toHost","toViewer","transferRt","ssimY"):
+    for key in ("rt","intervals","toApp","redraw","toHost","toViewer","transferRt","ssimY"):
         if key in first:
             if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
                 raise ValueError("Incomplete sample count")

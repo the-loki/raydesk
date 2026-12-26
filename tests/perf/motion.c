@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <poll.h>
+#include <stdio.h>
 
 static int64_t ns(void){
     struct timespec t;
@@ -16,7 +17,11 @@ static int64_t ns(void){
 
 int main(void){
     const int hz=getenv("FAST_MOTION") ? 240 : 120;
+    const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
     const int still=getenv("STILL_DESKTOP") != NULL;
+    const char *log_path=getenv("KEY_LOG");
+    FILE *events=log_path ? fopen(log_path,"w") : NULL;
+    if(log_path && !events) return 4;
     Display *d=XOpenDisplay(NULL);
     if(!d) return 2;
     int screen=DefaultScreen(d);
@@ -68,6 +73,10 @@ int main(void){
             XNextEvent(d,&e);
             if(e.type==KeyRelease && e.xkey.keycode==key) pressed=0;
             if(e.type==KeyPress && e.xkey.keycode==key && !pressed){
+                if(events){
+                    fprintf(events,"%.9f\n",ns()/1e9);
+                    fflush(events);
+                }
                 pressed=1;
                 response=(response+1)&255;
                 if(still) next=0;
@@ -79,7 +88,9 @@ int main(void){
             unsigned long tick=still ? response*137UL : (unsigned long)((t-zero)*hz/1000000000);
             next=zero+(tick+1)*1000000000/hz;
             if(still) next=zero+3600LL*1000000000;
-            XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
+            for(int i=0;i<passes;i++) {
+                XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
+            }
             // A gray code makes distinct frames observable after lossy compression.
             tick&=4095;
             for(int i=0;i<12;i++){
@@ -97,9 +108,11 @@ int main(void){
                 XFillRectangle(d,frame,gc,64+i*16,0,16,144);
             }
             XCopyArea(d,frame,window,gc,0,0,w,h,0,0);
-            XFlush(d);
+            // Bound the test app to one repaint in flight. Otherwise an
+            // overloaded X server can queue hundreds of stale animation ticks.
+            XSync(d,False);
         }
         int ms=(int)((next-ns()+999999)/1000000);
-        if(ms>0) poll(&input,1,ms);
+        if(ms>0 && !XPending(d)) poll(&input,1,ms);
     }
 }
