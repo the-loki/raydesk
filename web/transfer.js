@@ -8,7 +8,7 @@ function pretty(bytes) {
     return (bytes / 1024**2).toFixed(1) + ' MiB'
 }
 
-export function transfers(dc, on, notice, input) {
+export function transfers(dc, on, notice, input, session) {
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = 64 * 1024
     let busy = false, wake, failed
@@ -17,6 +17,12 @@ export function transfers(dc, on, notice, input) {
         failed = error
         wake?.()
     }
+    session.addEventListener('abort', () => {
+        queue.length = 0
+        stop(session.reason)
+        dc.onbufferedamountlow?.()
+        dc.onmessage = null
+    }, {once:true})
     dc.onclose = () => stop(new Error('文件通道已关闭'))
     dc.onmessage = ({data}) => {
         if (!busy || queue.length >= 512 || (data.byteLength ?? data.length) > chunk) {
@@ -27,7 +33,10 @@ export function transfers(dc, on, notice, input) {
         queue.push(data)
         wake?.()
     }
-    function signal(data) { dc.send(JSON.stringify(data)) }
+    function signal(data) {
+        session.throwIfAborted()
+        dc.send(JSON.stringify(data))
+    }
     async function receive() {
         if (!queue.length && !failed) {
             await new Promise(resolve => {
@@ -49,6 +58,7 @@ export function transfers(dc, on, notice, input) {
     }
 
     function progress(text, n, size) {
+        if (session.aborted) return
         $('file-status').textContent = text
         $('progress').hidden = size === undefined
         if (size !== undefined) {
@@ -63,6 +73,7 @@ export function transfers(dc, on, notice, input) {
         try {
             await task()
         } catch (err) {
+            if (session.aborted) return
             console.error("文件交换异常",err.message)
             if (err.name !== 'AbortError') {
                 progress(err.message)
@@ -89,6 +100,7 @@ export function transfers(dc, on, notice, input) {
                             dc.onbufferedamountlow = () => { clearTimeout(timeout); resolve() }
                         })
                     }
+                    session.throwIfAborted()
                     const part = value.subarray(i, i + chunk)
                     dc.send(part)
                     sent += part.length
@@ -121,6 +133,7 @@ export function transfers(dc, on, notice, input) {
                 throw new Error('文件已更改，请刷新列表')
             }
             const blob = await read(offer, writer)
+            session.throwIfAborted()
             if (writer) await writer.close()
             else save(blob, file.name)
             signal({type:'saved'})
@@ -153,6 +166,7 @@ export function transfers(dc, on, notice, input) {
         return writer ? null : new Blob(parts, {type:offer.kind === 'png' ? 'image/png' : 'application/octet-stream'})
     }
     function save(blob, name) {
+        session.throwIfAborted()
         const link = document.createElement('a')
         link.download = name
         link.href = URL.createObjectURL(blob)
@@ -168,6 +182,7 @@ export function transfers(dc, on, notice, input) {
             batch = await expect('items')
             files.push(...batch.entries)
         } while (batch.more && files.length <= 1024)
+        session.throwIfAborted()
         $('inbox').replaceChildren(...files.map(file => {
             const row = document.createElement('li')
             const name = document.createElement('span')
@@ -218,13 +233,16 @@ export function transfers(dc, on, notice, input) {
                 save(data,offer.name)
                 progress('已下载 ' + offer.name)
             } else {
+                const text = offer.kind === 'text' ? await data.text() : null
+                session.throwIfAborted()
                 try {
-                    if (offer.kind === 'text') await navigator.clipboard.writeText(await data.text())
+                    if (text !== null) await navigator.clipboard.writeText(text)
                     else await navigator.clipboard.write([new ClipboardItem({'image/png':data})])
                     progress('已复制到本机')
                 } catch {
-                    if (offer.kind === 'text') {
-                        $('clip-text').value = await data.text()
+                    session.throwIfAborted()
+                    if (text !== null) {
+                        $('clip-text').value = text
                         $('clip-text').select()
                         progress('请按 Ctrl+C 复制选中的内容')
                     } else {
@@ -243,9 +261,14 @@ export function transfers(dc, on, notice, input) {
     on($('pull-clip'),'click', () => run(pull))
     on($('send-text'),'click', () => run(async () => {
         await send(new Blob([$('clip-text').value]),'text')
-        $('clip-text').value = ''
+        if (!session.aborted) $('clip-text').value = ''
     }))
+    let pasteId = 0
+    const cancelPaste = () => { pasteId++ }
+    for (const event of ['blur', 'keydown', 'pointerdown']) on($('screen'), event, cancelPaste)
+    on(window, 'blur', cancelPaste)
     on($('screen'),'paste',e => {
+        const id = ++pasteId
         const files = [...e.clipboardData.files]
         const text = e.clipboardData.getData('text/plain')
         e.preventDefault()
@@ -258,6 +281,7 @@ export function transfers(dc, on, notice, input) {
                 for (const [n,file] of files.entries()) await send(file,'copy',file.name,n+1<files.length)
             } else if (text) await send(new Blob([text]),'text')
             else throw new Error('剪贴板中没有可发送的内容')
+            if (pasteId !== id || document.activeElement !== $('screen') || dc.readyState !== 'open') return
             for (const [code,down] of [['ControlLeft',true],['KeyV',true],['KeyV',false],['ControlLeft',false]]) {
                 input({type:'key',code,down})
             }

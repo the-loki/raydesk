@@ -45,6 +45,7 @@ export function connect(device, finish, notice) {
     async function status() {
         if (!pc || pc.connectionState !== 'connected') return
         const stats = await pc.getStats()
+        if (lifecycle.signal.aborted) return
         for (const stat of stats.values()) {
             if (stat.type === 'transport' && stat.selectedCandidatePairId) {
                 const pair = stats.get(stat.selectedCandidatePairId)
@@ -65,6 +66,7 @@ export function connect(device, finish, notice) {
     }
 
     async function handle(msg) {
+        if (lifecycle.signal.aborted) return
         if (msg.type === 'start' && !pc) {
             pending.textContent = '正在建立加密连接…'
             pc = new RTCPeerConnection({
@@ -77,10 +79,12 @@ export function connect(device, finish, notice) {
                 }
             }
             pc.onconnectionstatechange = () => {
+                if (lifecycle.signal.aborted) return
                 if (pc.connectionState === 'failed') close('媒体连接失败，请检查中继配置')
                 if (pc.connectionState === 'connected') pending.textContent = '等待远端画面…'
             }
             pc.ontrack = ({track,receiver}) => {
+                if (lifecycle.signal.aborted) return
                 if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0
                 if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0
                 video.srcObject = new MediaStream([track])
@@ -89,9 +93,10 @@ export function connect(device, finish, notice) {
             pc.addTransceiver('video', {direction:'recvonly'})
             control = pc.createDataChannel('control')
             pointer = pc.createDataChannel('pointer', {ordered:false, maxRetransmits:0})
-            transfers(pc.createDataChannel('files'), on, notice, input)
+            transfers(pc.createDataChannel('files'), on, notice, input, lifecycle.signal)
             const offer = await pc.createOffer()
             await pc.setLocalDescription(offer)
+            if (lifecycle.signal.aborted) return
             signal.send(JSON.stringify(offer))
             timer = setInterval(() => status().catch(() => {}), 1000)
         } else if (msg.type === 'answer') {
@@ -107,6 +112,7 @@ export function connect(device, finish, notice) {
     let chain = Promise.resolve()
     signal.onmessage = event => {
         chain = chain.then(() => handle(JSON.parse(event.data))).catch(error => {
+            if (lifecycle.signal.aborted) return
             console.error(error.message)
             close('无法建立连接，请检查两端的媒体支持')
         })
@@ -125,6 +131,7 @@ export function connect(device, finish, notice) {
     })
 
     function input(event) {
+        if (lifecycle.signal.aborted) return
         const channel = event.type === 'move' ? pointer : control
         if (channel?.readyState !== 'open') return
         if (channel === pointer && channel.bufferedAmount > 4096) return

@@ -299,9 +299,12 @@ impl Wire {
                 let name = self.receive(receiver, offer, progress).await?;
                 format!("已保存到 {}", receiver.root.join(name).display())
             }
-            Transfer::Push => {
+            Transfer::Push | Transfer::Paste(_) => {
                 for source in receiver.clipboard.read().await? {
                     self.send(source, &mut progress).await?;
+                }
+                if let Transfer::Paste(id) = cmd {
+                    return Ok(Event::ClipboardReady(id));
                 }
                 "已发送到远端剪贴板".into()
             }

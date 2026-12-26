@@ -229,7 +229,10 @@ impl Desk {
             if k.modifiers.control && k.modifiers.alt && k.key == "escape" {
                 self.disconnect(w, cx);
             } else if let Some(remote) = &mut self.remote {
-                remote.key(k, true)
+                remote.key(k, true, e.is_held);
+                if k.modifiers.control && k.key == "v" {
+                    cx.notify()
+                }
             }
             return;
         }
@@ -417,7 +420,7 @@ impl Render for Desk {
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, _| {
                 if let Some(r) = &mut s.remote {
-                    r.key(&e.keystroke, false)
+                    r.key(&e.keystroke, false, false)
                 }
             }))
             .on_modifiers_changed(cx.listener(|s, e: &ModifiersChangedEvent, _, _| {

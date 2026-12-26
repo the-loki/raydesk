@@ -138,7 +138,7 @@ def exchange_files(page, work):
     print("Bidirectional 2 MiB transfer with concurrent input passed.")
 
 
-def exchange_clipboard(page,work,wayland=False):
+def exchange_clipboard(page,work,wayland=False,check_paste=False):
     from io import BytesIO
     from PIL import Image
     def mime(fmt):
@@ -206,15 +206,26 @@ def exchange_clipboard(page,work,wayland=False):
         except sp.CalledProcessError:
             return False
     wait_for(paste_arrived,4)
+    pasted = work / "pasted"
+    if check_paste:
+        wait_for(pasted.exists, 5)
+        assert pasted.read_bytes() == b"actual keyboard paste"
+        pasted.unlink()
     page.evaluate("""()=>{
         const transfer=new DataTransfer()
         transfer.items.add(new File(['from the browser'],'来自浏览器.txt',{type:'text/plain'}))
-        document.querySelector('video').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,cancelable:true}))
+        const video=document.querySelector('video')
+        video.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,cancelable:true}))
+        video.blur()
+        video.focus()
     }""")
     target=work/"inbox"/"来自浏览器.txt"
     wait_for(target.exists)
     assert target.read_bytes()==b"from the browser"
     wait_for(lambda:target.as_uri() in read("text/uri-list").decode())
+    if check_paste:
+        page.wait_for_timeout(250)
+        assert not pasted.exists(), "A delayed paste targeted a different input focus."
     print("Browser and system clipboard text, PNG and files passed.")
 
 
@@ -234,7 +245,19 @@ def operate(page,work):
     page.screenshot(path=ART/("relay.png" if "--relay" in sys.argv else "session.png"))
     print("Real video, click and key feedback passed.")
     exchange_files(page,work)
-    exchange_clipboard(page,work)
+    exchange_clipboard(page,work,check_paste=True)
+    # An OS clipboard permission decision may finish long after disconnect.
+    page.get_by_role("button", name="剪贴板", exact=True).click()
+    sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],
+           input=b"pending remote clipboard", stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
+    page.evaluate("""() => {
+        navigator.clipboard.writeText = () => new Promise((_,reject) => {
+            window.denyWrite = () => reject(new DOMException("denied","NotAllowedError"))
+        })
+    }""")
+    page.get_by_role("button", name="取回到本机").click()
+    page.wait_for_function("() => !!window.denyWrite")
+    page.get_by_role("button",name="关闭工具面板").click()
     from Xlib import display
     remote=display.Display()
     page.locator("video").focus()
@@ -244,6 +267,11 @@ def operate(page,work):
     wait_for(lambda:not remote.query_keymap()[4]&64)
     remote.close()
     page.keyboard.up("a")
+    page.evaluate("window.denyWrite()")
+    page.wait_for_timeout(180)
+    assert not page.locator("#clip-text").input_value()
+    assert not page.locator("#file-status").text_content()
+    print("Late clipboard decisions cannot restore content after disconnect.")
     expect(page.get_by_role("heading",name="我的设备")).to_be_visible()
 
 
@@ -262,7 +290,7 @@ def main():
                 code=enroll(page,url)
                 assert code and not errors,errors
                 print("Browser registration, login and pairing passed.")
-                with process(sys.executable, "tests/surface.py"), host(work,url,code) as service:
+                with process(sys.executable, "tests/surface.py", env={"TEST_PASTED": str(work/"pasted")}), host(work,url,code) as service:
                     assert service.poll() is None
                     try:
                         operate(page,work)

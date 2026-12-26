@@ -47,6 +47,24 @@ def clipboard(wid,work):
     put(controller,"UTF8_STRING",text)
     xdo("mousemove","--window",wid,655,28,"click",1)
     wait_for(lambda:has(":91","UTF8_STRING",text))
+    pasted = work / "pasted"
+    local = "Ctrl+V 等待远端确认".encode()
+    put(controller,"UTF8_STRING",local)
+    xdo("key","ctrl+v")
+    wait_for(pasted.exists, 4)
+    assert pasted.read_bytes() == local, pasted.read_bytes()
+    pasted.unlink()
+    item = work / "切换焦点.dat"
+    item.write_bytes(b"ignore-delayed-paste" * 60000)
+    put(controller,"text/uri-list",(item.as_uri()+"\r\n").encode())
+    xdo("key","ctrl+v","windowfocus","1")
+    wait_for(lambda:(work/"inbox"/item.name).exists(),10)
+    wait_for(lambda:has(":91","text/uri-list",b"inbox/"))
+    xdo("windowfocus","--sync",wid)
+    time.sleep(.2)
+    assert not pasted.exists()
+    (work/"inbox"/item.name).unlink()
+    print("GPUI Ctrl+V updated the remote app and canceled a delayed paste after focus changed.")
     from PIL import Image
     from io import BytesIO
     png=BytesIO()
@@ -148,7 +166,7 @@ def main():
             os.environ["XDG_RUNTIME_DIR"]=tmp
             with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
                 wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
-                with process(sys.executable,"tests/surface.py",env={"DISPLAY":":91"}):
+                with process(sys.executable,"tests/surface.py",env={"DISPLAY":":91","TEST_PASTED":str(work/"pasted")}):
                     viewer_display=os.environ["DISPLAY"]
                     os.environ["DISPLAY"]=":91"
                     with host(work,url,code):

@@ -17,6 +17,7 @@ pub(super) struct Remote {
     dimensions: (u32, u32),
     modifiers: Modifiers,
     seq: u32,
+    paste_id: u64,
     held: u8,
     ready: bool,
     relay: bool,
@@ -76,6 +77,14 @@ impl Desk {
                                 s.disconnect(w, cx);
                                 s.status = message
                             }
+                            Event::ClipboardReady(id) => {
+                                r.status = if r.paste_id == id && w.is_window_active() && r.paste()
+                                {
+                                    "已向远端发送粘贴快捷键".into()
+                                } else {
+                                    "已更新远端剪贴板，请在远端手动粘贴".into()
+                                };
+                            }
                             Event::Progress(n) => r.status = format!("传输中  {n}%"),
                             Event::Complete(msg) => {
                                 r.status = msg;
@@ -108,6 +117,7 @@ impl Desk {
             dimensions: (0, 0),
             modifiers: Modifiers::default(),
             seq: 0,
+            paste_id: 0,
             held: 0,
             ready: false,
             relay: false,
@@ -167,6 +177,7 @@ impl Remote {
         }
     }
     pub fn reset(&mut self) {
+        self.paste_id = self.paste_id.wrapping_add(1);
         self.held = 0;
         self.modifiers = Modifiers::default();
         self.send(Input::Reset);
@@ -189,7 +200,39 @@ impl Remote {
         self.modifiers = next;
     }
 
-    pub fn key(&mut self, k: &Keystroke, down: bool) {
+    fn paste(&mut self) -> bool {
+        // Reserve the whole shortcut so backpressure can never leave Ctrl pressed.
+        let Ok(slots) = self.input.try_reserve_many(5) else {
+            return false;
+        };
+        let key = |code: &str, down| Input::Key {
+            code: code.to_owned(),
+            down,
+        };
+        for (slot, event) in slots.zip([
+            Input::Reset,
+            key("ControlLeft", true),
+            key("KeyV", true),
+            key("KeyV", false),
+            key("ControlLeft", false),
+        ]) {
+            slot.send(event);
+        }
+        self.modifiers = Modifiers::default();
+        true
+    }
+
+    pub fn key(&mut self, k: &Keystroke, down: bool, repeat: bool) {
+        if k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && k.key == "v" {
+            if down && !repeat {
+                self.reset();
+                self.request(Transfer::Paste(self.paste_id));
+            }
+            return;
+        }
+        if down {
+            self.paste_id = self.paste_id.wrapping_add(1);
+        }
         self.modifiers(k.modifiers);
         if let Some(code) = key_code(&k.key) {
             self.send(Input::Key { code, down })
@@ -230,6 +273,7 @@ impl Remote {
             };
             let bit = 1 << button;
             if down {
+                self.paste_id = self.paste_id.wrapping_add(1);
                 self.held |= bit;
             } else if self.held & bit == 0 {
                 return;

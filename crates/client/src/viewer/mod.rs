@@ -28,6 +28,7 @@ pub enum Transfer {
     Download(String),
     List,
     Push,
+    Paste(u64),
     Pull,
 }
 
@@ -43,6 +44,7 @@ pub enum Event {
     Frame,
     Progress(u8),
     Complete(String),
+    ClipboardReady(u64),
     Items(Vec<FileInfo>),
     Error(String),
     Closed(String),
