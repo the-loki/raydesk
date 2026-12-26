@@ -16,7 +16,7 @@ def tick(image,top,divisor=1):
     return value
 
 
-def score(pairs,top,step,divisor=1,from_origin=False):
+def score(pairs,top,step,divisor=1,from_origin=False,panels=False):
     remaining=iter(pairs)
     first=next(remaining)
     width,height=first[1].size
@@ -36,7 +36,13 @@ def score(pairs,top,step,divisor=1,from_origin=False):
                 current=tick(screen,top,divisor)
                 ticks=-current if from_origin else (tick(host,0)-current+2048)%4096-2048
                 region=host.crop((0,160,width,height)).convert("L")
-                region=ImageChops.offset(region,ticks*step,0)
+                if panels:
+                    for i,row in enumerate(range(0,region.height,96)):
+                        band=region.crop((0,row,width,min(row+96,region.height)))
+                        speed=(1 if i%2==0 else -1)*(i%6+1)*step
+                        region.paste(ImageChops.offset(band,ticks*speed,0),(0,row))
+                else:
+                    region=ImageChops.offset(region,ticks*step,0)
                 if divisor!=1:
                     region=region.resize((w,h),Image.Resampling.BOX)
                 source.write(region.tobytes())

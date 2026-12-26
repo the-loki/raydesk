@@ -21,6 +21,7 @@ int main(int argc, char **argv){
     if (hz!=60 && hz!=120 && hz!=240) return 1;
     const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
     const int still=getenv("STILL_DESKTOP") != NULL;
+    const int panels=getenv("PANELS") != NULL;
     const char *log_path=getenv("KEY_LOG");
     FILE *events=log_path ? fopen(log_path,"w") : NULL;
     if(log_path && !events) return 4;
@@ -101,7 +102,15 @@ int main(int argc, char **argv){
             next=zero+(tick+1)*1000000000/hz;
             if(still) next=zero+3600LL*1000000000;
             for(int i=0;i<passes;i++) {
-                XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
+                unsigned long pos=tick*(480/hz);
+                XCopyArea(d,background,frame,gc,pos%w,0,w,panels?160:h,0,0);
+                if(panels) {
+                    for(int j=0,y=160;y<h;j++,y+=96) {
+                        int x=(pos*(j%6+1))%w;
+                        if(j%2) x=w-x;
+                        XCopyArea(d,background,frame,gc,x,y,w,h-y<96?h-y:96,0,y);
+                    }
+                }
             }
             // A gray code makes distinct frames observable after lossy compression.
             tick&=4095;

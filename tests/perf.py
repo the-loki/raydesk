@@ -23,6 +23,7 @@ SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
+PANELS="--panels" in sys.argv
 PORTAL=os.getenv("PORTAL_SOURCE")
 WAYLAND=bool(PORTAL) or SWAY
 DESKTOP=os.environ["PORTAL_TEST_DESKTOP"].lower() if PORTAL else "sway" if SWAY else "x11"
@@ -314,7 +315,7 @@ def observe(name,pid=None,begin=None):
             for _ in range(8):
                 yield ImageGrab.grab(xdisplay=":92"), reference if PORTAL else reference_image()
                 time.sleep(.075)
-        quality=score(pictures(),top,480//SOURCE_HZ,divisor,from_origin=bool(PORTAL))
+        quality=score(pictures(),top,480//SOURCE_HZ,divisor,from_origin=bool(PORTAL),panels=PANELS)
         return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
             "usage":usage,"pressed":presses,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
@@ -351,6 +352,9 @@ def main():
         with network(work) as net,server(work,net) as url:
             code=register(url)
             scene = {"SOURCE_HZ":str(SOURCE_HZ)}
+            if PANELS:
+                assert not (WAYLAND or IDLE or REPAINT)
+                scene["PANELS"]="1"
             if IDLE or REPAINT:scene["STILL_DESKTOP"]="1"
             if STAGES: scene.update(KEY_LOG=str(work/"presses"),MOTION_LOG=str(work/"frames"))
             if "--slow-source" in sys.argv: scene["SLOW_SOURCE"]="1"
@@ -413,6 +417,7 @@ def main():
                 if netem:tag+="-netem"
                 if WAYLAND:tag+="-"+DESKTOP
                 if IDLE:tag+="-idle"
+                if PANELS:tag+="-panels"
                 if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
                 if STAGES:tag+="-stages"
@@ -423,7 +428,7 @@ def main():
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
                 data["desktop"]=DESKTOP
-                data["workload"]="idle" if IDLE else "repaint" if REPAINT else "motion"
+                data["workload"]="idle" if IDLE else "repaint" if REPAINT else "panels" if PANELS else "motion"
                 if REPAINT:
                     assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"
                     if STAGES:assert len(data["sourceIntervals"])==COUNT-1

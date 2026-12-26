@@ -39,3 +39,16 @@ screen=ImageChops.offset(source,-stamp*8,0)
 screen.paste(image(stamp,0).crop((0,0,1920,140)))
 assert score([(screen,source)],0,8,from_origin=True)==[1.]
 print("A virtual desktop without an outer window can use its original wallpaper.")
+
+def panels(t,top):
+    picture=image(t,top)
+    for i,y in enumerate(range(160,1080,96)):
+        strip=background.crop((0,y,1920,min(y+96,1080)))
+        direction=-1 if i%2==0 else 1
+        picture.paste(ImageChops.offset(strip,direction*t*4*(i%6+1),0),(0,y+top))
+    return picture
+
+delayed=[(panels(4095,27),panels(4098,0))]
+assert score(delayed,27,4,panels=True)==[1.0]
+assert score(delayed,27,4)[0]<.8
+print("Independent motion in opposite directions survives the frame counter wrap.")

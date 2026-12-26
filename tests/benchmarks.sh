@@ -52,6 +52,10 @@ for suite do
                 measure chromium 60 30 --headed
                 measure native120 120 30 --native
                 measure scaled120 120 30 --native --scaled ;;
+            panels)
+                measure native 60 30 --native --panels --stages
+                measure chromium 60 30 --headed --panels --stages
+                measure native120 120 30 --native --panels --stages ;;
             sway)
                 SOURCE_HZ=60 measure native 60 30 --native --stages --sway
                 SOURCE_HZ=60 measure chromium 60 30 --headed --stages --sway ;;
