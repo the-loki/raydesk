@@ -6,6 +6,9 @@ export XDG_RUNTIME_DIR="$HOME/run" XDG_CONFIG_HOME="$HOME/config"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
 mkdir -p target/qa "$XDG_CONFIG_HOME/xdg-desktop-portal"
 desktop=$1
+mode=${2:-host}
+geometry=1024x768
+if [ "$mode" = --native ]; then geometry=1200x820; fi
 pipewire >"target/qa/$desktop-pipewire.log" 2>&1 &
 pw=$!
 i=0
@@ -25,7 +28,9 @@ case "$desktop" in
         kbuildsycoca6 --noincremental
         # Run KWin without the optional capabilities of the distribution binary.
         cp /usr/bin/kwin_wayland "$HOME/kwin_wayland"
-        "$HOME/kwin_wayland" --virtual --socket wayland-0 --width 1024 --height 768 >target/qa/kde.log 2>&1 &
+        set -- --virtual
+        if [ "$mode" = --native ]; then set -- --x11-display "$DISPLAY"; fi
+        "$HOME/kwin_wayland" "$@" --socket wayland-0 --width "${geometry%x*}" --height "${geometry#*x}" >target/qa/kde.log 2>&1 &
         compositor=$!
         export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 QT_QPA_PLATFORM=wayland
         dbus-update-activation-environment QT_LINUX_ACCESSIBILITY_ALWAYS_ON KDE_FULL_SESSION KDE_SESSION_VERSION QT_QPA_PLATFORM
@@ -35,7 +40,7 @@ case "$desktop" in
         export DBUS_SYSTEM_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
         dbus-update-activation-environment DBUS_SYSTEM_BUS_ADDRESS
         export NO_AT_BRIDGE=1 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
-        MUTTER_DEBUG_DUMMY_MODE_SPECS=1024x768 gnome-shell --wayland --nested --no-x11 --sm-disable \
+        MUTTER_DEBUG_DUMMY_MODE_SPECS="$geometry" gnome-shell --wayland --nested --no-x11 --sm-disable \
             --wayland-display wayland-0 >target/qa/gnome.log 2>&1 &
         compositor=$!
         ;;
@@ -58,4 +63,9 @@ sleep 1
 wayland-info >"target/qa/$desktop-protocols.txt"
 export TEST_DISPLAY="$DISPLAY"
 unset DISPLAY
-python -u tests/portals.py
+if [ "$mode" = --native ]; then
+    export OUTER_DISPLAY=$TEST_DISPLAY
+    python -u tests/native_wayland.py
+else
+    python -u tests/portals.py
+fi

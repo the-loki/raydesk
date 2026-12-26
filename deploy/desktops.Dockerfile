@@ -8,6 +8,7 @@ RUN getent passwd "$TEST_UID" >/dev/null || useradd -u "$TEST_UID" -M -d /src/.c
 RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/debian.sources && \
     apt-get -o Acquire::Retries=4 update && apt-get -o Acquire::Retries=4 install --no-install-recommends -y \
     pkg-config build-essential clang libclang-dev nasm cmake libavcodec-dev libavutil-dev libswscale-dev libpipewire-0.3-dev \
+    libfontconfig-dev libxkbcommon-x11-dev libxcb-xfixes0-dev libssl-dev libasound2-dev libudev-dev lld \
     libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-shm0-dev python3-venv python3-gi python3-pil python3-xlib python3-dbus \
     python3-tk gir1.2-gtk-3.0 chromium xvfb xauth x11-utils x11-xserver-utils xdotool xclip wl-clipboard wayland-utils \
     libgl1-mesa-dri mesa-vulkan-drivers dbus-x11 pipewire pipewire-bin wireplumber xdg-desktop-portal \

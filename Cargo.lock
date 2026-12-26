@@ -5350,6 +5350,7 @@ dependencies = [
  "raydesk-shared",
  "serde_json",
  "tokio",
+ "wayland-client",
  "x11rb",
 ]
 

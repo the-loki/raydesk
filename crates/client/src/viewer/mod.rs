@@ -31,6 +31,12 @@ pub enum Transfer {
     List,
     Push,
     Paste(u64),
+    #[cfg(target_os = "linux")]
+    Selection {
+        paste: Option<u64>,
+        kind: crate::transfer::Kind,
+        fd: std::os::fd::OwnedFd,
+    },
     Pull,
 }
 

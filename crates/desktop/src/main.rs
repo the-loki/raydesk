@@ -3,6 +3,8 @@
 mod field;
 mod management;
 mod remote;
+#[cfg(target_os = "linux")]
+mod selection;
 mod sharing;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -107,11 +109,13 @@ struct Desk {
     dialog: Option<management::Dialog>,
     revision: u64,
     remote: Option<Remote>,
+    #[cfg(target_os = "linux")]
+    selection: Option<selection::Selection>,
     sharing: Option<sharing::Sharing>,
 }
 
 impl Desk {
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(w: &mut Window, cx: &mut Context<Self>, _platform: std::rc::Rc<dyn Platform>) -> Self {
         let endpoint =
             std::env::var("RAYDESK_SERVER").unwrap_or_else(|_| "http://127.0.0.1:9120".into());
         let user = Field::new("用户名", String::new(), false, cx);
@@ -129,6 +133,10 @@ impl Desk {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let Ok(account) = this.update(cx, |s, _| {
+                    #[cfg(target_os = "linux")]
+                    if let Some(selection) = &mut s.selection {
+                        selection.dispatch();
+                    }
                     if s.busy || s.remote.is_some() || s.dialog.is_some() {
                         return None;
                     }
@@ -166,6 +174,8 @@ impl Desk {
             dialog: None,
             revision: 0,
             remote: None,
+            #[cfg(target_os = "linux")]
+            selection: selection::Selection::new(w, _platform).ok().flatten(),
             sharing: None,
         }
     }
@@ -228,13 +238,19 @@ impl Desk {
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if self.remote.is_some() {
-            if k.modifiers.control && k.modifiers.alt && k.key == "escape" {
+            if k.modifiers.control
+                && ((k.modifiers.alt && k.key == "escape")
+                    || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
+            {
                 self.disconnect(w, cx);
-            } else if let Some(remote) = &mut self.remote {
-                remote.key(k, true, e.is_held);
-                if k.modifiers.control && k.key == "v" {
+            } else if k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && k.key == "v"
+            {
+                if !e.is_held {
+                    self.push_clipboard(true);
                     cx.notify()
                 }
+            } else if let Some(remote) = &mut self.remote {
+                remote.key(k, true);
             }
             return;
         }
@@ -422,7 +438,7 @@ impl Render for Desk {
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, _| {
                 if let Some(r) = &mut s.remote {
-                    r.key(&e.keystroke, false, false)
+                    r.key(&e.keystroke, false)
                 }
             }))
             .on_modifiers_changed(cx.listener(|s, e: &ModifiersChangedEvent, _, _| {
@@ -460,27 +476,30 @@ fn main() {
         .build()
         .unwrap();
     let _guard = runtime.enter();
-    gpui_platform::application().with_assets(Assets).run(|cx| {
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit()
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1040.), px(712.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(800.), px(650.))),
-            app_id: Some("org.raydesk.Raydesk".into()),
-            ..Default::default()
-        };
-        cx.open_window(options, |w, cx| {
-            w.set_window_title("Raydesk");
-            cx.new(|cx| Desk::new(w, cx))
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true)
-    });
+    let platform = gpui_platform::current_platform(false);
+    Application::with_platform(platform.clone())
+        .with_assets(Assets)
+        .run(move |cx| {
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1040.), px(712.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(800.), px(650.))),
+                app_id: Some("org.raydesk.Raydesk".into()),
+                ..Default::default()
+            };
+            cx.open_window(options, move |w, cx| {
+                w.set_window_title("Raydesk");
+                cx.new(|cx| Desk::new(w, cx, platform))
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true)
+        });
     drop(_guard);
     runtime.shutdown_timeout(Duration::from_secs(2));
 }

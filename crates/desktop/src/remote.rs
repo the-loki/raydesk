@@ -144,6 +144,23 @@ impl Desk {
         });
     }
 
+    pub fn push_clipboard(&mut self, paste: bool) {
+        let Some(r) = &mut self.remote else { return };
+        if !r.ready {
+            return;
+        }
+        let id = paste.then(|| {
+            r.reset();
+            r.paste_id
+        });
+        #[cfg(target_os = "linux")]
+        if let Some(op) = self.selection.as_mut().and_then(|s| s.read(id)) {
+            r.request(op);
+            return;
+        }
+        r.request(id.map_or(Transfer::Push, Transfer::Paste));
+    }
+
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut r) = self.remote.take() {
             r.reset();
@@ -238,12 +255,8 @@ impl Remote {
         true
     }
 
-    pub fn key(&mut self, k: &Keystroke, down: bool, repeat: bool) {
+    pub fn key(&mut self, k: &Keystroke, down: bool) {
         if k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && k.key == "v" {
-            if down && !repeat {
-                self.reset();
-                self.request(Transfer::Paste(self.paste_id));
-            }
             return;
         }
         if down {
@@ -453,9 +466,7 @@ impl Remote {
                     .child(label(message.clone().unwrap_or(route)).truncate()),
             )
             .child(button("push", "发送剪贴板", false, cx, |s, _, _| {
-                if let Some(r) = &mut s.remote {
-                    r.request(Transfer::Push)
-                }
+                s.push_clipboard(false)
             }))
             .child(button("pull", "获取剪贴板", false, cx, |s, _, _| {
                 if let Some(r) = &mut s.remote {

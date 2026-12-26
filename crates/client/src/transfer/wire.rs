@@ -229,7 +229,7 @@ impl Wire {
         mut commands: mpsc::Receiver<Transfer>,
         events: mpsc::UnboundedSender<Event>,
     ) -> Result<()> {
-        let mut receiver = Receiver::new(root, Clipboard::new());
+        let mut receiver = Receiver::new(root, Clipboard::for_viewer());
         while let Some(cmd) = commands.recv().await {
             let mut percent = 0;
             let progress = |bytes: u64, total: u64| {
@@ -299,15 +299,6 @@ impl Wire {
                 let name = self.receive(receiver, offer, progress).await?;
                 format!("已保存到 {}", receiver.root.join(name).display())
             }
-            Transfer::Push | Transfer::Paste(_) => {
-                for source in receiver.clipboard.read().await? {
-                    self.send(source, &mut progress).await?;
-                }
-                if let Transfer::Paste(id) = cmd {
-                    return Ok(Event::ClipboardReady(id));
-                }
-                "已发送到远端剪贴板".into()
-            }
             Transfer::Pull => {
                 self.message(json!({"type":"pull"})).await?;
                 loop {
@@ -321,7 +312,38 @@ impl Wire {
                 }
                 "已复制到本机剪贴板".into()
             }
+            Transfer::Push | Transfer::Paste(_) => {
+                let paste = if let Transfer::Paste(id) = cmd {
+                    Some(id)
+                } else {
+                    None
+                };
+                return self
+                    .push(receiver.clipboard.read().await?, paste, progress)
+                    .await;
+            }
+            #[cfg(target_os = "linux")]
+            Transfer::Selection { fd, kind, paste } => {
+                return self
+                    .push(Clipboard::receive(kind, fd).await?, paste, progress)
+                    .await;
+            }
         };
         Ok(Event::Complete(result))
+    }
+
+    async fn push(
+        &mut self,
+        sources: Vec<Outgoing>,
+        paste: Option<u64>,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<Event> {
+        for source in sources {
+            self.send(source, &mut progress).await?;
+        }
+        Ok(match paste {
+            Some(id) => Event::ClipboardReady(id),
+            None => Event::Complete("已发送到远端剪贴板".into()),
+        })
     }
 }

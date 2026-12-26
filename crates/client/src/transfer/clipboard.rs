@@ -11,10 +11,20 @@ pub struct Clipboard {
 
 #[cfg(target_os = "linux")]
 mod portal;
+#[cfg(target_os = "linux")]
+mod tools;
 
 impl Clipboard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn for_viewer() -> Self {
+        Self {
+            local: None,
+            #[cfg(target_os = "linux")]
+            access: portal::Access::Controller,
+        }
     }
 
     fn system(&mut self) -> Result<&mut arboard::Clipboard> {
@@ -30,8 +40,8 @@ impl Clipboard {
             "一次最多复制 32 个文件"
         );
         #[cfg(target_os = "linux")]
-        if let Some(portal) = self.access.get()? {
-            return portal.set_files(paths).await;
+        if let Some(selection) = self.selection()? {
+            return selection.set_files(paths).await;
         }
         self.system()?.set().file_list(paths)?;
         Ok(())
@@ -44,8 +54,8 @@ impl Clipboard {
                 let text = String::from_utf8(data)?;
                 ensure!(!text.contains('\0'), "文本包含空字符");
                 #[cfg(target_os = "linux")]
-                if let Some(portal) = self.access.get()? {
-                    return portal.set(kind, text.into_bytes()).await;
+                if let Some(selection) = self.selection()? {
+                    return selection.set(kind, text.into_bytes()).await;
                 }
                 self.system()?.set_text(text)?;
             }
@@ -60,8 +70,8 @@ impl Clipboard {
                 let rgba =
                     image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
                 #[cfg(target_os = "linux")]
-                if let Some(portal) = self.access.get()? {
-                    return portal.set(kind, data).await;
+                if let Some(selection) = self.selection()? {
+                    return selection.set(kind, data).await;
                 }
                 self.system()?.set_image(arboard::ImageData {
                     width: w as usize,
@@ -76,8 +86,8 @@ impl Clipboard {
 
     pub async fn read(&mut self) -> Result<Vec<Outgoing>> {
         #[cfg(target_os = "linux")]
-        if let Some(portal) = self.access.get()? {
-            return portal.read().await;
+        if let Some(selection) = self.selection()? {
+            return selection.read().await;
         }
         let system = self.system()?;
         if let Ok(paths) = system.get().file_list()

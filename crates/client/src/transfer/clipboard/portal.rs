@@ -33,19 +33,32 @@ pub(super) enum Access {
     Local,
     Disabled,
     Remote(Portal),
+    Controller,
+    Tools,
 }
 
-impl Access {
-    pub fn get(&self) -> Result<Option<&Portal>> {
-        match self {
-            Self::Local => Ok(None),
-            Self::Disabled => bail!("本次桌面会话未授权访问剪贴板"),
-            Self::Remote(portal) => Ok(Some(portal)),
-        }
-    }
+pub(super) enum SelectionAccess<'a> {
+    Portal(&'a Portal),
+    Tools,
 }
 
 impl Clipboard {
+    // This fallback is available only for explicit local actions in the viewer.
+    pub(super) fn selection(&mut self) -> Result<Option<SelectionAccess<'_>>> {
+        if matches!(self.access, Access::Controller)
+            && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && self.system().is_err()
+        {
+            self.access = Access::Tools;
+        }
+        match &self.access {
+            Access::Controller | Access::Local => Ok(None),
+            Access::Disabled => bail!("本次桌面会话未授权访问剪贴板"),
+            Access::Remote(portal) => Ok(Some(SelectionAccess::Portal(portal))),
+            Access::Tools => Ok(Some(SelectionAccess::Tools)),
+        }
+    }
+
     pub(crate) async fn request(bus: Connection, session: Remote) -> Self {
         let access = match Portal::request(bus, session).await {
             Ok(portal) => Access::Remote(portal),
@@ -140,7 +153,9 @@ impl Portal {
             _observer: AbortOnDropHandle::new(observer),
         })
     }
+}
 
+impl SelectionAccess<'_> {
     pub async fn set_files(&self, paths: &[PathBuf]) -> Result<()> {
         let mut list = String::new();
         for path in paths {
@@ -159,56 +174,90 @@ impl Portal {
             Kind::Copy => URI,
             _ => bail!("剪贴板格式无效"),
         };
-        let old = self
+        let Self::Portal(portal) = self else {
+            return timeout(LIMIT, super::tools::copy(types[0], &data)).await?;
+        };
+        let old = portal
             .selection
             .send_replace(Some(Arc::new(Selection { types, data })));
         let options = SetSelectionOptions::default().set_mime_types(types);
-        if let Err(err) = self.proxy.set_selection(&self.session, options).await {
-            self.selection.send_replace(old);
+        if let Err(err) = portal.proxy.set_selection(&portal.session, options).await {
+            portal.selection.send_replace(old);
             return Err(err.into());
         }
         Ok(())
     }
 
     pub async fn read(&self) -> Result<Vec<Outgoing>> {
-        let offered = self.formats.borrow().clone();
-        for (types, kind, max) in [
-            (URI, Kind::Copy, TEXT_MAX),
-            (PNG, Kind::Png, PNG_MAX),
-            (TEXT, Kind::Text, TEXT_MAX),
-        ] {
-            for &mime in types {
-                if !offered.iter().any(|v| v == mime) {
-                    continue;
-                }
-                let Ok(fd) = self.proxy.selection_read(&self.session, mime).await else {
-                    continue;
-                };
-                let mut reader = pipe::Receiver::from_owned_fd(fd.into())?.take(max + 1);
-                let mut data = Vec::new();
-                timeout(LIMIT, reader.read_to_end(&mut data)).await??;
-                if data.is_empty() {
-                    continue;
-                }
-                ensure!(data.len() as u64 <= max, "内容超出大小限制");
-                if kind == Kind::Copy {
-                    let paths = std::str::from_utf8(&data)?
-                        .lines()
-                        .filter(|v| !v.is_empty() && !v.starts_with('#'))
-                        .take(33)
-                        .map(|v| {
-                            Url::parse(v)?
-                                .to_file_path()
-                                .map_err(|_| anyhow::anyhow!("只允许本地文件"))
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    return files(paths);
-                }
-                return memory(kind, data);
+        let offered = match self {
+            Self::Portal(portal) => portal.formats.borrow().clone(),
+            Self::Tools => {
+                let bytes =
+                    timeout(LIMIT, super::tools::paste(&["--list-types"], 16 * 1024)).await??;
+                String::from_utf8(bytes)?
+                    .lines()
+                    .map(str::to_owned)
+                    .collect()
+            }
+        };
+        let (kind, mime) = Clipboard::format(|mime| offered.iter().any(|v| v == mime))
+            .context("剪贴板中没有文本、图片或文件")?;
+        match self {
+            Self::Portal(portal) => {
+                let fd = portal.proxy.selection_read(&portal.session, mime).await?;
+                Clipboard::receive(kind, fd.into()).await
+            }
+            Self::Tools => {
+                let data = timeout(
+                    LIMIT,
+                    super::tools::paste(&["--no-newline", "--type", mime], limit(kind)),
+                )
+                .await??;
+                contents(kind, data)
             }
         }
-        bail!("剪贴板中没有文本、图片或文件")
     }
+}
+
+fn limit(kind: Kind) -> u64 {
+    if kind == Kind::Png { PNG_MAX } else { TEXT_MAX }
+}
+
+impl Clipboard {
+    pub fn format(available: impl Fn(&str) -> bool) -> Option<(Kind, &'static str)> {
+        [(URI, Kind::Copy), (PNG, Kind::Png), (TEXT, Kind::Text)]
+            .into_iter()
+            .find_map(|(types, kind)| {
+                types
+                    .iter()
+                    .find(|mime| available(mime))
+                    .map(|&mime| (kind, mime))
+            })
+    }
+    pub(crate) async fn receive(kind: Kind, fd: std::os::fd::OwnedFd) -> Result<Vec<Outgoing>> {
+        let mut reader = pipe::Receiver::from_owned_fd(fd)?.take(limit(kind) + 1);
+        let mut data = Vec::new();
+        timeout(LIMIT, reader.read_to_end(&mut data)).await??;
+        contents(kind, data)
+    }
+}
+fn contents(kind: Kind, data: Vec<u8>) -> Result<Vec<Outgoing>> {
+    ensure!(!data.is_empty(), "剪贴板为空");
+    ensure!(data.len() as u64 <= limit(kind), "内容超出大小限制");
+    if kind == Kind::Copy {
+        let paths = std::str::from_utf8(&data)?
+            .lines()
+            .filter(|v| !v.is_empty() && !v.starts_with('#'))
+            .take(33)
+            .map(|v| {
+                Url::parse(v)?
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("只允许本地文件"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return files(paths);
+    }
+    memory(kind, data)
 }
 
 // Some portal versions wrap the string array in a single-field D-Bus struct.

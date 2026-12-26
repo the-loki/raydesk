@@ -38,7 +38,7 @@
 for name in gnome kde; do
     docker build --build-arg TEST_UID="$(id -u)" --target "$name" -t "raydesk-$name" -f deploy/desktops.Dockerfile .
 done
-RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked -p raydesk-client -p raydesk-server
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --workspace --bins
 RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1200x900x24" dbus-run-session -- tests/portals.sh gnome
 RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1200x900x24" dbus-run-session -- tests/portals.sh kde
 ```
@@ -67,6 +67,17 @@ Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制�
 ## 原生 Wayland 主控
 
 `./dev xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native` 在嵌套 Sway 中启动 GPUI，关闭 XWayland，主控进程不设置 DISPLAY。测试从外层窗口输入，在合成器内读取像素，对端使用独立 X11 桌面。末尾可加 `--relay`。测试覆盖登录、已配对机器、画面、鼠标、键盘、断开和跨桌面文本、PNG、文件剪贴板。这里的 Vulkan 适配器是 Mesa llvmpipe。禁用 Vulkan 后该 Sway 虚拟环境未绘出窗口。
+
+在桌面门户测试的两个镜像内也可以启动原生 GPUI 主控。GNOME Shell 和 KWin 使用各自的嵌套显示器，主控没有 X11 连接。Xvfb 负责向最外层嵌套窗口提供输入，另一个独立 Xvfb 作为被控桌面。
+
+```sh
+RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/portals.sh gnome --native
+RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/portals.sh kde --native
+```
+
+三种 Wayland 主控都验证了远端应用收到 Ctrl+V 的实际内容，以及文本、图片、文件的双向交换。主控在窗口创建时登记 Wayland 数据设备，收到焦点后只保存可用格式，用户主动发送时才从当前选择读取。无法使用普通本机剪贴板接口时，主控使用 `wl-clipboard`。被控端若被桌面门户拒绝剪贴板授权，不启用该路径。
+
+本次容器中的 GNOME 将 Ctrl+Alt+Esc 分配给了系统面板切换，故用 Ctrl+Shift+F12 断开。其他桌面使用 Ctrl+Alt+Esc。两种快捷键之外，均可使用工具栏的「断开」。
 
 ## 硬件编码与回退
 
