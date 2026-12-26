@@ -156,3 +156,25 @@ Linux 主控在解码后将像素格式转换和缩小合并，按窗口可用�
 ```
 
 重复连接测试在同一被控进程下执行 12 次真实浏览器会话。每次验证首帧、点击和键盘，每三次会话中两次正常断开、一次直接关闭标签页。比较断开后文件描述符和线程数，记录每次等待下一次连接时的资源占用。可用 `CYCLES` 延长实验，用 `MAX_STANDBY_MIB` 断言末次断开后的被控端 PSS。
+
+## 安装包与独立安装测试
+
+发布构建、打包和运行验证均在 Linux 容器中进行。先按上文构建开发镜像、GNOME 镜像和 Windows 工具链。Windows 构建结束后，使用 Linux 开发镜像中的 Python 整理和检查压缩包。
+
+```sh
+./dev cargo build --locked --release --workspace --bins
+./dev python deploy/package.py
+./dev python tests/packages.py
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --release --workspace --bins
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie python deploy/package.py
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie python tests/packages.py
+RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
+./dev python deploy/package.py windows
+./dev python tests/packages.py windows
+tests/packages.sh 12
+tests/packages.sh 13
+```
+
+`dist/` 下的两个 Linux 压缩包分别对应 Debian 12、13 的动态库。每个版本同时生成桌面、命令行被控端和服务端三个可单独安装的 deb 包。安装命令行被控端会放置一个可选的 systemd 用户服务，默认不启用。Windows 压缩包包含桌面应用与命令行被控端。
+
+打包器从当前锁文件对应的目标依赖图提取组件名称、版本、上游地址和本地附带的授权文本。安装包测试解包后比对文件摘要和依赖。独立环境使用精简的 Debian 系镜像，安装 X11 测试依赖和本地产物，检查桌面文件与服务单元。运行时只挂载测试脚本和输出目录，调用 `/usr/bin` 中的程序。测试网络无公网出口，保留 ICE 需要的非回环接口。

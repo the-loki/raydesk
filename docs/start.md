@@ -1,0 +1,61 @@
+# Raydesk 使用指南
+
+只在有权操作的机器上使用。被控电脑需要已有的图形登录会话。整个组织中的成员都可以请求连接，连接后能查看屏幕、操作键鼠、读取及写入剪贴板、传输文件。请核对服务器、组织和连接者身份。
+
+## 连接第一台电脑
+
+1. 在主控电脑打开管理员提供的 Raydesk HTTPS 地址，或启动桌面应用 `raydesk` 并填写同一个地址。注册或登录。新账号会得到一个自己的组织。注册密钥由服务管理员提供。
+2. 组织所有者选择「添加设备」，将一次性配对码交给被控电脑前的使用者。配对码只使用一次，10 分钟内有效。
+3. 在被控电脑启动 `raydesk`，选择「本机共享」，填写服务器、名称和配对码。登记后，选择画面帧率上限并开始共享。默认逐次确认。系统提示录屏或远程控制时，核实请求并选择要共享的屏幕。
+4. 回到主控电脑，在「我的设备」中选择在线机器并连接。在被控电脑按「允许本次连接」。同一时间一台机器只接受一个主控。服务器保留设备登记，关闭被控程序后设备会显示为离线。
+5. 用工具栏断开，桌面主控也可以按 Ctrl+Alt+Esc 或 Ctrl+Shift+F12。部分系统会拦截快捷键。被控端可以按 Esc 停止共享，或直接关闭应用。
+
+「组织管理」可用来创建组织、邀请成员或输入邀请码加入组织。移除成员会结束其连接。「忘记设备」会移除整个组织中的登记。被控端也可在停止共享后选择「解除配对」。
+
+## 剪贴板和文件
+
+- 在远程画面按 Ctrl+V，把本机内容传到远端后粘贴。传输期间切换焦点、点击或操作其他键会取消待执行的粘贴。工具栏提供单独发送和取回的操作。浏览器需要安全上下文和剪贴板权限。
+- 文本上限 1 MiB，图片采用 PNG，上限 16 MiB。文件剪贴板一次至多 32 个普通文件。浏览器中远端文件会下载到本机，粘贴本机文件需要浏览器提供文件数据。
+- 在「文件」面板选择文件或直接拖入。桌面端默认目录为系统下载目录中的 Raydesk，找不到下载目录时使用主目录中的 Raydesk。主动下载的远端文件限于收件箱。重名文件会另存。
+- 单个普通文件最大 8 GiB。浏览器中大于 64 MiB 的下载需要浏览器提供直接写入所选文件的接口，文件剪贴板取回超过此大小时请改用桌面端。断开会中止传输，已成功接收的文件会保留。
+
+## 选择画质
+
+共享前可选 30 FPS 和 5 Mbit/s、60 FPS 和 15 Mbit/s、120 FPS 和 30 Mbit/s 三组上限。实际码率随反馈变化。高刷优先使用硬件编码和有余量的网络，静止桌面会降低更新频率。TURN 中继需要服务器配置，直连失败时自动协商。信令服务中断会关闭当前连接。
+
+## 命令行被控端
+
+Linux 解压包中的程序在 `bin/` 目录，Windows 在解压目录。下文使用已安装的 Linux 命令名。解压运行时，Linux 使用 `./bin/raydesk-host`，Windows PowerShell 使用 `.\raydesk-host.exe`。配对码在提示后输入。请勿把包含设备凭据的配置文件发送给他人。
+
+```sh
+raydesk-host pair --server https://desk.example.org --name Studio
+raydesk-host run
+```
+
+默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk-host run --fps 60 --mbps 15 --inbox /path/to/inbox`。Linux 用 `--cpu` 强制软件编码。
+
+**无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关只对本次共享有效。命令行使用 `raydesk-host run --unattended`，按 Ctrl+C 停止。再次上线需重新启动程序。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本仅在 Linux 容器交叉构建，尚未做 Windows 运行测试。
+
+Debian 安装 `raydesk-host` 包后，使用 systemd 用户会话的桌面可选用用户服务。先完成配对和桌面授权，停止其他本机共享实例，再按需执行。服务由当前用户启用，随图形会话结束而停止。
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now raydesk-host.service
+systemctl --user status raydesk-host.service
+```
+
+停止并取消后续登录时共享，按需解除配对。
+
+```sh
+systemctl --user disable --now raydesk-host.service
+raydesk-host unpair
+```
+
+离线执行 `raydesk-host unpair --local` 只能清除本地信息，仍需让组织所有者忘记该设备。Linux 配置通常位于 `~/.config/raydesk/machine.json`，Windows 通常位于 `%APPDATA%\raydesk\machine.json`。
+
+## 环境与排查
+
+- Debian 安装包可用 `sudo apt install ./对应文件.deb` 安装。Linux 解压包需发行版提供相同主版本的 FFmpeg、PipeWire 和桌面图形库。原生主控需要可用的图形驱动，Wayland 剪贴板建议安装 `wl-clipboard`。
+- GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
+- 若设备离线，检查服务器地址、机器配对和本地共享状态。若只能在同一网络连接，检查 TURN 端口和中继地址。系统不信任证书时请联系管理员核实证书链。
+- 自托管资料与源码见 [Raydesk 仓库](https://github.com/the-loki/raydesk)。单机试用可在 Linux 上启动 `raydesk-server`，用同一机器的浏览器访问 `http://127.0.0.1:9120`。跨机访问应使用 HTTPS 和可信域名。

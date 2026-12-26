@@ -1,0 +1,13 @@
+[Unit]
+Description=Raydesk unattended sharing for this graphical session
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+ConditionPathExists=%E/raydesk/machine.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/raydesk-host run --unattended
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

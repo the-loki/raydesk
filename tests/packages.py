@@ -1,0 +1,70 @@
+"""Verify package contents against the binaries built by the Linux toolchains."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+
+version=tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
+dist=Path("dist")
+prefix=f"raydesk-{version}"
+
+
+def matches(data, source):
+    assert hashlib.sha256(data).digest()==hashlib.sha256(source.read_bytes()).digest(),source
+
+
+def notices(data):
+    assert b"webrtc 0." in data and b"gpui 0." in data
+    assert b"/src/.cache/" not in data and b"Apache License" in data
+
+
+if "windows" in sys.argv:
+    name=f"{prefix}-windows-x86_64"
+    with zipfile.ZipFile(dist/f"{name}.zip") as bundle:
+        assert bundle.testzip() is None
+        assert set(bundle.namelist())=={name+"/"+item for item in [
+            "raydesk.exe","raydesk-host.exe","THIRD-PARTY.txt","README.md"]}
+        for app in ("raydesk.exe","raydesk-host.exe"):
+            data=bundle.read(f"{name}/{app}")
+            assert data[:2]==b"MZ"
+            matches(data,Path("target/x86_64-pc-windows-gnu/release")/app)
+        terms=bundle.read(f"{name}/THIRD-PARTY.txt")
+        notices(terms)
+        assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
+else:
+    debian=Path("/etc/debian_version").read_text().split(".")[0]
+    name=f"{prefix}-debian{debian}-amd64"
+    bins=Path(os.getenv("CARGO_TARGET_DIR","target"))/"release"
+    with tarfile.open(dist/f"{name}.tar.gz") as bundle:
+        assert all(m.name.startswith(name+"/") and m.isfile() for m in bundle)
+        notices(bundle.extractfile(name+"/THIRD-PARTY.txt").read())
+        for app in ["raydesk","raydesk-host","raydesk-server"]:
+            entry=bundle.getmember(f"{name}/bin/{app}")
+            assert entry.mode & 0o111
+            matches(bundle.extractfile(entry).read(),bins/app)
+    for app in ["raydesk","raydesk-host","raydesk-server"]:
+        package=dist/f"{app}_{version}-1~deb{debian}_amd64.deb"
+        info=sp.check_output(["dpkg-deb","--field",package],text=True)
+        assert f"Package: {app}\n" in info and "libc6" in info
+        assert ("libavcodec" in info) == (app!="raydesk-server")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
+            assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
+            assert not any(root.rglob("*.wants"))
+            binary=root/"usr"/"bin"/app
+            matches(binary.read_bytes(),bins/app)
+            assert "not found" not in sp.check_output(["ldd",binary],text=True)
+            if app=="raydesk":
+                assert (root/"usr/share/applications/raydesk.desktop").exists()
+                assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()
+            if app=="raydesk-host":
+                assert version in sp.check_output([binary,"--version"],text=True)
+                unit=root/"usr/lib/systemd/user/raydesk-host.service"
+                assert "ExecStart=/usr/bin/raydesk-host run --unattended" in unit.read_text()
+print("Package integrity and metadata passed",name)

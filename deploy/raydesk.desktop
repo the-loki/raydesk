@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Raydesk
+GenericName=Remote Desktop
+GenericName[zh_CN]=远程桌面
+Comment=Connect to a saved desktop or share this computer
+Comment[zh_CN]=连接已登记的桌面或共享本机
+Exec=raydesk
+Icon=raydesk
+Terminal=false
+Categories=Network;RemoteAccess;
