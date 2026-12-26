@@ -414,6 +414,19 @@ fn produce(
             }
             None => continue,
         };
+        let changed = frame.is_some();
+        if changed {
+            previous = frame;
+        }
+        if data.is_empty() {
+            // OpenH264 can skip a picture to meet the bitrate. Retry the newest
+            // screen on the next tick and keep the gap in the next RTP timestamp.
+            if keyframe {
+                force.store(true, Ordering::Relaxed);
+            }
+            refine = refine.max(2);
+            continue;
+        }
         // A single low-delay keyframe cannot carry a full desktop of small text.
         // Reuse the last input briefly, then return to the one-second heartbeat.
         if keyframe {
@@ -424,14 +437,11 @@ fn produce(
             1
         } else if keyframe || repaint {
             options.fps * 3 / 2
-        } else if frame.is_some() {
+        } else if changed {
             refine.saturating_sub(1).max(2)
         } else {
             refine.saturating_sub(1)
         };
-        if frame.is_some() {
-            previous = frame;
-        }
         encoded += data.len() as u64;
         slot.send(Sample {
             data,

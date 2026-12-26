@@ -5,12 +5,15 @@ use bytes::Bytes;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as platform;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod windows;
 #[cfg(windows)]
 use windows as platform;
 
 pub use platform::Decoder;
+
+#[cfg(all(test, target_os = "linux"))]
+mod interop;
 
 #[derive(PartialEq)]
 pub struct Frame<B = Vec<u8>> {

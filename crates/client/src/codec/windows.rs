@@ -34,7 +34,9 @@ impl Codec {
             .intra_frame_period(IntraFramePeriod::auto())
             .complexity(Complexity::Low)
             .rate_control_mode(RateControlMode::Bitrate)
-            .skip_frames(false);
+            .background_detection(false)
+            .adaptive_quantization(false)
+            .skip_frames(true);
         let codec = encoder::Encoder::with_api_config(OpenH264API::from_source(), config)?;
         Ok((
             Self {
