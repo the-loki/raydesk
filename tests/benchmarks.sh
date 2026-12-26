@@ -26,7 +26,7 @@ measure() {
 }
 
 for suite do
-    i=1
+    i=${FIRST_ROUND:-1}
     while [ "$i" -le "$rounds" ]; do
         adapter=gpu
         case "$suite" in

@@ -253,3 +253,14 @@ BIN=target/release tests/services.sh
 ```
 
 在开发镜像、Rust 依赖和主控二进制就绪后执行。`deploy/bundle.sh` 先构建服务镜像，按工作区版本标记镜像，再将 `docker image save` 的输出交给 Linux 打包容器。离线包只包含指定的镜像、配置模板、初始化脚本、说明和组件声明。自动检查标签、架构、非 root 用户、归档文件及初始化权限。`tests/services.sh` 在临时目录解包，加载归档镜像，在隔离的 Compose 项目中用包内的配方复测 HTTPS、WSS、中继和重启后的持久化。验证结束时只清理这次生成的临时目录、项目及其卷。
+
+## 大屏与不同呈现尺寸
+
+```sh
+./dev gpu env VIDEO_SIZE=2560x1440 SAMPLES=90 tests/perf.sh --native --stages
+./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --native --stages
+./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --native --scaled --stages
+./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --headed
+```
+
+`VIDEO_SIZE` 可选 1920×1080、2560×1440 和 3840×2160，使用小写 `x` 分隔宽高。默认以 60 fps、最高 30 Mbit/s 发送原始桌面分辨率。图案中的窗口和背景图块随屏幕面积增加。去除顶端 160 行标记后，在剩余整幅图像上比较亮度。`--scaled` 在原生主控上以一半宽高显示，4K 对应 1920×1080。

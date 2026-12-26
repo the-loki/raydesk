@@ -13,7 +13,7 @@ esac
 docker run --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $gpu \
     -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics,display \
     -e HOME=/tmp -e TEST_UID="$(id -u)" -e TEST_GID="$(id -g)" \
-    -e RAYDESK_RESULT -e MIN_SSIM_Y -e MIN_FPS -e MAX_P95_MS -e FPS -e MBPS -e SAMPLES="${SAMPLES:-100}" \
+    -e RAYDESK_RESULT -e VIDEO_SIZE -e MIN_SSIM_Y -e MIN_FPS -e MAX_P95_MS -e FPS -e MBPS -e SAMPLES="${SAMPLES:-100}" \
     -e RATE="${RATE:-60mbit}" -e LOSS="${LOSS:-0.1%}" -e DELAY="${DELAY:-10ms}" -e TRANSFER_MIB \
     -v "$PWD:/src:ro" -v "$PWD/target/qa:/src/target/qa" -w /src "${RAYDESK_IMAGE:-raydesk-test}" \
     sh -ec '

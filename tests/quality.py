@@ -2,6 +2,7 @@
 import re
 import subprocess
 import tempfile
+from itertools import chain
 from pathlib import Path
 from PIL import Image, ImageChops
 
@@ -16,7 +17,10 @@ def tick(image,top,divisor=1):
 
 
 def score(pairs,top,step,divisor=1):
-    w,h=1920//divisor,920//divisor
+    remaining=iter(pairs)
+    first=next(remaining)
+    width,height=first[1].size
+    w,h=width//divisor,(height-160)//divisor
     with tempfile.TemporaryDirectory() as directory:
         inputs=[]
         src=Path(directory)/"host"
@@ -25,10 +29,12 @@ def score(pairs,top,step,divisor=1):
             inputs.extend(["-f","rawvideo","-pix_fmt","gray","-s",f"{w}x{h}","-i",str(path)])
         with src.open("wb") as source,dst.open("wb") as visible:
             count=0
-            for screen,host in pairs:
+            for screen,host in chain([first],remaining):
+                assert host.size==(width,height)
+                assert screen.width>=w and screen.height>=top+height//divisor
                 # Correct the horizontal offset between the two captures, including clock wrap.
                 ticks=(tick(host,0)-tick(screen,top,divisor)+2048)%4096-2048
-                region=host.crop((0,160,1920,1080)).convert("L")
+                region=host.crop((0,160,width,height)).convert("L")
                 region=ImageChops.offset(region,ticks*step,0)
                 if divisor!=1:
                     region=region.resize((w,h),Image.Resampling.BOX)

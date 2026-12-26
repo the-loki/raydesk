@@ -18,6 +18,9 @@ IDLE="--idle" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
+SIZE=os.getenv("VIDEO_SIZE","1920x1080")
+WIDTH,HEIGHT=map(int,SIZE.split("x"))
+
 def rss(pid):
     with open(f"/proc/{pid}/status") as f:
         for line in f:
@@ -53,11 +56,11 @@ class BackgroundFile:
 
     def desktop(self,xdo,env):
         if self.download:
-            xdo("mousemove",1742,28,"click",1)
+            xdo("mousemove",WIDTH-178,28,"click",1)
             time.sleep(.5)
             self.started=time.time()
-            xdo("mousemove",1873,305,"mousedown",1,"mouseup",1)
-            xdo("mousemove",1742,28,"mousedown",1,"mouseup",1)
+            xdo("mousemove",WIDTH-47,305,"mousedown",1,"mouseup",1)
+            xdo("mousemove",WIDTH-178,28,"mousedown",1,"mouseup",1)
         else:
             sp.run(["xclip","-selection","clipboard","-in","-target","text/uri-list"],
                 input=(self.source.as_uri()+"\r\n").encode(),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
@@ -80,15 +83,15 @@ def browser(url,transfer):
     headed="--headed" in sys.argv
     env=dict(os.environ)
     if headed: env["DISPLAY"]=":92"
-    server=process("Xvfb",":92","-screen","0","1920x1270x24","-nolisten","tcp") if headed else nullcontext()
+    server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+190}x24","-nolisten","tcp") if headed else nullcontext()
     with server, sync_playwright() as pw:
         if headed:wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
         if FIREFOX:
             driver=pw.firefox.launch(headless=not headed,env=env)
         else:
             driver=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=not headed,env=env,
-                args=["--window-position=0,0","--window-size=1920,1270","--disable-background-timer-throttling","--disable-renderer-backgrounding"])
-        page=driver.new_page(viewport={"width":1920,"height":1140})
+                args=["--window-position=0,0",f"--window-size={WIDTH},{HEIGHT+190}","--disable-background-timer-throttling","--disable-renderer-backgrounding"])
+        page=driver.new_page(viewport={"width":WIDTH,"height":HEIGHT+60})
         page.add_init_script("""window.RTCPeerConnection = class extends RTCPeerConnection {
             constructor(options) {super(options); window.measured=this}
         }""")
@@ -99,13 +102,13 @@ def browser(url,transfer):
         page.get_by_role("button",name="连接",exact=True).first.click(timeout=15000)
         route="中继" if "--relay" in sys.argv else "直连"
         expect(page.locator("#route")).to_contain_text(route,timeout=15000)
-        page.wait_for_function("() => document.querySelector('video').videoWidth === 1920")
+        page.wait_for_function("([w,h])=>{const v=document.querySelector('video');return v.videoWidth===w && v.videoHeight===h}",arg=[WIDTH,HEIGHT])
         if not IDLE:page.wait_for_timeout(2000)
         if headed:
             page.locator("video").focus()
             wid=sp.check_output(["xdotool","search","--onlyvisible","--name","Raydesk"],env=env).decode().splitlines()[-1]
             rect=page.locator("video").bounding_box()
-            assert rect["width"]==1920 and rect["height"]>=1080, "expected a 1:1 viewport"
+            assert rect["width"]==WIDTH and rect["height"]>=HEIGHT, "expected a 1:1 viewport"
             sp.run(["xdotool","windowfocus",wid],env=env,check=True)
             download=page.expect_download(timeout=90000) if transfer and transfer.download else nullcontext()
             with download as event:
@@ -125,7 +128,7 @@ def native(url,work,transfer):
     env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
     if "--vulkan" not in sys.argv:
         env["VK_ICD_FILENAMES"]="/dev/null"
-    with process("Xvfb",":92","-screen","0","1920x1138x24","-nolisten","tcp"):
+    with process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+58}x24","-nolisten","tcp"):
         wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
         with process(BIN/"raydesk",env=env) as controller:
             def xdo(*args):
@@ -134,7 +137,7 @@ def native(url,work,transfer):
                 assert controller.poll() is None
                 return xdo("search","--onlyvisible","--name","Raydesk")
             wid=wait_for(window,15)
-            xdo("windowmove",wid,0,0,"windowsize",wid,1920,1138,"windowfocus",wid)
+            xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+58,"windowfocus",wid)
             time.sleep(.5)
             xdo("type","alice")
             xdo("key","Tab")
@@ -144,13 +147,13 @@ def native(url,work,transfer):
             from Xlib import X, display
             d=display.Display(":92")
             def can_connect():
-                p=d.screen().root.get_image(1815,178,1,1,X.ZPixmap,0xffffffff).data
+                p=d.screen().root.get_image(WIDTH-105,178,1,1,X.ZPixmap,0xffffffff).data
                 return p[0]>190 and p[1]<125 and p[2]<80
             try:
                 wait_for(can_connect,15)
             finally:
                 d.close()
-            if SCALED:xdo("windowsize","--sync",wid,960,650)
+            if SCALED:xdo("windowsize","--sync",wid,WIDTH//2,HEIGHT//2+110)
             xdo("key","Return")
             slow="--slow-display" in sys.argv
             with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
@@ -185,7 +188,7 @@ def idle_quality(top):
     screen=ImageGrab.grab(xdisplay=":92")
     assert tick(source,0)==137 and tick(screen,top)==137, "The settled view did not change"
     settled=score([(screen,source)],top,4)[0]
-    return {"width":1920,"height":1080,"usage":usage,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
+    return {"width":WIDTH,"height":HEIGHT,"usage":usage,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
             "idleMbps":(traffic[-1]-traffic[4])*8e-6/(times[-1]-times[4])}
 
 
@@ -284,9 +287,9 @@ def observe(name,pid=None,begin=None):
                 yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
                 time.sleep(.075)
         quality=score(pictures(),top,2 if int(os.getenv("FPS","60"))>60 else 4,divisor)
-        return {"sentAt":sent_at,"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
+        return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
             "usage":usage,**({"toHost":inputs,"toViewer":returns,"pressed":presses} if remote else {}),
-            "presentedWidth":1920//divisor,"presentedHeight":1080//divisor,
+            "presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
     finally:
@@ -336,7 +339,7 @@ def main():
                 finally:
                     trace=(work/"host.log").read_text()
                     print(trace)
-                backend=re.search(r"(?:H\.264|VP8) (\S+) 1920x1080 (\d+)fps",trace)
+                backend=re.search(rf"(?:H\.264|VP8) (\S+) {SIZE} (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
                 if engine == "cpu":
                     assert backend[1]==("libvpx" if FIREFOX else "x264")
@@ -345,6 +348,7 @@ def main():
                 if backend[1]=="VA-API":
                     engine="vaapi"
                 tag=f"-{fps}fps" if fps!=60 else ""
+                if WIDTH!=1920:tag+="-"+SIZE
                 if netem:tag+="-netem"
                 if IDLE:tag+="-idle"
                 if SCALED:tag+="-scaled"
@@ -362,7 +366,7 @@ def main():
                 report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
-                assert (data["width"],data["height"])==(1920,1080)
+                assert (data["width"],data["height"])==(WIDTH,HEIGHT)
                 if IDLE:
                     assert data["idleMbps"] < 1, "Excessive idle bandwidth"
                     if os.getenv("MIN_SSIM_Y"):

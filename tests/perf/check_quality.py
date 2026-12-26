@@ -23,3 +23,11 @@ assert max(score(pairs,58,2))<.9
 small=[(a.resize((960,569),Image.Resampling.BOX),b) for a,b in pairs]
 assert min(score(small,29,4,divisor=2))==1
 print("Image comparison checks scroll timing, wrap and pixel alignment.")
+# A large desktop must include the content beyond the first 1920x1080 pixels.
+large=Image.new("RGB",(2560,1440),"white")
+large.paste(image(0,0))
+bad=large.copy()
+ImageDraw.Draw(bad).rectangle((2050,320,2500,1350),fill="black")
+assert score([(large,large)],0,4)==[1.0]
+assert score([(bad,large)],0,4)[0]<.9, "Missing lower-right detail in large desktop score"
+print("Full-resolution image comparison includes the lower-right region.")

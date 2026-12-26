@@ -41,13 +41,14 @@ int main(void){
     }
     // A scrolling wallpaper with opaque windows, lines, icons and small text.
     srand(313);
-    for(int i=0;i<2200;i++){
+    for(int i=0;i<2200LL*w*h/(1920*1080);i++){
         XSetForeground(d,gc,0x505050+(unsigned)rand()%0x999999);
         int r=rand()%30+4;
         XFillArc(d,background,gc,rand()%w,rand()%h,r,r,0,360*64);
     }
-    for(int i=0;i<18;i++){
-        int x=28+i%6*310,y=32+i/6*345;
+    int cols=w/310;
+    for(int i=0;i<cols*(h/345);i++){
+        int x=28+i%cols*310,y=32+i/cols*345;
         XSetForeground(d,gc,0xe1ebff);
         XFillRectangle(d,background,gc,x,y,278,301);
         XSetForeground(d,gc,0x32489a);
