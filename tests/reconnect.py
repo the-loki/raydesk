@@ -36,15 +36,24 @@ def exercise(endpoint, session, **extra):
         info = sample(pids)
         print(n + 1, first_ms, "ms to first picture", info["host"])
         report["sessions"].append({"connectMs":first_ms,**info})
-    suffix = "-native" if "controller" in pids else ""
-    if "--relay" in sys.argv:suffix+="-relay"
-    target = ART / f"reconnect{suffix}.json"
-    target.write_text(json.dumps(report,indent=2)+"\n")
     for role in pids:
         baseline = report["sessions"][1][role]
         last = report["sessions"][-1][role]
-        assert last["handles"] <= baseline["handles"] + 2, (role,baseline,last)
+        if role != "server":
+            assert last["handles"] <= baseline["handles"] + 2, (role,baseline,last)
         assert last["threads"] <= baseline["threads"] + 4, (role,baseline,last)
+    return report
+
+
+def verify(report):
+    suffix = "-native" if "controller" in report["waiting"] else ""
+    if "--relay" in sys.argv:suffix+="-relay"
+    target = ART / f"reconnect{suffix}.json"
+    target.write_text(json.dumps(report,indent=2)+"\n")
+    # Compare HTTP descriptors with both clients closed, outside their keep-alive pools.
+    before=report["serverBefore"]
+    after=report["serverAfter"]
+    assert after["handles"]<=before["handles"]+1, (before,after)
     if os.getenv("MAX_CONNECT_MS"):
         delay=median(s["connectMs"] for s in report["sessions"])
         assert delay<=float(os.environ["MAX_CONNECT_MS"]), f"Slow connection setup: {delay} ms"
@@ -81,8 +90,9 @@ def browser_sessions(work,url):
         page = context.new_page()
         code = enroll(page,url)
         with process(sys.executable,"tests/surface.py"), host(work,url,code) as endpoint:
-            exercise(endpoint,session)
+            report=exercise(endpoint,session)
         driver.close()
+        return report
 
 
 def desktop_sessions(work,url):
@@ -131,13 +141,19 @@ def desktop_sessions(work,url):
             log=work/"endpoint.log"
             with log.open("w") as out, process(*app,"run","--unattended","--inbox",work/"inbox",env=env,stderr=out) as endpoint:
                 wait_for(lambda:"已上线" in log.read_text())
-                exercise(endpoint,session,controller=pid)
+                report=exercise(endpoint,session,controller=pid)
             display.close()
+            return report
 
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     os.environ.setdefault("XDG_RUNTIME_DIR",tmp)
     with network(work) as ice, server(work,ice) as url:
-        if "--native" in sys.argv: desktop_sessions(work,url)
-        else: browser_sessions(work,url)
+        pid,=named("raydesk-server")
+        before=sample({"server":pid})["server"]
+        report=desktop_sessions(work,url) if "--native" in sys.argv else browser_sessions(work,url)
+        report["serverBefore"]=before
+        report["serverAfter"]=sample({"server":pid})["server"]
+        print("Server handles before and after all clients",before["handles"],report["serverAfter"]["handles"])
+        verify(report)

@@ -71,6 +71,10 @@ pub async fn serve_once(
     let token = format!("Bearer {}", machine.enrollment.token);
     let mut link = Signal::connect(&server, "/api/host", "authorization", &token).await?;
     link.expect("ready").await?;
+    // By the time we re-register, both the capture worker and the previous
+    // media connection have had a chance to release their large buffers.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tokio::task::spawn_blocking(|| unsafe { libc::malloc_trim(0) }).await?;
     events
         .send(HostEvent::Ready)
         .ok()
@@ -248,13 +252,7 @@ async fn stream(
     let target = Arc::new(AtomicU32::new(rate.initial()));
     let bitrate = target.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
-        let result = produce(capture, options, tx, force, wake, bitrate, format);
-        // Reusable worker threads can retain several sessions of freed image buffers.
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        unsafe {
-            libc::malloc_trim(0);
-        }
-        result
+        produce(capture, options, tx, force, wake, bitrate, format)
     });
     loop {
         tokio::select! {
