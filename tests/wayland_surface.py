@@ -11,6 +11,12 @@ window.set_title("Wayland feedback")
 window.fullscreen()
 css=Gtk.CssProvider()
 window.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+clipboard=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+
+def pasted(clipboard,text,data):
+    tmp=log.with_name("pasted.new")
+    tmp.write_text(text or "")
+    tmp.replace(log.with_name("pasted"))
 
 def update(color,entry):
     css.load_from_data(("window { background-image:none; background-color:"+color+"; }").encode())
@@ -19,6 +25,11 @@ def update(color,entry):
 
 def key(window,e):
     update("#e52f2f","key "+Gdk.keyval_name(e.keyval))
+    if e.state & Gdk.ModifierType.CONTROL_MASK:
+        if e.keyval in (Gdk.KEY_c, Gdk.KEY_x):
+            clipboard.set_text("remote selection",-1)
+        elif e.keyval == Gdk.KEY_v:
+            clipboard.request_text(pasted,None)
 
 def click(window,e):
     update("#12bb54",f"click {round(e.x)} {round(e.y)}")

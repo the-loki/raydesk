@@ -162,7 +162,7 @@ def exchange_files(page, work):
     print("Bidirectional 2 MiB transfer with concurrent input passed.")
 
 
-def exchange_clipboard(page,work,wayland=False,check_paste=False):
+def exchange_clipboard(page,work,wayland=False):
     from io import BytesIO
     from PIL import Image
     def mime(fmt):
@@ -224,31 +224,25 @@ def exchange_clipboard(page,work,wayland=False,check_paste=False):
     page.locator("video").focus()
     page.evaluate("navigator.clipboard.writeText('actual keyboard paste')")
     page.keyboard.press("Control+v")
-    def paste_arrived():
-        try:
-            return read("UTF8_STRING")==b"actual keyboard paste"
-        except sp.CalledProcessError:
-            return False
-    wait_for(paste_arrived,4)
     pasted = work / "pasted"
-    if check_paste:
+    wait_for(pasted.exists, 5)
+    assert pasted.read_bytes() == b"actual keyboard paste"
+    pasted.unlink()
+    assert read("UTF8_STRING") == b"actual keyboard paste"
+    for shortcut in ("Control+c", "Control+x"):
+        page.keyboard.press(shortcut)
+        wait_for(lambda: read("UTF8_STRING") == b"remote selection")
+        page.keyboard.press("Control+v")
+        wait_for(pasted.exists, 5)
+        assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
+        pasted.unlink()
+        assert page.evaluate("navigator.clipboard.readText()") == "actual keyboard paste"
+        page.locator("video").blur()
+        page.locator("video").focus()
+        page.keyboard.press("Control+v")
         wait_for(pasted.exists, 5)
         assert pasted.read_bytes() == b"actual keyboard paste"
         pasted.unlink()
-        for shortcut in ("Control+c", "Control+x"):
-            page.keyboard.press(shortcut)
-            wait_for(lambda: read("UTF8_STRING") == b"remote selection")
-            page.keyboard.press("Control+v")
-            wait_for(pasted.exists, 5)
-            assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
-            pasted.unlink()
-            assert page.evaluate("navigator.clipboard.readText()") == "actual keyboard paste"
-            page.locator("video").blur()
-            page.locator("video").focus()
-            page.keyboard.press("Control+v")
-            wait_for(pasted.exists, 5)
-            assert pasted.read_bytes() == b"actual keyboard paste"
-            pasted.unlink()
     page.evaluate("""()=>{
         const transfer=new DataTransfer()
         transfer.items.add(new File(['from the browser'],'来自浏览器.txt',{type:'text/plain'}))
@@ -261,9 +255,8 @@ def exchange_clipboard(page,work,wayland=False,check_paste=False):
     wait_for(target.exists)
     assert target.read_bytes()==b"from the browser"
     wait_for(lambda:target.as_uri() in read("text/uri-list").decode())
-    if check_paste:
-        page.wait_for_timeout(250)
-        assert not pasted.exists(), "A delayed paste targeted a different input focus."
+    page.wait_for_timeout(250)
+    assert not pasted.exists(), "A delayed paste targeted a different input focus."
     print("Browser and system clipboard text, PNG and files passed.")
 
 
@@ -363,7 +356,7 @@ def operate(page,work):
     resize_desktop(page)
     delayed_input(page,work)
     exchange_files(page,work)
-    exchange_clipboard(page,work,check_paste=True)
+    exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.
     page.get_by_role("button", name="剪贴板", exact=True).click()
     sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],
