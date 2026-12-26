@@ -24,7 +24,7 @@ arboard = { version = "3.7", features = ["wayland-data-control"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
-x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm"] }
+x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage"] }
 wayland-client = "0.31"
 wayland-protocols-wlr = { version="0.3", features=["client"] }
 wayland-protocols-misc = { version="0.3", features=["client"] }

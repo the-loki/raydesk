@@ -44,11 +44,13 @@ impl Codec {
         ))
     }
 
-    pub(super) fn encode(&mut self, frame: &Frame, keyframe: bool) -> Result<Bytes> {
-        self.yuv.read_bgra8(BgraSliceU8::new(
-            &frame.bgra,
-            (frame.width as usize, frame.height as usize),
-        ));
+    pub(super) fn encode(&mut self, frame: Option<&Frame>, keyframe: bool) -> Result<Bytes> {
+        if let Some(frame) = frame {
+            self.yuv.read_bgra8(BgraSliceU8::new(
+                &frame.bgra,
+                (frame.width as usize, frame.height as usize),
+            ));
+        }
         if keyframe {
             self.codec.force_intra_frame()
         }

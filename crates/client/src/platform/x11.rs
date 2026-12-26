@@ -4,7 +4,12 @@ use memmap2::Mmap;
 use x11rb::{
     connection::Connection,
     protocol::{
-        shm::ConnectionExt as _, xfixes::ConnectionExt as _, xproto::*, xtest::ConnectionExt as _,
+        Event,
+        damage::{ConnectionExt as _, ReportLevel},
+        shm::ConnectionExt as _,
+        xfixes::ConnectionExt as _,
+        xproto::*,
+        xtest::ConnectionExt as _,
     },
     rust_connection::RustConnection,
 };
@@ -16,6 +21,9 @@ struct Screen {
     height: u16,
     shared: Option<(u32, Mmap)>,
     cursor: bool,
+    damage: Option<u32>,
+    pointer: Option<(i16, i16, u32)>,
+    last: Option<std::time::Instant>,
 }
 
 pub(super) fn open() -> Result<Desktop> {
@@ -33,6 +41,7 @@ pub(super) fn open() -> Result<Desktop> {
         .ok()
         .and_then(|c| c.reply().ok())
         .is_some();
+    let damage = damage_events(&conn, root).ok();
     let capture = Box::new(Screen {
         conn,
         root,
@@ -40,6 +49,9 @@ pub(super) fn open() -> Result<Desktop> {
         height,
         shared,
         cursor,
+        damage,
+        pointer: None,
+        last: None,
     });
     let (conn, _) = x11rb::connect(None)?;
     conn.xtest_get_version(2, 2)?.reply()?;
@@ -54,6 +66,14 @@ pub(super) fn open() -> Result<Desktop> {
         input,
         clipboard: Default::default(),
     })
+}
+
+fn damage_events(conn: &RustConnection, root: Window) -> Result<u32> {
+    conn.damage_query_version(1, 1)?.reply()?;
+    let id = conn.generate_id()?;
+    conn.damage_create(id, root, ReportLevel::NON_EMPTY)?
+        .check()?;
+    Ok(id)
 }
 
 fn shared_memory(conn: &RustConnection, size: usize) -> Result<(u32, Mmap)> {
@@ -75,6 +95,26 @@ impl Capture for Screen {
         } else {
             None
         };
+        let mut cursor = cursor;
+        let mut image = None;
+        if let Some(damage) = self.damage {
+            let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
+            while let Some(event) = self.conn.poll_for_event()? {
+                if matches!(event, Event::DamageNotify(_)) {
+                    changed = true;
+                }
+            }
+            if !changed {
+                // The cursor is composed separately and does not invalidate the root.
+                image = cursor.take().map(|cookie| cookie.reply()).transpose()?;
+                let position = image.as_ref().map(|c| (c.x, c.y, c.cursor_serial));
+                if self.pointer == position {
+                    return Ok(None);
+                }
+            }
+            // Clear before fetching so a concurrent repaint schedules another capture.
+            self.conn.damage_subtract(damage, 0u32, 0u32)?;
+        }
         let mut bgra = if let Some((id, map)) = &self.shared {
             let reply = self
                 .conn
@@ -102,7 +142,11 @@ impl Capture for Screen {
             data
         };
         if let Some(cursor) = cursor {
-            let c = cursor.reply()?;
+            image = Some(cursor.reply()?);
+        }
+        self.last = Some(std::time::Instant::now());
+        if let Some(c) = image {
+            self.pointer = Some((c.x, c.y, c.cursor_serial));
             let (x0, y0) = (
                 i32::from(c.x) - i32::from(c.xhot),
                 i32::from(c.y) - i32::from(c.yhot),

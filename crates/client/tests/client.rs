@@ -168,7 +168,8 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
         };
         reply.send(true).unwrap();
         let mut connected = false;
-        let mut got_video = false;
+        let mut frame_count = 0;
+        let mut first_picture = None;
         let mut step = 0;
         let body = (0..131_091).map(|i| (i % 251) as u8).collect::<Vec<_>>();
         let local = dir.path().join("sample.txt");
@@ -183,7 +184,12 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                     let image = view.take_frame().unwrap();
                     assert_eq!((image.width, image.height), (800, 600));
                     assert!(image.bgra[0] > 200 && image.bgra[2] < 40);
-                    got_video = true;
+                    frame_count += 1;
+                    let first = first_picture.get_or_insert_with(std::time::Instant::now);
+                    assert!(
+                        frame_count <= 4 || first.elapsed() > Duration::from_millis(500),
+                        "continuous retransmission of an idle screen"
+                    );
                 }
                 Event::Complete(_) if step == 1 => {
                     assert_eq!(fs::read(dir.path().join("host/sample.txt")).unwrap(), body);
@@ -211,7 +217,10 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                 Event::Progress(_) => {}
                 event => panic!("unexpected {event:?}"),
             }
-            if connected && got_video && step == 0 {
+            if connected
+                && first_picture.is_some_and(|t| t.elapsed() >= Duration::from_millis(500))
+                && step == 0
+            {
                 view.input
                     .send(Input::Move {
                         x: 65535,

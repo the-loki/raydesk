@@ -29,6 +29,7 @@ pub struct Encoder {
     width: u32,
     height: u32,
     inner: platform::Codec,
+    has_picture: bool,
     pub backend: &'static str,
 }
 
@@ -63,6 +64,7 @@ impl Encoder {
             width,
             height,
             inner,
+            has_picture: false,
             backend,
         })
     }
@@ -74,6 +76,17 @@ impl Encoder {
                 && frame.bgra.len() == frame_len(self.width, self.height)?,
             "frame does not match encoder"
         );
-        self.inner.encode(frame, keyframe)
+        let bytes = self.inner.encode(Some(frame), keyframe)?;
+        self.has_picture = true;
+        Ok(bytes)
+    }
+
+    pub fn refresh(&mut self, keyframe: bool) -> Result<Bytes> {
+        ensure!(self.has_picture, "no previous screen");
+        self.inner.encode(None, keyframe)
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
 }

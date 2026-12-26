@@ -34,3 +34,16 @@ fn h264_displays_every_frame_without_lookahead_and_refreshes_on_demand() {
     }
     assert!(enc.encode(&sample(640, 480, false), false).is_err());
 }
+
+#[test]
+fn an_idle_stream_can_refresh_its_last_image_for_a_new_decoder() {
+    let mut enc = Encoder::new(320, 240, 60, 2_000_000, Acceleration::Software).unwrap();
+    assert!(enc.refresh(true).is_err());
+    enc.encode(&sample(320, 240, true), true).unwrap();
+    enc.encode(&sample(320, 240, false), false).unwrap();
+    let _ = enc.refresh(false).unwrap();
+    let mut dec = Decoder::new().unwrap();
+    let blue = dec.decode(&enc.refresh(true).unwrap()).unwrap().unwrap();
+    assert_eq!((blue.width, blue.height), (320, 240));
+    assert!(blue.bgra[0] > 180 && blue.bgra[2] < 20);
+}

@@ -38,6 +38,28 @@ fn capture_and_control_a_real_x11_root() {
     let frame = desktop.capture.frame().unwrap().unwrap();
     assert_eq!((frame.width, frame.height), (800, 600));
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
+    assert!(
+        desktop.capture.frame().unwrap().is_none(),
+        "idle desktop was recaptured"
+    );
+    conn.change_window_attributes(
+        root,
+        &ChangeWindowAttributesAux::new().background_pixel(0x334455),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    conn.clear_area(false, root, 0, 0, 0, 0)
+        .unwrap()
+        .check()
+        .unwrap();
+    until(|| {
+        desktop
+            .capture
+            .frame()
+            .unwrap()
+            .is_some_and(|f| f.bgra[..3] == [0x55, 0x44, 0x33])
+    });
     let input = &mut desktop.input;
     input
         .apply(Input::Move {
@@ -57,6 +79,7 @@ fn capture_and_control_a_real_x11_root() {
         let pos = conn.query_pointer(root).unwrap().reply().unwrap();
         (pos.root_x, pos.root_y) == (799, 0)
     });
+    until(|| desktop.capture.frame().unwrap().is_some());
     input
         .apply(Input::Button {
             x: 0,

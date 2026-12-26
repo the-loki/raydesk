@@ -80,9 +80,12 @@ fail:
 
 int rd_encode(Video *v, const uint8_t *pixels, int keyframe, const uint8_t **out) {
     AVFrame *f = v->frame;
-    if (av_frame_make_writable(f) < 0) return -1;
+    if (pixels && av_frame_make_writable(f) < 0) return -1;
     const int stride = f->width * 4;
-    if (v->converter) {
+    if (!pixels) {
+        // Reuse the encoder input on idle screens, including after a keyframe request.
+        if (v->pts == 0) return -1;
+    } else if (v->converter) {
         const uint8_t *in[] = {pixels, NULL, NULL, NULL};
         const int steps[] = {stride, 0, 0, 0};
         if (sws_scale(v->converter, in, steps, 0, f->height, f->data, f->linesize) != f->height) return -1;

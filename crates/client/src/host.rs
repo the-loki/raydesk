@@ -17,9 +17,11 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use webrtc::{
-    media::Sample, rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
-    rtp::extension::HeaderExtension, rtp_transceiver::rtp_sender::RTCRtpSender,
-    track::track_local::track_local_static_sample::TrackLocalStaticSample,
+    media::Sample,
+    rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
+    rtp_transceiver::rtp_sender::RTCRtpSender,
+    track::track_local::track_local_static_rtp::TrackLocalStaticRTP,
 };
 
 #[derive(Clone)]
@@ -93,7 +95,7 @@ pub async fn serve_once(
     link.outgoing.send(json!({"type":"accept"})).await?;
     let start = link.expect("start").await?;
     let mut peer = Peer::new(start, &link).await?;
-    let track = Arc::new(TrackLocalStaticSample::new(
+    let track = Arc::new(TrackLocalStaticRTP::new(
         peer::video_codec(),
         "screen".into(),
         "raydesk".into(),
@@ -191,10 +193,19 @@ pub async fn serve_once(
 async fn stream(
     capture: Box<dyn Capture>,
     options: HostOptions,
-    track: Arc<TrackLocalStaticSample>,
+    track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
     wake: std::sync::mpsc::Receiver<Instant>,
 ) -> Result<()> {
+    let codec = peer::video_codec();
+    let mut packets = rtp::packetizer::new_packetizer(
+        1200,
+        0,
+        0,
+        codec.payloader_for_codec()?,
+        Box::new(rtp::sequence::new_random_sequencer()),
+        codec.clock_rate,
+    );
     let keyframe = Arc::new(AtomicBool::new(true));
     let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
@@ -210,7 +221,15 @@ async fn stream(
                 }
             },
             Some(sample)=rx.recv()=>{
-                track.write_sample_with_extensions(&sample,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                if track.all_binding_paused().await {
+                    keyframe.store(true,Ordering::Relaxed);
+                    continue;
+                }
+                // Timestamp this picture at capture time, including gaps between repaints.
+                packets.skip_samples((sample.duration.as_secs_f64()*f64::from(codec.clock_rate)).round() as u32);
+                for packet in packets.packetize(&sample.data, 0)? {
+                    track.write_rtp_with_extensions(&packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                }
             }
         }
     }
@@ -230,7 +249,8 @@ fn produce(
     let period = Duration::from_secs_f64(1. / f64::from(options.fps));
     let mut next = Instant::now();
     let mut last = next - period;
-    let mut encoder = None;
+    let mut encoder: Option<Encoder> = None;
+    let mut initial_refresh = true;
     let mut start = Instant::now();
     let mut samples = 0;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
@@ -249,14 +269,13 @@ fn produce(
         let now = Instant::now();
         next = (next + period).max(now);
         let Ok(slot) = tx.try_reserve() else { continue };
-        let Some(frame) = capture.frame()? else {
-            if encoder.is_none() && start.elapsed() > Duration::from_secs(10) {
-                bail!("桌面未返回画面")
-            }
-            continue;
-        };
+        let frame = capture.frame()?;
         let grabbed = Instant::now();
-        if encoder.is_none() {
+        if let Some(frame) = &frame
+            && encoder
+                .as_ref()
+                .is_none_or(|e| e.size() != (frame.width, frame.height))
+        {
             let acc = if options.cpu {
                 Acceleration::Software
             } else {
@@ -274,9 +293,25 @@ fn produce(
                 enc.backend, frame.width, frame.height, options.fps
             );
             encoder = Some(enc);
+            force.store(true, Ordering::Relaxed);
         }
-        let enc = encoder.as_mut().unwrap();
-        let data = enc.encode(&frame, force.swap(false, Ordering::Relaxed))?;
+        let Some(enc) = encoder.as_mut() else {
+            if start.elapsed() > Duration::from_secs(10) {
+                bail!("桌面未返回画面")
+            }
+            continue;
+        };
+        let keyframe = force.swap(false, Ordering::Relaxed);
+        let data = match frame {
+            Some(frame) => enc.encode(&frame, keyframe)?,
+            None if keyframe || initial_refresh || now - last >= Duration::from_secs(1) => {
+                enc.refresh(keyframe)?
+            }
+            None => continue,
+        };
+        if samples > 0 {
+            initial_refresh = false;
+        }
         slot.send(Sample {
             data,
             duration: now - last,

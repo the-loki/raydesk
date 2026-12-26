@@ -44,9 +44,16 @@ impl Codec {
         Ok((Self(cpu), "x264"))
     }
 
-    pub(super) fn encode(&mut self, frame: &Frame, keyframe: bool) -> Result<Bytes> {
+    pub(super) fn encode(&mut self, frame: Option<&Frame>, keyframe: bool) -> Result<Bytes> {
         let mut out = ptr::null();
-        let n = unsafe { rd_encode(self.0, frame.bgra.as_ptr(), keyframe.into(), &mut out) };
+        let n = unsafe {
+            rd_encode(
+                self.0,
+                frame.map_or(ptr::null(), |f| f.bgra.as_ptr()),
+                keyframe.into(),
+                &mut out,
+            )
+        };
         ensure!(n > 0 && !out.is_null(), "H.264 encoder returned {n}");
         // The packet remains owned by the codec until its next call.
         Ok(Bytes::copy_from_slice(unsafe {
