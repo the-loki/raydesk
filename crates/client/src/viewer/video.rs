@@ -65,6 +65,7 @@ pub(super) async fn receive(
     pc: Arc<RTCPeerConnection>,
     frame: Arc<Mutex<Option<Frame>>>,
     events: mpsc::UnboundedSender<Event>,
+    mut blocks: mpsc::Receiver<bytes::Bytes>,
 ) -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
     let (loss, mut lost) = mpsc::channel(1);
@@ -97,7 +98,7 @@ pub(super) async fn receive(
         let packet = tokio::select! {
             result=&mut worker=>return result?,
             Some(())=lost.recv()=>{wait_idr=true;continue},
-            packet=packets.read(&track, &pc)=>packet?,
+            packet=packets.read(&track, &pc, &mut blocks)=>packet?,
         };
         let h = packet.header;
         if next.is_some_and(|seq| seq != h.sequence_number)

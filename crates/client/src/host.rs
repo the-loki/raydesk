@@ -3,6 +3,7 @@ use crate::{
     codec::{Acceleration, Encoder},
     peer::{self, Peer},
     platform::{self, Capture, Input},
+    repair,
     signal::Signal,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -17,8 +18,10 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use webrtc::{
+    data_channel::RTCDataChannel,
     media::Sample,
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack,
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
     rtp_transceiver::rtp_sender::RTCRtpSender,
     track::track_local::track_local_static_rtp::TrackLocalStaticRTP,
@@ -103,10 +106,16 @@ pub async fn serve_once(
     let sender = peer.pc.add_track(track.clone()).await?;
     let (tx, mut input) = mpsc::channel::<Input>(256);
     let (file_tx, mut file_rx) = mpsc::channel(1);
+    let (repair_tx, repair_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
+        let repair_tx = repair_tx.clone();
         let tx = tx.clone();
         let file_tx = file_tx.clone();
         Box::pin(async move {
+            if dc.label() == repair::CHANNEL {
+                let _ = repair_tx.try_send(dc);
+                return;
+            }
             if dc.label() == "files" {
                 let _ = file_tx.try_send(crate::transfer::wire::Wire::open(dc).await);
                 return;
@@ -176,7 +185,7 @@ pub async fn serve_once(
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
             wire.serve(inbox, desktop.clipboard).await
         }));
-        let stream = stream(desktop.capture, options, track, sender, wake);
+        let stream = stream(desktop.capture, options, track, sender, wake, repair_rx);
         tokio::select! {
             result=&mut inputs=>result?,
             result=stream=>result,
@@ -196,7 +205,10 @@ async fn stream(
     track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
     wake: std::sync::mpsc::Receiver<Instant>,
+    mut repair_rx: mpsc::Receiver<Arc<RTCDataChannel>>,
 ) -> Result<()> {
+    let mut repair_until = Instant::now();
+    let mut repair_channel = None;
     let codec = peer::video_codec();
     let mut packets = rtp::packetizer::new_packetizer(
         1200,
@@ -216,6 +228,9 @@ async fn stream(
             result=&mut worker=>return result?,
             feedback=sender.read_rtcp()=>{
                 let (packets,_)=feedback?;
+                if packets.iter().any(|p|p.as_any().is::<TransportLayerNack>()) {
+                    repair_until = Instant::now() + Duration::from_secs(5);
+                }
                 if packets.iter().any(|p|p.as_any().is::<PictureLossIndication>()) {
                     keyframe.store(true,Ordering::Relaxed);
                 }
@@ -227,8 +242,17 @@ async fn stream(
                 }
                 // Timestamp this picture at capture time, including gaps between repaints.
                 packets.skip_samples((sample.duration.as_secs_f64()*f64::from(codec.clock_rate)).round() as u32);
-                for packet in packets.packetize(&sample.data, 0)? {
-                    track.write_rtp_with_extensions(&packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                if repair_channel.is_none() {
+                    repair_channel = repair_rx.try_recv().ok();
+                }
+                let repair = repair_channel.as_ref().filter(|_| Instant::now() < repair_until);
+                for group in packets.packetize(&sample.data, 0)?.chunks(repair::BLOCK) {
+                    for packet in group {
+                        track.write_rtp_with_extensions(packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                    }
+                    if let Some(dc) = repair && dc.buffered_amount().await < 16*1024 {
+                        let _ = dc.send(&repair::encode(group)).await;
+                    }
                 }
             }
         }

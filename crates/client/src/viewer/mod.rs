@@ -151,6 +151,23 @@ impl Session {
                 }),
             )
             .await?;
+        let repair = pc
+            .create_data_channel(
+                crate::repair::CHANNEL,
+                Some(RTCDataChannelInit {
+                    ordered: Some(false),
+                    max_retransmits: Some(0),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        let (tx, blocks) = mpsc::channel(64);
+        repair.on_message(Box::new(move |message| {
+            if !message.is_string && message.data.len() <= crate::repair::MAX_SIZE {
+                let _ = tx.try_send(message.data);
+            }
+            Box::pin(async {})
+        }));
         let dc = pc.create_data_channel("files", None).await?;
         let ready = (opened(&control), opened(&pointer), opened(&dc));
         let wire = Wire::open(dc).await;
@@ -160,7 +177,7 @@ impl Session {
             let track = timeout(Duration::from_secs(90), tracks.recv())
                 .await?
                 .context("远端未提供桌面画面")?;
-            video::receive(track, pc.clone(), self.frame, self.events.clone()).await
+            video::receive(track, pc.clone(), self.frame, self.events.clone(), blocks).await
         };
         let interaction = async {
             live.await?;

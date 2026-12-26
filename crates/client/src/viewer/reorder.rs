@@ -1,5 +1,7 @@
 use anyhow::Result;
+use bytes::Bytes;
 use std::{collections::HashMap, time::Duration};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 use webrtc::{
     peer_connection::RTCPeerConnection,
@@ -18,6 +20,7 @@ pub(super) struct Reorder {
     end: u16,
     pending: HashMap<u16, Packet>,
     deadline: Option<Instant>,
+    history: crate::repair::History,
 }
 
 impl Reorder {
@@ -31,15 +34,37 @@ impl Reorder {
         packet
     }
 
-    pub async fn read(&mut self, track: &TrackRemote, pc: &RTCPeerConnection) -> Result<Packet> {
+    async fn packet(
+        &self,
+        track: &TrackRemote,
+        blocks: &mut mpsc::Receiver<Bytes>,
+    ) -> Result<Packet> {
+        loop {
+            tokio::select! {
+                packet = track.read_rtp() => return Ok(packet?.0),
+                Some(data) = blocks.recv() => {
+                    if let Some(packet) = self.history.recover(&data) {
+                        return Ok(packet);
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn read(
+        &mut self,
+        track: &TrackRemote,
+        pc: &RTCPeerConnection,
+        blocks: &mut mpsc::Receiver<Bytes>,
+    ) -> Result<Packet> {
         loop {
             let packet = if let Some(deadline) = self.deadline {
                 let next = self.next.unwrap();
                 if let Some(packet) = self.pending.remove(&next) {
                     return Ok(self.advance(packet));
                 }
-                match timeout_at(deadline, track.read_rtp()).await {
-                    Ok(packet) => packet?.0,
+                match timeout_at(deadline, self.packet(track, blocks)).await {
+                    Ok(packet) => packet?,
                     Err(_) => {
                         let seq = *self
                             .pending
@@ -51,16 +76,17 @@ impl Reorder {
                     }
                 }
             } else {
-                track.read_rtp().await?.0
+                self.packet(track, blocks).await?
             };
 
             let seq = packet.header.sequence_number;
             let distance = seq.wrapping_sub(self.next.unwrap_or(seq)) as i16;
-            if distance == 0 {
-                return Ok(self.advance(packet));
-            }
             if distance < 0 {
                 continue;
+            }
+            self.history.remember(&packet);
+            if distance == 0 {
+                return Ok(self.advance(packet));
             }
             if distance > 512 {
                 self.pending.clear();
