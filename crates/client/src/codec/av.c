@@ -2,6 +2,7 @@
 #include <libavutil/opt.h>
 #include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,7 +69,8 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int nvenc, const char *va_
     c->height = h;
     c->time_base = (AVRational){1, fps};
     c->framerate = (AVRational){fps, 1};
-    c->gop_size = fps * 2;
+    // The host schedules recovery points only during motion or on request.
+    c->gop_size = INT_MAX;
     c->max_b_frames = 0;
     c->bit_rate = c->rc_max_rate = bitrate;
     c->rc_buffer_size = bitrate * 2 / fps;

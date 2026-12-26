@@ -16,6 +16,7 @@ static int64_t ns(void){
 
 int main(void){
     const int hz=getenv("FAST_MOTION") ? 240 : 120;
+    const int still=getenv("STILL_DESKTOP") != NULL;
     Display *d=XOpenDisplay(NULL);
     if(!d) return 2;
     int screen=DefaultScreen(d);
@@ -69,13 +70,15 @@ int main(void){
             if(e.type==KeyPress && e.xkey.keycode==key && !pressed){
                 pressed=1;
                 response=(response+1)&255;
+                if(still) next=0;
                 dirty=1;
             }
         }
         int64_t t=ns();
         if(t>=next){
-            unsigned long tick=(t-zero)*hz/1000000000;
+            unsigned long tick=still ? response*137UL : (unsigned long)((t-zero)*hz/1000000000);
             next=zero+(tick+1)*1000000000/hz;
+            if(still) next=zero+3600LL*1000000000;
             XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
             // A gray code makes distinct frames observable after lossy compression.
             tick&=4095;

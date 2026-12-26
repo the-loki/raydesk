@@ -12,6 +12,7 @@ use windows as platform;
 
 pub use platform::Decoder;
 
+#[derive(PartialEq)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,

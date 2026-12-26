@@ -12,6 +12,7 @@ import time
 import subprocess as sp
 
 COUNT=int(os.getenv("SAMPLES","100"))
+IDLE="--idle" in sys.argv
 def summary(values,digits=2):
     if not values:return {}
     ordered=sorted(values)
@@ -97,7 +98,7 @@ def browser(url,transfer):
         route="中继" if "--relay" in sys.argv else "直连"
         expect(page.locator("#route")).to_contain_text(route,timeout=15000)
         page.wait_for_function("document.querySelector('video').videoWidth === 1920")
-        page.wait_for_timeout(2000)
+        if not IDLE:page.wait_for_timeout(2000)
         if headed:
             page.locator("video").focus()
             wid=sp.check_output(["xdotool","search","--onlyvisible","--class","chromium"],env=env).decode().splitlines()[-1]
@@ -152,6 +153,31 @@ def native(url,work,transfer):
             return data
 
 
+def idle_quality(top):
+    from PIL import ImageGrab
+    from quality import score, tick
+    times=[.25,.75,1.5,2.5,3.5,6.5,8.5]
+    if "--long" in sys.argv:
+        times.extend([30,32.5,36,41])
+    traffic=[]
+    def pictures():
+        start=time.monotonic()
+        source=ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        for at in times:
+            time.sleep(max(0,start+at-time.monotonic()))
+            traffic.append(sum(int(f.read_text()) for f in Path("/sys/class/net").glob("*/statistics/tx_bytes")))
+            yield ImageGrab.grab(xdisplay=":92"),source
+    scores=score(pictures(),top,4)
+    sp.run(["xdotool","key","x"],env={**os.environ,"DISPLAY":":92"},check=True)
+    time.sleep(1.5)
+    source=ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+    screen=ImageGrab.grab(xdisplay=":92")
+    assert tick(source,0)==137 and tick(screen,top)==137, "The settled view did not change"
+    settled=score([(screen,source)],top,4)[0]
+    return {"width":1920,"height":1080,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
+            "idleMbps":(traffic[-1]-traffic[4])*8e-6/(times[-1]-times[4])}
+
+
 def observe(name,pid=None,begin=None):
     from Xlib import X, XK, display
     from Xlib.ext import xtest
@@ -169,6 +195,7 @@ def observe(name,pid=None,begin=None):
         return marker,stamp,press
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
+        if IDLE:return idle_quality(58 if pid else 143)
         time.sleep(2.5)
         if begin:begin()
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,5)
@@ -234,11 +261,13 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
-        if transfer:
+        if transfer or IDLE:
             assert viewer=="native" or "--headed" in sys.argv
+        assert not (transfer and IDLE)
         with network(work) as net,server(work,net) as url:
             code=register(url)
             fast = {"FAST_MOTION":"1"} if fps > 60 else {}
+            if IDLE:fast["STILL_DESKTOP"]="1"
             with process("target/qa/motion",env=fast), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
                 try:
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
@@ -256,17 +285,24 @@ def main():
                     engine="vaapi"
                 tag=f"-{fps}fps" if fps!=60 else ""
                 if netem:tag+="-netem"
+                if IDLE:tag+="-idle"
                 if transfer:tag+="-"+transfer.mode
                 base=ART/f"{display}-{engine}-{mode}{tag}"
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
-                data["samples"]=COUNT
+                data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem
                 base.with_suffix(".json").write_text(json.dumps(data,indent=2))
                 report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
                 assert (data["width"],data["height"])==(1920,1080)
+                if IDLE:
+                    assert data["idleMbps"] < 1, "Excessive idle bandwidth"
+                    if os.getenv("MIN_SSIM_Y"):
+                        assert min(data["ssimY"][2:]) >= float(os.environ["MIN_SSIM_Y"]), "Poor idle quality"
+                        assert data["settledY"] >= float(os.environ["MIN_SSIM_Y"]), "Poor quality after repaint"
+                    return
                 assert len(data["rt"])==COUNT
                 if netem and netem["DELAY"].endswith("ms"):
                     floor=2*float(netem["DELAY"][:-2])

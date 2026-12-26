@@ -1,6 +1,6 @@
 use crate::{
     api::{Machine, Server},
-    codec::{Acceleration, Encoder},
+    codec::{Acceleration, Encoder, Frame},
     input_wire::{Message, Sequence},
     peer::{self, Peer},
     platform::{self, Capture, Input},
@@ -272,6 +272,15 @@ async fn stream(
     }
 }
 
+// A sparse comparison decides whether to spend extra frames on fine detail.
+// Never suppress an update based on this estimate.
+fn large_change(frame: &Frame, previous: &Frame) -> bool {
+    const STEP: usize = 4 * 997;
+    let samples = frame.bgra.chunks(STEP).zip(previous.bgra.chunks(STEP));
+    let count = samples.len();
+    samples.filter(|(a, b)| a[..3] != b[..3]).count() * 64 > count
+}
+
 fn produce(
     mut capture: Box<dyn Capture>,
     options: HostOptions,
@@ -289,7 +298,10 @@ fn produce(
     let mut last = next - period;
     let mut encoder: Option<Encoder> = None;
     let mut bitrate = target.load(Ordering::Relaxed);
-    let mut initial_refresh = true;
+    let mut last_change = next;
+    let mut last_key = next;
+    let mut previous = None;
+    let mut refine = 0u32;
     let mut start = Instant::now();
     let mut samples = 0;
     let mut encoded = 0u64;
@@ -309,10 +321,19 @@ fn produce(
         let now = Instant::now();
         next = (next + period).max(now);
         let Ok(slot) = tx.try_reserve() else { continue };
-        let frame = capture.frame()?;
+        let frame = capture.frame()?.filter(|f| Some(f) != previous.as_ref());
+        let repaint = frame
+            .as_ref()
+            .zip(previous.as_ref())
+            .is_some_and(|(new, old)| large_change(new, old));
         let grabbed = Instant::now();
         let desired = target.load(Ordering::Relaxed);
-        if frame.is_some() && desired != bitrate {
+        let moving = now - last_change < (period * 2).max(Duration::from_millis(125));
+        if frame.is_some() {
+            last_change = now;
+        }
+        // Do not discard a sharp idle image to probe a higher bitrate.
+        if frame.is_some() && desired != bitrate && (moving || desired < bitrate) {
             bitrate = desired;
             if let Some(enc) = encoder.as_mut()
                 && !enc.bitrate(bitrate)
@@ -345,16 +366,32 @@ fn produce(
             }
             continue;
         };
-        let keyframe = force.swap(false, Ordering::Relaxed);
-        let data = match frame {
-            Some(frame) => enc.encode(&frame, keyframe)?,
-            None if keyframe || initial_refresh || now - last >= Duration::from_secs(1) => {
+        let keyframe = force.swap(false, Ordering::Relaxed)
+            || (moving && frame.is_some() && now - last_key >= Duration::from_secs(10));
+        let data = match &frame {
+            Some(frame) => enc.encode(frame, keyframe)?,
+            None if keyframe || refine > 0 || now - last >= Duration::from_secs(1) => {
                 enc.refresh(keyframe)?
             }
             None => continue,
         };
-        if samples > 0 {
-            initial_refresh = false;
+        // A single low-delay keyframe cannot carry a full desktop of small text.
+        // Reuse the last input briefly, then return to the one-second heartbeat.
+        if keyframe {
+            last_key = now;
+        }
+        let budget = (bitrate / (8 * options.fps)) as usize;
+        refine = if keyframe && data.len() < budget / 2 {
+            1
+        } else if keyframe || repaint {
+            options.fps * 3 / 2
+        } else if frame.is_some() {
+            refine.saturating_sub(1).max(2)
+        } else {
+            refine.saturating_sub(1)
+        };
+        if frame.is_some() {
+            previous = frame;
         }
         encoded += data.len() as u64;
         slot.send(Sample {

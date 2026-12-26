@@ -30,7 +30,7 @@ impl Codec {
             .profile(Profile::Baseline)
             .bitrate(BitRate::from_bps(bitrate))
             .max_frame_rate(FrameRate::from_hz(fps as f32))
-            .intra_frame_period(IntraFramePeriod::from_num_frames(fps * 2))
+            .intra_frame_period(IntraFramePeriod::auto())
             .complexity(Complexity::Low)
             .rate_control_mode(RateControlMode::Bitrate)
             .skip_frames(false);
