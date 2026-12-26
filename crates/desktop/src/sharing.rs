@@ -10,7 +10,7 @@ pub(super) struct Sharing {
     name: Entity<Field>,
     code: Entity<Field>,
     machine: Option<Arc<Machine>>,
-    unattended: bool,
+    options: HostOptions,
     status: String,
     task: Option<Task<()>>,
     pending: Option<oneshot::Sender<bool>>,
@@ -44,7 +44,7 @@ impl Desk {
             name,
             code,
             machine,
-            unattended: false,
+            options: HostOptions::default(),
             status,
             task: None,
             pending: None,
@@ -150,10 +150,7 @@ impl Desk {
         let Some(machine) = share.machine.clone() else {
             return;
         };
-        let options = HostOptions {
-            unattended: share.unattended,
-            ..Default::default()
-        };
+        let options = share.options.clone();
         self.focus.focus(w, cx);
         share.status = "正在连接服务器…".into();
         share.task = Some(cx.spawn_in(w, async move |this, cx| {
@@ -221,7 +218,7 @@ impl Desk {
             share.pending = None;
             share.task = None;
             share.status = "共享已停止".into();
-            share.unattended = false;
+            share.options.unattended = false;
         }
     }
 
@@ -270,7 +267,7 @@ impl Desk {
                         Err(e) => share.status = format!("无法解除配对，{e}"),
                     }
                     share.confirm_remove = false;
-                    share.unattended = false;
+                    share.options = HostOptions::default();
                 }
                 cx.notify();
             });
@@ -280,6 +277,35 @@ impl Desk {
 }
 
 impl Sharing {
+    fn video_options(&self, cx: &Context<Desk>) -> Div {
+        let mut choices = row();
+        for (id, fps, mbps) in [("low", 30, 5), ("balanced", 60, 15), ("fast", 120, 30)] {
+            choices = choices.child(
+                button(
+                    id,
+                    format!("{fps} FPS"),
+                    self.options.fps == fps,
+                    cx,
+                    move |s, _, _| {
+                        let host = s.sharing.as_mut().unwrap();
+                        host.options.fps = fps;
+                        host.options.mbps = mbps;
+                    },
+                )
+                .flex_1(),
+            );
+        }
+        col()
+            .gap_2()
+            .child(
+                row()
+                    .justify_between()
+                    .child(label("画面帧率上限"))
+                    .child(label(format!("码率上限 {} Mbit/s", self.options.mbps))),
+            )
+            .child(choices)
+    }
+
     pub(super) fn render(&self, server: &Entity<Field>, busy: bool, cx: &Context<Desk>) -> Div {
         let active = self.task.is_some();
         let side=col().w(relative(0.4)).h_full().justify_between().bg(rgb(0x16295e))
@@ -328,7 +354,13 @@ impl Sharing {
                     "共享已关闭".into()
                 } else {
                     self.status.clone()
-                }));
+                }))
+                .when(active, |form| {
+                    form.child(label(format!(
+                        "画面上限   {} FPS  ·  {} Mbit/s",
+                        self.options.fps, self.options.mbps
+                    )))
+                });
             if self.confirm_remove {
                 form = form
                     .child(label(
@@ -357,7 +389,7 @@ impl Sharing {
                             ),
                     );
                 } else {
-                    form = form.child(label(if self.unattended {
+                    form = form.child(label(if self.options.unattended {
                         "已允许组织成员免确认连接"
                     } else {
                         "每次连接都需要本机确认"
@@ -369,10 +401,11 @@ impl Sharing {
                 );
             } else {
                 form = form
+                    .child(self.video_options(cx))
                     .child(
                         button(
                             "unattended",
-                            if self.unattended {
+                            if self.options.unattended {
                                 "无人值守    已开启"
                             } else {
                                 "无人值守    已关闭"
@@ -381,7 +414,7 @@ impl Sharing {
                             cx,
                             |s, _, _| {
                                 let h = s.sharing.as_mut().unwrap();
-                                h.unattended = !h.unattended;
+                                h.options.unattended = !h.options.unattended;
                             },
                         )
                         .justify_between()
@@ -392,12 +425,16 @@ impl Sharing {
                                 .rounded_full()
                                 .p(px(3.))
                                 .flex()
-                                .bg(rgb(if self.unattended { BLUE } else { 0x96a5bf }))
-                                .when(self.unattended, |e| e.justify_end())
+                                .bg(rgb(if self.options.unattended {
+                                    BLUE
+                                } else {
+                                    0x96a5bf
+                                }))
+                                .when(self.options.unattended, |e| e.justify_end())
                                 .child(div().size(px(14.)).bg(white()).rounded_full()),
                         ),
                     )
-                    .child(label(if self.unattended {
+                    .child(label(if self.options.unattended {
                         "仅本次共享期间免确认，系统可能另行请求授权。"
                     } else {
                         "连接前需要你在本机确认。"

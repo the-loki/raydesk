@@ -40,7 +40,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             xdo("mousemove", "--window", wid, x, y, "click", 1)
             time.sleep(.35)
 
-        with process(BIN / "raydesk", env=env) as p:
+        host_log = work / "host.log"
+        with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as p:
             window(p)
             screenshot("pair")
             xdo("type", "Study")
@@ -53,6 +54,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert json.loads(machine.read_text())["enrollment"]["id"] == 1
             assert machine.stat().st_mode & 0o077 == 0
             print("GPUI enrolled the local desktop.")
+            click(850, 355)
+            screenshot("high-rate")
             xdo("key", "Return")
             expect(connect).to_be_enabled(timeout=10000)
             connect.click()
@@ -65,26 +68,28 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             time.sleep(.7)
             connect.click()
             time.sleep(.6)
-            click(820, 448)
+            click(820, 466)
             page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
+            assert "1152x800 120fps" in host_log.read_text(), "High frame rate was not applied"
             screenshot("sharing")
             page.screenshot(path=ART / "browser-controls-gpui.png")
             xdo("key", "Escape")
             expect(page.locator("#session")).to_be_hidden(timeout=5000)
             print("Approval shared a real desktop. Stop ended the session.")
-        with process(BIN / "raydesk", env=env) as p:
+        with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as p:
             window(p)
             screenshot("remembered")
-            click(842, 379)
+            click(842, 420)
             xdo("key", "Return")
             connect.click(timeout=12000)
             page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
+            assert "1152x800 60fps" in host_log.read_text(), "The default frame rate should be 60"
             disconnect.click()
             time.sleep(.8)
             xdo("key", "Escape")
             print("Saved pairing and explicit unattended mode passed.")
             time.sleep(.3)
-            click(734, 535)
+            click(734, 580)
             screenshot("unpair")
             click(735, 453)
             wait_for(lambda: not machine.exists(), 4)
