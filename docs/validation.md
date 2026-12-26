@@ -59,3 +59,7 @@ Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制�
 ## 复测部署
 
 执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。测试不发布端口，使用内部域名、临时 CA 和随机生成的凭据。Chromium 检查注册码和会话 Cookie，通过 HTTPS、WSS 和强制 TURN 控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。
+
+## 原生 Wayland 主控
+
+`./dev xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native` 在嵌套 Sway 中启动 GPUI，关闭 XWayland，主控进程不设置 DISPLAY。测试从外层窗口输入，在合成器内读取像素，对端使用独立 X11 桌面。末尾可加 `--relay`。测试覆盖登录、已配对机器、画面、鼠标、键盘、断开和跨桌面文本、PNG、文件剪贴板。这里的 Vulkan 适配器是 Mesa llvmpipe。禁用 Vulkan 后该 Sway 虚拟环境未绘出窗口。
