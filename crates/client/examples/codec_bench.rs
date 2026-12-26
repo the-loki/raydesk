@@ -5,6 +5,8 @@ use std::time::Instant;
 fn main() -> Result<()> {
     let backend = match std::env::args().nth(1).as_deref() {
         Some("nvenc") => Acceleration::Nvidia,
+        #[cfg(target_os = "linux")]
+        Some("vaapi") => Acceleration::Vaapi,
         Some("cpu") => Acceleration::Software,
         _ => Acceleration::Auto,
     };

@@ -1,8 +1,18 @@
 use super::*;
-use std::{ffi::c_void, ptr};
+use std::{
+    ffi::{CString, c_char, c_void},
+    ptr,
+};
 
 unsafe extern "C" {
-    fn rd_encoder(w: u32, h: u32, fps: u32, bitrate: u32, gpu: i32) -> *mut c_void;
+    fn rd_encoder(
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate: u32,
+        nvenc: i32,
+        va_device: *const c_char,
+    ) -> *mut c_void;
     fn rd_encode(c: *mut c_void, pixels: *const u8, keyframe: i32, out: *mut *const u8) -> i32;
     fn rd_decoder() -> *mut c_void;
     fn rd_decode(
@@ -24,6 +34,21 @@ impl Drop for Codec {
     }
 }
 
+fn render_nodes() -> Vec<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("RAYDESK_RENDER_NODE") {
+        return vec![path.into()];
+    }
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"renderD"))
+        .map(|entry| entry.path())
+        .collect();
+    nodes.sort_unstable();
+    nodes
+}
+
 impl Codec {
     pub(super) fn open(
         w: u32,
@@ -32,14 +57,26 @@ impl Codec {
         bitrate: u32,
         acceleration: Acceleration,
     ) -> Result<(Self, &'static str)> {
-        if acceleration != Acceleration::Software {
-            let gpu = unsafe { rd_encoder(w, h, fps, bitrate, 1) };
+        if matches!(acceleration, Acceleration::Auto | Acceleration::Nvidia) {
+            let gpu = unsafe { rd_encoder(w, h, fps, bitrate, 1, ptr::null()) };
             if !gpu.is_null() {
                 return Ok((Self(gpu), "NVENC"));
             }
             ensure!(acceleration != Acceleration::Nvidia, "NVENC unavailable");
         }
-        let cpu = unsafe { rd_encoder(w, h, fps, bitrate, 0) };
+        if acceleration != Acceleration::Software {
+            for node in render_nodes() {
+                let Some(node) = node.to_str().and_then(|path| CString::new(path).ok()) else {
+                    continue;
+                };
+                let gpu = unsafe { rd_encoder(w, h, fps, bitrate, 0, node.as_ptr()) };
+                if !gpu.is_null() {
+                    return Ok((Self(gpu), "VA-API"));
+                }
+            }
+            ensure!(acceleration != Acceleration::Vaapi, "VA-API unavailable");
+        }
+        let cpu = unsafe { rd_encoder(w, h, fps, bitrate, 0, ptr::null()) };
         ensure!(!cpu.is_null(), "libx264 unavailable");
         Ok((Self(cpu), "x264"))
     }

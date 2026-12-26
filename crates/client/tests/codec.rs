@@ -47,3 +47,26 @@ fn an_idle_stream_can_refresh_its_last_image_for_a_new_decoder() {
     assert_eq!((blue.width, blue.height), (320, 240));
     assert!(blue.bgra[0] > 180 && blue.bgra[2] < 20);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a VA-API H.264 encoder"]
+fn vaapi_exposes_each_frame_without_delay_and_can_recover_an_idle_viewer() {
+    let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, Acceleration::Vaapi).unwrap();
+    assert_eq!(enc.backend, "VA-API");
+    let mut dec = Decoder::new().unwrap();
+    for n in 0..15 {
+        let pixels = sample(1920, 1080, n % 2 == 0);
+        let data = enc.encode(&pixels, n == 0 || n == 7).unwrap();
+        if n == 7 {
+            dec = Decoder::new().unwrap();
+        }
+        let out = dec.decode(&data).unwrap().unwrap();
+        assert_eq!((out.width, out.height), (1920, 1080));
+        assert!(out.bgra[if n % 2 == 0 { 2 } else { 0 }] > 180);
+        assert!(out.bgra[1] < 24);
+    }
+    let mut fresh = Decoder::new().unwrap();
+    let out = fresh.decode(&enc.refresh(true).unwrap()).unwrap().unwrap();
+    assert!(out.bgra[2] > 180 && out.bgra[0] < 24);
+}

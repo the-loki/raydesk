@@ -1,5 +1,6 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/opt.h>
+#include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 typedef struct {
     AVCodecContext *ctx;
     AVFrame *frame;
+    AVFrame *hardware;
     AVPacket *packet;
     struct SwsContext *converter;
     int64_t pts;
@@ -16,6 +18,7 @@ void rd_video_free(Video *v) {
     if (!v) return;
     sws_freeContext(v->converter);
     av_packet_free(&v->packet);
+    av_frame_free(&v->hardware);
     av_frame_free(&v->frame);
     avcodec_free_context(&v->ctx);
     free(v);
@@ -36,8 +39,28 @@ static Video *allocate(const AVCodec *codec) {
     return v;
 }
 
-Video *rd_encoder(int w, int h, int fps, int bitrate, int gpu) {
-    const AVCodec *codec = avcodec_find_encoder_by_name(gpu ? "h264_nvenc" : "libx264");
+static int setup_vaapi(Video *v, const char *path) {
+    AVBufferRef *device = NULL;
+    if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, path, NULL, 0) < 0) return -1;
+    AVCodecContext *c = v->ctx;
+    c->hw_frames_ctx = av_hwframe_ctx_alloc(device);
+    av_buffer_unref(&device);
+    v->hardware = av_frame_alloc();
+    if (!c->hw_frames_ctx || !v->hardware) return -1;
+    AVHWFramesContext *frames = (AVHWFramesContext *)c->hw_frames_ctx->data;
+    frames->format = c->pix_fmt = AV_PIX_FMT_VAAPI;
+    frames->sw_format = AV_PIX_FMT_NV12;
+    frames->width = c->width;
+    frames->height = c->height;
+    frames->initial_pool_size = 4;
+    av_opt_set(c->priv_data, "async_depth", "1", 0);
+    av_opt_set(c->priv_data, "idr_interval", "0", 0);
+    return av_hwframe_ctx_init(c->hw_frames_ctx);
+}
+
+Video *rd_encoder(int w, int h, int fps, int bitrate, int nvenc, const char *va_device) {
+    const AVCodec *codec = avcodec_find_encoder_by_name(
+        nvenc ? "h264_nvenc" : va_device ? "h264_vaapi" : "libx264");
     Video *v = allocate(codec);
     if (!v) return NULL;
     AVCodecContext *c = v->ctx;
@@ -50,27 +73,31 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int gpu) {
     c->bit_rate = c->rc_max_rate = bitrate;
     c->rc_buffer_size = bitrate * 2 / fps;
     c->flags |= AV_CODEC_FLAG_LOW_DELAY;
-    c->pix_fmt = gpu ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P;
-    av_opt_set(c->priv_data, "profile", "baseline", 0);
-    av_opt_set(c->priv_data, "forced-idr", "1", 0);
-    if (gpu) {
+    c->pix_fmt = nvenc ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P;
+    if (av_opt_set(c->priv_data, "profile", va_device ? "constrained_baseline" : "baseline", 0) < 0) goto fail;
+    if (!va_device) av_opt_set(c->priv_data, "forced-idr", "1", 0);
+    if (nvenc) {
         av_opt_set(c->priv_data, "preset", "p1", 0);
         av_opt_set(c->priv_data, "tune", "ull", 0);
         av_opt_set(c->priv_data, "rc", "cbr", 0);
         av_opt_set(c->priv_data, "delay", "0", 0);
         av_opt_set(c->priv_data, "zerolatency", "1", 0);
+    } else if (va_device) {
+        if (setup_vaapi(v, va_device) < 0) goto fail;
     } else {
         c->thread_count = 4;
         av_opt_set(c->priv_data, "preset", "ultrafast", 0);
         av_opt_set(c->priv_data, "tune", "zerolatency", 0);
         av_opt_set(c->priv_data, "x264-params", "repeat-headers=1:scenecut=0", 0);
-        v->converter = sws_getContext(w, h, AV_PIX_FMT_BGRA, w, h, c->pix_fmt, SWS_FAST_BILINEAR, NULL, NULL, NULL);
-        if (!v->converter) goto fail;
     }
     AVFrame *f = v->frame;
     f->width = w;
     f->height = h;
-    f->format = c->pix_fmt;
+    f->format = va_device ? AV_PIX_FMT_NV12 : c->pix_fmt;
+    if (!nvenc) {
+        v->converter = sws_getContext(w, h, AV_PIX_FMT_BGRA, w, h, f->format, SWS_FAST_BILINEAR, NULL, NULL, NULL);
+        if (!v->converter) goto fail;
+    }
     if (avcodec_open2(c, codec, NULL) < 0 || av_frame_get_buffer(f, 32) < 0) goto fail;
     return v;
 fail:
@@ -91,6 +118,12 @@ int rd_encode(Video *v, const uint8_t *pixels, int keyframe, const uint8_t **out
         if (sws_scale(v->converter, in, steps, 0, f->height, f->data, f->linesize) != f->height) return -1;
     } else {
         for (int i=0;i<f->height;i++) memcpy(f->data[0]+i*f->linesize[0],pixels+i*stride,stride);
+    }
+    if (v->hardware) {
+        av_frame_unref(v->hardware);
+        if (av_hwframe_get_buffer(v->ctx->hw_frames_ctx, v->hardware, 0) < 0 ||
+            av_hwframe_transfer_data(v->hardware, f, 0) < 0) return -1;
+        f = v->hardware;
     }
     f->pts = v->pts++;
     f->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;

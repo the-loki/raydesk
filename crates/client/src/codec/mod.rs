@@ -23,6 +23,8 @@ pub enum Acceleration {
     Auto,
     Software,
     Nvidia,
+    #[cfg(target_os = "linux")]
+    Vaapi,
 }
 
 pub struct Encoder {

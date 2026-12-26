@@ -63,3 +63,19 @@ Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制�
 ## 原生 Wayland 主控
 
 `./dev xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native` 在嵌套 Sway 中启动 GPUI，关闭 XWayland，主控进程不设置 DISPLAY。测试从外层窗口输入，在合成器内读取像素，对端使用独立 X11 桌面。末尾可加 `--relay`。测试覆盖登录、已配对机器、画面、鼠标、键盘、断开和跨桌面文本、PNG、文件剪贴板。这里的 Vulkan 适配器是 Mesa llvmpipe。禁用 Vulkan 后该 Sway 虚拟环境未绘出窗口。
+
+## 硬件编码与回退
+
+Linux 默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk-host run --cpu` 可以强制使用 x264。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
+
+```sh
+./dev cargo build --locked --release --workspace --bins --example codec_bench
+./dev target/release/examples/codec_bench cpu
+./dev gpu target/release/examples/codec_bench nvenc
+export RAYDESK_RENDER_NODE=/dev/dri/renderD129
+./dev render cargo test --locked -p raydesk-client --test codec -- --include-ignored
+./dev render target/release/examples/codec_bench vaapi
+./dev render tests/perf.sh --headed
+```
+
+编解码基准在预热 30 帧后记录 600 帧耗时，包含像素格式转换、设备传输和编码器输出等待。每帧都由软件解码并验证测试色块。该结果不含采集、传输与窗口呈现时间。构建环境需要驱动支持，`./dev render` 把选定的渲染节点交给容器，`./dev gpu` 使用 NVIDIA 容器运行时。

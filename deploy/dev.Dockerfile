@@ -19,7 +19,7 @@ RUN apt-get -o Acquire::Retries=4 update && apt-get -o Acquire::Retries=4 instal
     dbus-x11 openbox xcompmgr xdg-desktop-portal-gtk python3-gi gir1.2-gtk-3.0 xvfb x11-utils x11-apps xauth xdotool xclip wl-clipboard \
     fonts-noto-cjk fonts-dejavu-core sway swaybg grim foot wayland-utils \
     pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr \
-    libgl1-mesa-dri mesa-vulkan-drivers coturn ffmpeg iproute2 procps \
+    libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver vainfo coturn ffmpeg iproute2 procps \
     && rm -rf /var/lib/apt/lists/*
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python3 -m venv --system-site-packages /opt/qa && \
