@@ -1,0 +1,59 @@
+"""Pool repeated observations of the same scenario and preserve run-to-run variation."""
+import json
+from pathlib import Path
+from statistics import median
+import sys
+
+
+def summary(values, digits=2):
+    if not values:
+        return {}
+    ordered = sorted(values)
+    return {f"p{p}":round(ordered[int((len(ordered)-1)*p/100+.5)],digits)
+            for p in (50,90,95,99,100)}
+
+
+def combined(runs):
+    first = runs[0]
+    result = {"runs":len(runs), "samples":sum(r["samples"] for r in runs)}
+    for key in ("targetFps","targetMbps","encoder","width","height","presentedWidth",
+                "presentedHeight","transfer","transferBytes","netem"):
+        if any(r.get(key) != first.get(key) for r in runs):
+            raise ValueError(f"Non-comparable {key}")
+        if key in first:
+            result[key] = first[key]
+    route = str(first.get("route","")).split(" ")[0]
+    if any(str(r.get("route","")).split(" ")[0] != route for r in runs):
+        raise ValueError("Different connection paths")
+    result["route"] = route
+    for key in ("rt","intervals","toHost","toViewer","transferRt","ssimY"):
+        if key in first:
+            if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
+                raise ValueError("Incomplete sample count")
+            result[key] = summary([x for r in runs for x in r[key]],4 if key=="ssimY" else 2)
+    for key in ("distinctFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY"):
+        if key in first:
+            values = [r[key] for r in runs]
+            result["fps" if key == "distinctFps" else key] = [round(min(values),4),round(max(values),4)]
+    if "usage" in first:
+        for metric in ("pssMiB","cpuCores"):
+            result[metric] = {}
+            for role in ("host","controller"):
+                values = [r["usage"][role][metric] for r in runs]
+                result[metric][role] = None if None in values else round(median(values),3)
+    return result
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    rows = {}
+    for directory in sorted(root.glob("*/*")):
+        paths = sorted(p for p in directory.glob("*.json") if p.stem.isdecimal())
+        if paths:
+            rows[str(directory.relative_to(root))] = combined([json.loads(p.read_text()) for p in paths])
+    if not rows:
+        raise SystemExit("No recorded scenarios")
+    (root/"combined.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False)+"\n")
+    for name,row in rows.items():
+        print(name, row["runs"], row.get("fps",row.get("decodeFps","idle")),
+              *[row.get("rt",{}).get(p,"-") for p in ("p50","p95","p99")],row.get("ssimY",{}).get("p50","-"))

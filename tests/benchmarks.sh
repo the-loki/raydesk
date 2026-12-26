@@ -1,0 +1,79 @@
+#!/bin/sh
+# Orchestrate isolated runs serially. The workloads and analysis all run in Docker.
+set -eu
+cd "$(dirname "$0")/.."
+output=target/qa/${RESULTS:-benchmarks}
+samples=${SAMPLES:-160}
+rounds=${REPEATS:-3}
+if [ "$#" = 0 ]; then set -- cpu; fi
+
+measure() {
+    scenario=$1
+    fps=$2
+    mbps=$3
+    shift 3
+    path=$output/$suite/$scenario/$i
+    mkdir -p "$output/$suite/$scenario"
+    echo "$suite/$scenario $i/$rounds"
+    case "$suite" in
+        network|limited|transfer)
+            RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=10ms \
+                tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
+        *)
+            ./dev $adapter env "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
+                tests/perf.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
+    esac
+}
+
+for suite do
+    i=1
+    while [ "$i" -le "$rounds" ]; do
+        adapter=gpu
+        case "$suite" in
+            cpu|vaapi)
+                if [ "$suite" = cpu ]; then
+                    adapter=
+                    measure native 60 30 --native --cpu
+                    measure chromium 60 30 --headed --cpu
+                else
+                    adapter=render
+                    measure native 60 30 --native
+                    measure chromium 60 30 --headed
+                fi ;;
+            nvenc)
+                measure native 60 30 --native
+                measure chromium 60 30 --headed
+                measure native120 120 30 --native
+                measure scaled120 120 30 --native --scaled ;;
+            relay)
+                measure native 60 30 --native --relay
+                measure chromium 60 30 --headed --relay ;;
+            stages)
+                measure native120 120 30 --native --stages
+                measure chromium 60 30 --headed --stages
+                measure callback 60 30 ;;
+            firefox)
+                adapter=
+                measure window 60 30 --firefox --cpu --headed
+                measure callback 60 30 --firefox --cpu ;;
+            network|limited)
+                if [ "$suite" = network ]; then rate=60mbit; loss=0.5%; else rate=12mbit; loss=0.2%; fi
+                measure native 60 30 --native
+                measure chromium 60 30 --headed ;;
+            transfer)
+                rate=20mbit
+                loss=0.1%
+                for action in upload download; do
+                    measure "native-$action" 60 15 --native "--$action"
+                    measure "chromium-$action" 60 15 --headed "--$action"
+                done ;;
+            idle)
+                measure native 60 15 --idle --long --native
+                measure chromium 60 15 --idle --long --headed ;;
+            *)
+                echo "Unknown benchmark suite $suite" >&2; exit 2 ;;
+        esac
+        i=$((i+1))
+    done
+done
+./dev python tests/results.py "$output"

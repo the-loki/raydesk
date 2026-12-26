@@ -211,3 +211,19 @@ Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接
 ```
 
 使用 Playwright 对应的 Linux Firefox，独立浏览器配置不加载 WebRTC H.264 插件。测试通过页面注册、登录和配对，用 VP8 检查远端画面、键鼠、路径、2 MiB 文件收发和文本框发送中文。额外的性能测试分别记录视频帧回调的时刻、实际窗口中的变色和帧率。两种浏览器的窗口测试均按测试色块定位视频上边缘，避免标题栏高度影响画质对比。系统剪贴板权限与图片、文件粘贴在 Chromium 中验证。
+
+## 重复实验
+
+`tests/benchmarks.sh` 串行启动容器，默认三轮，每组每轮 160 次或自定义次数。每轮自动保留原始记录、分位数和本地日志。用新的 `RESULTS` 目录名隔离不同批次，防止上一次实验的记录参与汇总。日志仅用于本地排查。
+
+```sh
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh cpu
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh nvenc relay stages
+RAYDESK_RENDER_NODE=/dev/dri/renderD129 SAMPLES=160 REPEATS=3 tests/benchmarks.sh vaapi
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh firefox
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh network limited transfer
+REPEATS=1 tests/benchmarks.sh idle
+./dev python tests/results.py target/qa/benchmarks
+```
+
+`nvenc`、`relay`、`stages`、`network`、`limited`、`transfer` 和 `idle` 使用 NVIDIA 容器运行时。网络组分别使用上文的 60 和 12 Mbit/s 条件，并发文件组使用 20 Mbit/s 条件。默认输出目录为 `target/qa/benchmarks`。汇总工具按场景核对编码器、尺寸、路径、带宽等条件，将多轮输入样本合并后排序，取最接近 `(样本数-1)×分位` 的下标，恰好居中时向上取整。帧率报告各轮最小值和最大值。资源用量取各轮中位数。独立帧率实验和分段实验不混合计算。

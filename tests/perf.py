@@ -2,6 +2,7 @@
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
 from usage import Usage, named
+from results import summary
 from pathlib import Path
 from contextlib import nullcontext
 import json
@@ -17,12 +18,6 @@ IDLE="--idle" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
-def summary(values,digits=2):
-    if not values:return {}
-    ordered=sorted(values)
-    return {f"p{p}":round(ordered[min(len(ordered)-1,int((len(ordered)-1)*p/100+.5))],digits)
-            for p in (50,90,95,99,100)}
-
 def rss(pid):
     with open(f"/proc/{pid}/status") as f:
         for line in f:
@@ -343,7 +338,8 @@ def main():
                 if SCALED:tag+="-scaled"
                 if STAGES:tag+="-stages"
                 if transfer:tag+="-"+transfer.mode
-                base=ART/f"{display}-{engine}-{mode}{tag}"
+                base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
+                base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
