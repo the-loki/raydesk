@@ -118,7 +118,101 @@ def pixel(page, channel):
     }""", arg=channel, timeout=15000)
 
 
-def operate(page):
+def exchange_files(page, work):
+    page.get_by_role("button",name="文件",exact=True).click()
+    payload=bytes(range(256))*8192+b"file-tail"
+    page.get_by_label("发送文件",exact=True).set_input_files(
+        {"name":"测试包.dat","mimeType":"application/octet-stream","buffer":payload})
+    target=work/"inbox"/"测试包.dat"
+    page.locator("video").click()
+    pixel(page,1)
+    wait_for(lambda:target.exists(),20)
+    assert target.read_bytes()==payload
+    entry=page.get_by_role("button",name="下载 测试包.dat")
+    expect(entry).to_be_enabled()
+    with page.expect_download(timeout=15000) as event:
+        entry.click()
+    assert event.value.suggested_filename=="测试包.dat"
+    assert event.value.path().read_bytes()==payload
+    page.get_by_role("button",name="关闭工具面板").click()
+    print("Bidirectional 2 MiB transfer with concurrent input passed.")
+
+
+def exchange_clipboard(page,work):
+    from io import BytesIO
+    from PIL import Image
+    def read(fmt):
+        return sp.check_output(["xclip","-selection","clipboard","-out","-t",fmt],timeout=5,stderr=sp.DEVNULL)
+    def put(fmt,data):
+        sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    page.get_by_role("button",name="剪贴板",exact=True).click()
+    send=page.get_by_role("button",name="发送到远端",exact=True)
+    pull=page.get_by_role("button",name="取回到本机",exact=True)
+    status=page.locator("#file-status")
+    text="来自主控的文字 🌏\n第二行"
+    page.evaluate("(t)=>navigator.clipboard.writeText(t)",text)
+    send.click()
+    expect(status).to_have_text("已更新远端剪贴板")
+    assert read("UTF8_STRING").decode()==text
+    remote="远端数据 — hello"
+    put("UTF8_STRING",remote.encode())
+    pull.click()
+    expect(status).to_have_text("已复制到本机")
+    assert page.evaluate("navigator.clipboard.readText()")==remote
+    page.evaluate("""async ()=>{
+        const c=document.createElement('canvas')
+        c.width=50; c.height=30
+        const g=c.getContext('2d')
+        g.fillStyle='#6766e1';g.fillRect(0,0,50,30)
+        const blob=await new Promise(r=>c.toBlob(r))
+        await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])
+    }""")
+    send.click()
+    expect(status).to_have_text("已更新远端剪贴板")
+    image=Image.open(BytesIO(read("image/png"))).convert("RGB")
+    assert image.size==(50,30) and image.getpixel((3,3))==(103,102,225)
+    png=BytesIO()
+    Image.new("RGB",(23,45),(24,88,222)).save(png,"PNG")
+    put("image/png",png.getvalue())
+    pull.click()
+    expect(status).to_have_text("已复制到本机")
+    result=page.evaluate("""async ()=>{
+        const blob=await (await navigator.clipboard.read())[0].getType('image/png')
+        const bitmap=await createImageBitmap(blob)
+        const ctx=document.createElement('canvas').getContext('2d')
+        ctx.drawImage(bitmap,0,0)
+        return [bitmap.width,bitmap.height,...ctx.getImageData(0,0,1,1).data]
+    }""")
+    assert result==[23,45,24,88,222,255],result
+    source=work/"源 文件.txt"
+    source.write_bytes(b"file from remote clipboard")
+    put("text/uri-list",(source.as_uri()+"\r\n").encode())
+    with page.expect_download() as event:
+        pull.click()
+    assert event.value.path().read_bytes()==source.read_bytes()
+    page.get_by_role("button",name="关闭工具面板").click()
+    page.locator("video").focus()
+    page.evaluate("navigator.clipboard.writeText('actual keyboard paste')")
+    page.keyboard.press("Control+v")
+    def paste_arrived():
+        try:
+            return read("UTF8_STRING")==b"actual keyboard paste"
+        except sp.CalledProcessError:
+            return False
+    wait_for(paste_arrived,4)
+    page.evaluate("""()=>{
+        const transfer=new DataTransfer()
+        transfer.items.add(new File(['from the browser'],'来自浏览器.txt',{type:'text/plain'}))
+        document.querySelector('video').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,cancelable:true}))
+    }""")
+    target=work/"inbox"/"来自浏览器.txt"
+    wait_for(target.exists)
+    assert target.read_bytes()==b"from the browser"
+    wait_for(lambda:target.as_uri() in read("text/uri-list").decode())
+    print("Browser and system clipboard text, PNG and files passed.")
+
+
+def operate(page,work):
     connect = page.get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=8000)
     page.screenshot(path=ART/"devices.png")
@@ -133,6 +227,8 @@ def operate(page):
     print("Selected ICE path",page.locator("#route").inner_text())
     page.screenshot(path=ART/("relay.png" if "--relay" in sys.argv else "session.png"))
     print("Real video, click and key feedback passed.")
+    exchange_files(page,work)
+    exchange_clipboard(page,work)
     from Xlib import display
     remote=display.Display()
     page.locator("video").focus()
@@ -162,7 +258,12 @@ def main():
                 print("Browser registration, login and pairing passed.")
                 with process(sys.executable, "tests/surface.py"), host(work,url,code) as service:
                     assert service.poll() is None
-                    operate(page)
+                    try:
+                        operate(page,work)
+                    except Exception:
+                        print("File status",page.locator("#file-status").text_content())
+                        page.screenshot(path=ART/"failure.png")
+                        raise
                     assert not errors,errors
             finally:
                 page.screenshot(path=ART/"last.png")

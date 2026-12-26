@@ -1,3 +1,4 @@
+import {transfers} from './transfer.js'
 const $ = id => document.getElementById(id)
 
 export function connect(device, finish, notice) {
@@ -17,6 +18,11 @@ export function connect(device, finish, notice) {
     $('route').textContent = '正在连接'
     $('quality').textContent = ''
     view.hidden = false
+    $('tools').hidden = true
+    $('file-status').textContent = ''
+    $('inbox').replaceChildren()
+    $('progress').hidden = true
+    $('clip-text').value = ''
 
     function close(message) {
         if (lifecycle.signal.aborted) return
@@ -78,6 +84,7 @@ export function connect(device, finish, notice) {
             pc.addTransceiver('video', {direction:'recvonly'})
             control = pc.createDataChannel('control')
             pointer = pc.createDataChannel('pointer', {ordered:false, maxRetransmits:0})
+            transfers(pc.createDataChannel('files'), on, notice, input)
             const offer = await pc.createOffer()
             await pc.setLocalDescription(offer)
             signal.send(JSON.stringify(offer))
@@ -150,6 +157,7 @@ export function connect(device, finish, notice) {
     })
     for (const name of ['keydown','keyup']) {
         on(video,name,e => {
+            if (e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.shiftKey) return
             e.preventDefault()
             if (!e.repeat) input({type:'key',code:e.code,down:name==='keydown'})
         })

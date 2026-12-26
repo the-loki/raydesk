@@ -1,0 +1,295 @@
+const $ = id => document.getElementById(id)
+const chunk = 16 * 1024
+const maxBlob = 64 * 1024 ** 2
+
+function pretty(bytes) {
+    if (bytes < 1024) return bytes + ' B'
+    if (bytes < 1024**2) return (bytes / 1024).toFixed(1) + ' KiB'
+    return (bytes / 1024**2).toFixed(1) + ' MiB'
+}
+
+export function transfers(dc, on, notice, input) {
+    dc.binaryType = 'arraybuffer'
+    dc.bufferedAmountLowThreshold = 64 * 1024
+    let busy = false, wake, failed
+    const queue = []
+    function stop(error) {
+        failed = error
+        wake?.()
+    }
+    dc.onclose = () => stop(new Error('文件通道已关闭'))
+    dc.onmessage = ({data}) => {
+        if (!busy || queue.length >= 512 || (data.byteLength ?? data.length) > chunk) {
+            stop(new Error('传输状态异常，请重新连接'))
+            dc.close()
+            return
+        }
+        queue.push(data)
+        wake?.()
+    }
+    function signal(data) { dc.send(JSON.stringify(data)) }
+    async function receive() {
+        if (!queue.length && !failed) {
+            await new Promise(resolve => {
+                const timeout = setTimeout(() => stop(new Error('文件传输超时')), 40000)
+                wake = () => { clearTimeout(timeout); wake = null; resolve() }
+            })
+        }
+        if (failed) throw failed
+        const data = queue.shift()
+        if (typeof data !== 'string') return data
+        const message = JSON.parse(data)
+        if (message.type === 'error') throw new Error(message.message)
+        return message
+    }
+    async function expect(type) {
+        const msg = await receive()
+        if (msg.type !== type) throw new Error('传输顺序异常')
+        return msg
+    }
+
+    function progress(text, n, size) {
+        $('file-status').textContent = text
+        $('progress').hidden = size === undefined
+        if (size !== undefined) {
+            $('progress').max = size || 1
+            $('progress').value = n || 0
+        }
+    }
+    async function run(task) {
+        if (busy) return notice('请等待当前传输完成')
+        if (dc.readyState !== 'open') return notice('文件通道尚未就绪')
+        busy = true
+        try {
+            await task()
+        } catch (err) {
+            console.error("文件交换异常",err.message)
+            if (err.name !== 'AbortError') {
+                progress(err.message)
+                notice(err.message)
+            }
+        } finally {
+            busy = false
+        }
+    }
+    async function send(blob, kind, name = '', more = false) {
+        if (blob.size > 8*1024**3) throw new Error('单个文件不能超过 8 GiB')
+        signal({type:'send', kind, name, size:blob.size, more})
+        await expect('ready')
+        const reader = blob.stream().getReader()
+        let sent = 0
+        try {
+            while (true) {
+                const {value, done} = await reader.read()
+                if (done) break
+                for (let i = 0; i < value.length; i += chunk) {
+                    if (dc.bufferedAmount > 256*1024 - chunk) {
+                        await new Promise((resolve, reject) => {
+                            const timeout = setTimeout(() => reject(new Error('上传超时')), 25000)
+                            dc.onbufferedamountlow = () => { clearTimeout(timeout); resolve() }
+                        })
+                    }
+                    const part = value.subarray(i, i + chunk)
+                    dc.send(part)
+                    sent += part.length
+                }
+                progress('正在发送 ' + name, sent, blob.size)
+            }
+            signal({type:'end'})
+        } catch (e) {
+            if (dc.readyState === 'open') signal({type:'error'})
+            throw e
+        } finally {
+            reader.releaseLock()
+        }
+        const {name:saved} = await expect('saved')
+        progress(kind === 'file' ? '已发送 ' + saved : '已更新远端剪贴板')
+    }
+
+    async function download(file) {
+        let writer
+        if (file.size > maxBlob) {
+            if (!window.showSaveFilePicker) throw new Error('大文件请使用桌面端，或支持直接保存的浏览器')
+            const handle = await window.showSaveFilePicker({suggestedName:file.name})
+            writer = await handle.createWritable()
+        }
+        try {
+            signal({type:'get',name:file.name})
+            const offer = await expect('send')
+            if (offer.kind !== 'file' || offer.name !== file.name || offer.size !== file.size) {
+                signal({type:'error'})
+                throw new Error('文件已更改，请刷新列表')
+            }
+            const blob = await read(offer, writer)
+            if (writer) await writer.close()
+            else save(blob, file.name)
+            signal({type:'saved'})
+            progress('已接收 ' + file.name)
+        } catch (e) {
+            if (writer) await writer.abort().catch(() => {})
+            throw e
+        }
+    }
+
+    async function read(offer, writer) {
+        const {size, name} = offer
+        if (!Number.isSafeInteger(size) || size < 0 || size > (writer ? 8*1024**3 : maxBlob)) {
+            signal({type:'error'})
+            throw new Error('大小超出限制，请使用桌面端')
+        }
+        signal({type:'ready'})
+        let received = 0
+        const parts = []
+        for (;;) {
+            const block = await receive()
+            if (block.type === 'end') break
+            if (!(block instanceof ArrayBuffer) || received+block.byteLength > size) throw new Error('文件内容异常')
+            if (writer) await writer.write(block)
+            else parts.push(block)
+            received += block.byteLength
+            if (received % (256*1024) === 0) progress('正在接收 ' + name, received, size)
+        }
+        if (received !== size) throw new Error('文件不完整')
+        return writer ? null : new Blob(parts, {type:offer.kind === 'png' ? 'image/png' : 'application/octet-stream'})
+    }
+    function save(blob, name) {
+        const link = document.createElement('a')
+        link.download = name
+        link.href = URL.createObjectURL(blob)
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+    }
+
+    async function list() {
+        signal({type:'list'})
+        const files = []
+        let batch
+        do {
+            batch = await expect('items')
+            files.push(...batch.entries)
+        } while (batch.more && files.length <= 1024)
+        $('inbox').replaceChildren(...files.map(file => {
+            const row = document.createElement('li')
+            const name = document.createElement('span')
+            name.textContent = file.name
+            const size = document.createElement('small')
+            size.textContent = pretty(file.size)
+            const button = document.createElement('button')
+            button.className = 'link'
+            button.textContent = '下载'
+            button.setAttribute('aria-label','下载 ' + file.name)
+            button.onclick = () => run(() => download(file))
+            row.append(name, size, button)
+            return row
+        }))
+        $('inbox-empty').hidden = !!files.length
+    }
+
+    function panel(files) {
+        $('tools').hidden = false
+        $('file-tools').hidden = !files
+        $('clip-tools').hidden = files
+        if (!busy) progress('')
+    }
+
+    async function sendClipboard() {
+        if (!navigator.clipboard) throw new Error('需要 HTTPS，或使用下方文本框')
+        const items = navigator.clipboard.read ? await navigator.clipboard.read() : []
+        for (const type of ['image/png','text/plain']) {
+            const item = items.find(value => value.types.includes(type))
+            if (item) return send(await item.getType(type),type === 'image/png' ? 'png' : 'text')
+        }
+        const text = await navigator.clipboard.readText()
+        if (!text) throw new Error('请在远程画面中按 Ctrl+V 粘贴文件')
+        await send(new Blob([text]),'text')
+    }
+
+    async function pull() {
+        signal({type:'pull'})
+        for (let i=0;i<32;i++) {
+            const offer = await expect('send')
+            if (!['text','png','copy'].includes(offer.kind) || (offer.kind !== 'copy' && offer.more)) {
+                signal({type:'error'})
+                throw new Error('无法识别远端剪贴板')
+            }
+            const data = await read(offer)
+            signal({type:'saved'})
+            if (offer.kind === 'copy') {
+                save(data,offer.name)
+                progress('已下载 ' + offer.name)
+            } else {
+                try {
+                    if (offer.kind === 'text') await navigator.clipboard.writeText(await data.text())
+                    else await navigator.clipboard.write([new ClipboardItem({'image/png':data})])
+                    progress('已复制到本机')
+                } catch {
+                    if (offer.kind === 'text') {
+                        $('clip-text').value = await data.text()
+                        $('clip-text').select()
+                        progress('请按 Ctrl+C 复制选中的内容')
+                    } else {
+                        save(data,'raydesk.png')
+                        progress('浏览器未允许写入，图片已下载')
+                    }
+                }
+            }
+            if (!offer.more) return
+        }
+        throw new Error('文件数量超出限制')
+    }
+
+    on($('clipboard'),'click', () => panel(false))
+    on($('send-clip'),'click', () => run(sendClipboard))
+    on($('pull-clip'),'click', () => run(pull))
+    on($('send-text'),'click', () => run(async () => {
+        await send(new Blob([$('clip-text').value]),'text')
+        $('clip-text').value = ''
+    }))
+    on($('screen'),'paste',e => {
+        const files = [...e.clipboardData.files]
+        const text = e.clipboardData.getData('text/plain')
+        e.preventDefault()
+        input({type:'reset'})
+        run(async () => {
+            if (files.length === 1 && files[0].type === 'image/png' && files[0].name === 'image.png') {
+                await send(files[0],'png')
+            } else if (files.length) {
+                if (files.length > 32) throw new Error('一次最多复制 32 个文件')
+                for (const [n,file] of files.entries()) await send(file,'copy',file.name,n+1<files.length)
+            } else if (text) await send(new Blob([text]),'text')
+            else throw new Error('剪贴板中没有可发送的内容')
+            for (const [code,down] of [['ControlLeft',true],['KeyV',true],['KeyV',false],['ControlLeft',false]]) {
+                input({type:'key',code,down})
+            }
+        })
+    })
+
+    on($('files'), 'click', () => {
+        panel(true)
+        run(list)
+    })
+    on($('tools-close'),'click', () => {
+        $('tools').hidden = true
+        $('screen').focus()
+    })
+    on($('reload-files'), 'click', () => run(list))
+    on($('upload'), 'change', event => {
+        const files = [...event.target.files]
+        event.target.value = ''
+        run(async () => {
+            for (const file of files) await send(file, 'file', file.name)
+            await list()
+        })
+    })
+    on($('stage'),'dragover', e => e.preventDefault())
+    on($('stage'),'drop',e => {
+        e.preventDefault()
+        const files = [...e.dataTransfer.files]
+        if (!files.length) return
+        panel(true)
+        run(async () => {
+            for (const file of files) await send(file, 'file', file.name)
+            await list()
+        })
+    })
+}

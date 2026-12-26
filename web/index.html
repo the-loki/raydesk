@@ -49,10 +49,31 @@
   <main id="session" hidden>
     <div class="toolbar">
       <img src="/logo.svg" alt="Raydesk"><b id="device-title"></b><span id="route"></span><span id="quality"></span>
-      <button id="fullscreen">全屏</button><button id="end">断开</button>
+      <button id="clipboard">剪贴板</button><button id="files">文件</button><button id="fullscreen">全屏</button><button id="end">断开</button>
     </div>
     <section id="stage"><video id="screen" autoplay muted playsinline tabindex="0" aria-label="远程桌面"></video>
       <p id="waiting" role="status"></p>
+      <aside id="tools" hidden>
+        <button id="tools-close" class="dismiss" aria-label="关闭工具面板">×</button>
+        <section id="file-tools">
+          <h2>文件传输</h2>
+          <p>将文件拖到画面中，或从本机选择文件。</p>
+          <label class="file-pick">发送文件<input type="file" multiple id="upload"></label>
+          <header><b>远端收件箱</b><button id="reload-files" class="link">刷新</button></header>
+          <ul id="inbox"></ul><p id="inbox-empty">还没有收到文件</p>
+        </section>
+        <section id="clip-tools" hidden>
+          <h2>剪贴板</h2>
+          <p>交换文本和图片。将文件粘贴到画面即可发送，取回的文件会下载到本机。</p>
+          <div class="clip-actions">
+            <button id="send-clip" class="primary">发送到远端</button>
+            <button id="pull-clip">取回到本机</button>
+          </div>
+          <label>手动传递文本<textarea id="clip-text" rows="5" placeholder="也可在这里粘贴文本"></textarea></label>
+          <button id="send-text" class="link">发送文本</button>
+        </section>
+        <p id="file-status" role="status"></p><progress id="progress" hidden></progress>
+      </aside>
     </section>
   </main>
   <dialog id="pairing">

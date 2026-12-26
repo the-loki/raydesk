@@ -15,6 +15,10 @@ macro_rules! asset {
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .route(
+            "/transfer.js",
+            asset!("transfer.js", "text/javascript; charset=utf-8"),
+        )
+        .route(
             "/session.js",
             asset!("session.js", "text/javascript; charset=utf-8"),
         )

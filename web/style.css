@@ -110,3 +110,19 @@ dialog p { font-size: 14px; margin: 12px 0 0 }
     #quality { display:none }
     .machine { padding:20px 14px; gap:12px }
 }
+#tools { position:absolute; z-index:1; inset:0 0 0 auto; width:min(374px,100vw); background:white; overflow:auto; padding:26px; box-shadow:-10px 0 40px #080d1c38; font-size:14px }
+#tools h2 { margin-bottom:10px }
+#tools header { margin-top:28px }
+#inbox { list-style:none; padding:0; margin:8px 0 0 }
+#inbox li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; padding:12px 0; border-top:1px solid var(--line); gap:8px; overflow-wrap:anywhere }
+#inbox small { color:var(--muted) }
+#inbox-empty { text-align:center; padding:28px 0; background:var(--wash); border-radius:8px }
+#file-status { margin-top:24px; overflow-wrap:anywhere }
+#progress { width:100%; accent-color:var(--accent) }
+.file-pick { position:relative; background:var(--accent); color:white; border-radius:8px; cursor:pointer; text-align:center; padding:12px 8px }
+.file-pick:focus-within { outline:3px solid #81a6ff }
+.file-pick input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0 }
+.clip-actions { display:flex; align-items:center; margin-top:20px; gap:12px }
+.clip-actions button { width:50%; min-height:42px; border-radius:9px; padding:0 4px }
+.clip-actions button:not(.primary) { background:#eaf0ff; color:#204ed1 }
+#clip-text { resize:vertical; margin-bottom:8px }

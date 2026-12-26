@@ -1,0 +1,107 @@
+use super::*;
+use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
+use std::io::Cursor;
+
+#[derive(Default)]
+pub struct Clipboard(Option<arboard::Clipboard>);
+
+impl Clipboard {
+    pub fn new() -> Self {
+        Self(None)
+    }
+
+    fn system(&mut self) -> Result<&mut arboard::Clipboard> {
+        if self.0.is_none() {
+            self.0 = Some(arboard::Clipboard::new()?);
+        }
+        Ok(self.0.as_mut().unwrap())
+    }
+
+    pub fn set_files(&mut self, paths: &[PathBuf]) -> Result<()> {
+        ensure!(
+            !paths.is_empty() && paths.len() <= 32,
+            "一次最多复制 32 个文件"
+        );
+        self.system()?.set().file_list(paths)?;
+        Ok(())
+    }
+
+    pub fn set(&mut self, kind: Kind, data: Vec<u8>) -> Result<()> {
+        match kind {
+            Kind::Text => {
+                ensure!(data.len() as u64 <= TEXT_MAX, "文本过长");
+                let text = String::from_utf8(data)?;
+                ensure!(!text.contains('\0'), "文本包含空字符");
+                self.system()?.set_text(text)?;
+            }
+            Kind::Png => {
+                ensure!(data.len() as u64 <= PNG_MAX, "图片过大");
+                let (w, h) = ImageReader::with_format(Cursor::new(&data), ImageFormat::Png)
+                    .into_dimensions()?;
+                ensure!(
+                    w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
+                    "图片尺寸过大"
+                );
+                let rgba =
+                    image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
+                self.system()?.set_image(arboard::ImageData {
+                    width: w as usize,
+                    height: h as usize,
+                    bytes: rgba.into_raw().into(),
+                })?;
+            }
+            _ => bail!("不支持的剪贴板内容"),
+        }
+        Ok(())
+    }
+
+    pub fn read(&mut self) -> Result<Vec<Outgoing>> {
+        let system = self.system()?;
+        if let Ok(paths) = system.get().file_list()
+            && !paths.is_empty()
+        {
+            ensure!(paths.len() <= 32, "一次最多复制 32 个文件");
+            let mut result = Vec::new();
+            for path in &paths {
+                ensure!(path.is_absolute(), "文件路径无效");
+                #[cfg(windows)]
+                ensure!(!path.to_string_lossy().starts_with(r"\\"), "只允许本地文件");
+                let mut file = Outgoing::local(path, Kind::Copy)?;
+                file.offer.more = result.len() + 1 < paths.len();
+                result.push(file);
+            }
+            return Ok(result);
+        }
+        let (kind, data) = if let Ok(pixels) = system.get_image() {
+            ensure!(
+                pixels.width <= 8192
+                    && pixels.height <= 8192
+                    && pixels.width * pixels.height <= 16_777_216,
+                "图片尺寸过大"
+            );
+            let mut data = vec![];
+            PngEncoder::new(&mut data).write_image(
+                &pixels.bytes,
+                pixels.width as u32,
+                pixels.height as u32,
+                ExtendedColorType::Rgba8,
+            )?;
+            (Kind::Png, data)
+        } else {
+            (
+                Kind::Text,
+                system
+                    .get_text()
+                    .context("剪贴板中没有文本、图片或文件")?
+                    .into_bytes(),
+            )
+        };
+        let offer = Offer {
+            kind,
+            size: data.len() as u64,
+            name: String::new(),
+            more: false,
+        };
+        Ok(vec![Outgoing::new(offer, Cursor::new(data))?])
+    }
+}

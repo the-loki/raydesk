@@ -135,7 +135,7 @@ action('copy-code', async () => {
         $('copy-code').textContent = '请按 Ctrl+C 复制'
     }
 })
-for (const button of document.querySelectorAll('.dismiss')) {
+for (const button of document.querySelectorAll('dialog .dismiss')) {
     button.addEventListener('click', () => button.closest('dialog').close())
 }
 refresh().catch(error => {

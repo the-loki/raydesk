@@ -100,9 +100,15 @@ pub async fn serve_once(
     ));
     let sender = peer.pc.add_track(track.clone()).await?;
     let (tx, mut input) = mpsc::channel::<Input>(256);
+    let (file_tx, mut file_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
         let tx = tx.clone();
+        let file_tx = file_tx.clone();
         Box::pin(async move {
+            if dc.label() == "files" {
+                let _ = file_tx.try_send(crate::transfer::wire::Wire::open(dc).await);
+                return;
+            }
             let pointer = dc.label() == "pointer";
             if !pointer && dc.label() != "control" {
                 return;
@@ -149,10 +155,16 @@ pub async fn serve_once(
             }
             Ok::<(), anyhow::Error>(())
         });
+        let inbox = options.inbox.clone();
+        let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            let wire = file_rx.recv().await.context("文件通道已关闭")?;
+            wire.serve(inbox).await
+        }));
         let stream = stream(desktop.capture, options, track, sender);
         tokio::select! {
             result=&mut inputs=>result?,
             result=stream=>result,
+            result=files=>result?,
         }
     };
     tokio::select! {
