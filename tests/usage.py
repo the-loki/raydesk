@@ -7,9 +7,9 @@ import time
 def named(command):
     for comm in Path("/proc").glob("[0-9]*/comm"):
         try:
-            if comm.read_text().strip() == command:
+            if comm.read_text().strip() == command or (comm.parent / "exe").readlink().name == command:
                 yield int(comm.parent.name)
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
             pass
 
 
@@ -24,7 +24,7 @@ class Usage:
         for pid in pids:
             try:
                 self.pids[pid] = ticks(pid)
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
                 pass
         self.start = time.monotonic()
 

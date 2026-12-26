@@ -80,10 +80,11 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
     if (!vp8 && av_opt_set(c->priv_data, "profile", va_device ? "constrained_baseline" : "baseline", 0) < 0) goto fail;
     if (!vp8 && !va_device) av_opt_set(c->priv_data, "forced-idr", "1", 0);
     if (vp8) {
-        c->thread_count = 6;
+        c->thread_count = 4;
+        c->slices = 4;
         c->rc_min_rate = bitrate;
         av_opt_set(c->priv_data, "deadline", "realtime", 0);
-        av_opt_set(c->priv_data, "cpu-used", "8", 0);
+        av_opt_set(c->priv_data, "cpu-used", "12", 0);
         av_opt_set(c->priv_data, "lag-in-frames", "0", 0);
     } else if (nvenc) {
         av_opt_set(c->priv_data, "preset", "p1", 0);

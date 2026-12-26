@@ -1,7 +1,8 @@
 """Count CPU time, shared memory proportion and resident memory of a process."""
 import os
 import time
-from usage import Usage
+from pathlib import Path
+from usage import Usage, named
 
 measurement = Usage([os.getpid()])
 start = time.process_time()
@@ -14,4 +15,6 @@ assert result["rssMiB"] >= result["pssMiB"] - 1
 assert result["pssMiB"] >= 7
 assert result["cpuSeconds"] >= .10
 assert 0 < result["cpuCores"] < 1.5
-print("CPU time and proportional memory sampling passed.")
+# Browser workers change the process name but still execute the browser binary.
+assert os.getpid() in named(Path("/proc/self/exe").resolve().name)
+print("CPU time, proportional memory and executable matching passed.")

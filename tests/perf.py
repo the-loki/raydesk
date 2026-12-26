@@ -16,6 +16,7 @@ COUNT=int(os.getenv("SAMPLES","100"))
 IDLE="--idle" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
+FIREFOX="--firefox" in sys.argv
 def summary(values,digits=2):
     if not values:return {}
     ordered=sorted(values)
@@ -87,8 +88,8 @@ def browser(url,transfer):
     server=process("Xvfb",":92","-screen","0","1920x1270x24","-nolisten","tcp") if headed else nullcontext()
     with server, sync_playwright() as pw:
         if headed:wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-        if "--firefox" in sys.argv:
-            driver=pw.firefox.launch()
+        if FIREFOX:
+            driver=pw.firefox.launch(headless=not headed,env=env)
         else:
             driver=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=not headed,env=env,
                 args=["--window-position=0,0","--window-size=1920,1270","--disable-background-timer-throttling","--disable-renderer-backgrounding"])
@@ -107,11 +108,13 @@ def browser(url,transfer):
         if not IDLE:page.wait_for_timeout(2000)
         if headed:
             page.locator("video").focus()
-            wid=sp.check_output(["xdotool","search","--onlyvisible","--class","chromium"],env=env).decode().splitlines()[-1]
+            wid=sp.check_output(["xdotool","search","--onlyvisible","--name","Raydesk"],env=env).decode().splitlines()[-1]
+            rect=page.locator("video").bounding_box()
+            assert rect["width"]==1920 and rect["height"]>=1080, "expected a 1:1 viewport"
             sp.run(["xdotool","windowfocus",wid],env=env,check=True)
             download=page.expect_download(timeout=90000) if transfer and transfer.download else nullcontext()
             with download as event:
-                data=observe("chromium",begin=lambda:transfer.web(page) if transfer else None)
+                data=observe("firefox" if FIREFOX else "chromium",begin=lambda:transfer.web(page) if transfer else None)
             if transfer:
                 if event:
                     assert event.value.suggested_filename==transfer.source.name
@@ -191,7 +194,7 @@ def idle_quality(top):
 
 def start_usage():
     return {"host":Usage(named("raydesk-host")),
-            "controller":Usage(named("raydesk" if "--native" in sys.argv else "chromium"))}
+            "controller":Usage(named("raydesk" if "--native" in sys.argv else "firefox" if FIREFOX else "chromium"))}
 
 
 def finish_usage(usage):
@@ -208,8 +211,15 @@ def observe(name,pid=None,begin=None):
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
     divisor=2 if SCALED else 1
-    top=84 if SCALED else 58 if pid else 143
-    line=top+52//divisor if pid else 223
+    def browser_top():
+        # Browser chrome varies by engine. Find the 144-pixel red marker on screen.
+        data=root.get_image(32,0,1,500,X.ZPixmap,0xffffffff).data
+        run=0
+        for y in range(500):
+            run=run+1 if data[y*4+2]>180 and data[y*4+1]<75 else 0
+            if run==128:return y-run+1
+    top=84 if SCALED else 58 if pid else wait_for(browser_top)
+    line=top+52//divisor
     def sample():
         data=root.get_image(0,line,768,1,X.ZPixmap,0xffffffff).data
         pos=52//divisor*4
@@ -219,7 +229,7 @@ def observe(name,pid=None,begin=None):
         return marker,stamp,press
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
-        if IDLE:return idle_quality(58 if pid else 143)
+        if IDLE:return idle_quality(top)
         time.sleep(2.5)
         if begin:begin()
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,5)
@@ -291,9 +301,9 @@ def main():
     engine="gpu" if "--cpu" not in sys.argv else "cpu"
     viewer="native" if "--native" in sys.argv else "browser"
     display="window" if "--headed" in sys.argv else "vulkan" if "--vulkan" in sys.argv else viewer
-    if "--firefox" in sys.argv:
-        assert display=="browser" and engine=="cpu", "Use --firefox --cpu for the VP8 video callback test"
-        display="firefox"
+    if FIREFOX:
+        assert viewer=="browser" and engine=="cpu", "Use --firefox --cpu for the VP8 test"
+        display="firefox-window" if "--headed" in sys.argv else "firefox"
     netem={key:os.environ[key] for key in ("DELAY","RATE","LOSS") if key in os.environ}
     fps=int(os.getenv("FPS","60"))
     mbps=int(os.getenv("MBPS","30"))
@@ -322,7 +332,7 @@ def main():
                 backend=re.search(r"(?:H\.264|VP8) (\S+) 1920x1080 (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
                 if engine == "cpu":
-                    assert backend[1]==("libvpx" if display=="firefox" else "x264")
+                    assert backend[1]==("libvpx" if FIREFOX else "x264")
                 else:
                     assert backend[1] in ("NVENC","VA-API"), "Hardware encoding unavailable. Try --cpu."
                 if backend[1]=="VA-API":
