@@ -14,7 +14,7 @@ pub struct Copy {
 pub enum Message {
     Ordered(Input),
     Early(Copy),
-    Motion(Input),
+    Motion(Copy),
 }
 
 impl Message {
@@ -24,7 +24,10 @@ impl Message {
         }
         if let Ok(event) = serde_json::from_slice::<Input>(data) {
             return match (&event, pointer) {
-                (Input::Move { .. }, true) => Some(Self::Motion(event)),
+                (Input::Move { .. }, true) => Some(Self::Motion(Copy {
+                    order: 0,
+                    input: event,
+                })),
                 (Input::Move { .. }, false) | (_, true) => None,
                 (_, false) => Some(Self::Ordered(event)),
             };
@@ -33,7 +36,10 @@ impl Message {
             return None;
         }
         let copy: Copy = serde_json::from_slice(data).ok()?;
-        (!matches!(copy.input, Input::Move { .. })).then_some(Self::Early(copy))
+        Some(match copy.input {
+            Input::Move { .. } => Self::Motion(copy),
+            _ => Self::Early(copy),
+        })
     }
 }
 
@@ -44,6 +50,7 @@ pub struct Sequence {
     ordered: u64,
     applied: u64,
     pending: BTreeMap<u64, Input>,
+    motion: BTreeMap<u64, Input>,
 }
 
 impl Sequence {
@@ -53,7 +60,23 @@ impl Sequence {
         mut emit: impl FnMut(Input) -> Result<()>,
     ) -> Result<()> {
         let Copy { order, input } = match message {
-            Message::Motion(event) => return emit(event),
+            Message::Motion(Copy { order, input }) => {
+                if order <= self.applied {
+                    return emit(input);
+                }
+                // Coalesce motion behind the button it follows, even if the
+                // datagrams themselves arrived out of sequence.
+                if order - self.applied <= COPY_LIMIT as u64 {
+                    if let (Input::Move { seq, .. }, Some(Input::Move { seq: old, .. })) =
+                        (&input, self.motion.get(&order))
+                        && seq.wrapping_sub(*old) as i32 <= 0
+                    {
+                        return Ok(());
+                    }
+                    self.motion.insert(order, input);
+                }
+                return Ok(());
+            }
             Message::Early(copy) => copy,
             Message::Ordered(input) => {
                 self.ordered += 1;
@@ -70,11 +93,14 @@ impl Sequence {
             self.pending.entry(order).or_insert(input);
             return Ok(());
         }
-        emit(input)?;
-        self.applied += 1;
-        while let Some(input) = self.pending.remove(&(self.applied + 1)) {
+        let mut next = Some(input);
+        while let Some(input) = next {
             emit(input)?;
             self.applied += 1;
+            if let Some(motion) = self.motion.remove(&self.applied) {
+                emit(motion)?;
+            }
+            next = self.pending.remove(&(self.applied + 1));
         }
         Ok(())
     }

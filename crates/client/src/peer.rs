@@ -48,6 +48,7 @@ pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
 pub(crate) struct Remote {
     sdp: RTCSessionDescription,
     pending: Vec<Value>,
+    ordered_motion: bool,
 }
 
 impl Remote {
@@ -61,6 +62,7 @@ impl Remote {
             }
             ensure!(msg["type"] == kind, "视频协商失败");
             return Ok(Self {
+                ordered_motion: msg["orderedMotion"] == true,
                 sdp: serde_json::from_value(msg)?,
                 pending,
             });
@@ -182,7 +184,8 @@ impl Peer {
         Ok(Self { pc, state })
     }
 
-    pub async fn negotiate(&self, link: &mut Signal, offer: Option<Remote>) -> Result<()> {
+    /// Returns whether the remote host accepts motion tied to earlier buttons.
+    pub async fn negotiate(&self, link: &mut Signal, offer: Option<Remote>) -> Result<bool> {
         let offerer = offer.is_none();
         let pc = &self.pc;
         if offerer {
@@ -201,9 +204,11 @@ impl Peer {
         if !offerer {
             let answer = pc.create_answer(None).await?;
             pc.set_local_description(answer.clone()).await?;
-            link.outgoing.send(serde_json::to_value(answer)?).await?;
+            let mut message = serde_json::to_value(answer)?;
+            message["orderedMotion"] = json!(true);
+            link.outgoing.send(message).await?;
         }
-        Ok(())
+        Ok(remote.ordered_motion)
     }
 
     async fn add(&self, msg: Value) -> Result<()> {

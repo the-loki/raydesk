@@ -294,6 +294,61 @@ def delayed_input(page, work):
     print("Lost copies retried, delivered once in order and stopped after acknowledgement.")
 
 
+def delayed_drag(page,work):
+    # Motion can overtake a reliable press and its redundant copies.
+    page.evaluate("""() => {
+        const send = RTCDataChannel.prototype.send
+        const held = []
+        RTCDataChannel.prototype.send = function(data) {
+            if (typeof data === 'string' && ['control','pointer'].includes(this.label)) {
+                const event = JSON.parse(data)
+                if ((event.input || event).type === 'button') {
+                    held.push(()=>send.call(this,data))
+                    return
+                }
+            }
+            return send.call(this,data)
+        }
+        window.flushDrag = () => {
+            RTCDataChannel.prototype.send = send
+            for (const release of held) release()
+            return held.length
+        }
+    }""")
+    log=work/"buttons"
+    log.write_text("")
+    box=page.locator("video").bounding_box()
+    y=box["y"]+box["height"]/2
+    center=box["x"]+box["width"]/2
+    delta=min(box["width"],box["height"]*4/3)/4
+    page.mouse.move(center-delta,y)
+    page.mouse.down()
+    page.mouse.move(center,y)
+    page.mouse.up()
+    page.mouse.move(center+delta,y)
+    page.wait_for_timeout(120)
+    assert page.evaluate("window.flushDrag()")>=4
+    check_drag(work)
+
+
+def check_drag(work,screen=None):
+    log=work/"buttons"
+    wait_for(lambda:len(log.read_text().splitlines())>=2,2)
+    clicks=log.read_text().splitlines()
+    assert len(clicks)==2,clicks
+    for line, event, x in zip(clicks,["ButtonPress","ButtonRelease"],[200,400]):
+        kind,px,py=line.split()
+        assert kind==event and abs(int(px)-x)<3 and abs(int(py)-300)<3,clicks
+    from Xlib import display
+    connection=display.Display(screen)
+    try:
+        root=connection.screen().root
+        wait_for(lambda:abs(root.query_pointer().root_x-600)<3,2)
+    finally:
+        connection.close()
+    print("An overtaking pointer preserved the drag endpoints and final position.")
+
+
 def resize_desktop(page):
     from Xlib import display
     from Xlib.ext import randr
@@ -356,6 +411,7 @@ def operate(page,work):
     print("Full screen browser video and overlay toolbar passed.")
     resize_desktop(page)
     delayed_input(page,work)
+    delayed_drag(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.

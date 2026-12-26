@@ -207,7 +207,8 @@ impl Session {
         let dc = pc.create_data_channel("files", None).await?;
         let ready = (opened(&control), opened(&pointer), opened(&dc));
         let wire = Wire::open(dc).await;
-        timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
+        let ordered_motion =
+            timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
         let (connected, live) = oneshot::channel();
         let stream = async {
             let (track, receiver) = timeout(Duration::from_secs(90), tracks.recv())
@@ -240,6 +241,7 @@ impl Session {
                 self.events.clone(),
             )));
             let mut order = 0u64;
+            let mut after_button = 0;
             let mut copies = std::collections::BTreeMap::<u64, Retry>::new();
             loop {
                 let (id, deadline) = copies
@@ -264,12 +266,21 @@ impl Session {
                     }
                     event=self.input.recv()=> {
                         let Some(event)=event else {return Ok(())};
-                        let text=serde_json::to_string(&event)?;
                         if matches!(&event,Input::Move{..}) {
-                            if pointer.buffered_amount().await<=8192 { pointer.send_text(text).await?; }
+                            if pointer.buffered_amount().await<=8192 {
+                                let text = if after_button == 0 {
+                                    serde_json::to_string(&event)?
+                                } else {
+                                    serde_json::to_string(&input_wire::Copy { order:after_button, input:event })?
+                                };
+                                pointer.send_text(text).await?;
+                            }
                         } else {
-                            control.send_text(text).await?;
+                            control.send_text(serde_json::to_string(&event)?).await?;
                             order+=1;
+                            if ordered_motion && matches!(&event, Input::Button{..}) {
+                                after_button=order;
+                            }
                             if copies.len()<input_wire::COPY_LIMIT {
                                 let text = serde_json::to_string(&input_wire::Copy {order,input:event})?;
                                 let now = Instant::now();

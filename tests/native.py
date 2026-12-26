@@ -1,5 +1,5 @@
 """Two independent X servers for a real GPUI controller and host."""
-from browser import ART, BIN, host, network, process, server, wait_for
+from browser import ART, BIN, check_drag, host, network, process, server, wait_for
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import http.cookiejar
@@ -164,6 +164,11 @@ def resize_video(wid,work):
     wait_for(lambda:pixel(1))
     pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
     assert "x:400 y:300" in pos,pos
+    (work/"buttons").write_text("")
+    xdo("mousemove","--window",wid,200,358,"mousedown",1,
+        "mousemove","--window",wid,400,358,"mouseup",1,
+        "mousemove","--window",wid,600,358)
+    check_drag(work,":91")
     xdo("key","x")
     wait_for(lambda:pixel(0))
     if os.getenv("EXPECT_XSHM"):

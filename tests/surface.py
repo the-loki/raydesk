@@ -10,6 +10,11 @@ root.configure(background="#204cdb")
 root.bind("<ButtonPress-1>", lambda e: root.configure(background="#12bb54"))
 root.bind("<KeyPress-x>", lambda e: root.configure(background="#e52f2f"))
 if path := os.getenv("TEST_PASTED"):
+    def track(e):
+        with Path(path).with_name("buttons").open("a") as f:
+            f.write(f"{e.type.name} {e.x_root} {e.y_root}\n")
+    root.bind("<ButtonPress-1>", track, add="+")
+    root.bind("<ButtonRelease-1>", track)
     def copied(e):
         root.clipboard_clear()
         root.clipboard_append("remote selection")

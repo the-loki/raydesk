@@ -10,6 +10,7 @@ export function connect(device, finish, notice) {
     const lifecycle = new AbortController()
     const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
     let pc, control, pointer, timer, seq = 0, order = 0, lastStats
+    let orderedMotion = false, afterButton = 0
     const copies = new Map()
     const candidates = []
     const pending = $('waiting')
@@ -116,6 +117,7 @@ export function connect(device, finish, notice) {
             signal.send(JSON.stringify(offer))
             timer = setInterval(() => status().catch(() => {}), 1000)
         } else if (msg.type === 'answer') {
+            orderedMotion = msg.orderedMotion === true
             await pc.setRemoteDescription(msg)
             for (const c of candidates) await pc.addIceCandidate(c)
             candidates.length = 0
@@ -162,23 +164,27 @@ export function connect(device, finish, notice) {
         if (lifecycle.signal.aborted) return
         const channel = event.type === 'move' ? pointer : control
         if (channel?.readyState !== 'open') return
-        if (channel === pointer && channel.bufferedAmount > 4096) return
-        channel.send(JSON.stringify(event))
-        if (channel === control) {
-            const id = ++order
-            if (copies.size >= 64) return
-            const copy = JSON.stringify({order:id,input:event})
-            const expires = performance.now() + 900
-            function retry() {
-                if (lifecycle.signal.aborted || pointer.readyState !== 'open' || performance.now() >= expires) {
-                    copies.delete(id)
-                    return
-                }
-                if (pointer.bufferedAmount <= 8192) pointer.send(copy)
-                copies.set(id, setTimeout(retry, 90))
+        if (channel === pointer) {
+            if (channel.bufferedAmount <= 4096) {
+                channel.send(JSON.stringify(afterButton ? {order:afterButton, input:event} : event))
             }
-            copies.set(id, setTimeout(retry, 4))
+            return
         }
+        channel.send(JSON.stringify(event))
+        const id = ++order
+        if (orderedMotion && event.type === 'button') afterButton = id
+        if (copies.size >= 64) return
+        const copy = JSON.stringify({order:id,input:event})
+        const expires = performance.now() + 900
+        function retry() {
+            if (lifecycle.signal.aborted || pointer.readyState !== 'open' || performance.now() >= expires) {
+                copies.delete(id)
+                return
+            }
+            if (pointer.bufferedAmount <= 8192) pointer.send(copy)
+            copies.set(id, setTimeout(retry, 90))
+        }
+        copies.set(id, setTimeout(retry, 4))
     }
 
     function point(event) {
