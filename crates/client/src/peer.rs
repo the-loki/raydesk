@@ -8,6 +8,7 @@ use webrtc::{
         APIBuilder,
         interceptor_registry::register_default_interceptors,
         media_engine::{MIME_TYPE_H264, MediaEngine},
+        setting_engine::SettingEngine,
     },
     ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
     interceptor::registry::Registry,
@@ -72,7 +73,11 @@ impl Peer {
             },
             ..Default::default()
         };
+        // Keep authenticated late packets for the same interval as the RTP reorder queue.
+        let mut settings = SettingEngine::default();
+        settings.set_srtp_replay_protection_window(512);
         let api = APIBuilder::new()
+            .with_setting_engine(settings)
             .with_media_engine(media)
             .with_interceptor_registry(registry)
             .build();

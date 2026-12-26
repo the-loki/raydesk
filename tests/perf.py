@@ -138,7 +138,8 @@ def main():
     engine="gpu" if "--cpu" not in sys.argv else "cpu"
     viewer="native" if "--native" in sys.argv else "browser"
     display="window" if "--headed" in sys.argv else "vulkan" if "--vulkan" in sys.argv else viewer
-    base=ART/f"{display}-{engine}-{mode}"
+    netem={key:os.environ[key] for key in ("DELAY","RATE","LOSS") if key in os.environ}
+    base=ART/(f"{display}-{engine}-{mode}" + ("-netem" if netem else ""))
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         with network(work) as net,server(work,net) as url:
@@ -147,12 +148,17 @@ def main():
                 data=native(url,work) if viewer=="native" else browser(url)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=COUNT
+                data["netem"]=netem
                 base.with_suffix(".json").write_text(json.dumps(data,indent=2))
                 report={k:summary(v) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
                 assert (data["width"],data["height"])==(1920,1080)
                 assert len(data["rt"])==COUNT
+                if os.getenv("MIN_FPS"):
+                    assert data["distinctFps"] >= float(os.environ["MIN_FPS"]), "Too few distinct frames"
+                if os.getenv("MAX_P95_MS"):
+                    assert report["rt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Response too slow"
 
 if __name__=="__main__":
     main()

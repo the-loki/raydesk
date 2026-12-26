@@ -1,0 +1,23 @@
+#!/bin/sh
+# Shape only the disposable test container. Drop network administration before running Raydesk.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p target/qa
+network=raydesk-perf-$$
+docker network create --internal "$network" >/dev/null
+trap 'docker network rm "$network" >/dev/null' EXIT
+case " $* " in
+    *" --cpu "*) gpu= ;;
+    *) gpu="--gpus=all" ;;
+esac
+docker run --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $gpu \
+    -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics,display \
+    -e HOME=/tmp -e TEST_UID="$(id -u)" -e TEST_GID="$(id -g)" \
+    -e MIN_FPS -e MAX_P95_MS -e SAMPLES="${SAMPLES:-100}" -e RATE="${RATE:-60mbit}" -e LOSS="${LOSS:-0.1%}" -e DELAY="${DELAY:-10ms}" \
+    -v "$PWD:/src:ro" -v "$PWD/target/qa:/src/target/qa" -w /src "${RAYDESK_IMAGE:-raydesk-test}" \
+    sh -ec '
+        tc qdisc replace dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256
+        tc qdisc show dev lo
+        exec setpriv --reuid "$TEST_UID" --regid "$TEST_GID" --clear-groups --bounding-set=-all \
+            --no-new-privs tests/perf.sh "$@"
+    ' -- "$@"

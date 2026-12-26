@@ -66,7 +66,7 @@ pub(super) async fn receive(
     frame: Arc<Mutex<Option<Frame>>>,
     events: mpsc::UnboundedSender<Event>,
 ) -> Result<()> {
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(2);
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
     let (loss, mut lost) = mpsc::channel(1);
     let mut worker = tokio::task::spawn_blocking(move || {
         let mut decoder = Decoder::new()?;
@@ -87,16 +87,17 @@ pub(super) async fn receive(
         }
         Ok::<(), anyhow::Error>(())
     });
+    let mut packets = super::reorder::Reorder::default();
     let mut unit = AccessUnit::default();
     let mut next = None;
     let mut stamp = None;
     let mut wait_idr = true;
     let mut last_pli = Instant::now() - Duration::from_secs(1);
     loop {
-        let (packet, _) = tokio::select! {
+        let packet = tokio::select! {
             result=&mut worker=>return result?,
             Some(())=lost.recv()=>{wait_idr=true;continue},
-            packet=track.read_rtp()=>packet?,
+            packet=packets.read(&track, &pc)=>packet?,
         };
         let h = packet.header;
         if next.is_some_and(|seq| seq != h.sequence_number)

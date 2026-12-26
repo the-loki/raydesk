@@ -79,3 +79,14 @@ export RAYDESK_RENDER_NODE=/dev/dri/renderD129
 ```
 
 编解码基准在预热 30 帧后记录 600 帧耗时，包含像素格式转换、设备传输和编码器输出等待。每帧都由软件解码并验证测试色块。该结果不含采集、传输与窗口呈现时间。构建环境需要驱动支持，`./dev render` 把选定的渲染节点交给容器，`./dev gpu` 使用 NVIDIA 容器运行时。
+
+## 模拟延迟与丢包
+
+`tests/netem.sh` 只对一次性容器的回环接口配置网络条件，配置完成后丢弃网络管理权限，以普通用户运行主控和被控端。测试使用 Docker 内部网络。需要内核支持 netem。请勿在宿主网络命名空间运行流量控制命令。
+
+```sh
+SAMPLES=100 LOSS=0.5% DELAY=10ms RATE=60mbit tests/netem.sh --headed
+SAMPLES=100 LOSS=0.5% DELAY=10ms RATE=60mbit tests/netem.sh --native
+```
+
+主控、被控端和服务端在同一容器。延迟按每次经过回环接口叠加，直连单程增加约 10 ms，往返增加约 20 ms。60 Mbit/s 队列由该接口的所有流量共享。丢包为随机抽样，多次结果有差异。可用 `MIN_FPS` 和 `MAX_P95_MS` 对可见帧率和输入反馈时间设定断言。
