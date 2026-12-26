@@ -8,7 +8,7 @@ export TEST_UID=$(id -u) TEST_GID=$(id -g)
 export RAYDESK_SIGNUP_KEY="$(docker run --rm alpine:3.22 sh -c 'head -c32 /dev/urandom|base64')"
 export RAYDESK_TURN_SECRET="$(docker run --rm alpine:3.22 sh -c 'head -c32 /dev/urandom|base64')"
 test_stack() {
-    docker compose -f deploy/compose.yml -f tests/deploy.yml "$@"
+    docker compose --project-directory "$PWD/deploy" -f "${RAYDESK_COMPOSE:-deploy/compose.yml}" -f tests/deploy.yml "$@"
 }
 root="target/qa/ca-${COMPOSE_PROJECT_NAME}.crt"
 trap 'if test $? != 0; then test_stack logs --tail=20; fi; test_stack down -v --timeout 1; rm -f "$root"' EXIT

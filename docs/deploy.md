@@ -4,7 +4,7 @@
 
 ## 准备环境
 
-需要 Docker Engine 和 Docker Compose。将专用域名的 A 记录指向公网 IPv4。服务器位于 NAT 后方时，需在上游和云防火墙将下列端口原样转发到它。
+需要 Docker Engine、Docker Compose 和 OpenSSL 命令行。将专用域名的 A 记录指向公网 IPv4。服务器位于 NAT 后方时，需在上游和云防火墙将下列端口原样转发到它。
 
 | 端口 | 用途 |
 | --- | --- |
@@ -17,27 +17,32 @@
 
 ## 启动
 
-在仓库根目录操作。将前两行替换为实际地址。脚本会创建独立的注册密钥和 TURN 密钥，已存在的配置应直接沿用。
+### 使用服务镜像包
+
+在 Linux amd64 服务器上解压 `raydesk-版本-services-linux-amd64.tar.gz`，进入包含 `images.tar` 的目录，运行下列命令。使用源码部署时跳过这一步。
 
 ```sh
-domain=desk.example.com
-public_ip=203.0.113.5
-(
-    set -euC
-    umask 077
-    signup=$(openssl rand -hex 32)
-    secret=$(openssl rand -hex 32)
-    printf '%s\n' "RAYDESK_DOMAIN=$domain" "RAYDESK_TURN_IP=$public_ip" \
-        "RAYDESK_SIGNUP_KEY=$signup" "RAYDESK_TURN_SECRET=$secret" \
-        'RAYDESK_RELAY_ONLY=0' >deploy/.env
-)
-deploy/build.sh
+docker image load -i images.tar
+```
+
+包中包含账号服务与网页主控、Caddy、coturn 三个镜像及配套配置。Compose 使用包内的版本标签，只使用本地镜像。导入过程可以离线进行。默认公网证书申请和更新仍需联网。
+
+### 从源码构建
+
+使用源码时，在仓库根目录执行 `deploy/build.sh`。需要为另一台机器制作镜像包时，先用 `./dev image` 准备开发镜像和 `./dev cargo fetch --locked` 缓存依赖，再执行 `deploy/bundle.sh`。打包器会构建镜像，覆盖本地同版本镜像标签，并将压缩包写到 `dist/`。
+
+### 首次配置和启动
+
+从解压目录或仓库根目录操作。将示例中的域名和地址换成实际值。`deploy/init.sh` 创建独立的注册密钥和 TURN 密钥。已经有 `deploy/.env` 时直接跳过初始化，升级时保留这份文件和数据卷。
+
+```sh
+deploy/init.sh desk.example.com 203.0.113.5
 cd deploy
 docker compose up -d --no-build
 docker compose ps
 ```
 
-使用离线镜像包时，先运行 `docker load -i raydesk-services.tar.gz`，可跳过 `deploy/build.sh`。访问 `https://你的域名`，将 `deploy/.env` 中的 `RAYDESK_SIGNUP_KEY` 通过可信渠道单独交给获准注册的用户。注册码允许创建账号，加入别人的组织还需该组织所有者另行邀请。请保密配置文件、数据库备份和机器配对文件。具有 Docker 管理权限的用户可查看容器环境变量。切勿将 TURN 密钥发给客户端。
+访问 `https://你的域名`，将 `deploy/.env` 中的 `RAYDESK_SIGNUP_KEY` 通过可信渠道单独交给获准注册的用户。注册码允许创建账号，加入别人的组织还需该组织所有者另行邀请。请保密配置文件、数据库备份和机器配对文件。具有 Docker 管理权限的用户可查看容器环境变量。切勿将 TURN 密钥发给客户端。
 
 一般保留 `RAYDESK_RELAY_ONLY=0`，优先尝试直连，失败时使用中继。设置为 `1` 后重新执行 `docker compose up -d --no-build` 可强制转发，用于限制端点地址暴露或复查中继。默认配方支持 IPv4、客户端使用 UDP 或 TCP 连接 TURN、UDP 中继分配，未配置 TURN over TLS。只放行 HTTPS 代理的网络仍可能无法连接。客户端与中继之间的 TCP 传输会受丢包重传影响。视频和数据通道由 WebRTC 加密，需信任提供信令和页面的服务端。
 

@@ -244,3 +244,12 @@ REPEATS=1 tests/benchmarks.sh idle
 ```
 
 `--stages` 在测试应用收到每个按键时使用单调时钟记录时间，不记录键值。`toApp` 统计按键发出到测试应用收键，`redraw` 统计收键到测试桌面像素可见。两者之和即 `toHost`。测试动画在每次重绘后等待 X 服务器处理完成，避免绘图请求无限排队。应用的绘图与调度压力仍包含在延迟中。默认每帧绘制一遍背景，`--slow-source` 改为重复绘制 32 遍。`--source` 则只测测试应用，在独立虚拟显示器被阻塞再释放后验证能及时响应。
+
+## 离线服务包
+
+```sh
+deploy/bundle.sh
+BIN=target/release tests/services.sh
+```
+
+在开发镜像、Rust 依赖和主控二进制就绪后执行。`deploy/bundle.sh` 先构建服务镜像，按工作区版本标记镜像，再将 `docker image save` 的输出交给 Linux 打包容器。离线包只包含指定的镜像、配置模板、初始化脚本、说明和组件声明。自动检查标签、架构、非 root 用户、归档文件及初始化权限。`tests/services.sh` 在临时目录解包，加载归档镜像，在隔离的 Compose 项目中用包内的配方复测 HTTPS、WSS、中继和重启后的持久化。验证结束时只清理这次生成的临时目录、项目及其卷。

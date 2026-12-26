@@ -7,6 +7,7 @@ cargo build --workspace --locked
 PYTHONPATH=tests python tests/perf/check_quality.py
 PYTHONPATH=tests python tests/perf/check_usage.py
 PYTHONPATH=tests python tests/perf/check_report.py
+tests/init.sh
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test client -- --ignored
 xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored

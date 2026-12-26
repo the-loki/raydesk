@@ -131,10 +131,41 @@ def windows(work):
         bundle.write(terms,f"{name}/{terms.name}")
 
 
+def services(work):
+    name = f"raydesk-{version}-services-linux-amd64"
+    images = work/"images.tar"
+    with images.open("wb") as out:
+        shutil.copyfileobj(sys.stdin.buffer, out)
+    with tarfile.open(images) as archive:
+        manifest = json.load(archive.extractfile("manifest.json"))
+        tags = {tag for image in manifest for tag in image["RepoTags"]}
+    compose = Path("deploy/compose.yml").read_text()
+    for service in ("server", "edge", "turn"):
+        image = f"raydesk-{service}"
+        if f"{image}:{version}" not in tags:
+            sys.exit(f"Missing {image} in Docker archive")
+        compose = compose.replace(f"image: {image}\n", f"image: {image}:{version}\n")
+    recipe = work/"compose.yml"
+    recipe.write_text(compose)
+    terms = work/"THIRD-PARTY.txt"
+    notices("x86_64-unknown-linux-gnu",terms)
+    with tarfile.open(dist/f"{name}.tar.gz","w:gz",compresslevel=4) as bundle:
+        bundle.add(images, f"{name}/images.tar")
+        bundle.add(recipe, f"{name}/deploy/compose.yml")
+        bundle.add(terms, f"{name}/{terms.name}")
+        bundle.add("docs/deploy.md", f"{name}/README.md")
+        for filename in ("deploy/init.sh", "deploy/.env.example", guide):
+            bundle.add(filename, f"{name}/{filename}", recursive=False)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     if sys.argv[1:] == ["windows"]:
         windows(Path(tmp))
+    elif sys.argv[1:] == ["services"]:
+        services(Path(tmp))
+    elif sys.argv[1:] == ["version"]:
+        print(version)
     elif not sys.argv[1:]:
         linux(Path(tmp))
     else:
-        sys.exit("usage: python deploy/package.py [windows]")
+        sys.exit("usage: python deploy/package.py [windows|services|version]")

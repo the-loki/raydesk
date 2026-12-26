@@ -1,6 +1,7 @@
 name: raydesk
 x-runtime: &runtime
   restart: unless-stopped
+  pull_policy: never
   read_only: true
   tmpfs: [/tmp]
   security_opt: [no-new-privileges:true]
@@ -11,9 +12,6 @@ services:
   server:
     <<: *runtime
     image: raydesk-server
-    build:
-      context: ..
-      dockerfile: deploy/server.Dockerfile
     environment:
       RAYDESK_ORIGIN: https://${RAYDESK_DOMAIN:?}
       RAYDESK_SIGNUP_KEY: ${RAYDESK_SIGNUP_KEY:?}
@@ -25,9 +23,6 @@ services:
   edge:
     <<: *runtime
     image: raydesk-edge
-    build:
-      context: ..
-      dockerfile: deploy/edge.Dockerfile
     environment:
       RAYDESK_DOMAIN: ${RAYDESK_DOMAIN:?}
     depends_on: [server]
@@ -42,9 +37,6 @@ services:
   turn:
     <<: *runtime
     image: raydesk-turn
-    build:
-      context: ..
-      dockerfile: deploy/turn.Dockerfile
     environment:
       RAYDESK_TURN_IP: ${RAYDESK_TURN_IP:?}
       RAYDESK_TURN_SECRET: ${RAYDESK_TURN_SECRET:?}
