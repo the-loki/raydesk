@@ -49,3 +49,9 @@ RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 ```
 
 脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 构建使用 OpenH264 软件编解码，支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
+
+## 复测自动中继
+
+先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。
+
+Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制中继、Chromium 选中的链路为中继、两个窗口都能显示远端画面，并能通过点击和按键改变远端颜色。TCP 用例关闭 coturn 的 UDP 客户端监听端口，验证两端以 TCP 连接中继，TURN 分配间仍传送 UDP 数据报。

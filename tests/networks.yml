@@ -1,0 +1,39 @@
+x-test: &test
+  image: ${RAYDESK_IMAGE:-raydesk-test}
+  user: "${TEST_UID}:${TEST_GID}"
+  working_dir: /src
+  init: true
+  volumes:
+    - ..:/src:ro
+    - ../target/qa:/src/target/qa
+  environment:
+    HOME: /tmp
+    BIN: ${BIN:-target/debug}
+    TURN_TRANSPORT: ${TURN_TRANSPORT:-udp}
+services:
+  broker:
+    <<: *test
+    command: python -u tests/networks.py broker
+    networks: [office, travel]
+  host:
+    <<: *test
+    command: xvfb-run -a -s "-screen 0 800x600x24" python -u tests/networks.py host
+    networks: [office]
+    depends_on: [broker]
+    healthcheck:
+      test: ["CMD", "test", "-e", "/tmp/paired"]
+      interval: 1s
+      retries: 15
+  viewer:
+    <<: *test
+    shm_size: 1g
+    command: xvfb-run -a -s "-screen 0 1152x800x24" dbus-run-session -- python -u tests/networks.py viewer
+    networks: [travel]
+    depends_on:
+      host:
+        condition: service_healthy
+networks:
+  office:
+    internal: true
+  travel:
+    internal: true

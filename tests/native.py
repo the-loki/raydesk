@@ -1,5 +1,6 @@
 """Two independent X servers for a real GPUI controller and host."""
 from browser import ART, BIN, host, network, process, server, wait_for
+from contextlib import contextmanager
 from pathlib import Path
 import http.cookiejar
 import json
@@ -72,7 +73,8 @@ def clipboard(wid,work):
     assert downloaded.read_bytes()==(work/"inbox"/downloaded.name).read_bytes()
     xdo("mousemove","--window",wid,862,27,"click",1)
 
-def app(work,url):
+@contextmanager
+def login(work,url):
     with process(BIN / "raydesk", env={"RAYDESK_SERVER":url,"HOME":str(work)}) as app_process:
         def window():
             assert app_process.poll() is None
@@ -92,6 +94,10 @@ def app(work,url):
         time.sleep(1)
         screenshot("devices")
         xdo("key","Return")
+        yield wid
+
+def app(work,url):
+    with login(work,url) as wid:
         try:
             wait_for(lambda:pixel(2),15)
         except Exception:
