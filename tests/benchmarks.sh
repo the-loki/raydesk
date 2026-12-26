@@ -21,7 +21,7 @@ measure() {
             RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=10ms \
                 tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
         *)
-            ./dev $adapter env "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
+            ./dev $adapter env "BIN=$bin" "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
                 "VIDEO_SIZE=${VIDEO_SIZE:-1920x1080}" "SOURCE_HZ=${SOURCE_HZ:-$hz}" tests/perf.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
     esac
 }
@@ -30,7 +30,13 @@ for suite do
     i=${FIRST_ROUND:-1}
     while [ "$i" -le "$rounds" ]; do
         adapter=gpu
+        bin=target/release
         case "$suite" in
+            portable)
+                adapter=
+                bin=target/portable/release
+                measure native 60 30 --native --cpu --openh264
+                measure chromium 60 30 --headed --cpu --openh264 ;;
             cpu|vaapi)
                 if [ "$suite" = cpu ]; then
                     adapter=

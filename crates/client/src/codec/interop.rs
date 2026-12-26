@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn openh264_bounds_screen_traffic_and_sends_the_last_picture_after_pressure() -> Result<()> {
     let (width, height, fps, rate) = (640, 360, 60, 1_000_000);
-    let (mut enc, _) = windows::Codec::open(
+    let (mut enc, _) = portable::Codec::open(
         width,
         height,
         fps,
@@ -52,7 +52,7 @@ fn openh264_bounds_screen_traffic_and_sends_the_last_picture_after_pressure() ->
 fn ffmpeg_and_openh264_exchange_pictures_and_refresh_without_lookahead() -> Result<()> {
     let (width, height) = (638, 478);
     for fps in [30, 60, 120] {
-        let (mut cisco, _) = windows::Codec::open(
+        let (mut cisco, _) = portable::Codec::open(
             width,
             height,
             fps,
@@ -62,7 +62,7 @@ fn ffmpeg_and_openh264_exchange_pictures_and_refresh_without_lookahead() -> Resu
         )?;
         let mut av = Encoder::new(width, height, fps, 4_000_000, Acceleration::Software)?;
         let mut av_viewer = Decoder::new()?;
-        let mut cisco_viewer = windows::Decoder::new()?;
+        let mut cisco_viewer = portable::Decoder::new()?;
         for i in 0..5 {
             let channel = if i == 0 || i == 2 { 2 } else { 0 };
             let mut pixel = [0, 0, 0, 255];
@@ -74,7 +74,7 @@ fn ffmpeg_and_openh264_exchange_pictures_and_refresh_without_lookahead() -> Resu
             };
             let (for_av, for_cisco) = if i == 4 {
                 av_viewer = Decoder::new()?;
-                cisco_viewer = windows::Decoder::new()?;
+                cisco_viewer = portable::Decoder::new()?;
                 (cisco.encode(None, true)?, av.refresh(true)?)
             } else {
                 (

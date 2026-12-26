@@ -370,7 +370,7 @@ def main():
                 assert backend and int(backend[2]) == fps
                 if SWAY:assert "wlroots" in trace, "Expected a native Wayland capture"
                 if engine == "cpu":
-                    assert backend[1]==("libvpx" if FIREFOX else "x264")
+                    assert backend[1]==("libvpx" if FIREFOX else "OpenH264" if "--openh264" in sys.argv else "x264")
                 else:
                     assert backend[1] in ("NVENC","VA-API"), "Hardware encoding unavailable. Try --cpu."
                 if backend[1]=="VA-API":

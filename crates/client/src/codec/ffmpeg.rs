@@ -170,11 +170,7 @@ impl Decoder {
             return Ok(None);
         }
         frame_len(width, height)?;
-        let scale = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
-        if scale < 1. && scale * width.min(height) as f64 >= 16. {
-            width = (width as f64 * scale).round() as u32;
-            height = (height as f64 * scale).round() as u32;
-        }
+        let (width, height) = fit(width, height, max_w, max_h);
         let len = frame_len(width, height)?;
         // Allow SIMD stores at the right edge of the last scanline.
         let mut bgra = vec![0; len + 64];

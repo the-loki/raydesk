@@ -65,6 +65,14 @@ impl Decoder {
         Ok(Self(decoder::Decoder::new()?))
     }
     pub fn decode(&mut self, packet: &[u8]) -> Result<Option<Frame>> {
+        self.decode_to_fit(packet, 0, 0)
+    }
+    pub fn decode_to_fit(
+        &mut self,
+        packet: &[u8],
+        max_w: u32,
+        max_h: u32,
+    ) -> Result<Option<Frame>> {
         ensure!(
             !packet.is_empty() && packet.len() <= 8 << 20,
             "invalid video packet length"
@@ -76,6 +84,12 @@ impl Decoder {
         let (width, height) = (width as u32, height as u32);
         let mut bgra = vec![0; frame_len(width, height)?];
         yuv.write_rgba8(&mut bgra);
+        let target = fit(width, height, max_w, max_h);
+        if target != (width, height) {
+            let source = image::RgbaImage::from_raw(width, height, bgra).unwrap();
+            bgra = image::imageops::thumbnail(&source, target.0, target.1).into_raw();
+        }
+        let (width, height) = target;
         for p in bgra.as_chunks_mut::<4>().0.iter_mut() {
             p.swap(0, 2)
         }

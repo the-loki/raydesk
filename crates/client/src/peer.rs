@@ -34,7 +34,7 @@ pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
             MIME_TYPE_H264,
             "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
         ),
-        #[cfg(target_os = "linux")]
+        #[cfg(ffmpeg)]
         VideoFormat::Vp8 => (webrtc::api::media_engine::MIME_TYPE_VP8, ""),
     };
     RTCRtpCodecCapability {
@@ -80,7 +80,7 @@ impl Remote {
         if supports("H264") {
             return Ok(VideoFormat::H264);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(ffmpeg)]
         if supports("VP8") {
             return Ok(VideoFormat::Vp8);
         }

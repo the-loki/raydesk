@@ -1,18 +1,18 @@
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux as platform;
-#[cfg(any(windows, test))]
-mod windows;
-#[cfg(windows)]
-use windows as platform;
+#[cfg(ffmpeg)]
+mod ffmpeg;
+#[cfg(ffmpeg)]
+use ffmpeg as platform;
+#[cfg(any(not(ffmpeg), test))]
+mod portable;
+#[cfg(not(ffmpeg))]
+use portable as platform;
 
 pub use platform::Decoder;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, ffmpeg))]
 mod interop;
 
 #[derive(PartialEq)]
@@ -29,14 +29,14 @@ pub enum Acceleration {
     Auto,
     Software,
     Nvidia,
-    #[cfg(target_os = "linux")]
+    #[cfg(ffmpeg)]
     Vaapi,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoFormat {
     H264,
-    #[cfg(target_os = "linux")]
+    #[cfg(ffmpeg)]
     Vp8,
 }
 
@@ -44,7 +44,7 @@ impl VideoFormat {
     pub fn name(self) -> &'static str {
         match self {
             Self::H264 => "H.264",
-            #[cfg(target_os = "linux")]
+            #[cfg(ffmpeg)]
             Self::Vp8 => "VP8",
         }
     }
@@ -66,6 +66,18 @@ pub fn frame_len(width: u32, height: u32) -> Result<usize> {
         "unsupported frame dimensions {width}x{height}"
     );
     Ok((width * height * 4) as usize)
+}
+
+fn fit(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let scale = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
+    if scale < 1. && scale * width.min(height) as f64 >= 16. {
+        (
+            (width as f64 * scale).round() as u32,
+            (height as f64 * scale).round() as u32,
+        )
+    } else {
+        (width, height)
+    }
 }
 
 impl Encoder {
@@ -124,9 +136,9 @@ impl Encoder {
     }
 
     pub(crate) fn bitrate(&mut self, target: u32) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(ffmpeg)]
         return self.inner.bitrate(target);
-        #[cfg(windows)]
+        #[cfg(not(ffmpeg))]
         {
             let _ = target;
             false

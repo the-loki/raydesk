@@ -37,16 +37,26 @@ if "windows" in sys.argv:
         notices(terms)
         assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
 else:
+    portable="portable" in sys.argv
     debian=Path("/etc/debian_version").read_text().split(".")[0]
-    name=f"{prefix}-debian{debian}-amd64"
-    bins=Path(os.getenv("CARGO_TARGET_DIR","target"))/"release"
+    name=f"{prefix}-debian{debian}-amd64"+("-openh264" if portable else "")
+    bins=Path(os.getenv("CARGO_TARGET_DIR","target/portable" if portable else "target"))/"release"
     with tarfile.open(dist/f"{name}.tar.gz") as bundle:
         assert all(m.name.startswith(name+"/") and m.isfile() for m in bundle)
-        notices(bundle.extractfile(name+"/THIRD-PARTY.txt").read())
+        terms=bundle.extractfile(name+"/THIRD-PARTY.txt").read()
+        notices(terms)
+        assert (b"openh264-sys2" in terms) == portable
+        if portable:assert b"Copyright (c) 2013, Cisco Systems" in terms
         for app in ["raydesk","raydesk-host","raydesk-server"]:
             entry=bundle.getmember(f"{name}/bin/{app}")
             assert entry.mode & 0o111
             matches(bundle.extractfile(entry).read(),bins/app)
+            if portable:
+                links=sp.check_output(["ldd",bins/app],text=True)
+                assert not any(s in links for s in ["libavcodec","libswscale","not found"])
+    if portable:
+        print("Package integrity and codec dependencies passed",name)
+        sys.exit(0)
     for app in ["raydesk","raydesk-host","raydesk-server"]:
         package=dist/f"{app}_{version}-1~deb{debian}_amd64.deb"
         info=sp.check_output(["dpkg-deb","--field",package],text=True)

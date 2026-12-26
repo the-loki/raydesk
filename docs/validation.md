@@ -68,6 +68,21 @@ RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 
 脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 构建使用 OpenH264 软件编解码，支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
 
+## OpenH264 构建
+
+```sh
+./dev tests/portable.sh
+./dev python deploy/package.py portable
+./dev python tests/packages.py portable
+tests/packages.sh 12 --portable
+tests/packages.sh 13 --portable
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh portable
+```
+
+在 Debian 12 构建容器中使用 `--features raydesk-client/portable-h264`，将产物放到独立的 `target/portable`，保留默认构建。软件 H.264 版本使用与 Windows 版相同的 Rust 编解码模块。它不提供硬件编码与 VP8。上面的两次解压测试在不同 Debian 版本启动一个干净桌面，检查系统动态库列表中没有 FFmpeg 编解码库，再运行 GPUI、被控端和服务端。
+
+默认 Linux 单元测试还会在 FFmpeg 和 OpenH264 之间双向传递 H.264 码流，检查显示顺序、颜色、帧边缘像素和静止画面重发。码率压力测试连续提交 180 张变化的彩色方块图，按 60 FPS 计算流量，再请求关键帧并检查最后一次变更。跳帧会降低实际帧率。在 Linux 上运行编解码模块不覆盖 Windows 的采集、输入或呈现。
+
 ## 复测自动中继
 
 先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。

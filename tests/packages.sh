@@ -9,7 +9,13 @@ esac
 suite=${1:-12}
 if [ $# -gt 0 ]; then shift; fi
 image=raydesk-packages-$suite
-docker build --build-arg BASE="$base" --build-arg DEB="$suite" --build-arg TEST_UID="$(id -u)" \
+package="*~deb${suite}_amd64.deb"
+if [ "${1:-}" = --portable ]; then
+    image=$image-portable
+    package="*-debian12-amd64-openh264.tar.gz"
+    shift
+fi
+docker build --build-arg BASE="$base" --build-arg DEB="$suite" --build-arg PACKAGE="$package" --build-arg TEST_UID="$(id -u)" \
     -t "$image" "$@" -f - dist < tests/packages.Dockerfile
 mkdir -p "target/qa/debian$suite"
 # ICE needs a non-loopback candidate. Keep the test network private.

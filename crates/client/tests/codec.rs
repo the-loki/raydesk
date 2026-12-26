@@ -48,7 +48,6 @@ fn an_idle_stream_can_refresh_its_last_image_for_a_new_decoder() {
     assert!(blue.bgra[0] > 180 && blue.bgra[2] < 20);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn decoding_for_a_window_tracks_its_size_without_enlarging_the_source() {
     let mut enc = Encoder::new(320, 240, 60, 4_000_000, Acceleration::Software).unwrap();
@@ -75,7 +74,7 @@ fn decoding_for_a_window_tracks_its_size_without_enlarging_the_source() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(ffmpeg)]
 #[test]
 #[ignore = "needs a VA-API H.264 encoder"]
 fn vaapi_exposes_each_frame_without_delay_and_can_recover_an_idle_viewer() {
@@ -98,7 +97,7 @@ fn vaapi_exposes_each_frame_without_delay_and_can_recover_an_idle_viewer() {
     assert!(out.bgra[2] > 180 && out.bgra[0] < 24);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(ffmpeg)]
 #[test]
 #[ignore = "needs an NVIDIA H.264 encoder"]
 fn nvenc_keeps_only_the_latest_capture_for_idle_refresh() {

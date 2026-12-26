@@ -21,9 +21,10 @@ apps = {
 guide = Path("docs/start.md")
 
 
-def notices(target, path):
+def notices(target, path, portable=False):
+    flags = ["--features","raydesk-client/portable-h264"] if portable else []
     metadata = json.loads(sp.check_output(["cargo","metadata","--locked","--offline",
-        "--format-version","1","--filter-platform",target]))
+        "--format-version","1","--filter-platform",target,*flags]))
     nodes = {n["id"]:n for n in metadata["resolve"]["nodes"]}
     todo = list(metadata["workspace_members"])
     seen = set()
@@ -102,18 +103,19 @@ def deb(app, binary, suite, work, terms):
             dist/f"{app}_{release}_amd64.deb"],check=True)
 
 
-def linux(work):
+def linux(work, portable=False):
     suite = Path("/etc/debian_version").read_text().split(".")[0]
     if suite not in ("12","13") or os.uname().machine!="x86_64":
         sys.exit("Use the Debian 12 or 13 amd64 build container")
-    name = f"raydesk-{version}-debian{suite}-amd64"
-    bins = Path(os.getenv("CARGO_TARGET_DIR","target"))/"release"
+    name = f"raydesk-{version}-debian{suite}-amd64"+("-openh264" if portable else "")
+    bins = Path(os.getenv("CARGO_TARGET_DIR","target/portable" if portable else "target"))/"release"
     terms = work/"THIRD-PARTY.txt"
-    notices("x86_64-unknown-linux-gnu",terms)
+    notices("x86_64-unknown-linux-gnu",terms,portable)
     with tarfile.open(dist/f"{name}.tar.gz","w:gz",compresslevel=6) as bundle:
         for app in apps:
             binary = bins/app
-            deb(app,binary,suite,work,terms)
+            if not portable:
+                deb(app,binary,suite,work,terms)
             bundle.add(binary,f"{name}/bin/{app}")
         bundle.add(guide,f"{name}/README.md")
         bundle.add(terms,f"{name}/{terms.name}")
@@ -161,6 +163,8 @@ def services(work):
 with tempfile.TemporaryDirectory() as tmp:
     if sys.argv[1:] == ["windows"]:
         windows(Path(tmp))
+    elif sys.argv[1:] == ["portable"]:
+        linux(Path(tmp),portable=True)
     elif sys.argv[1:] == ["services"]:
         services(Path(tmp))
     elif sys.argv[1:] == ["version"]:
@@ -168,4 +172,4 @@ with tempfile.TemporaryDirectory() as tmp:
     elif not sys.argv[1:]:
         linux(Path(tmp))
     else:
-        sys.exit("usage: python deploy/package.py [windows|services|version]")
+        sys.exit("usage: python deploy/package.py [portable|windows|services|version]")
