@@ -24,7 +24,7 @@ pub(super) struct Remote {
     ready: bool,
     relay: bool,
     fps: u32,
-    status: String,
+    status: Option<(String, Instant)>,
     panel: bool,
     overlay: bool,
     items: Vec<FileInfo>,
@@ -54,7 +54,7 @@ impl Desk {
                             Event::Ready { relay } => {
                                 r.ready = true;
                                 r.relay = relay;
-                                r.status.clear();
+                                r.status = None;
                             }
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
@@ -90,27 +90,28 @@ impl Desk {
                                 s.status = message
                             }
                             Event::ClipboardReady(id) => {
-                                r.status = if r.paste_id == id && w.is_window_active() && r.paste()
-                                {
-                                    "已向远端发送粘贴快捷键".into()
-                                } else {
-                                    "已更新远端剪贴板，请在远端手动粘贴".into()
-                                };
+                                let message =
+                                    if r.paste_id == id && w.is_window_active() && r.paste() {
+                                        "已向远端发送粘贴快捷键".into()
+                                    } else {
+                                        "已更新远端剪贴板，请在远端手动粘贴".into()
+                                    };
+                                r.notice(message);
                             }
-                            Event::Progress(n) => r.status = format!("传输中  {n}%"),
+                            Event::Progress(n) => r.notice(format!("传输中  {n}%")),
                             Event::Complete(msg) => {
-                                r.status = msg;
+                                r.notice(msg);
                                 if r.panel {
                                     let _ = r.files.try_send(Transfer::List);
                                 }
                             }
                             Event::Items(items) => {
                                 r.items = items;
-                                if r.status == "正在处理…" {
-                                    r.status.clear()
+                                if r.message() == Some("正在处理…") {
+                                    r.status = None
                                 }
                             }
-                            Event::Error(e) => r.status = e,
+                            Event::Error(e) => r.notice(e),
                         }
                         cx.notify();
                     })
@@ -136,7 +137,7 @@ impl Desk {
             ready: false,
             relay: false,
             fps: 0,
-            status: String::new(),
+            status: None,
             panel: false,
             overlay: false,
             items: vec![],
@@ -175,7 +176,7 @@ impl Desk {
             _ => {
                 let _ = this.update(cx, |s, cx| {
                     if let Some(r) = &mut s.remote {
-                        r.status = "打开文件选择器失败，可拖放文件到画面".into();
+                        r.notice("打开文件选择器失败，可拖放文件到画面".into());
                         cx.notify()
                     }
                 });
@@ -308,15 +309,24 @@ impl Remote {
         }
     }
 
+    fn notice(&mut self, text: String) {
+        self.status = Some((text, Instant::now()));
+    }
+
+    fn message(&self) -> Option<&str> {
+        let (text, since) = self.status.as_ref()?;
+        (since.elapsed() < Duration::from_secs(4)).then_some(text)
+    }
+
     fn request(&mut self, op: Transfer) {
         if !self.ready {
             return;
         }
-        self.status = if self.files.try_send(op).is_ok() {
+        self.notice(if self.files.try_send(op).is_ok() {
             "正在处理…".into()
         } else {
             "传输队列已满".into()
-        };
+        });
     }
 
     fn panel(&self, cx: &Context<Desk>) -> Div {
@@ -382,7 +392,11 @@ impl Remote {
 
     #[cfg(target_os = "linux")]
     fn native_rect(&self, w: &Window) -> Option<x11rb::protocol::xproto::Rectangle> {
-        if self.overlay || self.panel || !self.status.is_empty() || self.dimensions.0 == 0 {
+        if self.overlay
+            || self.panel
+            || (w.is_fullscreen() && self.message().is_some())
+            || self.dimensions.0 == 0
+        {
             return None;
         }
         let area = self.area(w);
@@ -418,6 +432,7 @@ impl Remote {
                 self.fps
             )
         };
+        let message = self.message().map(str::to_owned);
         let bar = row()
             .w_full()
             .flex_none()
@@ -435,7 +450,7 @@ impl Remote {
                             .font_weight(FontWeight::BOLD)
                             .child(self.name.clone()),
                     )
-                    .child(label(route)),
+                    .child(label(message.clone().unwrap_or(route)).truncate()),
             )
             .child(button("push", "发送剪贴板", false, cx, |s, _, _| {
                 if let Some(r) = &mut s.remote {
@@ -583,7 +598,7 @@ impl Remote {
                 .when(self.panel, |el| el.child(self.panel(cx))),
         )
         .children(overlay)
-        .when(!self.status.is_empty(), |el| {
+        .when_some(message.filter(|_| full && !self.overlay), |el, text| {
             el.child(
                 div()
                     .absolute()
@@ -595,7 +610,7 @@ impl Remote {
                     .text_sm()
                     .px_3()
                     .py_2()
-                    .child(self.status.clone()),
+                    .child(text),
             )
         })
     }

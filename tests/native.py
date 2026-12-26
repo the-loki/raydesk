@@ -114,7 +114,7 @@ def login(work,url):
         xdo("key","Return")
         yield wid
 
-def resize_video(wid):
+def resize_video(wid,work):
     from Xlib.display import Display
     display = Display()
     window = display.create_resource_object('window', int(wid))
@@ -133,6 +133,16 @@ def resize_video(wid):
     assert "x:400 y:300" in pos,pos
     xdo("key","x")
     wait_for(lambda:pixel(0))
+    if os.getenv("EXPECT_XSHM"):
+        sp.run(["xclip","-selection","clipboard","-in"],input=b"keep-video-live",
+               stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
+        xdo("key","ctrl+v")
+        pasted=work/"pasted"
+        wait_for(lambda:pasted.exists() and pasted.read_bytes()==b"keep-video-live",5)
+        pasted.unlink()
+        time.sleep(.3)
+        assert direct(), "Clipboard status obscured the unscaled X11 video"
+        print("Clipboard completion kept shared video active.")
     xdo("windowsize","--sync",wid,1040,712)
     wait_for(lambda:not direct())
     xdo("mousemove","--window",wid,520,385,"click",1)
@@ -153,7 +163,7 @@ def app(work,url):
         wait_for(lambda:pixel(1))
         xdo("key","x")
         wait_for(lambda:pixel(0))
-        resize_video(wid)
+        resize_video(wid,work)
         clipboard(wid,work)
         xdo("windowsize","--sync",wid,904,696)
         time.sleep(.4)
