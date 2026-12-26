@@ -97,7 +97,7 @@ impl Wire {
         // Remote channels attach their SCTP stream after the data-channel callback.
         let low = Arc::new(Notify::new());
         let signal = low.clone();
-        self.dc.set_buffered_amount_low_threshold(64 * 1024).await;
+        self.dc.set_buffered_amount_low_threshold(CHUNK).await;
         self.dc
             .on_buffered_amount_low(Box::new(move || {
                 signal.notify_one();
@@ -105,7 +105,7 @@ impl Wire {
             }))
             .await;
         while let Some(block) = source.next_chunk()? {
-            while self.dc.buffered_amount().await + block.len() > 256 * 1024 {
+            while self.dc.buffered_amount().await + block.len() > CHUNK * 2 {
                 timeout(TIMEOUT, low.notified()).await?;
             }
             self.dc.send(&block).await?;
@@ -127,11 +127,18 @@ impl Wire {
             "一次最多复制 32 个文件"
         );
         let mut target = Incoming::begin(&receiver.root, offer.clone())?;
-        self.message(json!({"type":"ready"})).await?;
+        self.message(json!({"type":"ready","sync":true})).await?;
+        let mut written = 0;
         loop {
             let packet = self.read().await?;
             if packet.is_string {
                 let value: Value = serde_json::from_slice(&packet.data)?;
+                if value["type"] == "sync" && target.bytes > written {
+                    written = target.bytes;
+                    self.message(json!({"type":"written","bytes":written}))
+                        .await?;
+                    continue;
+                }
                 ensure!(value["type"] == "end", "传输已取消");
                 break;
             }

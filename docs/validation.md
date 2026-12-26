@@ -108,6 +108,21 @@ SAMPLES=180 LOSS=0.2% DELAY=10ms RATE=12mbit MIN_FPS=44 MAX_P95_MS=130 MIN_SSIM_
 
 主控、被控端和服务端在同一容器。延迟按每次经过回环接口叠加，直连单程增加约 10 ms，往返增加约 20 ms。60 Mbit/s 队列由该接口的所有流量共享。丢包为随机抽样，多次结果有差异。可用 `MIN_FPS` 和 `MAX_P95_MS` 对可见帧率和输入反馈时间设定断言。
 
+## 一边传文件一边操作桌面
+
+窗口测试可加 `--upload` 或 `--download`。默认传输 8 MiB，桌面主控通过文件剪贴板上传，其他方向通过文件面板操作。计时从触发操作到目标文件的最后修改时间，结束时逐字节对照。报告中的 `transferRt` 只统计在这段时间内发出的按键，`MAX_P95_MS` 同时检查传输期间和全程。若所有按键都发生在传输结束后，测试会失败，需使用更大的文件。画质样本取自按键测量之后。
+
+```sh
+for viewer in --native --headed; do
+    for direction in --upload --download; do
+        SAMPLES=105 MBPS=15 RATE=20mbit LOSS=0.1% MIN_FPS=51 MAX_P95_MS=130 tests/netem.sh "$viewer" "$direction"
+    done
+done
+./dev gpu env SAMPLES=60 TRANSFER_MIB=48 MBPS=15 tests/perf.sh --native --upload
+```
+
+原生发送端只允许 32 KiB 的待发数据。浏览器发送时除了检查本地发送队列，还在文件握手用时至少 5 ms 且对端支持时按接收进度等待确认。最多允许三个 16 KiB 分片尚未确认。确认代表对端已接收分片，只有最终保存成功才报告传输完成。
+
 ## X11 原尺寸呈现
 
 GPUI 的 X11 窗口按原始尺寸显示画面时，优先使用 MIT-SHM 将像素送到子窗口的背景图。子窗口没有输入区域，鼠标事件由 GPUI 接收。缩放、显示面板、尺寸不匹配或扩展不可用时回退到 GPUI 纹理。可设置 `RAYDESK_X11_SHM=0` 强制回退，用 `RAYDESK_RENDER_LOG=1` 检查实际路径。`tests/native.py` 通过 `EXPECT_XSHM=1` 验证原尺寸路径已启用，缩放后子窗口会移除，两种状态都能点击、按键并得到正确画面。

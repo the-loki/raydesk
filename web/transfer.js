@@ -10,7 +10,7 @@ function pretty(bytes) {
 
 export function transfers(dc, on, notice, input, session) {
     dc.binaryType = 'arraybuffer'
-    dc.bufferedAmountLowThreshold = 64 * 1024
+    dc.bufferedAmountLowThreshold = chunk
     let busy = false, wake, failed, listing
     const queue = []
     function stop(error) {
@@ -87,16 +87,20 @@ export function transfers(dc, on, notice, input, session) {
     }
     async function send(blob, kind, name = '', more = false) {
         if (blob.size > 8*1024**3) throw new Error('单个文件不能超过 8 GiB')
+        const start = performance.now()
         signal({type:'send', kind, name, size:blob.size, more})
-        await expect('ready')
+        const ready = await expect('ready')
+        // Browser bufferedAmount can reach zero before the peer receives any bytes.
+        const paced = ready.sync && performance.now() - start >= 5
         const reader = blob.stream().getReader()
+        const pending = []
         let sent = 0
         try {
             while (true) {
                 const {value, done} = await reader.read()
                 if (done) break
                 for (let i = 0; i < value.length; i += chunk) {
-                    if (dc.bufferedAmount > 256*1024 - chunk) {
+                    if (dc.bufferedAmount > chunk) {
                         await new Promise((resolve, reject) => {
                             const timeout = setTimeout(() => reject(new Error('上传超时')), 25000)
                             dc.onbufferedamountlow = () => { clearTimeout(timeout); resolve() }
@@ -106,6 +110,13 @@ export function transfers(dc, on, notice, input, session) {
                     const part = value.subarray(i, i + chunk)
                     dc.send(part)
                     sent += part.length
+                    if (paced && sent < blob.size) {
+                        signal({type:'sync'})
+                        pending.push(sent)
+                    }
+                    while (pending.length >= 3 || (sent === blob.size && pending.length)) {
+                        if ((await expect('written')).bytes !== pending.shift()) throw new Error('接收进度不符')
+                    }
                 }
                 progress('正在发送 ' + name, sent, blob.size)
             }

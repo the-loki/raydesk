@@ -23,7 +23,60 @@ def rss(pid):
         for line in f:
             if line.startswith("VmRSS:"):return round(int(line.split()[1])/1024,1)
 
-def browser(url):
+class BackgroundFile:
+    """Exchange real bytes with the unmodified application while input timing is running."""
+    def __init__(self, work):
+        self.download="--download" in sys.argv
+        self.mode="download" if self.download else "upload"
+        self.source=(work/"inbox" if self.download else work)/"payload.dat"
+        self.source.parent.mkdir(exist_ok=True)
+        self.mib=int(os.getenv("TRANSFER_MIB","8"))
+        with self.source.open("wb") as f:
+            for _ in range(self.mib):
+                f.write(bytes(range(256))*4096)
+        self.dest=(work/"Raydesk" if self.download else work/"inbox")/self.source.name
+        self.started=None
+
+    def web(self,page):
+        page.get_by_role("button",name="文件",exact=True).click()
+        page.locator("#reload-files").wait_for()
+        if self.download:
+            button=page.get_by_role("button",name="下载 payload.dat")
+            expect(button).to_be_enabled()
+            self.started=time.time()
+            button.click()
+        else:
+            self.started=time.time()
+            page.locator("#upload").set_input_files(self.source)
+        page.get_by_role("button",name="关闭工具面板").click()
+        page.locator("video").focus()
+
+    def desktop(self,xdo,env):
+        if self.download:
+            xdo("mousemove",1742,28,"click",1)
+            time.sleep(.5)
+            self.started=time.time()
+            xdo("mousemove",1873,305,"mousedown",1,"mouseup",1)
+            xdo("mousemove",1742,28,"mousedown",1,"mouseup",1)
+        else:
+            sp.run(["xclip","-selection","clipboard","-in","-target","text/uri-list"],
+                input=(self.source.as_uri()+"\r\n").encode(),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
+            self.started=time.time()
+            xdo("key","ctrl+v")
+
+    def verify(self,data):
+        wait_for(self.dest.exists,60)
+        assert self.dest.read_bytes()==self.source.read_bytes()
+        elapsed=self.dest.stat().st_mtime-self.started
+        assert elapsed>0
+        during=[rt for rt,sent in zip(data["rt"],data["sentAt"]) if sent<self.started+elapsed]
+        assert during,"No key overlapped file transfer"
+        data.update(transfer=self.mode,transferBytes=self.source.stat().st_size,
+                    transferSeconds=elapsed,transferSamples=len(during),transferRt=during)
+        print(f"{self.mode}: verified {self.mib} MiB in {elapsed:.2f}s with {len(during)} overlapping keys")
+
+
+def browser(url,transfer):
     headed="--headed" in sys.argv
     env=dict(os.environ)
     if headed: env["DISPLAY"]=":92"
@@ -49,14 +102,21 @@ def browser(url):
             page.locator("video").focus()
             wid=sp.check_output(["xdotool","search","--onlyvisible","--class","chromium"],env=env).decode().splitlines()[-1]
             sp.run(["xdotool","windowfocus",wid],env=env,check=True)
-            data=observe("chromium")
+            download=page.expect_download(timeout=90000) if transfer and transfer.download else nullcontext()
+            with download as event:
+                data=observe("chromium",begin=lambda:transfer.web(page) if transfer else None)
+            if transfer:
+                if event:
+                    assert event.value.suggested_filename==transfer.source.name
+                    transfer.dest=event.value.path()
+                transfer.verify(data)
         else:
             data=page.evaluate(Path("tests/perf/browser.js").read_text(),COUNT)
         page.screenshot(path=ART/"motion.png")
         driver.close()
         return data
 
-def native(url,work):
+def native(url,work,transfer):
     env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
     if "--vulkan" not in sys.argv:
         env["VK_ICD_FILENAMES"]="/dev/null"
@@ -86,10 +146,13 @@ def native(url,work):
             finally:
                 d.close()
             xdo("key","Return")
-            return observe("native",controller.pid)
+            data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
+            if transfer:
+                transfer.verify(data)
+            return data
 
 
-def observe(name,pid=None):
+def observe(name,pid=None,begin=None):
     from Xlib import X, XK, display
     from Xlib.ext import xtest
     from PIL import ImageGrab
@@ -107,18 +170,22 @@ def observe(name,pid=None):
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
         time.sleep(2.5)
+        if begin:begin()
+        wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,5)
         marker,stamp,press=sample()
         assert press == 0 and marker[2] > 190
         last=time.monotonic()
         start=last
         delays=[]
         intervals=[]
+        sent_at=[]
         sent=None
         next_press=start+.1
         while len(delays)<COUNT:
             now=time.monotonic()
             if sent is None and now>next_press:
                 sent=now
+                sent_at.append(time.time())
                 xtest.fake_input(d,X.KeyPress,key)
                 xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
@@ -144,7 +211,7 @@ def observe(name,pid=None):
                 yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
                 time.sleep(.075)
         quality=score(pictures(),58 if pid else 143,2 if int(os.getenv("FPS","60"))>60 else 4)
-        return {"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
+        return {"sentAt":sent_at,"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
     finally:
@@ -166,12 +233,16 @@ def main():
         flags.append("--cpu")
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
+        transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
+        if transfer:
+            assert viewer=="native" or "--headed" in sys.argv
         with network(work) as net,server(work,net) as url:
             code=register(url)
             fast = {"FAST_MOTION":"1"} if fps > 60 else {}
             with process("target/qa/motion",env=fast), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
                 try:
-                    data=native(url,work) if viewer=="native" else browser(url)
+                    data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
+                    data.pop("sentAt",None)
                 finally:
                     trace=(work/"host.log").read_text()
                     print(trace)
@@ -185,6 +256,7 @@ def main():
                     engine="vaapi"
                 tag=f"-{fps}fps" if fps!=60 else ""
                 if netem:tag+="-netem"
+                if transfer:tag+="-"+transfer.mode
                 base=ART/f"{display}-{engine}-{mode}{tag}"
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
@@ -204,6 +276,8 @@ def main():
                 if os.getenv("MIN_FPS"):
                     assert data["distinctFps"] >= float(os.environ["MIN_FPS"]), "Too few distinct frames"
                 if os.getenv("MAX_P95_MS"):
+                    if transfer:
+                        assert report["transferRt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Too slow during transfer"
                     assert report["rt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Response too slow"
 
 if __name__=="__main__":

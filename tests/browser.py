@@ -119,14 +119,20 @@ def pixel(page, channel):
 
 
 def exchange_files(page, work):
-    # A quick file selection can arrive while a remote directory is still loading.
+    # A quick file selection can arrive while the directory is still loading.
+    # Delay the offer to exercise pacing even when both peers run on loopback.
     page.evaluate("""()=>{
         const send = RTCDataChannel.prototype.send
+        window.flushes = 0
         RTCDataChannel.prototype.send=function(data) {
-            if (this.label==='files' && typeof data==='string' && JSON.parse(data).type==='list') {
-                RTCDataChannel.prototype.send=send
-                setTimeout(()=>send.call(this,data),500)
-                return
+            if (this.label==='files' && typeof data==='string') {
+                const type = JSON.parse(data).type
+                if (type==='list' || type==='send') {
+                    setTimeout(()=>send.call(this,data),type==='list' ? 500 : 25)
+                    return
+                }
+                if (type==='sync') window.flushes++
+                if (type==='end') RTCDataChannel.prototype.send=send
             }
             return send.call(this,data)
         }
@@ -140,6 +146,7 @@ def exchange_files(page, work):
     pixel(page,1)
     wait_for(lambda:target.exists(),20)
     assert target.read_bytes()==payload
+    assert page.evaluate("window.flushes") > 0, "No flow control for a delayed link"
     entry=page.get_by_role("button",name="下载 测试包.dat")
     expect(entry).to_be_enabled()
     with page.expect_download(timeout=15000) as event:
