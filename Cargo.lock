@@ -5344,10 +5344,12 @@ dependencies = [
  "gpui_platform",
  "image",
  "log",
+ "raw-window-handle",
  "raydesk-client",
  "raydesk-shared",
  "serde_json",
  "tokio",
+ "x11rb",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ esac
 docker run --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $gpu \
     -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics,display \
     -e HOME=/tmp -e TEST_UID="$(id -u)" -e TEST_GID="$(id -g)" \
-    -e MIN_FPS -e MAX_P95_MS -e SAMPLES="${SAMPLES:-100}" -e RATE="${RATE:-60mbit}" -e LOSS="${LOSS:-0.1%}" -e DELAY="${DELAY:-10ms}" \
+    -e MIN_FPS -e MAX_P95_MS -e FPS -e MBPS -e SAMPLES="${SAMPLES:-100}" -e RATE="${RATE:-60mbit}" -e LOSS="${LOSS:-0.1%}" -e DELAY="${DELAY:-10ms}" \
     -v "$PWD:/src:ro" -v "$PWD/target/qa:/src/target/qa" -w /src "${RAYDESK_IMAGE:-raydesk-test}" \
     sh -ec '
         tc qdisc replace dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256

@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import nullcontext
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -92,12 +93,13 @@ def observe(name,pid=None):
         data=root.get_image(0,line,768,1,X.ZPixmap,0xffffffff).data
         marker=data[52*4:52*4+3]
         stamp=sum((data[(216+i*48)*4+1]>130)<<i for i in range(12))
-        return marker,stamp
+        press=sum((data[(72+i*16)*4+1]>130)<<i for i in range(8))
+        return marker,stamp,press
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
         time.sleep(2.5)
-        marker,stamp=sample()
-        state=marker[1]>marker[2]
+        marker,stamp,press=sample()
+        assert press == 0 and marker[2] > 190
         last=time.monotonic()
         start=last
         delays=[]
@@ -111,18 +113,19 @@ def observe(name,pid=None):
                 xtest.fake_input(d,X.KeyPress,key)
                 xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
-            marker,new_stamp=sample()
+            marker,new_stamp,press=sample()
             now=time.monotonic()
             if stamp!=new_stamp:
                 intervals.append(1000*(now-last))
                 stamp=new_stamp
                 last=now
-            if sent and state!=(marker[1]>marker[2]):
-                state=not state
+            expected=(len(delays)+1)&255
+            correct_color=(marker[1]>180 and marker[2]<75) if expected&1 else (marker[2]>180 and marker[1]<75)
+            if sent and press==expected and correct_color:
                 delays.append(1000*(now-sent))
                 sent=None
                 next_press=now+(.055+((len(delays)*31)%71)/1000)
-            if sent and now-sent>3:raise RuntimeError("native marker timeout")
+            if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}")
             time.sleep(.0005)
         elapsed=now-start
         return {"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
@@ -139,13 +142,35 @@ def main():
     viewer="native" if "--native" in sys.argv else "browser"
     display="window" if "--headed" in sys.argv else "vulkan" if "--vulkan" in sys.argv else viewer
     netem={key:os.environ[key] for key in ("DELAY","RATE","LOSS") if key in os.environ}
-    base=ART/(f"{display}-{engine}-{mode}" + ("-netem" if netem else ""))
+    fps=int(os.getenv("FPS","60"))
+    mbps=int(os.getenv("MBPS","30"))
+    assert 1 <= fps <= 120 and 1 <= mbps <= 100
+    flags=["--fps", str(fps), "--mbps", str(mbps)]
+    if engine == "cpu":
+        flags.append("--cpu")
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         with network(work) as net,server(work,net) as url:
             code=register(url)
-            with process("target/qa/motion"),host(work,url,code,["--mbps","30"]+(["--cpu"] if engine=="cpu" else [])) as endpoint:
-                data=native(url,work) if viewer=="native" else browser(url)
+            fast = {"FAST_MOTION":"1"} if fps > 60 else {}
+            with process("target/qa/motion",env=fast), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
+                try:
+                    data=native(url,work) if viewer=="native" else browser(url)
+                finally:
+                    trace=(work/"host.log").read_text()
+                    print(trace)
+                backend=re.search(r"H.264 (\S+) 1920x1080 (\d+)fps",trace)
+                assert backend and int(backend[2]) == fps
+                if engine == "cpu":
+                    assert backend[1]=="x264"
+                else:
+                    assert backend[1] in ("NVENC","VA-API"), "Hardware encoding unavailable. Try --cpu."
+                if backend[1]=="VA-API":
+                    engine="vaapi"
+                tag=f"-{fps}fps" if fps!=60 else ""
+                if netem:tag+="-netem"
+                base=ART/f"{display}-{engine}-{mode}{tag}"
+                data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=COUNT
                 data["netem"]=netem
@@ -155,6 +180,9 @@ def main():
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
                 assert (data["width"],data["height"])==(1920,1080)
                 assert len(data["rt"])==COUNT
+                if netem and netem["DELAY"].endswith("ms"):
+                    floor=2*float(netem["DELAY"][:-2])
+                    assert min(data["rt"]) >= floor, "Response faster than simulated RTT"
                 if os.getenv("MIN_FPS"):
                     assert data["distinctFps"] >= float(os.environ["MIN_FPS"]), "Too few distinct frames"
                 if os.getenv("MAX_P95_MS"):

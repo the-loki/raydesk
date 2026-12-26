@@ -1,5 +1,6 @@
-// Full-screen, repeatable 120 Hz motion. X toggles a high-contrast response patch.
+// Full-screen, repeatable motion. X toggles a high-contrast response patch.
 #include <X11/Xlib.h>
+#include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,12 +15,15 @@ static int64_t ns(void){
 }
 
 int main(void){
+    const int hz=getenv("FAST_MOTION") ? 240 : 120;
     Display *d=XOpenDisplay(NULL);
     if(!d) return 2;
     int screen=DefaultScreen(d);
     int w=DisplayWidth(d,screen),h=DisplayHeight(d,screen);
     Window window=XCreateSimpleWindow(d,DefaultRootWindow(d),0,0,w,h,0,0,0);
-    XSelectInput(d,window,KeyPressMask);
+    Bool supported=False;
+    if (!XkbSetDetectableAutoRepeat(d,True,&supported) || !supported) return 3;
+    XSelectInput(d,window,KeyPressMask|KeyReleaseMask);
     XMapRaised(d,window);
     XSetInputFocus(d,window,RevertToParent,CurrentTime);
     GC gc=XCreateGC(d,window,0,NULL);
@@ -54,22 +58,25 @@ int main(void){
     const unsigned int key=XKeysymToKeycode(d,XK_x);
     struct pollfd input={ConnectionNumber(d),POLLIN,0};
     int64_t zero=ns(),next=zero;
-    int response=0;
+    unsigned response=0;
+    int pressed=0;
     for(;;){
         int dirty=0;
         while(XPending(d)){
             XEvent e;
             XNextEvent(d,&e);
-            if(e.type==KeyPress && e.xkey.keycode==key){
-                response^=1;
+            if(e.type==KeyRelease && e.xkey.keycode==key) pressed=0;
+            if(e.type==KeyPress && e.xkey.keycode==key && !pressed){
+                pressed=1;
+                response=(response+1)&255;
                 dirty=1;
             }
         }
         int64_t t=ns();
         if(t>=next){
-            unsigned long tick=(t-zero)*120/1000000000;
-            next=zero+(tick+1)*1000000000/120;
-            XCopyArea(d,background,frame,gc,(tick*4)%w,0,w,h,0,0);
+            unsigned long tick=(t-zero)*hz/1000000000;
+            next=zero+(tick+1)*1000000000/hz;
+            XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
             // A gray code makes distinct frames observable after lossy compression.
             for(int i=0;i<12;i++){
                 XSetForeground(d,gc,((tick^(tick>>1))>>i)&1?0xffffff:0);
@@ -78,8 +85,13 @@ int main(void){
             dirty=1;
         }
         if(dirty){
-            XSetForeground(d,gc,response?0x00ee20:0xee0011);
+            XSetForeground(d,gc,(response&1)?0x00ee20:0xee0011);
             XFillRectangle(d,frame,gc,0,0,192,144);
+            // An eight-bit press number disambiguates changes after delayed input.
+            for(int i=0;i<8;i++){
+                XSetForeground(d,gc,(response>>i)&1?0xffffff:0);
+                XFillRectangle(d,frame,gc,64+i*16,0,16,144);
+            }
             XCopyArea(d,frame,window,gc,0,0,w,h,0,0);
             XFlush(d);
         }

@@ -40,6 +40,8 @@ impl Desk {
         let files = view.files.clone();
         self.status.clear();
         self.focus.focus(w, cx);
+        #[cfg(target_os = "linux")]
+        let wakeup = frame_wakeup(w);
         let task = cx.spawn_in(w, async move |this, cx| {
             let mut start = Instant::now();
             let mut frames = 0;
@@ -64,6 +66,10 @@ impl Desk {
                                 let next = Arc::new(RenderImage::new(vec![image::Frame::new(pix)]));
                                 if let Some(old) = r.image.replace(next) {
                                     cx.drop_image(old, Some(w))
+                                }
+                                #[cfg(target_os = "linux")]
+                                if let Some(wake) = &wakeup {
+                                    wake();
                                 }
                                 frames += 1;
                                 if start.elapsed() >= Duration::from_secs(1) {
@@ -581,4 +587,30 @@ fn key_code(key: &str) -> Option<String> {
         }
     };
     Some(name.into())
+}
+
+// GPUI coalesces X11 expose events. Wake the window on arrival instead of
+// waiting for the next display timer, which can be almost one frame later.
+#[cfg(target_os = "linux")]
+fn frame_wakeup(w: &Window) -> Option<impl Fn() + use<>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{connection::Connection, protocol::xproto::*};
+    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
+        return None;
+    };
+    let window = handle.window.get();
+    let (display, _) = x11rb::connect(None).ok()?;
+    let expose = ExposeEvent {
+        response_type: EXPOSE_EVENT,
+        window,
+        width: 1,
+        height: 1,
+        ..Default::default()
+    };
+    Some(move || {
+        if let Ok(sent) = display.send_event(false, window, EventMask::EXPOSURE, expose) {
+            sent.ignore_error();
+            let _ = display.flush();
+        }
+    })
 }

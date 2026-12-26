@@ -7,14 +7,19 @@ async count => {
     return [...values.values()].find(s=>s.type==="inbound-rtp"&&s.kind==="video")
   }
   const sample=()=>{
-    ctx.drawImage(video,48,48,32,32,0,0,1,1)
-    const p=ctx.getImageData(0,0,1,1).data
-    return p[1]>p[0]
+    ctx.drawImage(video,0,48,192,1,0,0,192,1)
+    const p=ctx.getImageData(0,0,192,1).data
+    let press=0
+    for(let i=0;i<8;i++) if (p[(72+i*16)*4+1]>130) press |= 1<<i
+    const green=p[1]>180 && p[0]<75
+    const red=p[0]>180 && p[1]<75
+    return ((press&1) ? green : red) ? press : -1
   }
   video.focus()
   const start=await stats()
   const initial=performance.now()
-  let request,old=sample(),last
+  let request,last
+  if (sample()!==0) throw Error("unexpected initial marker")
   let active=true
   function observe(now,meta){
     const value=sample()
@@ -23,12 +28,11 @@ async count => {
     last=now
     if (meta.processingDuration!=null) phases.push(meta.processingDuration*1000)
     if (meta.receiveTime!=null) display.push(ts-meta.receiveTime)
-    if (request && value!==old){
+    if (request && value===((rt.length+1)&255)){
       rt.push(ts-request)
       predicted.push(meta.expectedDisplayTime-request)
       request=null
     }
-    old=value
     updates.push(ts)
     if(active) video.requestVideoFrameCallback(observe)
   }
