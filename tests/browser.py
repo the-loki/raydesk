@@ -331,6 +331,37 @@ def delayed_drag(page,work):
     check_drag(work)
 
 
+def letterbox(page,work):
+    box=page.locator("video").bounding_box()
+    assert box["width"] > box["height"]*4/3+40
+    x=box["x"]+box["width"]/2
+    y=box["y"]+box["height"]/2
+    bar=box["x"]+10
+    log=work/"buttons"
+    log.write_text("")
+    page.mouse.click(bar,y)
+    page.mouse.wheel(0,80)
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(bar,y)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    events=log.read_text().splitlines()
+    assert len(events)==2,events
+    assert events[0].startswith("ButtonPress 400 ") and events[1].startswith("ButtonRelease 0 "),events
+    print("Clicks and scrolling in the margin did nothing, a drag ending outside released at the edge.")
+    log.write_text("")
+    page.mouse.move(x,y)
+    page.mouse.down(button="left")
+    page.mouse.down(button="right")
+    page.mouse.up(button="left")
+    page.mouse.up(button="right")
+    page.wait_for_timeout(180)
+    edges=[e.split()[0] for e in log.read_text().splitlines()]
+    assert edges==["ButtonPress","ButtonPress","ButtonRelease","ButtonRelease"],edges
+    print("Both buttons released after a chorded click.")
+
+
 def check_drag(work,screen=None):
     log=work/"buttons"
     wait_for(lambda:len(log.read_text().splitlines())>=2,2)
@@ -412,6 +443,7 @@ def operate(page,work):
     resize_desktop(page)
     delayed_input(page,work)
     delayed_drag(page,work)
+    letterbox(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.

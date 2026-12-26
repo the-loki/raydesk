@@ -187,34 +187,53 @@ export function connect(device, finish, notice) {
         copies.set(id, setTimeout(retry, 4))
     }
 
-    function point(event) {
+    function point(event, clamp = false) {
+        if (!video.videoWidth) return
         const r = video.getBoundingClientRect()
         const scale = Math.min(r.width/video.videoWidth, r.height/video.videoHeight)
-        const axis = (value, size, pixels) => {
-            const shown = pixels*scale
-            return Math.min(65535, Math.max(0, Math.round(((value-(size-shown)/2)/shown)*65535)))
-        }
-        return {
-            x:axis(event.clientX-r.left, r.width,video.videoWidth),
-            y:axis(event.clientY-r.top, r.height,video.videoHeight),
-            seq:++seq >>> 0,
-        }
+        if (!scale) return
+        const w = video.videoWidth * scale, h = video.videoHeight * scale
+        const x = (event.clientX - r.left - (r.width-w)/2) / w
+        const y = (event.clientY - r.top - (r.height-h)/2) / h
+        if (!clamp && (x < 0 || x >= 1 || y < 0 || y >= 1)) return
+        const axis = n => Math.min(65535, Math.max(0, Math.round(n*65535)))
+        return {x:axis(x), y:axis(y)}
     }
+    let held = 0
+    const buttonMasks = [1, 4, 2]
     on(video,'contextmenu', e => e.preventDefault())
-    on(video,'pointermove', e => { if (video.videoWidth) input({type:'move',...point(e)}) })
-    for (const name of ['pointerdown','pointerup']) {
+    for (const name of ['pointerdown','pointermove','pointerup']) {
         on(video,name, e => {
-            if (!video.videoWidth || e.button > 2) return
-            e.preventDefault()
-            video.focus()
-            if (video.paused) video.play()
-            if (name==='pointerdown') video.setPointerCapture(e.pointerId)
-            input({type:'button',...point(e),button:e.button,down:name==='pointerdown'})
+            if (!e.isPrimary) return
+            const pos = point(e, held !== 0)
+            if (!pos) return
+            const buttons = e.buttons & 7
+            if (name === 'pointerdown' && buttons) {
+                e.preventDefault()
+                video.focus()
+                if (video.paused) video.play()
+                video.setPointerCapture(e.pointerId)
+            } else if (!held && buttons) {
+                return // A drag that began outside the screen.
+            }
+            // A second button can change state in a pointermove event.
+            if (held === buttons) {
+                if (name === 'pointermove') input({type:'move',...pos,seq:++seq >>> 0})
+                return
+            }
+            for (let button = 0; button < buttonMasks.length; button++) {
+                const mask = buttonMasks[button]
+                if ((held ^ buttons) & mask) {
+                    input({type:'button',...pos,seq:++seq >>> 0,button,down:Boolean(buttons & mask)})
+                }
+            }
+            held = buttons
         })
     }
+    on(video,'lostpointercapture', () => { if (held) reset() })
     on(video,'wheel', e => {
         e.preventDefault()
-        input({type:'wheel',dx:Math.sign(e.deltaX),dy:Math.sign(e.deltaY)})
+        if (point(e)) input({type:'wheel',dx:Math.sign(e.deltaX),dy:Math.sign(e.deltaY)})
     })
     let remoteCopy = false
     for (const name of ['keydown','keyup']) {
@@ -228,6 +247,7 @@ export function connect(device, finish, notice) {
         })
     }
     function reset() {
+        held = 0
         remoteCopy = false
         input({type:'reset'})
     }

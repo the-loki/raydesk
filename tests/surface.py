@@ -15,6 +15,9 @@ if path := os.getenv("TEST_PASTED"):
             f.write(f"{e.type.name} {e.x_root} {e.y_root}\n")
     root.bind("<ButtonPress-1>", track, add="+")
     root.bind("<ButtonRelease-1>", track)
+    root.bind("<ButtonPress-3>", track)
+    root.bind("<ButtonRelease-3>", track)
+    root.bind("<ButtonPress-5>", track)
     def copied(e):
         root.clipboard_clear()
         root.clipboard_append("remote selection")

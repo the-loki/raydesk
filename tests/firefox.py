@@ -4,7 +4,7 @@ import subprocess as sp
 import sys
 import tempfile
 from browser import (ART, enroll, expect, host, network, pixel, process, server,
-                     sync_playwright, exchange_files)
+                     sync_playwright, exchange_files, delayed_drag, letterbox)
 
 
 def control(page, work):
@@ -20,6 +20,8 @@ def control(page, work):
     route = "中继" if "--relay" in sys.argv else "直连"
     expect(page.locator("#route")).to_contain_text(route, timeout=5000)
     page.screenshot(path=ART/"firefox.png")
+    delayed_drag(page,work)
+    letterbox(page,work)
     exchange_files(page,work)
     page.get_by_role("button",name="剪贴板",exact=True).click()
     text = "火狐测试 • Firefox"
@@ -41,7 +43,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         page.on("console", lambda m: print(m.text) if m.type == "error" else None)
         code = enroll(page,url)
         print(browser.version, page.evaluate("RTCRtpReceiver.getCapabilities('video').codecs.map(c=>c.mimeType)"))
-        with process(sys.executable, "tests/surface.py"), host(work,url,code):
+        with process(sys.executable, "tests/surface.py", env={"TEST_PASTED":str(work/"pasted")}), host(work,url,code):
             try:
                 control(page,work)
             except Exception:
