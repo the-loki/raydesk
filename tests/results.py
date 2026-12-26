@@ -46,8 +46,9 @@ def combined(runs):
             if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
                 raise ValueError("Incomplete sample count")
             result[key] = summary([x for r in runs for x in r[key]],4 if key=="ssimY" else 2)
-    for key in ("distinctFps","sourceFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds","idleMbps","settledY","wireMbps"):
-        if key in first:
+    for key in ("distinctFps","sourceFps","decodeFps","decodeAvg","callbacksPerSec","transferSeconds",
+                "idleMbps","settledY","wireMbps","outageMs","interruptedMs","nack","keyframes","pli"):
+        if all(r.get(key) is not None for r in runs):
             values = [r[key] for r in runs]
             result["fps" if key == "distinctFps" else key] = [round(min(values),4),round(max(values),4)]
     if "usage" in first:

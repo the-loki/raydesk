@@ -39,6 +39,7 @@ async count => {
   video.requestVideoFrameCallback(observe)
   for(let i=0;i<count;i++){
     await new Promise(resolve=>setTimeout(resolve,55+(i*31)%71))
+    if(window.interruptLink && i===Math.floor(count/2)) await window.interruptLink()
     request=performance.now()
     for(const type of ["keydown","keyup"]){
       video.dispatchEvent(new KeyboardEvent(type,{key:"x",code:"KeyX",bubbles:true,cancelable:true}))
@@ -60,6 +61,7 @@ async count => {
     decodeFps:delta("framesDecoded")/elapsed,
     keyframes:delta("keyFramesDecoded"),
     pli:delta("pliCount"),
+    nack:delta("nackCount"),
     callbacksPerSec:updates.length/elapsed,
     drop:delta("framesDropped"),lost:delta("packetsLost"),
     decodeAvg:perFrame("totalDecodeTime"),jitterAvg:1000*delta("jitterBufferDelay")/delta("jitterBufferEmittedCount"),

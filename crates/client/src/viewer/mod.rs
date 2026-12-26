@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_util::task::AbortOnDropHandle;
 use webrtc::{
     data_channel::{RTCDataChannel, data_channel_init::RTCDataChannelInit},
@@ -89,6 +89,12 @@ struct Session {
     files: mpsc::Receiver<Transfer>,
     events: mpsc::UnboundedSender<Event>,
     frame: Arc<Mutex<Picture>>,
+}
+
+struct Retry {
+    next: Instant,
+    expires: Instant,
+    text: String,
 }
 
 pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
@@ -170,6 +176,17 @@ impl Session {
                 }),
             )
             .await?;
+        let (acks, mut confirmed) = mpsc::channel(input_wire::COPY_LIMIT);
+        pointer.on_message(Box::new(move |msg| {
+            if msg.is_string
+                && msg.data.len() <= 20
+                && let Ok(text) = std::str::from_utf8(&msg.data)
+                && let Ok(id) = text.parse::<u64>()
+            {
+                let _ = acks.try_send(id);
+            }
+            Box::pin(async {})
+        }));
         let repair = pc
             .create_data_channel(
                 crate::repair::CHANNEL,
@@ -223,18 +240,26 @@ impl Session {
                 self.events.clone(),
             )));
             let mut order = 0u64;
-            let mut copies = std::collections::VecDeque::<(tokio::time::Instant, String)>::new();
+            let mut copies = std::collections::BTreeMap::<u64, Retry>::new();
             loop {
-                let deadline = copies
-                    .front()
-                    .map(|(time, _)| *time)
-                    .unwrap_or_else(tokio::time::Instant::now);
+                let (id, deadline) = copies
+                    .iter()
+                    .map(|(&id, retry)| (id, retry.next))
+                    .min_by_key(|(_, next)| *next)
+                    .unwrap_or_else(|| (0, Instant::now()));
                 tokio::select! {
                     result=&mut files=>return result?,
+                    Some(id)=confirmed.recv()=>{copies.remove(&id);}
                     _=tokio::time::sleep_until(deadline), if !copies.is_empty()=> {
-                        let (_, copy) = copies.pop_front().unwrap();
-                        if pointer.buffered_amount().await <= 8192 {
-                            let _ = pointer.send_text(copy).await;
+                        let now=Instant::now();
+                        let copy=copies.get_mut(&id).unwrap();
+                        if now >= copy.expires {
+                            copies.remove(&id);
+                        } else {
+                            if pointer.buffered_amount().await <= 8192 {
+                                let _ = pointer.send_text(copy.text.clone()).await;
+                            }
+                            copy.next=now+Duration::from_millis(90);
                         }
                     }
                     event=self.input.recv()=> {
@@ -246,8 +271,13 @@ impl Session {
                             control.send_text(text).await?;
                             order+=1;
                             if copies.len()<input_wire::COPY_LIMIT {
-                                let copy = serde_json::to_string(&input_wire::Copy {order,input:event})?;
-                                copies.push_back((tokio::time::Instant::now()+Duration::from_millis(4),copy));
+                                let text = serde_json::to_string(&input_wire::Copy {order,input:event})?;
+                                let now = Instant::now();
+                                copies.insert(order,Retry {
+                                    next:now+Duration::from_millis(4),
+                                    expires:now+Duration::from_millis(900),
+                                    text
+                                });
                             }
                         }
                     }

@@ -136,12 +136,24 @@ pub async fn serve_once(
             if !pointer && dc.label() != "control" {
                 return;
             }
+            let reply = Arc::downgrade(&dc);
             dc.on_message(Box::new(move |msg| {
                 let tx = tx.clone();
+                let reply = reply.clone();
                 Box::pin(async move {
                     if let Some(event) = Message::parse(pointer, &msg.data) {
                         if pointer {
-                            let _ = tx.try_send(event);
+                            let ack = match &event {
+                                Message::Early(copy) => Some(copy.order),
+                                _ => None,
+                            };
+                            if tx.try_send(event).is_ok()
+                                && let Some(id) = ack
+                                && let Some(reply) = reply.upgrade()
+                                && reply.buffered_amount().await <= 8192
+                            {
+                                let _ = reply.send_text(id.to_string()).await;
+                            }
                         } else {
                             let _ = tx.send(event).await;
                         }

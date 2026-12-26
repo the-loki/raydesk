@@ -19,6 +19,23 @@ docker run --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $g
     sh -ec '
         tc qdisc replace dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256
         tc qdisc show dev lo
+        case " $* " in *" --outage "*)
+            # Only this container and its own loopback. The unprivileged
+            # measurement can trigger one fixed interruption.
+            OUTAGE_GATE=$(mktemp -d)
+            export OUTAGE_GATE
+            chmod 755 "$OUTAGE_GATE"
+            mkfifo -m 622 "$OUTAGE_GATE/start"
+            (
+                read -r signal <"$OUTAGE_GATE/start"
+                tc qdisc change dev lo root netem loss 100%
+                touch "$OUTAGE_GATE/down"
+                sleep .50
+                tc qdisc change dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256
+                touch "$OUTAGE_GATE/up"
+            ) &
+            ;;
+        esac
         exec setpriv --reuid "$TEST_UID" --regid "$TEST_GID" --clear-groups --bounding-set=-all \
             --no-new-privs tests/perf.sh "$@"
     ' -- "$@"

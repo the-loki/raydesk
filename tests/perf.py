@@ -25,6 +25,7 @@ FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
 PANELS="--panels" in sys.argv
 SETTLE="--settle" in sys.argv
+OUTAGE="--outage" in sys.argv
 PORTAL=os.getenv("PORTAL_SOURCE")
 WAYLAND=bool(PORTAL) or SWAY
 DESKTOP=os.environ["PORTAL_TEST_DESKTOP"].lower() if PORTAL else "sway" if SWAY else "x11"
@@ -35,6 +36,17 @@ def rss(pid):
     with open(f"/proc/{pid}/status") as f:
         for line in f:
             if line.startswith("VmRSS:"):return round(int(line.split()[1])/1024,1)
+
+
+def interrupt_link():
+    gate=Path(os.environ["OUTAGE_GATE"])
+    with (gate/"start").open("w") as trigger:
+        trigger.write("go\n")
+    deadline=time.monotonic()+2
+    while not (gate/"down").exists():
+        if time.monotonic()>deadline:raise TimeoutError("Outage did not begin")
+        time.sleep(.001)
+
 
 class BackgroundFile:
     """Exchange real bytes with the unmodified application while input timing is running."""
@@ -132,6 +144,7 @@ def browser(url,transfer):
                     transfer.dest=event.value.path()
                 transfer.verify(data)
         else:
+            if OUTAGE:page.expose_function("interruptLink",interrupt_link)
             data=page.evaluate(Path("tests/perf/browser.js").read_text(),COUNT)
         page.screenshot(path=ART/"motion.png")
         driver.close()
@@ -278,6 +291,9 @@ def observe(name,pid=None,begin=None):
         while len(delays)<COUNT:
             now=time.monotonic()
             if sent is None and now>next_press:
+                if OUTAGE and len(delays)==COUNT//2:
+                    interrupt_link()
+                    now=time.monotonic()
                 sent=now
                 sent_at.append(time.time())
                 if STAGES:presses.append(sent)
@@ -462,6 +478,11 @@ def main():
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem
+                if OUTAGE:
+                    gate=Path(os.environ["OUTAGE_GATE"])
+                    data["outageMs"]=((gate/"up").stat().st_mtime_ns-(gate/"down").stat().st_mtime_ns)/1e6
+                    data["netem"]["outage"]="500ms"
+                    data["interruptedMs"]=data["rt"][COUNT//2]
                 base.with_suffix(".json").write_text(json.dumps(data,indent=2))
                 report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k!="videoSizes" else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
@@ -474,6 +495,13 @@ def main():
                         assert data["settledY"] >= float(os.environ["MIN_SSIM_Y"]), "Poor quality after repaint"
                     return
                 assert len(data["rt"])==COUNT
+                if OUTAGE:
+                    assert 480<=data["outageMs"]<750, "Unstable outage duration"
+                    assert data["outageMs"]-70<data["interruptedMs"]<800, "Slow input recovery after the simulated outage"
+                    assert max(data["intervals"])>420, "Missing presentation gap"
+                    if "keyframes" in data:
+                        repaired=data["nack"]>0 and data["lost"]<=0
+                        assert repaired or data["keyframes"]>0, "Missing retransmission or keyframe recovery"
                 if SETTLE:
                     sizes=data["videoSizes"]
                     assert sizes[0]==sizes[-1]==SIZE and len(set(sizes))>=2, f"Missing adaptive recovery {sizes}"

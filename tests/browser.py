@@ -261,7 +261,7 @@ def exchange_clipboard(page,work,wayland=False):
 
 
 def delayed_input(page, work):
-    # Reorder and repeat the fallback pair, then release the reliable originals.
+    # Lose the first copies, reorder and duplicate retries, then release the originals.
     page.locator("video").focus()
     page.evaluate("""() => {
         const send = RTCDataChannel.prototype.send
@@ -273,7 +273,7 @@ def delayed_input(page, work):
             }
             if (typeof data === 'string' && this.label === 'pointer' && JSON.parse(data).input?.code === 'KeyT') {
                 copies.push(()=>send.call(this,data))
-                if (copies.length === 2) for (const i of [1,0,0,1]) copies[i]()
+                if (copies.length === 4) for (const i of [3,2,2,3]) copies[i]()
                 return
             }
             return send.call(this,data)
@@ -287,10 +287,11 @@ def delayed_input(page, work):
     page.keyboard.press("t")
     typed = work / "typed"
     wait_for(typed.exists, 2)
-    assert page.evaluate("window.releaseKeys()") == [2,2]
+    page.wait_for_timeout(320)
+    assert page.evaluate("window.releaseKeys()") == [2,4], "Copies did not stop after acknowledgement"
     page.wait_for_timeout(250)
     assert typed.read_text() == "t"
-    print("Out-of-order copies delivered the press once before delayed originals arrived.")
+    print("Lost copies retried, delivered once in order and stopped after acknowledgement.")
 
 
 def resize_desktop(page):

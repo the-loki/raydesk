@@ -131,6 +131,16 @@ SAMPLES=160 REPEATS=3 tests/benchmarks.sh portable
 
 默认 Linux 单元测试还会在 FFmpeg 和 OpenH264 之间双向传递 H.264 码流，检查显示顺序、颜色、帧边缘像素和静止画面重发。码率压力测试连续提交 180 张变化的彩色方块图，按 60 FPS 计算流量，再请求关键帧并检查最后一次变更。跳帧会降低实际帧率。在 Linux 上运行编解码模块不覆盖 Windows 的采集、输入或呈现。
 
+## 连续断流后的输入与画面
+
+```sh
+SAMPLES=60 REPEATS=3 tests/benchmarks.sh outage
+```
+
+在独立容器的回环接口上，使用每方向 2 ms 延迟、160 Mbit/s 的网络模拟。在采样中点，网络模拟进程将丢包率固定为 100%，半秒后恢复原配置。只给网络模拟进程修改容器网络的权限，被测程序在放弃该权限后运行。测试桌面使用多区域滚动图案。
+
+主控在断流开始时按键。测试要求按键序号和色块都匹配，且后续操作继续生效。`outageMs` 记录网络模拟的持续时间，`interruptedMs` 记录这一次按键到回显的时间，包含中断期间的等待。三种观测分别为 GPUI 窗口、Chromium 窗口和 Chromium 视频帧回调。回调测试还检查浏览器接收统计，允许通过重传补全丢包，或通过关键帧恢复。
+
 ## 复测自动中继
 
 先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。

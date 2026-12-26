@@ -28,6 +28,11 @@ assert summary["resizedRuns"] == 1
 assert summary["rt"]["p95"] == 90
 assert summary["ssimY"]["p50"] == .97
 assert summary["pssMiB"] == {"host":100,"controller":200}
+drop = combined([{**a,"interruptedMs":577.2,"outageMs":504.1,"nack":5},
+                 {**b,"interruptedMs":801.3,"outageMs":510.0,"nack":2}])
+assert drop["interruptedMs"]==[577.2,801.3]
+assert drop["outageMs"]==[504.1,510.0]
+assert drop["nack"]==[2,5]
 for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
                        ("workload","repaint","motion"), ("desktop","x11","sway")]:
     try:

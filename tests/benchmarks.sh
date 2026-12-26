@@ -17,8 +17,10 @@ measure() {
     mkdir -p "$output/$suite/$scenario"
     echo "$suite/$scenario $i/$rounds"
     case "$suite" in
-        network|limited|transfer)
-            RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=10ms \
+        network|limited|transfer|outage)
+            delay=10ms
+            if [ "$suite" = outage ]; then delay=2ms; fi
+            RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=$delay \
                 tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
         *)
             ./dev $adapter env "BIN=$bin" "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
@@ -96,6 +98,12 @@ for suite do
                 if [ "$suite" = network ]; then rate=60mbit; loss=0.5%; else rate=12mbit; loss=0.2%; fi
                 measure native 60 30 --native
                 measure chromium 60 30 --headed ;;
+            outage)
+                rate=160mbit
+                loss=0%
+                measure native 60 30 --native --stages --outage --panels
+                measure chromium 60 30 --headed --stages --outage --panels
+                measure callback 60 30 --outage --panels ;;
             transfer)
                 rate=20mbit
                 loss=0.1%

@@ -10,6 +10,7 @@ export function connect(device, finish, notice) {
     const lifecycle = new AbortController()
     const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
     let pc, control, pointer, timer, seq = 0, order = 0, lastStats
+    const copies = new Map()
     const candidates = []
     const pending = $('waiting')
     pending.textContent = '等待被控端授权…'
@@ -30,6 +31,8 @@ export function connect(device, finish, notice) {
         if (lifecycle.signal.aborted) return
         lifecycle.abort()
         clearInterval(timer)
+        for (const timer of copies.values()) clearTimeout(timer)
+        copies.clear()
         signal.close()
         pc?.close()
         video.srcObject = null
@@ -100,6 +103,12 @@ export function connect(device, finish, notice) {
             pc.addTransceiver('video', {direction:'recvonly'})
             control = pc.createDataChannel('control')
             pointer = pc.createDataChannel('pointer', {ordered:false, maxRetransmits:0})
+            on(pointer, 'message', ({data}) => {
+                if (typeof data !== 'string' || !/^\d{1,16}$/.test(data)) return
+                const id = Number(data)
+                clearTimeout(copies.get(id))
+                copies.delete(id)
+            })
             transfers(pc.createDataChannel('files'), on, notice, input, lifecycle.signal)
             const offer = await pc.createOffer()
             await pc.setLocalDescription(offer)
@@ -156,12 +165,19 @@ export function connect(device, finish, notice) {
         if (channel === pointer && channel.bufferedAmount > 4096) return
         channel.send(JSON.stringify(event))
         if (channel === control) {
-            const copy = JSON.stringify({order:++order,input:event})
-            setTimeout(() => {
-                if (!lifecycle.signal.aborted && pointer.readyState === 'open' && pointer.bufferedAmount <= 8192) {
-                    pointer.send(copy)
+            const id = ++order
+            if (copies.size >= 64) return
+            const copy = JSON.stringify({order:id,input:event})
+            const expires = performance.now() + 900
+            function retry() {
+                if (lifecycle.signal.aborted || pointer.readyState !== 'open' || performance.now() >= expires) {
+                    copies.delete(id)
+                    return
                 }
-            }, 4)
+                if (pointer.bufferedAmount <= 8192) pointer.send(copy)
+                copies.set(id, setTimeout(retry, 90))
+            }
+            copies.set(id, setTimeout(retry, 4))
         }
     }
 
