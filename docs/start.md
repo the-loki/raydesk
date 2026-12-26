@@ -57,5 +57,6 @@ raydesk-host unpair
 
 - Debian 安装包可用 `sudo apt install ./对应文件.deb` 安装。Linux 解压包需发行版提供相同主版本的 FFmpeg、PipeWire 和桌面图形库。原生主控需要可用的图形驱动，Wayland 剪贴板建议安装 `wl-clipboard`。
 - GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
+- 浏览器建议使用支持 WebRTC H.264 的 Chromium。Linux 被控端也能通过带 libvpx 编码器的 FFmpeg 为仅支持 VP8 等格式的浏览器提供画面。Firefox 可以用剪贴板面板中的文本框发送文字。
 - 若设备离线，检查服务器地址、机器配对和本地共享状态。若只能在同一网络连接，检查 TURN 端口和中继地址。系统不信任证书时请联系管理员核实证书链。
 - 自托管资料与源码见 [Raydesk 仓库](https://github.com/the-loki/raydesk)。单机试用可在 Linux 上启动 `raydesk-server`，用同一机器的浏览器访问 `http://127.0.0.1:9120`。跨机访问应使用 HTTPS 和可信域名。

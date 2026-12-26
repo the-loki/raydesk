@@ -28,6 +28,23 @@ pub enum Acceleration {
     Vaapi,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VideoFormat {
+    H264,
+    #[cfg(target_os = "linux")]
+    Vp8,
+}
+
+impl VideoFormat {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::H264 => "H.264",
+            #[cfg(target_os = "linux")]
+            Self::Vp8 => "VP8",
+        }
+    }
+}
+
 pub struct Encoder {
     width: u32,
     height: u32,
@@ -54,6 +71,17 @@ impl Encoder {
         bitrate: u32,
         acceleration: Acceleration,
     ) -> Result<Self> {
+        Self::with_format(width, height, fps, bitrate, acceleration, VideoFormat::H264)
+    }
+
+    pub(crate) fn with_format(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+        acceleration: Acceleration,
+        format: VideoFormat,
+    ) -> Result<Self> {
         frame_len(width, height)?;
         ensure!(
             width.is_multiple_of(2)
@@ -62,7 +90,8 @@ impl Encoder {
                 && (100_000..=100_000_000).contains(&bitrate),
             "invalid encoder settings"
         );
-        let (inner, backend) = platform::Codec::open(width, height, fps, bitrate, acceleration)?;
+        let (inner, backend) =
+            platform::Codec::open(width, height, fps, bitrate, acceleration, format)?;
         Ok(Self {
             width,
             height,

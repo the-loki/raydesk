@@ -59,9 +59,10 @@ static int setup_vaapi(Video *v, const char *path) {
     return av_hwframe_ctx_init(c->hw_frames_ctx);
 }
 
-Video *rd_encoder(int w, int h, int fps, int bitrate, int nvenc, const char *va_device) {
+Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *va_device) {
+    const int nvenc = backend == 1, vp8 = backend == 2;
     const AVCodec *codec = avcodec_find_encoder_by_name(
-        nvenc ? "h264_nvenc" : va_device ? "h264_vaapi" : "libx264");
+        vp8 ? "libvpx" : nvenc ? "h264_nvenc" : va_device ? "h264_vaapi" : "libx264");
     Video *v = allocate(codec);
     if (!v) return NULL;
     AVCodecContext *c = v->ctx;
@@ -76,9 +77,15 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int nvenc, const char *va_
     c->rc_buffer_size = bitrate * 2 / fps;
     c->flags |= AV_CODEC_FLAG_LOW_DELAY;
     c->pix_fmt = nvenc ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P;
-    if (av_opt_set(c->priv_data, "profile", va_device ? "constrained_baseline" : "baseline", 0) < 0) goto fail;
-    if (!va_device) av_opt_set(c->priv_data, "forced-idr", "1", 0);
-    if (nvenc) {
+    if (!vp8 && av_opt_set(c->priv_data, "profile", va_device ? "constrained_baseline" : "baseline", 0) < 0) goto fail;
+    if (!vp8 && !va_device) av_opt_set(c->priv_data, "forced-idr", "1", 0);
+    if (vp8) {
+        c->thread_count = 6;
+        c->rc_min_rate = bitrate;
+        av_opt_set(c->priv_data, "deadline", "realtime", 0);
+        av_opt_set(c->priv_data, "cpu-used", "8", 0);
+        av_opt_set(c->priv_data, "lag-in-frames", "0", 0);
+    } else if (nvenc) {
         av_opt_set(c->priv_data, "preset", "p1", 0);
         av_opt_set(c->priv_data, "tune", "ull", 0);
         av_opt_set(c->priv_data, "rc", "cbr", 0);
@@ -109,7 +116,7 @@ fail:
 
 int rd_bitrate(Video *v, int bitrate) {
     AVCodecContext *c = v->ctx;
-    if (v->hardware) return 0;
+    if (v->hardware || c->codec_id == AV_CODEC_ID_VP8) return 0;
     c->bit_rate = c->rc_max_rate = bitrate;
     c->rc_buffer_size = bitrate * 2 / c->framerate.num;
     return 1;

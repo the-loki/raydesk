@@ -199,3 +199,14 @@ Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接
 ```
 
 默认套件使用直连。上述命令强制中继。上传 65 MiB 加 4 字节的文件，比对收件箱内容，再用 Chromium 的源私有文件系统写回并比对文件名、长度和 SHA-256。测试替代系统文件选择器，使用真实可写文件流，在第一次写入延迟两秒，期间仍需通过点击和键盘反馈检查。再次下载时注入磁盘配额错误，验证旧文件仍在，并在同一连接上验证列表过期、刷新和重试。
+
+## Firefox 主控
+
+```sh
+./dev playwright install firefox
+./dev env BIN=target/release xvfb-run -a -s '-screen 0 800x600x24' python -u tests/firefox.py
+./dev env BIN=target/release xvfb-run -a -s '-screen 0 800x600x24' python -u tests/firefox.py --relay
+./dev env SAMPLES=120 tests/perf.sh --cpu --firefox
+```
+
+使用 Playwright 对应的 Linux Firefox，独立浏览器配置不加载 WebRTC H.264 插件。测试通过页面注册、登录和配对，用 VP8 检查远端画面、键鼠、路径、2 MiB 文件收发和文本框发送中文。额外的性能测试记录视频帧回调的时刻。系统剪贴板权限与图片、文件粘贴在 Chromium 中验证。

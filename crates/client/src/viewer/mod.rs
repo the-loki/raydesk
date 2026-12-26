@@ -142,7 +142,7 @@ impl Session {
         .await
         .context("无法连接设备，可能已离线或正在使用")?;
         let start = signal.expect("start").await.context("远端未接受连接")?;
-        let mut peer = Peer::new(start, &signal).await?;
+        let mut peer = Peer::new(start, &signal, crate::codec::VideoFormat::H264).await?;
         let pc = peer.pc.clone();
         let (video, mut tracks) = mpsc::channel(1);
         pc.on_track(Box::new(move |track, receiver, _| {
@@ -190,7 +190,7 @@ impl Session {
         let dc = pc.create_data_channel("files", None).await?;
         let ready = (opened(&control), opened(&pointer), opened(&dc));
         let wire = Wire::open(dc).await;
-        timeout(Duration::from_secs(30), peer.negotiate(&mut signal, true)).await??;
+        timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
         let (connected, live) = oneshot::channel();
         let stream = async {
             let (track, receiver) = timeout(Duration::from_secs(90), tracks.recv())

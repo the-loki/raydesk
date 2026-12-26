@@ -16,6 +16,7 @@ impl Codec {
         fps: u32,
         bitrate: u32,
         acceleration: Acceleration,
+        _: VideoFormat,
     ) -> Result<(Self, &'static str)> {
         use encoder::{
             BitRate, Complexity, EncoderConfig, FrameRate, IntraFramePeriod, Profile,

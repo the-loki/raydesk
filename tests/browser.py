@@ -112,7 +112,7 @@ def pixel(page, channel):
         const v = document.querySelector("video")
         if (!v || !v.videoWidth) return false
         const ctx = document.createElement("canvas").getContext("2d")
-        ctx.drawImage(v,0,0,1,1)
+        ctx.drawImage(v,v.videoWidth/4,v.videoHeight/4,1,1,0,0,1,1)
         const p = ctx.getImageData(0,0,1,1).data
         return p[channel] > 140 && p[(channel+1)%3] < 125 && p[(channel+2)%3] < 125
     }""", arg=channel, timeout=15000)

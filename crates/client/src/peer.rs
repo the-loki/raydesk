@@ -1,4 +1,4 @@
-use crate::signal::Signal;
+use crate::{codec::VideoFormat, signal::Signal};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use webrtc::{
         RTCPeerConnection, configuration::RTCConfiguration,
         peer_connection_state::RTCPeerConnectionState as State,
         policy::ice_transport_policy::RTCIceTransportPolicy,
+        sdp::session_description::RTCSessionDescription,
     },
     rtp_transceiver::RTCPFeedback,
     rtp_transceiver::rtp_codec::{
@@ -27,13 +28,63 @@ use webrtc::{
     },
 };
 
-pub(crate) fn video_codec() -> RTCRtpCodecCapability {
+pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
+    let (mime, parameters) = match format {
+        VideoFormat::H264 => (
+            MIME_TYPE_H264,
+            "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+        ),
+        #[cfg(target_os = "linux")]
+        VideoFormat::Vp8 => (webrtc::api::media_engine::MIME_TYPE_VP8, ""),
+    };
     RTCRtpCodecCapability {
-        mime_type: MIME_TYPE_H264.into(),
+        mime_type: mime.into(),
+        sdp_fmtp_line: parameters.into(),
         clock_rate: 90000,
-        sdp_fmtp_line: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
-            .into(),
         ..Default::default()
+    }
+}
+
+pub(crate) struct Remote {
+    sdp: RTCSessionDescription,
+    pending: Vec<Value>,
+}
+
+impl Remote {
+    pub async fn receive(link: &mut Signal, kind: &str) -> Result<Self> {
+        let mut pending = Vec::new();
+        loop {
+            let msg = link.incoming.recv().await.context("信令已断开")?;
+            if msg["type"] == "candidate" && pending.len() < 64 {
+                pending.push(msg);
+                continue;
+            }
+            ensure!(msg["type"] == kind, "视频协商失败");
+            return Ok(Self {
+                sdp: serde_json::from_value(msg)?,
+                pending,
+            });
+        }
+    }
+
+    pub fn video(&self) -> Result<VideoFormat> {
+        let sdp = self.sdp.unmarshal()?;
+        let supports = |name: &str| {
+            sdp.get_payload_type_for_codec(&webrtc::sdp::util::Codec {
+                name: name.into(),
+                clock_rate: 90000,
+                ..Default::default()
+            })
+            .is_ok()
+        };
+        if supports("H264") {
+            return Ok(VideoFormat::H264);
+        }
+        #[cfg(target_os = "linux")]
+        if supports("VP8") {
+            return Ok(VideoFormat::Vp8);
+        }
+        bail!("双方没有可用的视频编码格式")
     }
 }
 
@@ -43,11 +94,11 @@ pub(crate) struct Peer {
 }
 
 impl Peer {
-    pub async fn new(start: Value, link: &Signal) -> Result<Self> {
+    pub async fn new(start: Value, link: &Signal, format: VideoFormat) -> Result<Self> {
         let mut media = MediaEngine::default();
         media.register_codec(
             RTCRtpCodecParameters {
-                capability: video_codec(),
+                capability: video_codec(format),
                 payload_type: 106,
                 ..Default::default()
             },
@@ -126,27 +177,20 @@ impl Peer {
         Ok(Self { pc, state })
     }
 
-    pub async fn negotiate(&self, link: &mut Signal, offerer: bool) -> Result<()> {
+    pub async fn negotiate(&self, link: &mut Signal, offer: Option<Remote>) -> Result<()> {
+        let offerer = offer.is_none();
         let pc = &self.pc;
         if offerer {
             let offer = pc.create_offer(None).await?;
             pc.set_local_description(offer.clone()).await?;
             link.outgoing.send(serde_json::to_value(offer)?).await?;
         }
-        let mut pending = Vec::new();
-        let kind = if offerer { "answer" } else { "offer" };
-        loop {
-            let msg = link.incoming.recv().await.context("信令已断开")?;
-            if msg["type"] == "candidate" && pending.len() < 64 {
-                pending.push(msg);
-                continue;
-            }
-            ensure!(msg["type"] == kind, "视频协商失败");
-            pc.set_remote_description(serde_json::from_value(msg)?)
-                .await?;
-            break;
-        }
-        for candidate in pending {
+        let remote = match offer {
+            Some(offer) => offer,
+            None => Remote::receive(link, "answer").await?,
+        };
+        pc.set_remote_description(remote.sdp).await?;
+        for candidate in remote.pending {
             self.add(candidate).await?;
         }
         if !offerer {

@@ -10,7 +10,7 @@ unsafe extern "C" {
         h: u32,
         fps: u32,
         bitrate: u32,
-        nvenc: i32,
+        backend: i32,
         va_device: *const c_char,
     ) -> *mut c_void;
     fn rd_bitrate(c: *mut c_void, bitrate: u32) -> i32;
@@ -57,7 +57,13 @@ impl Codec {
         fps: u32,
         bitrate: u32,
         acceleration: Acceleration,
+        format: VideoFormat,
     ) -> Result<(Self, &'static str)> {
+        if format == VideoFormat::Vp8 {
+            let codec = unsafe { rd_encoder(w, h, fps, bitrate, 2, ptr::null()) };
+            ensure!(!codec.is_null(), "libvpx unavailable");
+            return Ok((Self(codec), "libvpx"));
+        }
         if matches!(acceleration, Acceleration::Auto | Acceleration::Nvidia) {
             let gpu = unsafe { rd_encoder(w, h, fps, bitrate, 1, ptr::null()) };
             if !gpu.is_null() {
@@ -96,7 +102,7 @@ impl Codec {
                 &mut out,
             )
         };
-        ensure!(n > 0 && !out.is_null(), "H.264 encoder returned {n}");
+        ensure!(n > 0 && !out.is_null(), "video encoder returned {n}");
         // The packet remains owned by the codec until its next call.
         Ok(Bytes::copy_from_slice(unsafe {
             std::slice::from_raw_parts(out, n as usize)

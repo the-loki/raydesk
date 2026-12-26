@@ -87,8 +87,11 @@ def browser(url,transfer):
     server=process("Xvfb",":92","-screen","0","1920x1270x24","-nolisten","tcp") if headed else nullcontext()
     with server, sync_playwright() as pw:
         if headed:wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-        driver=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=not headed,env=env,
-            args=["--window-position=0,0","--window-size=1920,1270","--disable-background-timer-throttling","--disable-renderer-backgrounding"])
+        if "--firefox" in sys.argv:
+            driver=pw.firefox.launch()
+        else:
+            driver=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=not headed,env=env,
+                args=["--window-position=0,0","--window-size=1920,1270","--disable-background-timer-throttling","--disable-renderer-backgrounding"])
         page=driver.new_page(viewport={"width":1920,"height":1140})
         page.add_init_script("""window.RTCPeerConnection = class extends RTCPeerConnection {
             constructor(options) {super(options); window.measured=this}
@@ -288,6 +291,9 @@ def main():
     engine="gpu" if "--cpu" not in sys.argv else "cpu"
     viewer="native" if "--native" in sys.argv else "browser"
     display="window" if "--headed" in sys.argv else "vulkan" if "--vulkan" in sys.argv else viewer
+    if "--firefox" in sys.argv:
+        assert display=="browser" and engine=="cpu", "Use --firefox --cpu for the VP8 video callback test"
+        display="firefox"
     netem={key:os.environ[key] for key in ("DELAY","RATE","LOSS") if key in os.environ}
     fps=int(os.getenv("FPS","60"))
     mbps=int(os.getenv("MBPS","30"))
@@ -313,10 +319,10 @@ def main():
                 finally:
                     trace=(work/"host.log").read_text()
                     print(trace)
-                backend=re.search(r"H.264 (\S+) 1920x1080 (\d+)fps",trace)
+                backend=re.search(r"(?:H\.264|VP8) (\S+) 1920x1080 (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
                 if engine == "cpu":
-                    assert backend[1]=="x264"
+                    assert backend[1]==("libvpx" if display=="firefox" else "x264")
                 else:
                     assert backend[1] in ("NVENC","VA-API"), "Hardware encoding unavailable. Try --cpu."
                 if backend[1]=="VA-API":

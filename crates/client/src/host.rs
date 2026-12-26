@@ -1,6 +1,6 @@
 use crate::{
     api::{Machine, Server},
-    codec::{Acceleration, Encoder, Frame},
+    codec::{Acceleration, Encoder, Frame, VideoFormat},
     input_wire::{Message, Sequence},
     peer::{self, Peer},
     platform::{self, Capture, Input},
@@ -99,9 +99,15 @@ pub async fn serve_once(
     }
     link.outgoing.send(json!({"type":"accept"})).await?;
     let start = link.expect("start").await?;
-    let mut peer = Peer::new(start, &link).await?;
+    let offer = tokio::time::timeout(
+        Duration::from_secs(30),
+        peer::Remote::receive(&mut link, "offer"),
+    )
+    .await??;
+    let format = offer.video()?;
+    let mut peer = Peer::new(start, &link, format).await?;
     let track = Arc::new(TrackLocalStaticRTP::new(
-        peer::video_codec(),
+        peer::video_codec(format),
         "screen".into(),
         "raydesk".into(),
     ));
@@ -140,7 +146,11 @@ pub async fn serve_once(
             }));
         })
     }));
-    tokio::time::timeout(Duration::from_secs(30), peer.negotiate(&mut link, false)).await??;
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        peer.negotiate(&mut link, Some(offer)),
+    )
+    .await??;
     let (connected, ready) = oneshot::channel();
     let run = async {
         ready.await?;
@@ -188,7 +198,15 @@ pub async fn serve_once(
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
             wire.serve(inbox, desktop.clipboard).await
         }));
-        let stream = stream(desktop.capture, options, track, sender, wake, repair_rx);
+        let stream = stream(
+            desktop.capture,
+            options,
+            track,
+            sender,
+            wake,
+            repair_rx,
+            format,
+        );
         tokio::select! {
             result=&mut inputs=>result?,
             result=stream=>result,
@@ -209,10 +227,11 @@ async fn stream(
     sender: Arc<RTCRtpSender>,
     wake: std::sync::mpsc::Receiver<Instant>,
     mut repair_rx: mpsc::Receiver<Arc<RTCDataChannel>>,
+    format: VideoFormat,
 ) -> Result<()> {
     let mut repair_until = Instant::now();
     let mut repair_channel = None;
-    let codec = peer::video_codec();
+    let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
         1200,
         0,
@@ -229,7 +248,7 @@ async fn stream(
     let target = Arc::new(AtomicU32::new(rate.initial()));
     let bitrate = target.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
-        let result = produce(capture, options, tx, force, wake, bitrate);
+        let result = produce(capture, options, tx, force, wake, bitrate, format);
         // Reusable worker threads can retain several sessions of freed image buffers.
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         unsafe {
@@ -295,6 +314,7 @@ fn produce(
     force: Arc<AtomicBool>,
     wake: std::sync::mpsc::Receiver<Instant>,
     target: Arc<AtomicU32>,
+    format: VideoFormat,
 ) -> Result<()> {
     ensure!(
         (1..=120).contains(&options.fps) && (1..=100).contains(&options.mbps),
@@ -359,10 +379,15 @@ fn produce(
             } else {
                 Acceleration::Auto
             };
-            let enc = Encoder::new(frame.width, frame.height, options.fps, bitrate, acc)?;
+            let enc =
+                Encoder::with_format(frame.width, frame.height, options.fps, bitrate, acc, format)?;
             eprintln!(
-                "H.264 {} {}x{} {}fps",
-                enc.backend, frame.width, frame.height, options.fps
+                "{} {} {}x{} {}fps",
+                format.name(),
+                enc.backend,
+                frame.width,
+                frame.height,
+                options.fps
             );
             encoder = Some(enc);
             force.store(true, Ordering::Relaxed);

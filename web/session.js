@@ -49,11 +49,11 @@ export function connect(device, finish, notice) {
         const stats = await pc.getStats()
         if (lifecycle.signal.aborted) return
         for (const stat of stats.values()) {
-            if (stat.type === 'transport' && stat.selectedCandidatePairId) {
-                const pair = stats.get(stat.selectedCandidatePairId)
-                if (!pair) continue
+            const pair = stat.type === 'transport' ? stats.get(stat.selectedCandidatePairId) :
+                stat.type === 'candidate-pair' && stat.selected && stat
+            if (pair) {
                 const types = [pair.localCandidateId, pair.remoteCandidateId].map(id => stats.get(id)?.candidateType)
-                const route = types.includes('relay') ? '中继' : '直连'
+                const route = types.includes('relay') ? '中继' : types.every(Boolean) ? '直连' : '已连接'
                 const rtt = Number.isFinite(pair.currentRoundTripTime) ? '  ' + Math.round(pair.currentRoundTripTime*1000) + ' ms' : ''
                 $('route').textContent = route + rtt
             }
