@@ -219,3 +219,106 @@ impl Wire {
         Ok(())
     }
 }
+
+use crate::viewer::{Event, FileInfo, Transfer};
+
+impl Wire {
+    pub async fn client(
+        mut self,
+        root: PathBuf,
+        mut commands: mpsc::Receiver<Transfer>,
+        events: mpsc::UnboundedSender<Event>,
+    ) -> Result<()> {
+        let mut receiver = Receiver::new(root);
+        while let Some(cmd) = commands.recv().await {
+            let mut percent = 0;
+            let progress = |bytes: u64, total: u64| {
+                let next = (100 * bytes / total.max(1)) as u8;
+                if percent != next {
+                    percent = next;
+                    let _ = events.send(Event::Progress(percent));
+                }
+            };
+            let event = match self.run(&mut receiver, cmd, progress).await {
+                Ok(event) => event,
+                Err(err) => {
+                    receiver.batch.clear();
+                    if self.dc.ready_state() != RTCDataChannelState::Open {
+                        return Err(err);
+                    }
+                    let _ = self.message(json!({"type":"error"})).await;
+                    Event::Error(err.to_string())
+                }
+            };
+            if events.send(event).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn run(
+        &mut self,
+        receiver: &mut Receiver,
+        cmd: Transfer,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<Event> {
+        let result = match cmd {
+            Transfer::List => {
+                self.message(json!({"type":"list"})).await?;
+                let mut list = Vec::new();
+                loop {
+                    let data = self.reply("items").await?;
+                    let entries: Vec<FileInfo> = serde_json::from_value(data["entries"].clone())?;
+                    for file in &entries {
+                        check_name(&file.name)?
+                    }
+                    ensure!(list.len() + entries.len() <= 1024, "收件箱过大");
+                    ensure!(data["more"] != true || !entries.is_empty(), "无效收件箱");
+                    list.extend(entries);
+                    if data["more"] != true {
+                        break;
+                    }
+                }
+                return Ok(Event::Items(list));
+            }
+            Transfer::Upload(path) => {
+                let source = Outgoing::local(&path, Kind::File)?;
+                let name = source.offer.name.clone();
+                self.send(source, progress).await?;
+                format!("已发送 {name}")
+            }
+            Transfer::Download(name) => {
+                check_name(&name)?;
+                self.message(json!({"type":"get","name":name})).await?;
+                let offer: Offer = serde_json::from_value(self.reply("send").await?)?;
+                ensure!(
+                    offer.kind == Kind::File && offer.name == name,
+                    "文件与请求不符"
+                );
+                let name = self.receive(receiver, offer, progress).await?;
+                format!("已保存到 {}", receiver.root.join(name).display())
+            }
+            Transfer::Push => {
+                for source in receiver.clipboard.read()? {
+                    self.send(source, &mut progress).await?;
+                }
+                "已发送到远端剪贴板".into()
+            }
+            Transfer::Pull => {
+                self.message(json!({"type":"pull"})).await?;
+                loop {
+                    let offer: Offer = serde_json::from_value(self.reply("send").await?)?;
+                    ensure!(offer.kind != Kind::File, "无效剪贴板格式");
+                    let more = offer.more;
+                    self.receive(receiver, offer, &mut progress).await?;
+                    if !more {
+                        break;
+                    }
+                }
+                "已复制到本机剪贴板".into()
+            }
+        };
+        Ok(Event::Complete(result))
+    }
+}

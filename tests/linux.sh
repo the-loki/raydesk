@@ -5,6 +5,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --locked
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
+xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test client -- --ignored
 xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"

@@ -1,0 +1,202 @@
+mod video;
+
+use crate::{
+    api::User, codec::Frame, peer::Peer, platform::Input, signal::Signal, transfer::wire::Wire,
+};
+use anyhow::{Context, Result};
+use serde::Deserialize;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
+use tokio_util::task::AbortOnDropHandle;
+use webrtc::{
+    data_channel::{RTCDataChannel, data_channel_init::RTCDataChannelInit},
+    ice_transport::ice_candidate_type::RTCIceCandidateType,
+    rtp_transceiver::{
+        RTCRtpTransceiverInit, rtp_codec::RTPCodecType,
+        rtp_transceiver_direction::RTCRtpTransceiverDirection,
+    },
+};
+
+#[derive(Debug)]
+pub enum Transfer {
+    Upload(PathBuf),
+    Download(String),
+    List,
+    Push,
+    Pull,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Ready { relay: bool },
+    Frame,
+    Progress(u8),
+    Complete(String),
+    Items(Vec<FileInfo>),
+    Error(String),
+    Closed(String),
+}
+
+pub struct Viewer {
+    pub input: mpsc::Sender<Input>,
+    pub files: mpsc::Sender<Transfer>,
+    pub events: mpsc::UnboundedReceiver<Event>,
+    frame: Arc<Mutex<Option<Frame>>>,
+}
+
+impl Viewer {
+    // An unread frame is replaced in place. Slow redraws never build a video queue.
+    pub fn take_frame(&self) -> Option<Frame> {
+        self.frame.lock().unwrap().take()
+    }
+}
+
+struct Session {
+    input: mpsc::Receiver<Input>,
+    files: mpsc::Receiver<Transfer>,
+    events: mpsc::UnboundedSender<Event>,
+    frame: Arc<Mutex<Option<Frame>>>,
+}
+
+pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
+    let (input, keys) = mpsc::channel(256);
+    let (files, commands) = mpsc::channel(32);
+    let (tx, events) = mpsc::unbounded_channel();
+    let frame = Arc::new(Mutex::new(None));
+    let session = Session {
+        input: keys,
+        files: commands,
+        events: tx.clone(),
+        frame: frame.clone(),
+    };
+    tokio::spawn(async move {
+        let outcome = tokio::select! {
+            _ = tx.closed() => return,
+            result = session.run(user,device,inbox) => result,
+        };
+        let message = match outcome {
+            Ok(()) => "连接已结束".to_owned(),
+            Err(err) => err.to_string(),
+        };
+        let _ = tx.send(Event::Closed(message));
+    });
+    Viewer {
+        input,
+        files,
+        events,
+        frame,
+    }
+}
+
+fn opened(dc: &RTCDataChannel) -> oneshot::Receiver<()> {
+    let (tx, rx) = oneshot::channel();
+    dc.on_open(Box::new(move || {
+        Box::pin(async move {
+            let _ = tx.send(());
+        })
+    }));
+    rx
+}
+
+impl Session {
+    async fn run(mut self, user: User, device: i64, inbox: PathBuf) -> Result<()> {
+        let mut signal = Signal::connect(
+            &user.server,
+            &format!("/api/control/{device}"),
+            "cookie",
+            &user.cookie,
+        )
+        .await
+        .context("无法连接设备，可能已离线或正在使用")?;
+        let start = signal.expect("start").await.context("远端未接受连接")?;
+        let mut peer = Peer::new(start, &signal).await?;
+        let pc = peer.pc.clone();
+        let (video, mut tracks) = mpsc::channel(1);
+        pc.on_track(Box::new(move |track, _, _| {
+            if track.kind() == RTPCodecType::Video {
+                let _ = video.try_send(track);
+            }
+            Box::pin(async {})
+        }));
+        pc.add_transceiver_from_kind(
+            RTPCodecType::Video,
+            Some(RTCRtpTransceiverInit {
+                direction: RTCRtpTransceiverDirection::Recvonly,
+                send_encodings: vec![],
+            }),
+        )
+        .await?;
+        let control = pc.create_data_channel("control", None).await?;
+        let pointer = pc
+            .create_data_channel(
+                "pointer",
+                Some(RTCDataChannelInit {
+                    ordered: Some(false),
+                    max_retransmits: Some(0),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        let dc = pc.create_data_channel("files", None).await?;
+        let ready = (opened(&control), opened(&pointer), opened(&dc));
+        let wire = Wire::open(dc).await;
+        timeout(Duration::from_secs(30), peer.negotiate(&mut signal, true)).await??;
+        let (connected, live) = oneshot::channel();
+        let stream = async {
+            let track = timeout(Duration::from_secs(90), tracks.recv())
+                .await?
+                .context("远端未提供桌面画面")?;
+            video::receive(track, pc.clone(), self.frame, self.events.clone()).await
+        };
+        let interaction = async {
+            live.await?;
+            timeout(Duration::from_secs(12), async {
+                tokio::try_join!(ready.0, ready.1, ready.2)
+            })
+            .await??;
+            let pair = pc
+                .sctp()
+                .transport()
+                .ice_transport()
+                .get_selected_candidate_pair()
+                .await
+                .context("没有可用的连接路径")?;
+            let relay = [pair.local.typ, pair.remote.typ].contains(&RTCIceCandidateType::Relay);
+            let _ = self.events.send(Event::Ready { relay });
+            let mut files = AbortOnDropHandle::new(tokio::spawn(wire.client(
+                inbox,
+                self.files,
+                self.events.clone(),
+            )));
+            loop {
+                tokio::select! {
+                    result=&mut files=>return result?,
+                    event=self.input.recv()=> {
+                        let Some(event)=event else {return Ok(())};
+                        let channel=if matches!(&event,Input::Move{..}) {
+                            if pointer.buffered_amount().await>8192 {continue}
+                            &pointer
+                        } else { &control };
+                        channel.send_text(serde_json::to_string(&event)?).await?;
+                    }
+                }
+            }
+        };
+        tokio::select! {
+            result=peer.monitor(&mut signal,connected)=>result,
+            result=interaction=>result,
+            result=stream=>result,
+        }
+    }
+}
