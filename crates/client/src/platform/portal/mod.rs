@@ -1,0 +1,254 @@
+mod pipewire;
+use super::*;
+use anyhow::{Context, bail};
+use ashpd::desktop::{
+    PersistMode, Session,
+    remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions},
+    screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType},
+};
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::runtime::Handle;
+use tokio_util::task::AbortOnDropHandle;
+
+struct Grant {
+    remote: RemoteDesktop,
+    session: Arc<Session<RemoteDesktop>>,
+    runtime: Handle,
+    stopped: Arc<AtomicBool>,
+    _monitor: AbortOnDropHandle<()>,
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        let session = self.session.clone();
+        self.runtime.spawn(async move {
+            let _ = session.close().await;
+        });
+    }
+}
+
+fn grant_path(key: &str) -> Option<PathBuf> {
+    let hash = Sha256::digest(key.as_bytes());
+    Some(
+        dirs::config_dir()?
+            .join("raydesk/grants")
+            .join(format!("{hash:x}")),
+    )
+}
+
+fn save_token(path: &std::path::Path, token: &str) -> Result<()> {
+    let folder = path.parent().context("无效的授权目录")?;
+    fs::create_dir_all(folder)?;
+    let mut f = tempfile::NamedTempFile::new_in(folder)?;
+    f.write_all(token.as_bytes())?;
+    f.as_file().sync_all()?;
+    f.persist(path)?;
+    Ok(())
+}
+
+pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
+    let bus = ashpd::zbus::Connection::session().await?;
+    let remote = RemoteDesktop::with_connection(bus.clone())
+        .await
+        .context("未安装 RemoteDesktop 桌面门户")?;
+    let screencast = Screencast::with_connection(bus).await?;
+    let devices = DeviceType::KEYBOARD | DeviceType::POINTER;
+    ensure!(
+        remote.available_device_types().await?.contains(devices),
+        "桌面门户未提供键盘和鼠标控制"
+    );
+    let session = Arc::new(remote.create_session(Default::default()).await?);
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = closed.clone();
+    let monitor = session.clone();
+    let task = tokio::spawn(async move {
+        if let Ok(mut notifications) = monitor.receive_closed().await {
+            let _ = notifications.next().await;
+            flag.store(true, Ordering::Release);
+        }
+    });
+    let grant = Arc::new(Grant {
+        remote,
+        session,
+        runtime: Handle::current(),
+        stopped: closed,
+        _monitor: AbortOnDropHandle::new(task),
+    });
+    let mut select = SelectDevicesOptions::default().set_devices(devices);
+    let path = remember
+        .filter(|_| grant.remote.version() >= 2)
+        .and_then(grant_path);
+    if let Some(path) = &path {
+        let saved = fs::read_to_string(path).ok().filter(|v| v.len() <= 8192);
+        select = select
+            .set_persist_mode(PersistMode::ExplicitlyRevoked)
+            .set_restore_token(saved.as_deref());
+    }
+    grant
+        .remote
+        .select_devices(&grant.session, select)
+        .await?
+        .response()?;
+    let mut sources = SelectSourcesOptions::default()
+        .set_sources(SourceType::MONITOR)
+        .set_multiple(false);
+    if screencast
+        .available_cursor_modes()
+        .await
+        .is_ok_and(|m| m.contains(CursorMode::EMBEDDED))
+    {
+        sources = sources.set_cursor_mode(CursorMode::EMBEDDED);
+    }
+    screencast
+        .select_sources(&*grant.session, sources)
+        .await?
+        .response()?;
+    eprintln!("Wayland · 等待系统桌面共享授权");
+    let response = grant
+        .remote
+        .start(&grant.session, None, Default::default())
+        .await?
+        .response()
+        .map_err(|error| match error {
+            ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => {
+                anyhow::anyhow!("已取消桌面共享授权")
+            }
+            _ => anyhow::Error::new(error)
+                .context("桌面门户无法开始录屏，请检查 PipeWire 服务和合成器的图形加速"),
+        })?;
+    ensure!(
+        response.devices().contains(devices),
+        "桌面未允许全部键鼠权限"
+    );
+    let output = response.streams().first().context("没有选中显示器")?;
+    let node = output.pipe_wire_node_id();
+    let (width, height) = output.size().context("桌面未提供输入坐标范围")?;
+    ensure!(width > 0 && height > 0, "无效的桌面尺寸");
+    if let Some(path) = path {
+        if let Some(token) = response.restore_token() {
+            if let Err(err) = save_token(&path, token) {
+                eprintln!("无法保存桌面授权，{err}")
+            }
+        } else {
+            let _ = fs::remove_file(path);
+        }
+    }
+    let fd = screencast
+        .open_pipe_wire_remote(&*grant.session, Default::default())
+        .await?;
+    let stream = pipewire::Stream::open(fd, node, fps)?;
+    let capture = Box::new(Screen {
+        grant: grant.clone(),
+        stream,
+    });
+    let input = Controls::new(PortalInput {
+        grant,
+        node,
+        width: width as u32,
+        height: height as u32,
+    });
+    eprintln!("Wayland · 已授权 {width}×{height}");
+    Ok(Desktop { capture, input })
+}
+
+struct Screen {
+    grant: Arc<Grant>,
+    stream: pipewire::Stream,
+}
+impl Capture for Screen {
+    fn frame(&mut self) -> Result<Option<Frame>> {
+        ensure!(
+            !self.grant.stopped.load(Ordering::Acquire),
+            "桌面共享权限已撤回"
+        );
+        self.stream.read()
+    }
+}
+
+struct PortalInput {
+    grant: Arc<Grant>,
+    width: u32,
+    height: u32,
+    node: u32,
+}
+
+fn state(down: bool) -> KeyState {
+    if down {
+        KeyState::Pressed
+    } else {
+        KeyState::Released
+    }
+}
+
+impl PortalInput {
+    fn send(&self, request: impl Future<Output = ashpd::Result<()>>) -> Result<()> {
+        ensure!(
+            !self.grant.stopped.load(Ordering::Acquire),
+            "桌面共享权限已撤回"
+        );
+        self.grant
+            .runtime
+            .block_on(async { tokio::time::timeout(Duration::from_secs(2), request).await })??;
+        Ok(())
+    }
+}
+
+impl Inject for PortalInput {
+    fn motion(&mut self, x: u16, y: u16) -> Result<()> {
+        let g = &self.grant;
+        self.send(g.remote.notify_pointer_motion_absolute(
+            &g.session,
+            self.node,
+            f64::from(pixel(x, self.width)),
+            f64::from(pixel(y, self.height)),
+            Default::default(),
+        ))
+    }
+    fn button(&mut self, button: u8, down: bool) -> Result<()> {
+        let g = &self.grant;
+        let code = match button {
+            0 => 0x110,
+            1 => 0x112,
+            2 => 0x111,
+            _ => bail!("无效鼠标按钮"),
+        };
+        self.send(
+            g.remote
+                .notify_pointer_button(&g.session, code, state(down), Default::default()),
+        )
+    }
+    fn key(&mut self, code: u16, down: bool) -> Result<()> {
+        let g = &self.grant;
+        self.send(g.remote.notify_keyboard_keycode(
+            &g.session,
+            code.into(),
+            state(down),
+            Default::default(),
+        ))
+    }
+    fn scroll(&mut self, dx: i16, dy: i16) -> Result<()> {
+        let g = &self.grant;
+        for (axis, delta) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
+            if delta != 0 {
+                self.send(g.remote.notify_pointer_axis_discrete(
+                    &g.session,
+                    axis,
+                    delta.into(),
+                    Default::default(),
+                ))?;
+            }
+        }
+        Ok(())
+    }
+}

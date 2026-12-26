@@ -25,3 +25,18 @@
 所有模式都可以追加 `--relay` 强制使用容器内 coturn。在没有 NVIDIA 运行时的环境中，移除 `gpu` 并加 `--cpu`。在 GPU 模式中查看被控端日志确认实际的编码器。GPUI 的 `--vulkan` 选项让图形库选择默认适配器，运行日志记录实际驱动。部分 Xvfb 驱动不能正确呈现 Vulkan 窗口，测试脚本默认仅对主控禁用 Vulkan。
 
 测试程序在独立 X11 显示器中以 120 Hz 滚动桌面图案，顶端以格雷码标记不同帧，收到 X 键后立即切换色块。被控端以 60 fps、30 Mbit/s 目标码率采集并编码。窗口测试在第二个 X11 显示器读取一行像素，统计可区分的帧和输入反馈，采样间隔至少 0.5 ms。浏览器视频帧回调的时点还会受到合成和垂直同步影响，需与窗口观测分开解读。虚拟显示器没有物理扫描输出，不能测量鼠标硬件、物理显示或公网传播延迟。
+
+## 复测桌面门户
+
+每个镜像均启动专用的 D-Bus、虚拟显示器、合成器和 PipeWire 实例。浏览器连接后先取消系统授权，检查连接关闭和远端没有输入。第二次同意共享并记住选择，验证 Chromium 收到 1024×768 画面、点击坐标、大小写与颜色变化。最后断开重连，确认授权可恢复。只对临时桌面的授权对话框发送测试操作。
+
+```sh
+for name in gnome kde; do
+    docker build --build-arg TEST_UID="$(id -u)" --target "$name" -t "raydesk-$name" -f deploy/desktops.Dockerfile .
+done
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked -p raydesk-client -p raydesk-server
+RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1200x900x24" dbus-run-session -- tests/portals.sh gnome
+RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1200x900x24" dbus-run-session -- tests/portals.sh kde
+```
+
+KWin 虚拟显示需要可用的 OpenGL 合成。将 `RAYDESK_RENDER_NODE` 改成当前机器上 Mesa 支持的渲染节点。这里的 AMD 节点通过，NVIDIA 容器的虚拟合成器在开启录屏时退出。GNOME 使用软件渲染。该组镜像基于 Debian 13，FFmpeg 主版本与默认测试镜像不同，使用单独的构建目录。

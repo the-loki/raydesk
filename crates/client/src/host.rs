@@ -134,11 +134,15 @@ pub async fn serve_once(
     let (connected, ready) = oneshot::channel();
     let run = async {
         ready.await?;
+        let remember = options
+            .unattended
+            .then_some(machine.enrollment.token.as_str());
+        let desktop = platform::start(remember, options.fps).await?;
         events
             .send(HostEvent::Active(user))
             .ok()
             .context("本地窗口已关闭")?;
-        let desktop = tokio::task::spawn_blocking(platform::open).await??;
+
         let mut controls = desktop.input;
         let stop = tokio_util::sync::CancellationToken::new();
         let _release = stop.clone().drop_guard();

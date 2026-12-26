@@ -1,6 +1,15 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rerun-if-changed=src/codec/av.c");
+        println!("cargo:rerun-if-changed=src/platform/portal/pipewire.c");
+        let pw = pkg_config::Config::new()
+            .atleast_version("0.3.30")
+            .probe("libpipewire-0.3")
+            .expect("PipeWire development files");
+        cc::Build::new()
+            .includes(pw.include_paths)
+            .file("src/platform/portal/pipewire.c")
+            .compile("raydesk_pipewire");
         cc::Build::new()
             .file("src/codec/av.c")
             .compile("raydesk_video");

@@ -380,6 +380,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.9.0",
 ]
 
@@ -5349,6 +5350,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "ashpd 0.14.3",
  "axum",
  "bytes",
  "cc",
@@ -5359,11 +5361,13 @@ dependencies = [
  "libc",
  "memmap2",
  "openh264",
+ "pkg-config",
  "raydesk-server",
  "raydesk-shared",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-tungstenite",

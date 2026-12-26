@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 #[cfg(target_os = "linux")]
+mod portal;
+#[cfg(target_os = "linux")]
 mod wlr;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -17,12 +19,31 @@ pub struct Desktop {
     pub input: Controls,
 }
 
+#[cfg(target_os = "linux")]
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
+}
+
+pub(crate) async fn start(_remember: Option<&str>, _fps: u32) -> Result<Desktop> {
+    #[cfg(target_os = "linux")]
+    if wayland() {
+        use wayland_client::globals::BindError;
+        if std::env::var("RAYDESK_CAPTURE").as_deref() != Ok("portal") {
+            match tokio::task::spawn_blocking(wlr::open).await? {
+                Err(e) if e.is::<BindError>() => {}
+                result => return result,
+            }
+        }
+        return portal::open(_remember, _fps).await;
+    }
+    tokio::task::spawn_blocking(open).await?
+}
+
 pub fn open() -> Result<Desktop> {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
-        {
+        if wayland() {
             return wlr::open();
         }
         x11::open()

@@ -1,0 +1,155 @@
+#include <pipewire/pipewire.h>
+#include <spa/param/video/format-utils.h>
+#include <spa/param/buffers.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+#include <pthread.h>
+
+typedef struct {
+    struct pw_thread_loop *loop;
+    struct pw_context *context;
+    struct pw_core *core;
+    struct pw_stream *stream;
+    struct spa_hook listener;
+    struct spa_video_info_raw info;
+    struct pw_buffer *held;
+    bool running, streaming, failed;
+} PortalStream;
+
+static void format(void *data, uint32_t id, const struct spa_pod *param) {
+    PortalStream *p = data;
+    if (id != SPA_PARAM_Format) return;
+    if (p->held) {
+        pw_stream_queue_buffer(p->stream, p->held);
+        p->held = NULL;
+    }
+    if (!param) return;
+    if (spa_format_video_raw_parse(param, &p->info) < 0) {
+        p->failed = true;
+        return;
+    }
+    uint8_t storage[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    const struct spa_pod *mem = spa_pod_builder_add_object(&b,
+        SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4,2,16),
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1<<SPA_DATA_MemFd)|(1<<SPA_DATA_MemPtr)));
+    pw_stream_update_params(p->stream, &mem, 1);
+}
+
+static void changed(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *reason) {
+    (void)old;
+    (void)reason;
+    PortalStream *p = data;
+    if (state == PW_STREAM_STATE_STREAMING) p->streaming = true;
+    if (state == PW_STREAM_STATE_ERROR || (state == PW_STREAM_STATE_UNCONNECTED && p->streaming)) p->failed = true;
+}
+
+static void process(void *data) {
+    PortalStream *p = data;
+    struct pw_buffer *buf;
+    while ((buf = pw_stream_dequeue_buffer(p->stream))) {
+        if (buf->buffer->n_datas == 0 || !buf->buffer->datas[0].chunk || !buf->buffer->datas[0].chunk->size) {
+            pw_stream_queue_buffer(p->stream, buf);
+            continue;
+        }
+        if (p->held) pw_stream_queue_buffer(p->stream, p->held);
+        p->held = buf;
+    }
+}
+
+static const struct pw_stream_events events = {
+    PW_VERSION_STREAM_EVENTS, .state_changed = changed, .param_changed = format, .process = process,
+};
+
+void rd_pw_close(PortalStream *p) {
+    if (!p) return;
+    if (p->running) pw_thread_loop_stop(p->loop);
+    if (p->held) pw_stream_queue_buffer(p->stream, p->held);
+    if (p->stream) pw_stream_destroy(p->stream);
+    if (p->core) pw_core_disconnect(p->core);
+    if (p->context) pw_context_destroy(p->context);
+    if (p->loop) pw_thread_loop_destroy(p->loop);
+    free(p);
+}
+
+static void initialize(void) { pw_init(NULL,NULL); }
+
+PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, initialize);
+    PortalStream *p = calloc(1,sizeof(*p));
+    if (!p) goto fail;
+    p->loop = pw_thread_loop_new("raydesk-screen", NULL);
+    if (!p->loop) goto fail;
+    p->context = pw_context_new(pw_thread_loop_get_loop(p->loop), NULL, 0);
+    if (!p->context) goto fail;
+    p->core = pw_context_connect_fd(p->context, fd, NULL, 0);
+    fd = -1;
+    if (!p->core) goto fail;
+    p->stream = pw_stream_new(p->core, "Raydesk", pw_properties_new(
+        PW_KEY_MEDIA_TYPE,"Video", PW_KEY_MEDIA_CATEGORY,"Capture", PW_KEY_MEDIA_ROLE,"Screen",NULL));
+    if (!p->stream) goto fail;
+    pw_stream_add_listener(p->stream, &p->listener, &events, p);
+    uint8_t storage[1024];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
+    const struct spa_pod *param = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
+            SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(fps,1)));
+    if (pw_stream_connect(p->stream, PW_DIRECTION_INPUT, node,
+            PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT, &param, 1) < 0)
+        goto fail;
+    if (pw_thread_loop_start(p->loop) < 0) goto fail;
+    p->running = true;
+    return p;
+fail:
+    if (fd>=0) close(fd);
+    rd_pw_close(p);
+    return NULL;
+}
+
+// Hold the loop lock only while the Rust owner copies one frame. No borrowed
+// pointers escape to the encoder, and stale buffers never accumulate.
+int rd_pw_acquire(PortalStream *p, const uint8_t **data, uint32_t *w, uint32_t *h, int32_t *stride) {
+    pw_thread_loop_lock(p->loop);
+    if (p->failed) goto error;
+    if (!p->held) {
+        pw_thread_loop_unlock(p->loop);
+        return 0;
+    }
+    const struct spa_data *d = &p->held->buffer->datas[0];
+    const struct spa_chunk *c = d->chunk;
+    int format;
+    switch(p->info.format) {
+        case SPA_VIDEO_FORMAT_BGRx: case SPA_VIDEO_FORMAT_BGRA: format = 4; break;
+        case SPA_VIDEO_FORMAT_RGBx: case SPA_VIDEO_FORMAT_RGBA: format = 5; break;
+        case SPA_VIDEO_FORMAT_BGR: format = 3; break;
+        case SPA_VIDEO_FORMAT_RGB: format = 2; break;
+        default: goto error;
+    }
+    *w = p->info.size.width;
+    *h = p->info.size.height;
+    *stride = c->stride;
+    int64_t row = llabs((int64_t)c->stride);
+    if (!d->data || *w<16 || *h<16 || *w>8192 || *h>8192 ||
+        (uint64_t)*w * *h>4096*2304 || row<*w*(format<4?3:4) || row>65536 ||
+        c->offset>d->maxsize || c->size>d->maxsize-c->offset || row * *h>c->size) goto error;
+    *data = (const uint8_t *)d->data + c->offset;
+    return format;
+error:
+    pw_thread_loop_unlock(p->loop);
+    return -1;
+}
+
+void rd_pw_release(PortalStream *p) {
+    pw_stream_queue_buffer(p->stream, p->held);
+    p->held = NULL;
+    pw_thread_loop_unlock(p->loop);
+}
