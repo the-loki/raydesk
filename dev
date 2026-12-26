@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 image=${RAYDESK_IMAGE:-raydesk-test}
 if [ "${1:-}" = image ]; then
     shift
-    exec docker build -f deploy/dev.Dockerfile -t "$image" "$@" .
+    exec docker build --build-arg TEST_UID="$(id -u)" -f deploy/dev.Dockerfile -t "$image" "$@" .
 fi
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     "$0" image

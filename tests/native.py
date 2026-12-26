@@ -1,0 +1,153 @@
+"""Two independent X servers for a real GPUI controller and host."""
+from browser import ART, BIN, host, network, process, server, wait_for
+from pathlib import Path
+import http.cookiejar
+import json
+import os
+import subprocess as sp
+import sys
+import tempfile
+import time
+import urllib.request
+from PIL import ImageGrab
+
+def register(url):
+    jar = http.cookiejar.CookieJar()
+    api = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    def post(path, data):
+        r = urllib.request.Request(url + "/api/" + path, json.dumps(data).encode(),
+                                   {"Content-Type": "application/json"})
+        with api.open(r) as response:
+            return json.loads(response.read() or "{}")
+    post("register", {"name": "alice", "password": "test-passphrase-long"})
+    return post("orgs/1/pairings", {})["code"]
+
+def screenshot(name):
+    img = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+    img.save(ART / f"native-{name}.png")
+    return img
+
+def xdo(*args):
+    return sp.check_output(["xdotool", *map(str,args)], text=True,stderr=sp.DEVNULL).strip()
+
+def pixel(index):
+    rgb=ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((352,320))
+    return rgb[index]>150 and rgb[(index+1)%3]<115 and rgb[(index+2)%3]<115
+
+def clipboard(wid,work):
+    controller=os.environ["DISPLAY"]
+    def put(display,fmt,data):
+        sp.run(["xclip","-display",display,"-selection","clipboard","-in","-target",fmt],
+               input=data,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
+    def has(display,fmt,content):
+        return content in sp.run(["xclip","-display",display,"-selection","clipboard","-out","-target",fmt],
+                stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=2).stdout
+    text="桌面端发往被控端".encode()
+    put(controller,"UTF8_STRING",text)
+    xdo("mousemove","--window",wid,655,28,"click",1)
+    wait_for(lambda:has(":91","UTF8_STRING",text))
+    from PIL import Image
+    from io import BytesIO
+    png=BytesIO()
+    Image.new("RGB",(43,27),(220,55,118)).save(png,"PNG")
+    put(":91","image/png",png.getvalue())
+    xdo("mousemove","--window",wid,770,28,"click",1)
+    wait_for(lambda:has(controller,"image/png",b"PNG"))
+    image=sp.check_output(["xclip","-selection","clipboard","-out","-target","image/png"])
+    assert Image.open(BytesIO(image)).getpixel((15,8))[:3]==(220,55,118)
+    paths=[work/"localA.txt",work/"localB.txt"]
+    for n,f in enumerate(paths):
+        f.write_bytes(bytes(range(256))*(700+n))
+    put(controller,"text/uri-list",("\r\n".join(f.as_uri() for f in paths)+"\r\n").encode())
+    xdo("mousemove","--window",wid,655,28,"click",1)
+    wait_for(lambda:has(":91","text/uri-list",b"/inbox/localB.txt"))
+    for f in paths:
+        assert (work/"inbox"/f.name).read_bytes()==f.read_bytes()
+    print("Native text, PNG and batch clipboard between isolated desktops passed.")
+    xdo("mousemove","--window",wid,862,27,"click",1)
+    time.sleep(0.5)
+    screenshot("files")
+    xdo("mousemove","--window",wid,993,305,"click",1)
+    downloaded=wait_for(lambda:next((work/"Raydesk").glob("*.txt"),None))
+    assert downloaded.read_bytes()==(work/"inbox"/downloaded.name).read_bytes()
+    xdo("mousemove","--window",wid,862,27,"click",1)
+
+def app(work,url):
+    with process(BIN / "raydesk", env={"RAYDESK_SERVER":url,"HOME":str(work)}) as app_process:
+        def window():
+            assert app_process.poll() is None
+            try:
+                return xdo("search","--onlyvisible","--name","Raydesk").splitlines()[0]
+            except (sp.CalledProcessError,IndexError):
+                return None
+        wid=wait_for(window,20)
+        print(xdo("getwindowgeometry",wid))
+        xdo("windowfocus","--sync",wid)
+        time.sleep(3)
+        screenshot("login")
+        xdo("type","alice")
+        xdo("key","Tab")
+        xdo("type","test-passphrase-long")
+        xdo("key","Return")
+        time.sleep(1)
+        screenshot("devices")
+        xdo("key","Return")
+        try:
+            wait_for(lambda:pixel(2),15)
+        except Exception:
+            screenshot("error")
+            raise
+        screenshot("control")
+        xdo("mousemove","540","420","click",1)
+        wait_for(lambda:pixel(1))
+        xdo("key","x")
+        wait_for(lambda:pixel(0))
+        clipboard(wid,work)
+        xdo("windowsize","--sync",wid,904,696)
+        time.sleep(.4)
+        xdo("mousemove","--window",wid,452,377,"click",1)
+        wait_for(lambda:pixel(1))
+        pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
+        assert "x:400 y:300" in pos,pos
+        from Xlib.display import Display
+        d=Display(":91")
+        def dragging():
+            return d.screen().root.query_pointer().mask & 256
+        xdo("mousedown",1)
+        wait_for(dragging)
+        xdo("mousemove","--window",wid,12,24,"mouseup",1)
+        wait_for(lambda:not dragging(),2)
+        d.close()
+        xdo("keydown","a")
+        def pressed():
+            from Xlib.display import Display
+            d=Display(":91")
+            keymap=d.query_keymap()
+            d.close()
+            return keymap[4]&64
+        wait_for(pressed)
+        xdo("windowfocus","1")
+        wait_for(lambda:not pressed())
+        xdo("keyup","a")
+        xdo("windowfocus","--sync",wid)
+        xdo("key","ctrl+alt+Escape")
+        wait_for(lambda:not pixel(1))
+        print("GPUI login, saved device, remote video, click, key and disconnect passed.")
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        work=Path(tmp)
+        with network(work) as ice,server(work,ice) as url:
+            code=register(url)
+            os.environ["XDG_RUNTIME_DIR"]=tmp
+            with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
+                wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
+                with process(sys.executable,"tests/surface.py",env={"DISPLAY":":91"}):
+                    viewer_display=os.environ["DISPLAY"]
+                    os.environ["DISPLAY"]=":91"
+                    with host(work,url,code):
+                        os.environ["DISPLAY"]=viewer_display
+                        app(work,url)
+
+if __name__=="__main__":
+    main()

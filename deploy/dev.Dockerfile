@@ -12,13 +12,16 @@ WORKDIR /src
 ENV CARGO_NET_RETRY=6 CARGO_HTTP_TIMEOUT=90
 RUN rustup component add rustfmt clippy
 FROM build AS test
+ARG TEST_UID=1000
+RUN getent passwd "$TEST_UID" >/dev/null || useradd -u "$TEST_UID" -M -d /src/.cache/home raytest
 RUN apt-get -o Acquire::Retries=4 update && apt-get -o Acquire::Retries=4 install --no-install-recommends -y \
     chromium python3-venv python3-pil python3-numpy python3-xlib python3-tk \
-    dbus-x11 xvfb x11-utils x11-apps xauth xdotool xclip wl-clipboard \
+    dbus-x11 openbox xcompmgr xdg-desktop-portal-gtk python3-gi gir1.2-gtk-3.0 xvfb x11-utils x11-apps xauth xdotool xclip wl-clipboard \
     fonts-noto-cjk fonts-dejavu-core sway swaybg grim foot wayland-utils \
     pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr \
     libgl1-mesa-dri mesa-vulkan-drivers coturn ffmpeg iproute2 procps \
     && rm -rf /var/lib/apt/lists/*
+ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python3 -m venv --system-site-packages /opt/qa && \
     /opt/qa/bin/pip install --no-cache-dir playwright==1.56.0
 ENV PATH="/opt/qa/bin:${PATH}"

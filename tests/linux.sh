@@ -7,6 +7,8 @@ cargo build --workspace --locked
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test client -- --ignored
 xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored
+export XDG_RUNTIME_DIR=$(mktemp -d)
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
+    VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
 done

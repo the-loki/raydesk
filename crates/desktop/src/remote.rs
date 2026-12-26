@@ -1,0 +1,540 @@
+use super::*;
+use raydesk_client::{
+    host::HostOptions,
+    platform::Input,
+    viewer::{self, Event, FileInfo, Transfer},
+};
+use raydesk_shared::Device;
+use std::{sync::Arc, time::Instant};
+use tokio::sync::mpsc;
+
+pub(super) struct Remote {
+    _session: Task<()>,
+    name: String,
+    input: mpsc::Sender<Input>,
+    files: mpsc::Sender<Transfer>,
+    image: Option<Arc<RenderImage>>,
+    dimensions: (u32, u32),
+    modifiers: Modifiers,
+    seq: u32,
+    held: u8,
+    ready: bool,
+    relay: bool,
+    fps: u32,
+    status: String,
+    panel: bool,
+    items: Vec<FileInfo>,
+}
+
+impl Desk {
+    pub fn connect(&mut self, device: Device, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((user, _)) = &self.account else {
+            return;
+        };
+        if self.remote.is_some() {
+            return;
+        }
+        let mut view = viewer::connect(user.clone(), device.id, HostOptions::default().inbox);
+        let input = view.input.clone();
+        let files = view.files.clone();
+        self.status.clear();
+        self.focus.focus(w, cx);
+        let task = cx.spawn_in(w, async move |this, cx| {
+            let mut start = Instant::now();
+            let mut frames = 0;
+            while let Some(event) = view.events.recv().await {
+                if this
+                    .update_in(cx, |s, w, cx| {
+                        let Some(r) = &mut s.remote else { return };
+                        match event {
+                            Event::Ready { relay } => {
+                                r.ready = true;
+                                r.relay = relay;
+                                r.status.clear();
+                            }
+                            Event::Frame => {
+                                let Some(f) = view.take_frame() else { return };
+                                r.dimensions = (f.width, f.height);
+                                let Some(pix) =
+                                    image::RgbaImage::from_raw(f.width, f.height, f.bgra)
+                                else {
+                                    return;
+                                };
+                                let next = Arc::new(RenderImage::new(vec![image::Frame::new(pix)]));
+                                if let Some(old) = r.image.replace(next) {
+                                    cx.drop_image(old, Some(w))
+                                }
+                                frames += 1;
+                                if start.elapsed() >= Duration::from_secs(1) {
+                                    r.fps = (frames as f64 / start.elapsed().as_secs_f64()).round()
+                                        as u32;
+                                    start = Instant::now();
+                                    frames = 0;
+                                }
+                            }
+                            Event::Closed(message) => {
+                                s.disconnect(w, cx);
+                                s.status = message
+                            }
+                            Event::Progress(n) => r.status = format!("传输中  {n}%"),
+                            Event::Complete(msg) => {
+                                r.status = msg;
+                                if r.panel {
+                                    let _ = r.files.try_send(Transfer::List);
+                                }
+                            }
+                            Event::Items(items) => {
+                                r.items = items;
+                                if r.status == "正在处理…" {
+                                    r.status.clear()
+                                }
+                            }
+                            Event::Error(e) => r.status = e,
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.remote = Some(Remote {
+            _session: task,
+            name: device.name,
+            input,
+            files,
+            image: None,
+            dimensions: (0, 0),
+            modifiers: Modifiers::default(),
+            seq: 0,
+            held: 0,
+            ready: false,
+            relay: false,
+            fps: 0,
+            status: String::new(),
+            panel: false,
+            items: vec![],
+        });
+    }
+
+    pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mut r) = self.remote.take() {
+            r.reset();
+            if let Some(old) = r.image.take() {
+                cx.drop_image(old, Some(w))
+            }
+            self.status = "远程连接已结束".into();
+            self.focus.focus(w, cx);
+        }
+    }
+
+    fn upload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &self.remote else { return };
+        let files = r.files.clone();
+        let request = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("发送到远端".into()),
+        });
+        cx.spawn(async move |this, cx| match request.await {
+            Ok(Ok(Some(paths))) => {
+                for path in paths {
+                    if files.send(Transfer::Upload(path)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            Ok(Ok(None)) => {}
+            _ => {
+                let _ = this.update(cx, |s, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.status = "打开文件选择器失败，可拖放文件到画面".into();
+                        cx.notify()
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+impl Remote {
+    fn send(&self, event: Input) {
+        if self.ready && (!matches!(event, Input::Move { .. }) || self.input.capacity() > 32) {
+            let _ = self.input.try_send(event);
+        }
+    }
+    pub fn reset(&mut self) {
+        self.held = 0;
+        self.modifiers = Modifiers::default();
+        self.send(Input::Reset);
+    }
+    pub fn modifiers(&mut self, next: Modifiers) {
+        let old = self.modifiers;
+        for (key, a, b) in [
+            ("ControlLeft", old.control, next.control),
+            ("ShiftLeft", old.shift, next.shift),
+            ("AltLeft", old.alt, next.alt),
+            ("MetaLeft", old.platform, next.platform),
+        ] {
+            if a != b {
+                self.send(Input::Key {
+                    code: key.to_owned(),
+                    down: b,
+                })
+            }
+        }
+        self.modifiers = next;
+    }
+
+    pub fn key(&mut self, k: &Keystroke, down: bool) {
+        self.modifiers(k.modifiers);
+        if let Some(code) = key_code(&k.key) {
+            self.send(Input::Key { code, down })
+        }
+    }
+
+    fn area(&self, w: &Window) -> Bounds<Pixels> {
+        let window = w.viewport_size();
+        let width = (f32::from(window.width) - if self.panel { 292. } else { 0. }).max(1.);
+        let h = (f32::from(window.height) - 58.).max(1.);
+        let (x, y) = self.dimensions;
+        let ratio = (width / x.max(1) as f32).min(h / y.max(1) as f32);
+        let (a, b) = (x as f32 * ratio, y as f32 * ratio);
+        Bounds::new(
+            point(px((width - a) * 0.5), px(58. + (h - b) * 0.5)),
+            size(px(a), px(b)),
+        )
+    }
+
+    fn point(&mut self, p: Point<Pixels>, button: Option<(MouseButton, bool)>, w: &Window) {
+        if self.image.is_none() {
+            return;
+        }
+        let area = self.area(w);
+        let coord = |v: Pixels, max: Pixels| {
+            ((f32::from(v) / f32::from(max)).clamp(0., 1.) * 65535.).round() as u16
+        };
+        let x = coord(p.x - area.left(), area.size.width);
+        let y = coord(p.y - area.top(), area.size.height);
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        if let Some((button, down)) = button {
+            let button = match button {
+                MouseButton::Left => 0,
+                MouseButton::Middle => 1,
+                MouseButton::Right => 2,
+                _ => return,
+            };
+            let bit = 1 << button;
+            if down {
+                self.held |= bit;
+            } else if self.held & bit == 0 {
+                return;
+            } else {
+                self.held &= !bit
+            }
+            self.send(Input::Button {
+                x,
+                y,
+                button,
+                down,
+                seq,
+            });
+        } else {
+            self.send(Input::Move { x, y, seq })
+        }
+    }
+
+    fn request(&mut self, op: Transfer) {
+        if !self.ready {
+            return;
+        }
+        self.status = if self.files.try_send(op).is_ok() {
+            "正在处理…".into()
+        } else {
+            "传输队列已满".into()
+        };
+    }
+
+    fn panel(&self, cx: &Context<Desk>) -> Div {
+        let mut list = col().id("inbox").flex_1().gap_2().overflow_y_scroll();
+        for (i, file) in self.items.iter().enumerate() {
+            let name = file.name.clone();
+            let short = if file.size < 1024 {
+                format!("{} B", file.size)
+            } else {
+                format!("{:.1} KiB", file.size as f64 / 1024.)
+            };
+            list = list.child(
+                row()
+                    .justify_between()
+                    .child(
+                        col()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().truncate().child(name.clone()))
+                            .child(label(short)),
+                    )
+                    .child(button(
+                        ("download", i),
+                        "下载",
+                        false,
+                        cx,
+                        move |s, _, _| {
+                            if let Some(r) = &mut s.remote {
+                                r.request(Transfer::Download(name.clone()))
+                            }
+                        },
+                    )),
+            );
+        }
+        col()
+            .w(px(292.))
+            .flex_none()
+            .h_full()
+            .bg(white())
+            .p_4()
+            .gap_4()
+            .child(heading("文件传输"))
+            .child(label("拖入文件或选择要发送的文件"))
+            .child(button("upload", "选择本机文件", true, cx, Desk::upload))
+            .child(row().justify_between().child("远端收件箱").child(button(
+                "list",
+                "刷新",
+                false,
+                cx,
+                |s, _, _| {
+                    if let Some(r) = &mut s.remote {
+                        r.request(Transfer::List)
+                    }
+                },
+            )))
+            .when(self.items.is_empty(), |el| el.child(label("暂无文件")))
+            .child(list)
+            .child(label(format!(
+                "接收到 {}",
+                HostOptions::default().inbox.display()
+            )))
+    }
+
+    pub fn render(&self, w: &Window, cx: &Context<Desk>) -> Div {
+        let route = if !self.ready {
+            "连接中".into()
+        } else {
+            format!(
+                "{}  ·  {} FPS",
+                if self.relay { "中继" } else { "直连" },
+                self.fps
+            )
+        };
+        let bar = row()
+            .w_full()
+            .flex_none()
+            .h(px(58.))
+            .px_3()
+            .bg(white())
+            .child(img("logo.svg").size(px(30.)))
+            .child(
+                col()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.name.clone()),
+                    )
+                    .child(label(route)),
+            )
+            .child(button("push", "发送剪贴板", false, cx, |s, _, _| {
+                if let Some(r) = &mut s.remote {
+                    r.request(Transfer::Push)
+                }
+            }))
+            .child(button("pull", "获取剪贴板", false, cx, |s, _, _| {
+                if let Some(r) = &mut s.remote {
+                    r.request(Transfer::Pull)
+                }
+            }))
+            .child(button("files", "文件", self.panel, cx, |s, _, _| {
+                if let Some(r) = &mut s.remote {
+                    r.panel = !r.panel;
+                    if r.panel {
+                        r.request(Transfer::List)
+                    }
+                }
+            }))
+            .child(button("full", "全屏", false, cx, |_, w, _| {
+                w.toggle_fullscreen()
+            }))
+            .child(
+                button("close", "断开", false, cx, Desk::disconnect)
+                    .bg(rgb(0xffe9eb))
+                    .text_color(rgb(0xc02e43)),
+            );
+        let area = self.area(w);
+        let canvas = div()
+            .size_full()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .bg(rgb(0x0d1628))
+            .when_some(self.image.clone(), |el, pic| {
+                el.child(
+                    div()
+                        .w(area.size.width)
+                        .h(area.size.height)
+                        .child(img(pic).size_full().object_fit(ObjectFit::Fill))
+                        .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, _| {
+                            if let Some(r) = &mut s.remote {
+                                r.point(e.position, Some((e.button, true)), w)
+                            }
+                        }))
+                        .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, _| {
+                            if let Some(r) = &mut s.remote {
+                                r.point(e.position, Some((e.button, false)), w)
+                            }
+                        }))
+                        .map(|mut el| {
+                            for button in
+                                [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
+                            {
+                                el = el.on_mouse_up_out(
+                                    button,
+                                    cx.listener(|s, e: &MouseUpEvent, w, _| {
+                                        if let Some(r) = &mut s.remote {
+                                            r.point(e.position, Some((e.button, false)), w)
+                                        }
+                                    }),
+                                );
+                            }
+                            el
+                        })
+                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, _| {
+                            if let Some(r) = &mut s.remote {
+                                r.point(e.position, None, w)
+                            }
+                        }))
+                        .on_scroll(cx.listener(|s, e: &ScrollEvent, _, _| {
+                            if let Some(r) = &s.remote {
+                                let steps = |d: f32| {
+                                    if d == 0. {
+                                        0
+                                    } else {
+                                        (-d).round().clamp(-8., 8.) as i16
+                                    }
+                                };
+                                let delta = match e.delta {
+                                    ScrollDelta::Lines(p) => p,
+                                    ScrollDelta::Pixels(p) => {
+                                        point(f32::from(p.x) / 30., f32::from(p.y) / 30.)
+                                    }
+                                };
+                                r.send(Input::Wheel {
+                                    dx: steps(delta.x),
+                                    dy: steps(delta.y),
+                                });
+                            }
+                        })),
+                )
+            })
+            .when(self.image.is_none(), |el| {
+                el.child(div().text_color(white()).child(if self.ready {
+                    "等待远端画面…"
+                } else {
+                    "正在请求连接，请等待远端允许…"
+                }))
+            })
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
+                if let Some(r) = &mut s.remote {
+                    for file in &paths.0 {
+                        r.request(Transfer::Upload(file.clone()))
+                    }
+                    cx.notify()
+                }
+            }));
+        col()
+            .size_full()
+            .relative()
+            .child(bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(canvas)
+                    .when(self.panel, |el| el.child(self.panel(cx))),
+            )
+            .when(!self.status.is_empty(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_4()
+                        .rounded_md()
+                        .bg(rgb(INK))
+                        .text_color(white())
+                        .text_sm()
+                        .px_3()
+                        .py_2()
+                        .child(self.status.clone()),
+                )
+            })
+    }
+}
+
+fn key_code(key: &str) -> Option<String> {
+    if key.len() == 1 {
+        let ch = key.as_bytes()[0];
+        if ch.is_ascii_alphabetic() {
+            return Some(format!("Key{}", (ch as char).to_ascii_uppercase()));
+        }
+        if ch.is_ascii_digit() {
+            return Some(format!("Digit{key}"));
+        }
+    }
+    if let Some(f) = key.strip_prefix('f').and_then(|k| k.parse::<u8>().ok())
+        && (1..=12).contains(&f)
+    {
+        return Some(key.to_ascii_uppercase());
+    }
+    let name = match key {
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "space" | " " => "Space",
+        "enter" => "Enter",
+        "tab" => "Tab",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "escape" => "Escape",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        "home" => "Home",
+        "end" => "End",
+        "insert" => "Insert",
+        "-" | "_" => "Minus",
+        "=" | "+" => "Equal",
+        "[" | "{" => "BracketLeft",
+        "]" | "}" => "BracketRight",
+        "\\" | "|" => "Backslash",
+        ";" | ":" => "Semicolon",
+        "'" | "\"" => "Quote",
+        "," | "<" => "Comma",
+        "." | ">" => "Period",
+        "/" | "?" => "Slash",
+        "`" | "~" => "Backquote",
+        _ => {
+            return "!@#$%^&*()"
+                .find(key)
+                .map(|i| format!("Digit{}", (i + 1) % 10));
+        }
+    };
+    Some(name.into())
+}
