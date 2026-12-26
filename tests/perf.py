@@ -24,6 +24,7 @@ STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
 PANELS="--panels" in sys.argv
+SETTLE="--settle" in sys.argv
 PORTAL=os.getenv("PORTAL_SOURCE")
 WAYLAND=bool(PORTAL) or SWAY
 DESKTOP=os.environ["PORTAL_TEST_DESKTOP"].lower() if PORTAL else "sway" if SWAY else "x11"
@@ -316,11 +317,30 @@ def observe(name,pid=None,begin=None):
                 yield ImageGrab.grab(xdisplay=":92"), reference if PORTAL else reference_image()
                 time.sleep(.075)
         quality=score(pictures(),top,480//SOURCE_HZ,divisor,from_origin=bool(PORTAL),panels=PANELS)
+        settled={}
+        if SETTLE:
+            from quality import tick
+            sp.run(["xdotool","key","s"],env={**os.environ,"DISPLAY":":92"},check=True)
+            target=((COUNT&255)*137)&4095
+            wait_for(lambda:tick(reference_image(),0)==target,3)
+            wait_for(lambda:tick(ImageGrab.grab(xdisplay=":92"),top,divisor)==target,3)
+            frozen=reference_image()
+            times=[.25,1,2,3,4,6]
+            def after_stop():
+                stop=time.monotonic()
+                for offset in times:
+                    time.sleep(max(0,stop+offset-time.monotonic()))
+                    screen=ImageGrab.grab(xdisplay=":92")
+                    assert tick(screen,top,divisor)==target
+                    yield screen,frozen
+            scores=score(after_stop(),top,480//SOURCE_HZ,divisor,panels=True)
+            settled["qualityAt"]=dict(zip(times,scores))
+            settled["settledY"]=settled["qualityAt"][4]
         return {"sentAt":sent_at,"ssimY":quality,"width":WIDTH,"height":HEIGHT,"route":"relay" if "--relay" in sys.argv else "direct",
             "usage":usage,"pressed":presses,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
-            "controllerRSS_MiB":memory,"wireMbps":wire}
+            "controllerRSS_MiB":memory,"wireMbps":wire,**settled}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
         if remote:remote.close()
@@ -345,7 +365,8 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
-        if transfer or IDLE or STAGES or REPAINT:
+        if SETTLE:assert PANELS and not transfer
+        if transfer or IDLE or STAGES or REPAINT or SETTLE:
             assert viewer=="native" or "--headed" in sys.argv
         assert not ((IDLE and (transfer or STAGES or REPAINT)) or (REPAINT and transfer))
         if SCALED:assert viewer=="native" and not (transfer or IDLE)
@@ -400,11 +421,16 @@ def main():
                 finally:
                     trace=(work/"host.log").read_text()
                     print(trace)
+                    if endpoint.poll() is not None:
+                        print("Host exited unexpectedly",endpoint.returncode)
                 backend=re.search(rf"(?:H\.264|VP8) (\S+) {SIZE} (\d+)fps",trace)
                 assert backend and int(backend[2]) == fps
                 if SWAY:assert "wlroots" in trace, "Expected a native Wayland capture"
                 if PORTAL:assert "Wayland · 已授权" in trace, "Expected an authorized portal capture"
                 data.update(capture_rates(trace))
+                formats=re.findall(r"(?:H\.264|VP8) (\S+) (\d+x\d+) (\d+)fps",trace)
+                assert all(codec==backend[1] and int(limit)==fps for codec,size,limit in formats)
+                data["videoSizes"]=[size for codec,size,limit in formats]
                 if engine == "cpu":
                     assert backend[1]==("libvpx" if FIREFOX else "OpenH264" if "--openh264" in sys.argv else "x264")
                 else:
@@ -418,6 +444,7 @@ def main():
                 if WAYLAND:tag+="-"+DESKTOP
                 if IDLE:tag+="-idle"
                 if PANELS:tag+="-panels"
+                if SETTLE:tag+="-settle"
                 if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
                 if STAGES:tag+="-stages"
@@ -436,7 +463,7 @@ def main():
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem
                 base.with_suffix(".json").write_text(json.dumps(data,indent=2))
-                report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
+                report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k!="videoSizes" else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
                 assert (data["width"],data["height"])==(WIDTH,HEIGHT)
@@ -447,6 +474,15 @@ def main():
                         assert data["settledY"] >= float(os.environ["MIN_SSIM_Y"]), "Poor quality after repaint"
                     return
                 assert len(data["rt"])==COUNT
+                if SETTLE:
+                    sizes=data["videoSizes"]
+                    assert sizes[0]==sizes[-1]==SIZE and len(set(sizes))>=2, f"Missing adaptive recovery {sizes}"
+                    assert data["settledY"]>.88, "Settled image lost detail"
+                if os.getenv("REQUIRE_FULL_SIZE"):
+                    assert set(data["videoSizes"])=={SIZE}, "Unexpected downscaling"
+                if os.getenv("CHECK_STEADY_STREAM"):
+                    assert data["elapsed"]>10 and data["lost"]==0 and data["pli"]==0
+                    assert data["keyframes"]==0, "Unrequested keyframes on a clean link"
                 if netem and netem["DELAY"].endswith("ms"):
                     floor=2*float(netem["DELAY"][:-2])
                     assert min(data["rt"]) >= floor, "Response faster than simulated RTT"
@@ -460,6 +496,8 @@ def main():
                     assert max(repeat) <= float(os.environ["MAX_REPEAT_HZ"]), f"High repeat rate {repeat}"
                 if os.getenv("MAX_WIRE_MBPS"):
                     assert data["wireMbps"]<=float(os.environ["MAX_WIRE_MBPS"]), "Excessive network traffic"
+                if os.getenv("MAX_AVG_ENCODE_MS"):
+                    assert report["encodeAvgMs"]["p50"]<=float(os.environ["MAX_AVG_ENCODE_MS"]), "Excessive encoding time"
                 if os.getenv("MAX_P95_MS"):
                     if transfer:
                         assert report["transferRt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Too slow during transfer"

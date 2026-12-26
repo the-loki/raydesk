@@ -5,11 +5,12 @@ from pathlib import Path
 from statistics import median
 import sys
 
-RATES = ("encodedHz", "receivedHz", "changedHz", "overwrittenHz")
+RATES = ("encodedHz", "captureAvgMs", "encodeAvgMs", "codecMbps", "receivedHz", "changedHz", "overwrittenHz")
 
 
 def capture_rates(trace):
-    lines = re.findall(r"^fps=([\d.]+) .* received=([\d.]+) changed=([\d.]+) overwritten=([\d.]+)$",
+    lines = re.findall(r"^fps=([\d.]+) capture=([\d.]+)ms encode=([\d.]+)ms video=([\d.]+)Mbit/s"
+                       r" received=([\d.]+) changed=([\d.]+) overwritten=([\d.]+)$",
                         trace,re.MULTILINE)
     return {key:list(map(float,values)) for key,values in zip(RATES,zip(*lines))}
 
@@ -35,6 +36,9 @@ def combined(runs):
     if any(str(r.get("route","")).split(" ")[0] != route for r in runs):
         raise ValueError("Different connection paths")
     result["route"] = route
+    if all("videoSizes" in r for r in runs):
+        result["videoSizes"] = list(dict.fromkeys(size for r in runs for size in r["videoSizes"]))
+        result["resizedRuns"] = sum(len(set(r["videoSizes"])) > 1 for r in runs)
     for key in ("rt","intervals","sourceIntervals","toApp","redraw","toHost","toViewer","transferRt","ssimY",*RATES):
         if key in RATES and not all(key in r for r in runs):
             continue

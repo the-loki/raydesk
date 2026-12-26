@@ -20,7 +20,7 @@ int main(int argc, char **argv){
     const int hz=getenv("SOURCE_HZ") ? atoi(getenv("SOURCE_HZ")) : 120;
     if (hz!=60 && hz!=120 && hz!=240) return 1;
     const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
-    const int still=getenv("STILL_DESKTOP") != NULL;
+    int still=getenv("STILL_DESKTOP") != NULL;
     const int panels=getenv("PANELS") != NULL;
     const char *log_path=getenv("KEY_LOG");
     FILE *events=log_path ? fopen(log_path,"w") : NULL;
@@ -74,6 +74,7 @@ int main(int argc, char **argv){
         return fwrite(image->data,(size_t)w*4,h,stdout)==(size_t)h ? 0 : 6;
     }
     const unsigned int key=XKeysymToKeycode(d,XK_x);
+    const unsigned int freeze=XKeysymToKeycode(d,XK_s);
     struct pollfd input={ConnectionNumber(d),POLLIN,0};
     int64_t zero=ns(),next=zero;
     unsigned response=0;
@@ -83,6 +84,10 @@ int main(int argc, char **argv){
         while(XPending(d)){
             XEvent e;
             XNextEvent(d,&e);
+            if(e.type==KeyPress && e.xkey.keycode==freeze){
+                still=1;
+                next=0;
+            }
             if(e.type==KeyRelease && e.xkey.keycode==key) pressed=0;
             if(e.type==KeyPress && e.xkey.keycode==key && !pressed){
                 if(events){

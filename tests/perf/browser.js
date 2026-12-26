@@ -58,6 +58,8 @@ async count => {
     width:end.frameWidth,height:end.frameHeight,decoder:end.decoderImplementation,elapsed,
     mbps:8*delta("bytesReceived")/elapsed/1e6,
     decodeFps:delta("framesDecoded")/elapsed,
+    keyframes:delta("keyFramesDecoded"),
+    pli:delta("pliCount"),
     callbacksPerSec:updates.length/elapsed,
     drop:delta("framesDropped"),lost:delta("packetsLost"),
     decodeAvg:perFrame("totalDecodeTime"),jitterAvg:1000*delta("jitterBufferDelay")/delta("jitterBufferEmittedCount"),

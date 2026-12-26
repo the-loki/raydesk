@@ -24,6 +24,72 @@ pub struct Frame<B = Vec<u8>> {
 
 pub type Captured = Frame<Bytes>;
 
+impl Captured {
+    pub(crate) fn half(&self) -> Self {
+        let width = (self.width / 2) & !1;
+        let height = (self.height / 2) & !1;
+        if (width * 2, height * 2) == (self.width, self.height) {
+            // Exact 2:1 scaling has a fixed box for every pixel. The four
+            // channels are independent and can be averaged in parallel.
+            let stride = self.width as usize * 4;
+            let mut bgra = vec![0; (width * height * 4) as usize];
+            for (rows, dst) in self
+                .bgra
+                .chunks_exact(stride * 2)
+                .zip(bgra.chunks_exact_mut(stride / 2))
+            {
+                let (top, bottom) = rows.split_at(stride);
+                let pairs = top.as_chunks::<8>().0.iter().zip(bottom.as_chunks::<8>().0);
+                for ((a, b), pixel) in pairs.zip(dst.as_chunks_mut::<4>().0) {
+                    for c in 0..4 {
+                        let sum = a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16;
+                        pixel[c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+            }
+            return Self {
+                width,
+                height,
+                bgra: bgra.into(),
+            };
+        }
+        let view = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+            self.width,
+            self.height,
+            self.bgra.as_ref(),
+        )
+        .expect("complete screen buffer");
+        let pixels = image::imageops::thumbnail(&view, width, height);
+        Self {
+            width,
+            height,
+            bgra: pixels.into_raw().into(),
+        }
+    }
+}
+
+#[test]
+fn reduced_capture_averages_pixels_and_keeps_both_edges_on_even_screens() {
+    for (width, height) in [(960, 540), (1366, 768), (1920, 1080)] {
+        let mut bytes = [30, 42, 72, 255].repeat(width * height);
+        bytes[0] = 230;
+        let last = bytes.len() - 2;
+        bytes[last] = 232;
+        let small = Captured {
+            width: width as u32,
+            height: height as u32,
+            bgra: bytes.into(),
+        }
+        .half();
+        assert_eq!(small.width as usize, (width / 2) & !1);
+        assert_eq!(small.height as usize, (height / 2) & !1);
+        assert_eq!(small.bgra.len(), (small.width * small.height * 4) as usize);
+        assert!(small.bgra[0] > 30 && small.bgra[0] <= 80);
+        assert!(small.bgra[small.bgra.len() - 2] > 72);
+        assert_eq!(&small.bgra[100..104], &[30, 42, 72, 255]);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Acceleration {
     Auto,

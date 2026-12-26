@@ -56,6 +56,11 @@ for suite do
                 measure native 60 30 --native --panels --stages
                 measure chromium 60 30 --headed --panels --stages
                 measure native120 120 30 --native --panels --stages ;;
+            recovery)
+                measure native 60 1 --native --panels --settle --stages
+                measure chromium 60 1 --headed --panels --settle --stages
+                adapter=
+                measure cpu 60 1 --native --cpu --panels --settle --stages ;;
             sway)
                 SOURCE_HZ=60 measure native 60 30 --native --stages --sway
                 SOURCE_HZ=60 measure chromium 60 30 --headed --stages --sway ;;

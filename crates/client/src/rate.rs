@@ -31,6 +31,52 @@ struct Sample {
     lost: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct PictureScale {
+    streak: u8,
+    reduced_at: Option<u32>,
+}
+
+impl PictureScale {
+    pub fn reduced(&self) -> bool {
+        self.reduced_at.is_some()
+    }
+
+    pub fn observe(&mut self, bytes: usize, rate: u32, fps: u32, repaint_pixels: u32) {
+        let coded = bytes as u64 * 8 * u64::from(fps);
+        if self.reduced() {
+            // A blinking caret or moving pointer can prevent complete idleness.
+            self.streak = if repaint_pixels == 0 && coded < u64::from(rate) / 4 {
+                self.streak.saturating_add(1)
+            } else {
+                0
+            };
+            return;
+        }
+        // Very little space per pixel can also cause the encoder to skip
+        // detail entirely, even when no oversized packets make it out.
+        let starved = u64::from(rate) * 80 < u64::from(repaint_pixels) * u64::from(fps);
+        if starved || coded > u64::from(rate) * 3 / 2 {
+            self.streak += 1;
+            if self.streak >= 5 {
+                self.reduced_at = Some(rate);
+                self.streak = 0;
+            }
+        } else {
+            self.streak = self.streak.saturating_sub(1);
+        }
+    }
+
+    pub fn restore(&mut self, idle: Duration, rate: u32) -> bool {
+        let quiet = idle >= Duration::from_millis(320) || self.streak >= 30;
+        let restore = self.reduced_at.is_some_and(|r| quiet || rate >= r * 2);
+        if quiet || restore {
+            *self = Self::default();
+        }
+        restore
+    }
+}
+
 pub struct Rate {
     limit: u32,
     current: u32,
@@ -175,6 +221,48 @@ fn round_trip(report: &ReceptionReport) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_reduction_needs_repeated_pressure_and_restores_on_recovery() {
+        let mut scale = PictureScale::default();
+        let rate = 2_000_000;
+        for bytes in [400_000, 1500, 8000, 1900, 4000] {
+            scale.observe(bytes, rate, 60, 0);
+            assert!(!scale.reduced());
+        }
+        for _ in 0..6 {
+            scale.observe(12_000, rate, 60, 0);
+        }
+        assert!(scale.reduced());
+        assert!(!scale.restore(Duration::from_millis(80), rate));
+        assert!(scale.restore(Duration::from_millis(650), rate));
+        assert!(!scale.reduced());
+        assert!(!scale.restore(Duration::from_secs(1), rate));
+        for _ in 0..6 {
+            scale.observe(12_000, rate, 60, 0);
+        }
+        assert!(!scale.restore(Duration::ZERO, rate + 120_000));
+        assert!(scale.restore(Duration::ZERO, rate * 3));
+    }
+
+    #[test]
+    fn preserve_text_detail_outside_fast_motion_even_when_bits_are_scarce() {
+        let mut scale = PictureScale::default();
+        let rate = 1_000_000;
+        for _ in 0..60 {
+            scale.observe(300, rate, 60, 0);
+        }
+        assert!(!scale.reduced());
+        for _ in 0..6 {
+            scale.observe(300, rate, 60, 1920 * 1080);
+        }
+        assert!(scale.reduced());
+        for _ in 0..120 {
+            scale.observe(160, rate, 60, 0);
+            scale.restore(Duration::from_millis(25), rate);
+        }
+        assert!(!scale.reduced());
+    }
 
     #[test]
     fn oversized_frames_delay_capture_without_queuing_stale_pictures() {

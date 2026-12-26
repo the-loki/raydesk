@@ -59,6 +59,16 @@ static int setup_vaapi(Video *v, const char *path) {
     return av_hwframe_ctx_init(c->hw_frames_ctx);
 }
 
+static void set_rate(AVCodecContext *c, int bitrate, int x264) {
+    c->bit_rate = c->rc_max_rate = bitrate;
+    c->rc_buffer_size = bitrate * 2 / c->framerate.num;
+    // At very low rates two frames may not even cover a desktop IDR.
+    if (x264) {
+        int reserve = FFMIN(c->width * c->height / 8, bitrate / 8);
+        c->rc_buffer_size = FFMAX(c->rc_buffer_size, reserve);
+    }
+}
+
 Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *va_device) {
     const int nvenc = backend == 1, vp8 = backend == 2;
     const AVCodec *codec = avcodec_find_encoder_by_name(
@@ -70,11 +80,10 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
     c->height = h;
     c->time_base = (AVRational){1, fps};
     c->framerate = (AVRational){fps, 1};
-    // The host schedules recovery points only during motion or on request.
+    // The host schedules recovery points when opening a stream or on request.
     c->gop_size = INT_MAX;
     c->max_b_frames = 0;
-    c->bit_rate = c->rc_max_rate = bitrate;
-    c->rc_buffer_size = bitrate * 2 / fps;
+    set_rate(c, bitrate, !nvenc && !vp8 && !va_device);
     c->flags |= AV_CODEC_FLAG_LOW_DELAY;
     c->pix_fmt = nvenc ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P;
     if (!vp8 && av_opt_set(c->priv_data, "profile", va_device ? "constrained_baseline" : "baseline", 0) < 0) goto fail;
@@ -87,7 +96,9 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
         av_opt_set(c->priv_data, "cpu-used", "12", 0);
         av_opt_set(c->priv_data, "lag-in-frames", "0", 0);
     } else if (nvenc) {
-        av_opt_set(c->priv_data, "preset", "p1", 0);
+        int limited = bitrate < 2000000;
+        av_opt_set(c->priv_data, "preset", limited ? "p3" : "p1", 0);
+        if (limited && w * h >= 1920 * 1080) av_opt_set(c->priv_data, "spatial-aq", "1", 0);
         av_opt_set(c->priv_data, "tune", "ull", 0);
         // Avoid filler on simple pictures. Keep a live bitrate limit so
         // congestion feedback can still reconfigure the encoder.
@@ -121,8 +132,7 @@ fail:
 int rd_bitrate(Video *v, int bitrate) {
     AVCodecContext *c = v->ctx;
     if (v->hardware || c->codec_id == AV_CODEC_ID_VP8) return 0;
-    c->bit_rate = c->rc_max_rate = bitrate;
-    c->rc_buffer_size = bitrate * 2 / c->framerate.num;
+    set_rate(c, bitrate, c->pix_fmt == AV_PIX_FMT_YUV420P);
     return 1;
 }
 

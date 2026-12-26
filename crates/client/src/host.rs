@@ -321,11 +321,13 @@ fn produce(
     let period = Duration::from_secs_f64(1. / f64::from(options.fps));
     let mut next = Instant::now();
     let mut video_budget = crate::rate::VideoBudget::new(next, period);
+    let mut scale = crate::rate::PictureScale::default();
     let mut last = next - period;
     let mut encoder: Option<Encoder> = None;
     let mut bitrate = target.load(Ordering::Relaxed);
+    let initial_rate = bitrate;
+    let probe_until = next + Duration::from_secs(2);
     let mut last_change = next;
-    let mut last_key = next;
     let mut previous = None;
     let mut refine = 0u32;
     let mut start = Instant::now();
@@ -355,7 +357,8 @@ fn produce(
         next = (next + period).max(now);
         // A display refreshing near our frame rate may repaint just after the timer.
         // Wait up to one interval before repeating the previous picture.
-        let frame = capture.frame_timeout(period)?;
+        let refining = refine > 0 && now - last_change >= Duration::from_millis(500);
+        let frame = capture.frame_timeout(if refining { Duration::ZERO } else { period })?;
         read += u32::from(frame.is_some());
         let frame = frame.filter(|f| Some(f) != previous.as_ref());
         let repaint = frame
@@ -364,6 +367,7 @@ fn produce(
             .is_some_and(|(new, old)| large_change(new, old));
         let grabbed = Instant::now();
         let desired = target.load(Ordering::Relaxed);
+        let restore = scale.restore(now - last_change, desired);
         let moving = now - last_change < (period * 2).max(Duration::from_millis(125));
         if frame.is_some() {
             updates += 1;
@@ -379,7 +383,16 @@ fn produce(
             }
             force.store(true, Ordering::Relaxed);
         }
-        if let Some(frame) = &frame
+        // Keep comparing full captures. The last full frame lets a stationary
+        // desktop recover text detail without waiting for another repaint.
+        let source = frame
+            .as_ref()
+            .or(if restore { previous.as_ref() } else { None });
+        let reduced = source
+            .filter(|f| scale.reduced() && f.width.min(f.height) >= 540)
+            .map(Captured::half);
+        let picture = reduced.as_ref().or(source);
+        if let Some(frame) = picture
             && encoder
                 .as_ref()
                 .is_none_or(|e| e.size() != (frame.width, frame.height))
@@ -413,12 +426,13 @@ fn produce(
             }
             continue;
         };
-        let keyframe = force.swap(false, Ordering::Relaxed)
-            || (moving && frame.is_some() && now - last_key >= Duration::from_secs(10));
+        // Each session has one receiver. Let it request a recovery point
+        // instead of periodically blurring a clean, moving desktop.
+        let keyframe = force.swap(false, Ordering::Relaxed);
         // A single empty interval is common while waiting for a compositor.
         // Save the extra detail frames for a screen that has actually stopped.
         let refine_due = refine > 0 && now - last_change >= period + period / 2;
-        let data = match &frame {
+        let data = match picture {
             Some(frame) => enc.encode(frame, keyframe)?,
             None if keyframe || refine_due || now - last >= Duration::from_secs(1) => {
                 enc.refresh(keyframe)?
@@ -426,6 +440,15 @@ fn produce(
             None => continue,
         };
         let changed = frame.is_some();
+        let probing =
+            now < probe_until && bitrate == initial_rate && initial_rate < options.mbps * 1_000_000;
+        if let Some(f) = &frame
+            && !keyframe
+            && !probing
+        {
+            let pixels = if repaint { f.width * f.height } else { 0 };
+            scale.observe(data.len(), bitrate, options.fps, pixels);
+        }
         if changed {
             previous = frame;
         }
@@ -440,12 +463,11 @@ fn produce(
         }
         // A single low-delay keyframe cannot carry a full desktop of small text.
         // Reuse the last input briefly, then return to the one-second heartbeat.
-        if keyframe {
-            last_key = now;
-        }
         let budget = (bitrate / (8 * options.fps)) as usize;
         refine = if keyframe && data.len() < budget / 2 {
             1
+        } else if (keyframe || repaint) && bitrate < 2_000_000 {
+            options.fps * 4
         } else if keyframe || repaint {
             options.fps * 3 / 2
         } else if changed {

@@ -28,6 +28,8 @@
 
 窗口测试的 `wireMbps` 基于按键采样期间容器所有网络接口发送字节数的增量，包含媒体、协议开销、信令和同时传输的文件。可用 `MAX_WIRE_MBPS` 设置上限。中继模式还包含中继服务器的转发流量。编码器日志的 `video` 记录压缩码流，可能包含 RTP 打包时移除的 H.264 填充数据，这两个数值不能直接比较。
 
+在无丢包回环环境运行 `./dev gpu env SAMPLES=128 CHECK_STEADY_STREAM=1 tests/perf.sh`。Chromium 在预热后读取接收统计，检查超过十秒的持续运动中没有额外关键帧、丢包和画面丢失请求。窗口画质测试和丢包重传测试分别运行。
+
 ## 画质对照
 
 `--headed` 和 `--native` 窗口模式在完成延迟采样后额外截取八对画面，用顶端格雷码恢复原始时刻，把已知的匀速滚动偏移还原到相同位置。以 FFmpeg 的 SSIM 滤镜比较转换为灰度的 1920×920 区域，排除顶端测试标记和窗口装饰，报告 `ssimY` 的原始数值及分位数。控制器上的光标等可见内容也会影响结果。该数值仅描述本组滚动图案的亮度保真度，不代表色度、所有应用或整段会话的平均画质。可用 `MIN_SSIM_Y` 检查中位数。
@@ -43,6 +45,19 @@ X11 的 `--panels` 模式将标记下方的内容分成 96 像素高的区域。
 
 用 `./dev gpu cargo test --locked -p raydesk-client --lib nvenc_adapts -- --ignored --nocapture` 检查 NVENC 在 4、1、8 Mbit/s 之间切换的表现。每档编码 90 张变化的彩色方块图，后 60 张按发送端的采集时钟计算有效码率。实际网络流量由窗口测试另外测量。
 
+### 恢复分辨率
+
+```sh
+./dev gpu cargo test --locked -p raydesk-client --lib nvenc_handles -- --ignored
+./dev gpu env SAMPLES=80 MBPS=1 MAX_WIRE_MBPS=1.5 tests/perf.sh --native --panels --settle --stages
+./dev gpu env SAMPLES=80 MBPS=1 MAX_WIRE_MBPS=1.5 tests/perf.sh --headed --panels --settle --stages
+SAMPLES=80 REPEATS=3 tests/benchmarks.sh recovery
+```
+
+这组测试把编码器的目标设为 1 Mbit/s，不在网络上额外限速。起始桌面与主控显示区域都是 1920×1080。测试先确认不同尺寸的视频都实际经过编码，再通过主控发送 S 键停止画面变化。读到对应图像后，在第 0.25、1、2、3、4 和 6 秒记录窗口亮度相似度。要求编码器回到原分辨率，第 4 秒的 `settledY` 高于 0.88。滚动期间的按键延迟、帧率、画质和流量分别统计，不含恢复期。
+
+`videoSizes` 记录每次打开编码器的分辨率，汇总时去重，另用 `resizedRuns` 记录发生过调整的轮数。可设置 `REQUIRE_FULL_SIZE=1` 检查会话是否全程保持原始分辨率。单独运行 `nvenc_handles` 时，用同一个解码器接收 1080p、540p、1080p 三段真实间隔的画面，确认每张都能解码。
+
 ### 静止画面和单次重绘
 
 ```sh
@@ -55,7 +70,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 `repaint` 组通过原生和浏览器主控测量静止后的首次输入回显。在上一次画面返回至少 1.9 秒后，再按键切换整张桌面。每次按键应对应唯一一次重绘和一次画面变化。该组的帧率只反映测试按键频率。可以在 `tests/perf.sh` 前设置 `BIN` 指向不同版本的程序目录，复用同一测试脚本对比两版。
 
-被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，最多用约 1.5 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
+被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，通常用不超过 1.5 秒的帧数预算，低于 2 Mbit/s 时最多用 4 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
 
 ## 复测桌面门户
 
@@ -89,6 +104,8 @@ RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM
 遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 10% 的余量，减少高刷新率下因微小时间偏差导致的跳帧，编码仍按所选档位限速。参见 [Mutter 录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 fps 两档。
 
 被控端约每五秒输出一次本地统计。`receivedHz` 包含后端接收的画面，`overwrittenHz` 计数被更新的 PipeWire 缓冲区替换的未读画面，`changedHz` 统计提交编码的不同画面，`encodedHz` 还包括关键帧重发、静止细节补充等。各项单位均为每秒帧数。采集耗时包含等待新图像的时间。日志时间段可包含预热阶段，与按键采样窗口不完全重合。可以在持续运动时设置 `MAX_REPEAT_HZ=5` 检查输出和变动帧率之差。
+
+各统计段还包含平均采集耗时 `captureAvgMs`、平均编码耗时 `encodeAvgMs` 和编码码率 `codecMbps`。编码耗时包含被控端缩放、初始化和向发送队列提交图像。可以用 `MAX_AVG_ENCODE_MS` 检查各段均值的中位数。逐帧编码分位数由独立的 `codec_bench` 测量。
 
 ## 从 Linux 交叉构建 Windows 程序
 
