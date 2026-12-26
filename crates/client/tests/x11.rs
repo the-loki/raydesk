@@ -63,25 +63,38 @@ fn capture_and_control_a_real_x11_root() {
         desktop.capture.frame().unwrap().is_none(),
         "idle desktop was recaptured"
     );
-    conn.change_window_attributes(
-        root,
-        &ChangeWindowAttributesAux::new().background_pixel(0x334455),
-    )
-    .unwrap()
-    .check()
-    .unwrap();
-    conn.clear_area(false, root, 0, 0, 0, 0)
-        .unwrap()
-        .check()
-        .unwrap();
-    let mut current = None;
-    until(|| {
-        current = desktop.capture.frame().unwrap();
-        current
-            .as_ref()
-            .is_some_and(|f| f.bgra[..3] == [0x55, 0x44, 0x33])
-    });
-    let current = current.unwrap();
+    let current = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(25));
+            conn.change_window_attributes(
+                root,
+                &ChangeWindowAttributesAux::new().background_pixel(0x334455),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+            conn.clear_area(false, root, 0, 0, 0, 0)
+                .unwrap()
+                .check()
+                .unwrap();
+        });
+        desktop
+            .capture
+            .frame_timeout(Duration::from_millis(400))
+            .unwrap()
+    })
+    .expect("an arriving repaint must wake a waiting capture");
+    assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
+    let start = Instant::now();
+    assert!(
+        desktop
+            .capture
+            .frame_timeout(Duration::from_millis(12))
+            .unwrap()
+            .is_none()
+    );
+    assert!(start.elapsed() >= Duration::from_millis(10));
+    assert!(start.elapsed() < Duration::from_millis(300));
     assert_eq!(shared(&current.bgra), shm);
     assert_ne!(current.bgra.as_ptr(), frame.bgra.as_ptr());
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);

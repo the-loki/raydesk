@@ -14,6 +14,10 @@ mod x11;
 
 pub trait Capture: Send {
     fn frame(&mut self) -> Result<Option<Captured>>;
+
+    fn frame_timeout(&mut self, _wait: std::time::Duration) -> Result<Option<Captured>> {
+        self.frame()
+    }
 }
 
 pub struct Desktop {

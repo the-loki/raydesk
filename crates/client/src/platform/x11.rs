@@ -2,7 +2,11 @@ use super::*;
 use crate::codec::frame_len;
 use bytes::Bytes;
 use memmap2::MmapMut;
-use std::sync::{Arc, Mutex};
+use std::{
+    os::fd::AsRawFd,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -37,7 +41,7 @@ struct Screen {
     cursor: bool,
     damage: Option<u32>,
     pointer: Option<(i16, i16, u32)>,
-    last: Option<std::time::Instant>,
+    last: Option<Instant>,
 }
 
 pub(super) fn open() -> Result<Desktop> {
@@ -117,14 +121,55 @@ fn shared_memory(conn: &RustConnection, size: usize) -> Result<Segment> {
 
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Captured>> {
+        let event = self.conn.poll_for_event()?;
+        self.capture(event)
+    }
+
+    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
+        let start = Instant::now();
+        let current = self.frame()?;
+        if current.is_some() || self.damage.is_none() || wait.is_zero() {
+            return Ok(current);
+        }
+        // Reading the cursor reply can already have queued the next Damage event.
+        if let Some(event) = self.conn.poll_for_event()? {
+            return self.capture(Some(event));
+        }
+        let mut socket = libc::pollfd {
+            fd: self.conn.stream().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ms = wait
+            .saturating_sub(start.elapsed())
+            .as_micros()
+            .div_ceil(1000);
+        // The connection keeps this descriptor open throughout the bounded wait.
+        let ready = unsafe { libc::poll(&mut socket, 1, ms.min(i32::MAX as u128) as i32) };
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+        }
+        if ready > 0 {
+            return self.frame();
+        }
+        Ok(None)
+    }
+}
+
+impl Screen {
+    fn capture(&mut self, mut pending: Option<Event>) -> Result<Option<Captured>> {
         let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
         let mut size = *self.size.lock().unwrap();
-        while let Some(event) = self.conn.poll_for_event()? {
+        while let Some(event) = pending {
             match event {
                 Event::DamageNotify(_) => changed = true,
                 Event::ConfigureNotify(e) => size = (e.width & !1, e.height & !1),
                 _ => {}
             }
+            pending = self.conn.poll_for_event()?;
         }
         changed |= self.resize(size)?;
         match self.read_frame(size, changed) {
@@ -140,9 +185,7 @@ impl Capture for Screen {
             }
         }
     }
-}
 
-impl Screen {
     fn resize(&mut self, size: (u16, u16)) -> Result<bool> {
         let mut current = self.size.lock().unwrap();
         if *current == size {
@@ -218,7 +261,7 @@ impl Screen {
         if let Some(cursor) = cursor {
             image = Some(cursor.reply()?);
         }
-        self.last = Some(std::time::Instant::now());
+        self.last = Some(Instant::now());
         if let Some(c) = image {
             self.pointer = Some((c.x, c.y, c.cursor_serial));
             let (x0, y0) = (

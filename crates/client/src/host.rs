@@ -348,7 +348,11 @@ fn produce(
         let now = Instant::now();
         next = (next + period).max(now);
         let Ok(slot) = tx.try_reserve() else { continue };
-        let frame = capture.frame()?.filter(|f| Some(f) != previous.as_ref());
+        // A display refreshing near our frame rate may repaint just after the timer.
+        // Give it part of this interval before repeating the previous picture.
+        let frame = capture
+            .frame_timeout(period / 2)?
+            .filter(|f| Some(f) != previous.as_ref());
         let repaint = frame
             .as_ref()
             .zip(previous.as_ref())
