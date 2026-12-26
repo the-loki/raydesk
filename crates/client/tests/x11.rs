@@ -6,6 +6,20 @@ use std::{
 };
 use x11rb::{connection::Connection, protocol::xproto::*};
 
+fn shared(pixels: &[u8]) -> bool {
+    let start = pixels.as_ptr() as usize;
+    std::fs::read_to_string("/proc/self/maps")
+        .unwrap()
+        .lines()
+        .any(|line| {
+            let mut words = line.split_whitespace();
+            let (lo, hi) = words.next().unwrap().split_once('-').unwrap();
+            words.next().unwrap().ends_with('s')
+                && usize::from_str_radix(lo, 16).unwrap() <= start
+                && start + pixels.len() <= usize::from_str_radix(hi, 16).unwrap()
+        })
+}
+
 #[track_caller]
 fn until(mut done: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -38,6 +52,13 @@ fn capture_and_control_a_real_x11_root() {
     let frame = desktop.capture.frame().unwrap().unwrap();
     assert_eq!((frame.width, frame.height), (800, 600));
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
+    let shm = conn
+        .query_extension(b"MIT-SHM")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .present;
+    assert_eq!(shared(&frame.bgra), shm);
     assert!(
         desktop.capture.frame().unwrap().is_none(),
         "idle desktop was recaptured"
@@ -53,13 +74,17 @@ fn capture_and_control_a_real_x11_root() {
         .unwrap()
         .check()
         .unwrap();
+    let mut current = None;
     until(|| {
-        desktop
-            .capture
-            .frame()
-            .unwrap()
+        current = desktop.capture.frame().unwrap();
+        current
+            .as_ref()
             .is_some_and(|f| f.bgra[..3] == [0x55, 0x44, 0x33])
     });
+    let current = current.unwrap();
+    assert_eq!(shared(&current.bgra), shm);
+    assert_ne!(current.bgra.as_ptr(), frame.bgra.as_ptr());
+    assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     let input = &mut desktop.input;
     input
         .apply(Input::Move {
@@ -80,6 +105,8 @@ fn capture_and_control_a_real_x11_root() {
         (pos.root_x, pos.root_y) == (799, 0)
     });
     until(|| desktop.capture.frame().unwrap().is_some());
+    assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
+    assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
     input
         .apply(Input::Button {
             x: 0,
@@ -101,6 +128,7 @@ fn capture_and_control_a_real_x11_root() {
         pos.root_y == 599 && pos.mask.contains(KeyButMask::BUTTON1) && pressed.keys[4] & 64 != 0
     });
     drop(desktop);
+    assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     until(|| {
         let pos = conn.query_pointer(root).unwrap().reply().unwrap();
         let pressed = conn.query_keymap().unwrap().reply().unwrap();

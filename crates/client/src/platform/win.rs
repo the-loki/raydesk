@@ -170,7 +170,7 @@ struct Screen {
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Frame>> {
+    fn frame(&mut self) -> Result<Option<Captured>> {
         let _dpi = PhysicalPixels::enter();
         if self.canvas.is_none() {
             self.canvas = Some(Canvas::new(self.width, self.height)?);
@@ -313,15 +313,15 @@ impl Canvas {
             }
         }
     }
-    fn frame(&self) -> Result<Frame> {
+    fn frame(&self) -> Result<Captured> {
         let size = frame_len(self.width, self.height)?;
         unsafe {
             ensure!(GdiFlush().as_bool(), "无法完成桌面绘制");
             let bgra = std::slice::from_raw_parts(self.pixels, size).to_vec();
-            Ok(Frame {
+            Ok(Captured {
                 width: self.width,
                 height: self.height,
-                bgra,
+                bgra: bgra.into(),
             })
         }
     }

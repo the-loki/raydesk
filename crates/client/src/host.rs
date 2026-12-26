@@ -1,6 +1,6 @@
 use crate::{
     api::{Machine, Server},
-    codec::{Acceleration, Encoder, Frame, VideoFormat},
+    codec::{Acceleration, Captured, Encoder, VideoFormat},
     input_wire::{Message, Sequence},
     peer::{self, Peer},
     platform::{self, Capture, Input},
@@ -300,7 +300,7 @@ async fn stream(
 
 // A sparse comparison decides whether to spend extra frames on fine detail.
 // Never suppress an update based on this estimate.
-fn large_change(frame: &Frame, previous: &Frame) -> bool {
+fn large_change(frame: &Captured, previous: &Captured) -> bool {
     const STEP: usize = 4 * 997;
     let samples = frame.bgra.chunks(STEP).zip(previous.bgra.chunks(STEP));
     let count = samples.len();

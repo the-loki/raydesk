@@ -1,6 +1,7 @@
 use super::*;
 use crate::codec::frame_len;
-use memmap2::Mmap;
+use bytes::Bytes;
+use memmap2::MmapMut;
 use std::sync::{Arc, Mutex};
 use x11rb::{
     connection::Connection,
@@ -15,11 +16,24 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+struct Segment {
+    id: u32,
+    map: Arc<MmapMut>,
+}
+
+struct Pixels(Arc<MmapMut>);
+
+impl AsRef<[u8]> for Pixels {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 struct Screen {
     conn: RustConnection,
     root: Window,
     size: Arc<Mutex<(u16, u16)>>,
-    shared: Option<(u32, Mmap)>,
+    shared: Vec<Segment>,
     cursor: bool,
     damage: Option<u32>,
     pointer: Option<(i16, i16, u32)>,
@@ -43,7 +57,7 @@ pub(super) fn open() -> Result<Desktop> {
         "expected a true-color X11 display"
     );
     let size = frame_len(width.into(), height.into())?;
-    let shared = shared_memory(&conn, size).ok();
+    let shared = segments(&conn, size);
     let cursor = conn
         .xfixes_query_version(4, 0)
         .ok()
@@ -82,18 +96,27 @@ fn damage_events(conn: &RustConnection, root: Window) -> Result<u32> {
     Ok(id)
 }
 
-fn shared_memory(conn: &RustConnection, size: usize) -> Result<(u32, Mmap)> {
+fn segments(conn: &RustConnection, size: usize) -> Vec<Segment> {
+    (0..2)
+        .map_while(|_| shared_memory(conn, size).ok())
+        .collect()
+}
+
+fn shared_memory(conn: &RustConnection, size: usize) -> Result<Segment> {
     let id = conn.generate_id()?;
     conn.shm_query_version()?.reply()?;
     let segment = conn.shm_create_segment(id, size as u32, false)?.reply()?;
     // Read only after the matching GetImage reply, before issuing another request.
-    let map = unsafe { Mmap::map(&segment.shm_fd)? };
+    let map = unsafe { MmapMut::map_mut(&segment.shm_fd)? };
     ensure!(map.len() >= size, "short shared memory segment");
-    Ok((id, map))
+    Ok(Segment {
+        id,
+        map: Arc::new(map),
+    })
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Frame>> {
+    fn frame(&mut self) -> Result<Option<Captured>> {
         let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
         let mut size = *self.size.lock().unwrap();
         while let Some(event) = self.conn.poll_for_event()? {
@@ -126,18 +149,18 @@ impl Screen {
             return Ok(false);
         }
         let len = frame_len(size.0.into(), size.1.into())?;
-        if let Some((id, map)) = &self.shared
-            && map.len() < len
-        {
-            self.conn.shm_detach(*id)?;
-            self.shared = shared_memory(&self.conn, len).ok();
+        if self.shared.iter().any(|s| s.map.len() < len) {
+            for segment in self.shared.drain(..) {
+                self.conn.shm_detach(segment.id)?;
+            }
+            self.shared = segments(&self.conn, len);
         }
         *current = size;
         self.last = None;
         Ok(true)
     }
 
-    fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Frame>> {
+    fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Captured>> {
         let len = usize::from(w) * usize::from(h) * 4;
         let cursor = if self.cursor {
             Some(self.conn.xfixes_get_cursor_image()?)
@@ -158,7 +181,15 @@ impl Screen {
             // Clear before fetching so a concurrent repaint schedules another capture.
             self.conn.damage_subtract(damage, 0u32, 0u32)?;
         }
-        let mut bgra = if let Some((id, map)) = &self.shared {
+        // The encoder can still be comparing or reading the last picture.
+        // Only ask X11 to overwrite a segment with no outstanding readers.
+        let free = self
+            .shared
+            .iter_mut()
+            .position(|segment| Arc::get_mut(&mut segment.map).is_some());
+        let mut private = Vec::new();
+        let bgra: &mut [u8] = if let Some(index) = free {
+            let segment = &mut self.shared[index];
             let reply = self
                 .conn
                 .shm_get_image(
@@ -169,20 +200,20 @@ impl Screen {
                     h,
                     u32::MAX,
                     ImageFormat::Z_PIXMAP.into(),
-                    *id,
+                    segment.id,
                     0,
                 )?
                 .reply()?;
             ensure!(reply.size as usize == len, "unexpected X11 pixel format");
-            map[..len].to_vec()
+            &mut Arc::get_mut(&mut segment.map).unwrap()[..len]
         } else {
-            let data = self
+            private = self
                 .conn
                 .get_image(ImageFormat::Z_PIXMAP, self.root, 0, 0, w, h, u32::MAX)?
                 .reply()?
                 .data;
-            ensure!(data.len() == len, "unexpected X11 pixel format");
-            data
+            ensure!(private.len() == len, "unexpected X11 pixel format");
+            &mut private
         };
         if let Some(cursor) = cursor {
             image = Some(cursor.reply()?);
@@ -209,7 +240,11 @@ impl Screen {
                 }
             }
         }
-        Ok(Some(Frame {
+        let bgra = match free {
+            Some(index) => Bytes::from_owner(Pixels(self.shared[index].map.clone())).slice(..len),
+            None => private.into(),
+        };
+        Ok(Some(Captured {
             width: w.into(),
             height: h.into(),
             bgra,

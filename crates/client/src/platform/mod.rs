@@ -1,4 +1,4 @@
-use crate::codec::Frame;
+use crate::codec::Captured;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -13,7 +13,7 @@ mod wlr;
 mod x11;
 
 pub trait Capture: Send {
-    fn frame(&mut self) -> Result<Option<Frame>>;
+    fn frame(&mut self) -> Result<Option<Captured>>;
 }
 
 pub struct Desktop {

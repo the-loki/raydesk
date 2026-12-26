@@ -92,12 +92,12 @@ impl Codec {
         unsafe { rd_bitrate(self.0, target) == 1 }
     }
 
-    pub(super) fn encode(&mut self, frame: Option<&Frame>, keyframe: bool) -> Result<Bytes> {
+    pub(super) fn encode(&mut self, frame: Option<&[u8]>, keyframe: bool) -> Result<Bytes> {
         let mut out = ptr::null();
         let n = unsafe {
             rd_encode(
                 self.0,
-                frame.map_or(ptr::null(), |f| f.bgra.as_ptr()),
+                frame.map_or(ptr::null(), |data| data.as_ptr()),
                 keyframe.into(),
                 &mut out,
             )

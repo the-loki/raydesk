@@ -182,7 +182,7 @@ struct Screen {
     stream: pipewire::Stream,
 }
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Frame>> {
+    fn frame(&mut self) -> Result<Option<Captured>> {
         ensure!(
             !self.grant.stopped.load(Ordering::Acquire),
             "桌面共享权限已撤回"

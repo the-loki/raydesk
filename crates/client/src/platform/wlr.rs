@@ -268,7 +268,7 @@ impl Screen {
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Frame>> {
+    fn frame(&mut self) -> Result<Option<Captured>> {
         self.events = Events::default();
         let copy = self
             .copier
@@ -297,10 +297,10 @@ impl Capture for Screen {
                 p.swap(0, 2)
             }
         }
-        Ok(Some(Frame {
+        Ok(Some(Captured {
             width,
             height,
-            bgra,
+            bgra: bgra.into(),
         }))
     }
 }

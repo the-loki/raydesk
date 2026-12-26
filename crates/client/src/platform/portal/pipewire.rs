@@ -1,4 +1,4 @@
-use crate::codec::{Frame, frame_len};
+use crate::codec::{Captured, frame_len};
 use anyhow::{Result, ensure};
 use std::{
     ffi::c_void,
@@ -45,7 +45,7 @@ impl Stream {
             anyhow::anyhow!("无法打开 PipeWire 桌面流")
         })?))
     }
-    pub fn read(&mut self) -> Result<Option<Frame>> {
+    pub fn read(&mut self) -> Result<Option<Captured>> {
         let mut data = ptr::null();
         let (mut w, mut h, mut stride) = (0, 0, 0);
         let format =
@@ -76,10 +76,10 @@ impl Stream {
                 p.swap(0, 2)
             }
         }
-        Ok(Some(Frame {
+        Ok(Some(Captured {
             width,
             height,
-            bgra,
+            bgra: bgra.into(),
         }))
     }
 }

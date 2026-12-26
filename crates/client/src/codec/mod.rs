@@ -13,11 +13,13 @@ use windows as platform;
 pub use platform::Decoder;
 
 #[derive(PartialEq)]
-pub struct Frame {
+pub struct Frame<B = Vec<u8>> {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub bgra: B,
 }
+
+pub type Captured = Frame<Bytes>;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Acceleration {
@@ -101,14 +103,14 @@ impl Encoder {
         })
     }
 
-    pub fn encode(&mut self, frame: &Frame, keyframe: bool) -> Result<Bytes> {
+    pub fn encode(&mut self, frame: &Frame<impl AsRef<[u8]>>, keyframe: bool) -> Result<Bytes> {
         ensure!(
             frame.width == self.width
                 && frame.height == self.height
-                && frame.bgra.len() == frame_len(self.width, self.height)?,
+                && frame.bgra.as_ref().len() == frame_len(self.width, self.height)?,
             "frame does not match encoder"
         );
-        let bytes = self.inner.encode(Some(frame), keyframe)?;
+        let bytes = self.inner.encode(Some(frame.bgra.as_ref()), keyframe)?;
         self.has_picture = true;
         Ok(bytes)
     }
