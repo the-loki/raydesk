@@ -78,6 +78,7 @@ int main(void){
             next=zero+(tick+1)*1000000000/hz;
             XCopyArea(d,background,frame,gc,(tick*(480/hz))%w,0,w,h,0,0);
             // A gray code makes distinct frames observable after lossy compression.
+            tick&=4095;
             for(int i=0;i<12;i++){
                 XSetForeground(d,gc,((tick^(tick>>1))>>i)&1?0xffffff:0);
                 XFillRectangle(d,frame,gc,192+i*48,0,48,112);

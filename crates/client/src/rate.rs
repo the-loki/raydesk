@@ -1,6 +1,12 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use webrtc::rtcp::reception_report::ReceptionReport;
 
+struct Sample {
+    at: Instant,
+    sequence: u32,
+    lost: u32,
+}
+
 pub struct Rate {
     limit: u32,
     current: u32,
@@ -8,7 +14,7 @@ pub struct Rate {
     recent_min: u32,
     window: Instant,
     elevated: bool,
-    last_packet: Option<u32>,
+    previous: Option<Sample>,
     changed: Instant,
     pressure: Option<Instant>,
 }
@@ -23,7 +29,7 @@ impl Rate {
             recent_min: u32::MAX,
             window: now,
             elevated: false,
-            last_packet: None,
+            previous: None,
             changed: now,
             pressure: None,
         }
@@ -34,24 +40,49 @@ impl Rate {
     }
 
     pub fn feedback(&mut self, report: &ReceptionReport) -> u32 {
-        if self.last_packet.replace(report.last_sequence_number)
-            == Some(report.last_sequence_number)
-        {
+        let now = Instant::now();
+        let Some(loss) = self.loss(now, report) else {
             return self.current;
-        }
+        };
         let rtt = round_trip(report);
         let previous = self.current;
-        let target = self.update(Instant::now(), report.fraction_lost, rtt);
+        let target = self.update(now, loss, rtt);
         if previous != target {
             eprintln!(
                 "视频目标 {} kbit/s，丢包 {:.1}%，往返 {}",
                 target / 1000,
-                report.fraction_lost as f32 * 100. / 256.,
+                loss as f32 * 100. / 256.,
                 rtt.map(|ms| format!("{ms} ms"))
                     .unwrap_or_else(|| "未知".into())
             );
         }
         target
+    }
+
+    // A browser may attach a new report to every NACK. One missing packet
+    // out of two then looks like 50% loss. Use cumulative counts over time.
+    fn loss(&mut self, now: Instant, report: &ReceptionReport) -> Option<u8> {
+        let sequence = report.last_sequence_number;
+        let lost = report.total_lost;
+        let mut loss = 0;
+        if let Some(last) = &self.previous {
+            let packets = sequence.wrapping_sub(last.sequence);
+            if packets == 0
+                || packets > i32::MAX as u32
+                || now.duration_since(last.at) < Duration::from_millis(175)
+            {
+                return None;
+            }
+            // RTCP encodes a signed 24-bit counter. Late arrivals can reduce it.
+            let missing = ((lost.wrapping_sub(last.lost) << 8) as i32 >> 8).max(0);
+            loss = (missing as u32 * 256 / packets.max(64)).min(255) as u8;
+        }
+        self.previous = Some(Sample {
+            at: now,
+            sequence,
+            lost,
+        });
+        Some(loss)
     }
 
     fn update(&mut self, now: Instant, loss: u8, rtt: Option<u32>) -> u32 {
@@ -177,5 +208,49 @@ mod tests {
         now += Duration::from_secs(2);
         let probe = rate.update(now, 0, Some(3));
         assert!(probe > cut && probe <= cut + cut / 10);
+    }
+
+    #[test]
+    fn one_lost_packet_in_a_short_report_does_not_collapse_picture_quality() {
+        let mut rate = Rate::new(30_000_000);
+        let mut report = ReceptionReport {
+            last_sequence_number: 1000,
+            ..Default::default()
+        };
+        let initial = rate.feedback(&report);
+        report.last_sequence_number += 3;
+        report.fraction_lost = 85;
+        report.total_lost = 1;
+        assert_eq!(rate.feedback(&report), initial);
+        report.last_sequence_number += 300;
+        report.fraction_lost = 0;
+        assert_eq!(rate.feedback(&report), initial);
+    }
+
+    #[test]
+    fn feedback_uses_cumulative_loss_and_discounts_recovered_packets() {
+        let mut rate = Rate::new(15_000_000);
+        let mut now = Instant::now();
+        let mut report = ReceptionReport {
+            last_sequence_number: u32::MAX - 9,
+            ..Default::default()
+        };
+        assert_eq!(rate.loss(now, &report), Some(0));
+        report.last_sequence_number += 5;
+        report.total_lost = 1;
+        report.fraction_lost = 51;
+        assert_eq!(rate.loss(now, &report), None);
+        report.last_sequence_number = 90;
+        report.total_lost = 10;
+        now += Duration::from_millis(250);
+        assert_eq!(rate.loss(now, &report), Some(25));
+        report.last_sequence_number = 220;
+        report.total_lost = 0xff_ffff;
+        now += Duration::from_millis(250);
+        assert_eq!(rate.loss(now, &report), Some(0));
+        report.last_sequence_number = 420;
+        report.total_lost = 1;
+        now += Duration::from_millis(250);
+        assert_eq!(rate.loss(now, &report), Some(2));
     }
 }

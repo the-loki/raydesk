@@ -12,10 +12,10 @@ import time
 import subprocess as sp
 
 COUNT=int(os.getenv("SAMPLES","100"))
-def summary(values):
+def summary(values,digits=2):
     if not values:return {}
     ordered=sorted(values)
-    return {f"p{p}":round(ordered[min(len(ordered)-1,int((len(ordered)-1)*p/100+.5))],2)
+    return {f"p{p}":round(ordered[min(len(ordered)-1,int((len(ordered)-1)*p/100+.5))],digits)
             for p in (50,90,95,99,100)}
 
 def rss(pid):
@@ -134,12 +134,19 @@ def observe(name,pid=None):
                 delays.append(1000*(now-sent))
                 sent=None
                 next_press=now+(.055+((len(delays)*31)%71)/1000)
-            if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}")
+            if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}, no frame change for {now-last:.2f} s")
             time.sleep(.0005)
         elapsed=now-start
-        return {"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
+        memory=rss(pid) if pid else None
+        from quality import score
+        def pictures():
+            for _ in range(8):
+                yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+                time.sleep(.075)
+        quality=score(pictures(),58 if pid else 143,2 if int(os.getenv("FPS","60"))>60 else 4)
+        return {"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
-            "controllerRSS_MiB":rss(pid) if pid else None}
+            "controllerRSS_MiB":memory}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
         d.close()
@@ -184,7 +191,7 @@ def main():
                 data["samples"]=COUNT
                 data["netem"]=netem
                 base.with_suffix(".json").write_text(json.dumps(data,indent=2))
-                report={k:summary(v) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
+                report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
                 assert (data["width"],data["height"])==(1920,1080)
@@ -192,6 +199,8 @@ def main():
                 if netem and netem["DELAY"].endswith("ms"):
                     floor=2*float(netem["DELAY"][:-2])
                     assert min(data["rt"]) >= floor, "Response faster than simulated RTT"
+                if os.getenv("MIN_SSIM_Y"):
+                    assert report["ssimY"]["p50"] >= float(os.environ["MIN_SSIM_Y"]), "Image quality too low"
                 if os.getenv("MIN_FPS"):
                     assert data["distinctFps"] >= float(os.environ["MIN_FPS"]), "Too few distinct frames"
                 if os.getenv("MAX_P95_MS"):
