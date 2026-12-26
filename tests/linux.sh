@@ -24,5 +24,10 @@ VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-sessi
 CYCLES=3 MAX_CONNECT_MS=1500 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/reconnect.py --native --relay
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
-    EXPECT_XSHM=1 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
+    if [ "$mode" = --direct ]; then
+        export EXPECT_XSHM=pixmap
+    else
+        export EXPECT_XSHM=image RAYDESK_X11_SHM=put
+    fi
+    VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
 done

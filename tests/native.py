@@ -1,6 +1,6 @@
 """Two independent X servers for a real GPUI controller and host."""
 from browser import ART, BIN, host, network, process, server, wait_for
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import http.cookiejar
 import json
@@ -116,7 +116,12 @@ def clipboard(wid,work,endpoint):
 
 @contextmanager
 def login(work,url,connect=True):
-    with process(BIN / "raydesk", env={"RAYDESK_SERVER":url,"HOME":str(work)}) as app_process:
+    env={"RAYDESK_SERVER":url,"HOME":str(work)}
+    output = nullcontext()
+    if os.getenv("EXPECT_XSHM") in ("image","pixmap"):
+        env["RAYDESK_RENDER_LOG"]="1"
+        output = (work/"viewer.log").open("w")
+    with output as log, process(BIN / "raydesk", env=env, stderr=log) as app_process:
         def window():
             assert app_process.poll() is None
             try:
@@ -150,7 +155,7 @@ def resize_video(wid,work):
             except BadDrawable:
                 continue  # The old surface can disappear between these X11 replies.
             if (g.x, g.y, g.width, g.height) == bounds:
-                return True
+                return child
         return False
     xdo("windowsize","--sync",wid,800,658)
     if os.getenv("EXPECT_XSHM"):
@@ -169,8 +174,15 @@ def resize_video(wid,work):
         wait_for(lambda:pasted.exists() and pasted.read_bytes()==b"keep-video-live",5)
         pasted.unlink()
         time.sleep(.3)
-        assert direct(), "Clipboard status obscured the unscaled X11 video"
-        print("Clipboard completion kept shared video active.")
+        child=direct()
+        assert child, "Clipboard status obscured the unscaled X11 video"
+        child.clear_area(0,0,0,0)
+        display.sync()
+        assert pixel(0), "Expose lost the last shared image"
+        backend=os.getenv("EXPECT_XSHM")
+        if backend in ("image","pixmap"):
+            assert f"X11 shared {backend} 800x600" in (work/"viewer.log").read_text(), backend
+        print("Clipboard completion and expose kept shared video active.")
     xdo("windowsize","--sync",wid,800,650)
     if os.getenv("EXPECT_XSHM"):
         wait_for(lambda:direct((6,58,789,592)),5)

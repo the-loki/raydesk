@@ -95,7 +95,12 @@ impl Output {
     }
 
     fn start(&mut self, rect: Rectangle, image: &Arc<RenderImage>) -> Result<()> {
-        let mut surface = Surface::new(self.window, rect)?;
+        let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
+        let mut surface = Surface::new(self.window, rect, prefer_pixmap)?;
+        let mode = match &surface.destination {
+            Destination::Swap(_) => "pixmap",
+            Destination::Upload { .. } => "image",
+        };
         let (latest, mut frames) = watch::channel(image.clone());
         frames.mark_changed();
         // X11 can block on a slow compositor. Never wait for it on the UI thread,
@@ -112,7 +117,7 @@ impl Output {
             }
         });
         self.surface = Some(Presenter { rect, latest });
-        log::info!("X11 shared image {}x{}", rect.width, rect.height);
+        log::info!("X11 shared {mode} {}x{}", rect.width, rect.height);
         Ok(())
     }
 }
@@ -123,16 +128,59 @@ struct Surface {
     conn: RustConnection,
     rect: Rectangle,
     child: xproto::Window,
-    pixmap: Pixmap,
-    gc: Gcontext,
-    segment: u32,
-    pixels: MmapMut,
-    depth: u8,
+    back: Buffer,
+    destination: Destination,
     shown: bool,
 }
 
+enum Destination {
+    Swap(Buffer),
+    Upload { gc: Gcontext, depth: u8 },
+}
+
+struct Buffer {
+    pixmap: Pixmap,
+    segment: u32,
+    pixels: MmapMut,
+}
+
+impl Buffer {
+    fn new(
+        conn: &RustConnection,
+        parent: xproto::Window,
+        rect: Rectangle,
+        depth: u8,
+        shared: bool,
+    ) -> Result<Self> {
+        let (width, height) = (rect.width, rect.height);
+        let size = u32::from(width) * u32::from(height) * 4;
+        let segment = conn.generate_id()?;
+        let fd = conn
+            .shm_create_segment(segment, size, false)?
+            .reply()?
+            .shm_fd;
+        // Only the back buffer is written. The server acknowledges the previous
+        // draw before this mapping can become writable by the presenter again.
+        let pixels = unsafe { MmapMut::map_mut(&fd)? };
+        ensure!(pixels.len() == size as usize);
+        let pixmap = conn.generate_id()?;
+        if shared {
+            conn.shm_create_pixmap(pixmap, parent, width, height, depth, segment, 0)?
+                .check()?;
+        } else {
+            conn.create_pixmap(depth, pixmap, parent, width, height)?
+                .check()?;
+        }
+        Ok(Self {
+            pixmap,
+            segment,
+            pixels,
+        })
+    }
+}
+
 impl Surface {
-    fn new(parent: xproto::Window, rect: Rectangle) -> Result<Self> {
+    fn new(parent: xproto::Window, rect: Rectangle, prefer_pixmap: bool) -> Result<Self> {
         let (conn, _) = x11rb::connect(None)?;
         let depth = conn.get_geometry(parent)?.reply()?.depth;
         ensure!(
@@ -143,22 +191,21 @@ impl Surface {
                     .iter()
                     .any(|f| f.depth == depth && f.bits_per_pixel == 32)
         );
-        conn.shm_query_version()?.reply()?;
-        let (width, height) = (rect.width, rect.height);
-        let size = u32::from(width) * u32::from(height) * 4;
-        let segment = conn.generate_id()?;
-        let fd = conn
-            .shm_create_segment(segment, size, false)?
-            .reply()?
-            .shm_fd;
-        // The X server reads only for ShmPutImage, completed before the next write.
-        let pixels = unsafe { MmapMut::map_mut(&fd)? };
-        ensure!(pixels.len() == size as usize);
-        let pixmap = conn.generate_id()?;
-        conn.create_pixmap(depth, pixmap, parent, width, height)?
-            .check()?;
-        let gc = conn.generate_id()?;
-        conn.create_gc(gc, pixmap, &CreateGCAux::new())?.check()?;
+        let shm = conn.shm_query_version()?.reply()?;
+        let shared = prefer_pixmap
+            && shm.shared_pixmaps
+            && shm.pixmap_format == u8::from(ImageFormat::Z_PIXMAP);
+        let back = Buffer::new(&conn, parent, rect, depth, shared)?;
+        let (destination, background) = if shared {
+            let front = Buffer::new(&conn, parent, rect, depth, true)?;
+            let background = front.pixmap;
+            (Destination::Swap(front), background)
+        } else {
+            let gc = conn.generate_id()?;
+            conn.create_gc(gc, back.pixmap, &CreateGCAux::new())?
+                .check()?;
+            (Destination::Upload { gc, depth }, back.pixmap)
+        };
         let child = conn.generate_id()?;
         conn.create_window(
             depth,
@@ -166,12 +213,12 @@ impl Surface {
             parent,
             rect.x,
             rect.y,
-            width,
-            height,
+            rect.width,
+            rect.height,
             0,
             WindowClass::INPUT_OUTPUT,
             0,
-            &CreateWindowAux::new().background_pixmap(pixmap),
+            &CreateWindowAux::new().background_pixmap(background),
         )?
         .check()?;
         // All input, focus, and drag-and-drop still belong to GPUI.
@@ -181,44 +228,99 @@ impl Surface {
             conn,
             rect,
             child,
-            pixmap,
-            gc,
-            segment,
-            pixels,
-            depth,
+            back,
+            destination,
             shown: false,
         })
     }
 
     fn present(&mut self, pixels: &[u8]) -> Result<()> {
         let (w, h) = (self.rect.width, self.rect.height);
-        ensure!(self.pixels.len() == pixels.len());
-        self.pixels.copy_from_slice(pixels);
-        let upload = self.conn.shm_put_image(
-            self.pixmap,
-            self.gc,
-            w,
-            h,
-            0,
-            0,
-            w,
-            h,
-            0,
-            0,
-            self.depth,
-            ImageFormat::Z_PIXMAP.into(),
-            false,
-            self.segment,
-            0,
-        )?;
+        ensure!(self.back.pixels.len() == pixels.len());
+        self.back.pixels.copy_from_slice(pixels);
+        let update = match self.destination {
+            Destination::Swap(_) => self.conn.change_window_attributes(
+                self.child,
+                &ChangeWindowAttributesAux::new().background_pixmap(self.back.pixmap),
+            )?,
+            Destination::Upload { gc, depth } => self.conn.shm_put_image(
+                self.back.pixmap,
+                gc,
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                depth,
+                ImageFormat::Z_PIXMAP.into(),
+                false,
+                self.back.segment,
+                0,
+            )?,
+        };
         let draw = if self.shown {
             self.conn.clear_area(false, self.child, 0, 0, 0, 0)?
         } else {
             self.conn.map_window(self.child)?
         };
         draw.check()?;
-        upload.check()?;
+        update.check()?;
+        if let Destination::Swap(front) = &mut self.destination {
+            std::mem::swap(front, &mut self.back);
+        }
         self.shown = true;
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "needs an isolated X display with two equal-height video regions"]
+fn redraw_latest_pixels_after_swapping_backgrounds() -> Result<()> {
+    use std::time::Instant;
+    let (conn, index) = x11rb::connect(None)?;
+    let screen = &conn.setup().roots[index];
+    let rect = Rectangle {
+        width: screen.width_in_pixels,
+        height: screen.height_in_pixels / 2,
+        ..Default::default()
+    };
+    let lower = Rectangle {
+        y: rect.height as i16,
+        ..rect
+    };
+    let mut surfaces = [
+        Surface::new(screen.root, rect, false)?,
+        Surface::new(screen.root, lower, true)?,
+    ];
+    assert!(matches!(surfaces[1].destination, Destination::Swap(_)));
+    let len = usize::from(rect.width) * usize::from(rect.height) * 4;
+    let colors = [vec![0x21; len], vec![0xbc; len], vec![0x83; len]];
+    let mut elapsed = [Vec::new(), Vec::new()];
+    for n in 0..210 {
+        let pixels = &colors[n % colors.len()];
+        for i in [n % 2, 1 - n % 2] {
+            let surface = &mut surfaces[i];
+            let start = Instant::now();
+            surface.present(pixels)?;
+            if n >= 10 {
+                elapsed[i].push(start.elapsed().as_secs_f64() * 1e3);
+            }
+            conn.clear_area(false, surface.child, 8, 8, 1, 1)?;
+            let sample = conn
+                .get_image(ImageFormat::Z_PIXMAP, surface.child, 8, 8, 1, 1, !0)?
+                .reply()?;
+            assert_eq!(sample.data[..3], pixels[..3]);
+        }
+    }
+    for (path, mut times) in ["image", "pixmap"].into_iter().zip(elapsed) {
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{path} {}x{} median {:.3} ms p95 {:.3} ms",
+            rect.width, rect.height, times[99], times[189]
+        );
+    }
+    Ok(())
 }
