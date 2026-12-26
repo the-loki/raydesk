@@ -15,5 +15,5 @@ VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-sessi
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/management.py
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
-    VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
+    EXPECT_XSHM=1 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
 done

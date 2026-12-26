@@ -114,6 +114,33 @@ def login(work,url):
         xdo("key","Return")
         yield wid
 
+def resize_video(wid):
+    from Xlib.display import Display
+    display = Display()
+    window = display.create_resource_object('window', int(wid))
+    def direct():
+        for child in window.query_tree().children:
+            g = child.get_geometry()
+            if (g.x, g.y, g.width, g.height) == (0, 58, 800, 600):
+                return True
+        return False
+    xdo("windowsize","--sync",wid,800,658)
+    if os.getenv("EXPECT_XSHM"):
+        wait_for(direct, 5)
+    xdo("mousemove","--window",wid,400,358,"click",1)
+    wait_for(lambda:pixel(1))
+    pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
+    assert "x:400 y:300" in pos,pos
+    xdo("key","x")
+    wait_for(lambda:pixel(0))
+    xdo("windowsize","--sync",wid,1040,712)
+    wait_for(lambda:not direct())
+    xdo("mousemove","--window",wid,520,385,"click",1)
+    wait_for(lambda:pixel(1))
+    display.close()
+    print("Native 1:1 and scaled views kept pointer alignment and live updates.")
+
+
 def app(work,url):
     with login(work,url) as wid:
         try:
@@ -126,6 +153,7 @@ def app(work,url):
         wait_for(lambda:pixel(1))
         xdo("key","x")
         wait_for(lambda:pixel(0))
+        resize_video(wid)
         clipboard(wid,work)
         xdo("windowsize","--sync",wid,904,696)
         time.sleep(.4)

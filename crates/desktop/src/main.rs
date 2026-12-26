@@ -4,6 +4,8 @@ mod field;
 mod management;
 mod remote;
 mod sharing;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use field::Field;
 use gpui::{prelude::*, *};
@@ -395,7 +397,7 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if let Some(remote) = &self.remote {
+        let body = if let Some(remote) = &mut self.remote {
             remote.render(w, cx)
         } else if let Some(share) = &self.sharing {
             share.render(&self.server, self.busy, cx)
@@ -435,7 +437,9 @@ impl Render for Desk {
 struct Diagnostics;
 impl log::Log for Diagnostics {
     fn enabled(&self, meta: &log::Metadata) -> bool {
-        meta.target().starts_with("gpui") || meta.target().starts_with("wgpu")
+        ["gpui", "wgpu", "raydesk"]
+            .iter()
+            .any(|prefix| meta.target().starts_with(prefix))
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {

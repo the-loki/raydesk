@@ -14,6 +14,8 @@ pub(super) struct Remote {
     input: mpsc::Sender<Input>,
     files: mpsc::Sender<Transfer>,
     image: Option<Arc<RenderImage>>,
+    #[cfg(target_os = "linux")]
+    x11: Option<x11::Output>,
     dimensions: (u32, u32),
     modifiers: Modifiers,
     seq: u32,
@@ -40,8 +42,6 @@ impl Desk {
         let files = view.files.clone();
         self.status.clear();
         self.focus.focus(w, cx);
-        #[cfg(target_os = "linux")]
-        let wakeup = frame_wakeup(w);
         let task = cx.spawn_in(w, async move |this, cx| {
             let mut start = Instant::now();
             let mut frames = 0;
@@ -58,6 +58,11 @@ impl Desk {
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
                                 r.dimensions = (f.width, f.height);
+                                #[cfg(target_os = "linux")]
+                                let presented = {
+                                    let bounds = r.native_rect(w);
+                                    r.x11.as_mut().is_some_and(|o| o.frame(bounds, &f.bgra))
+                                };
                                 let Some(pix) =
                                     image::RgbaImage::from_raw(f.width, f.height, f.bgra)
                                 else {
@@ -67,11 +72,11 @@ impl Desk {
                                 if let Some(old) = r.image.replace(next) {
                                     cx.drop_image(old, Some(w))
                                 }
-                                #[cfg(target_os = "linux")]
-                                if let Some(wake) = &wakeup {
-                                    wake();
-                                }
                                 frames += 1;
+                                #[cfg(target_os = "linux")]
+                                if presented && start.elapsed() < Duration::from_secs(1) {
+                                    return;
+                                }
                                 if start.elapsed() >= Duration::from_secs(1) {
                                     r.fps = (frames as f64 / start.elapsed().as_secs_f64()).round()
                                         as u32;
@@ -120,6 +125,8 @@ impl Desk {
             input,
             files,
             image: None,
+            #[cfg(target_os = "linux")]
+            x11: x11::Output::new(w),
             dimensions: (0, 0),
             modifiers: Modifiers::default(),
             seq: 0,
@@ -370,7 +377,33 @@ impl Remote {
             )))
     }
 
-    pub fn render(&self, w: &Window, cx: &Context<Desk>) -> Div {
+    #[cfg(target_os = "linux")]
+    fn native_rect(&self, w: &Window) -> Option<x11rb::protocol::xproto::Rectangle> {
+        if self.panel || !self.status.is_empty() || self.dimensions.0 == 0 {
+            return None;
+        }
+        let area = self.area(w);
+        let pixels = |p: Pixels| (f32::from(p) * w.scale_factor()).round();
+        let (width, height) = self.dimensions;
+        if pixels(area.size.width) as u32 != width || pixels(area.size.height) as u32 != height {
+            return None;
+        }
+        Some(x11rb::protocol::xproto::Rectangle {
+            x: pixels(area.left()) as i16,
+            y: pixels(area.top()) as i16,
+            width: width as u16,
+            height: height as u16,
+        })
+    }
+
+    pub fn render(&mut self, w: &Window, cx: &Context<Desk>) -> Div {
+        #[cfg(target_os = "linux")]
+        let direct = {
+            let bounds = self.native_rect(w);
+            self.x11.as_mut().is_some_and(|o| o.active(bounds))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let direct = false;
         let route = if !self.ready {
             "连接中".into()
         } else {
@@ -439,7 +472,9 @@ impl Remote {
                     div()
                         .w(area.size.width)
                         .h(area.size.height)
-                        .child(img(pic).size_full().object_fit(ObjectFit::Fill))
+                        .when(!direct, |el| {
+                            el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
+                        })
                         .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, _| {
                             if let Some(r) = &mut s.remote {
                                 r.point(e.position, Some((e.button, true)), w)
@@ -587,30 +622,4 @@ fn key_code(key: &str) -> Option<String> {
         }
     };
     Some(name.into())
-}
-
-// GPUI coalesces X11 expose events. Wake the window on arrival instead of
-// waiting for the next display timer, which can be almost one frame later.
-#[cfg(target_os = "linux")]
-fn frame_wakeup(w: &Window) -> Option<impl Fn() + use<>> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use x11rb::{connection::Connection, protocol::xproto::*};
-    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
-        return None;
-    };
-    let window = handle.window.get();
-    let (display, _) = x11rb::connect(None).ok()?;
-    let expose = ExposeEvent {
-        response_type: EXPOSE_EVENT,
-        window,
-        width: 1,
-        height: 1,
-        ..Default::default()
-    };
-    Some(move || {
-        if let Ok(sent) = display.send_event(false, window, EventMask::EXPOSURE, expose) {
-            sent.ignore_error();
-            let _ = display.flush();
-        }
-    })
 }

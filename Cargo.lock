@@ -5344,6 +5344,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "log",
+ "memmap2",
  "raw-window-handle",
  "raydesk-client",
  "raydesk-shared",
