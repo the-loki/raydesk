@@ -1,0 +1,32 @@
+"""Interactive GTK surface on Wayland without an XWayland bridge."""
+import gi
+from pathlib import Path
+import sys
+
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk,Gdk
+log=Path(sys.argv[1])
+window=Gtk.Window()
+window.set_title("Wayland feedback")
+window.fullscreen()
+css=Gtk.CssProvider()
+window.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+def update(color,entry):
+    css.load_from_data(("window { background-image:none; background-color:"+color+"; }").encode())
+    with log.open("a") as f:
+        print(entry,file=f)
+
+def key(window,e):
+    update("#e52f2f","key "+Gdk.keyval_name(e.keyval))
+
+def click(window,e):
+    update("#12bb54",f"click {round(e.x)} {round(e.y)}")
+
+window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+window.connect("button-press-event",click)
+window.connect("key-press-event",key)
+window.connect("destroy",Gtk.main_quit)
+update("#204cdb","start")
+window.show_all()
+Gtk.main()

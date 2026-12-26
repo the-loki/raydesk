@@ -138,12 +138,18 @@ def exchange_files(page, work):
     print("Bidirectional 2 MiB transfer with concurrent input passed.")
 
 
-def exchange_clipboard(page,work):
+def exchange_clipboard(page,work,wayland=False):
     from io import BytesIO
     from PIL import Image
+    def mime(fmt):
+        return "text/plain;charset=utf-8" if fmt=="UTF8_STRING" else fmt
     def read(fmt):
+        if wayland:
+            return sp.check_output(["wl-paste","-n","-t",mime(fmt)],timeout=5,stderr=sp.DEVNULL)
         return sp.check_output(["xclip","-selection","clipboard","-out","-t",fmt],timeout=5,stderr=sp.DEVNULL)
     def put(fmt,data):
+        if wayland:
+            return sp.run(["wl-copy","-t",mime(fmt)],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     page.get_by_role("button",name="剪贴板",exact=True).click()
     send=page.get_by_role("button",name="发送到远端",exact=True)

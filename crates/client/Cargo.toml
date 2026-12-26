@@ -25,6 +25,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
 x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version="0.3", features=["client"] }
+wayland-protocols-misc = { version="0.3", features=["client"] }
+xkbcommon = "0.8"
 memmap2 = "0.9"
 libc = "0.2"
 

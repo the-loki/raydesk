@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 #[cfg(target_os = "linux")]
+mod wlr;
+#[cfg(target_os = "linux")]
 mod x11;
 
 pub trait Capture: Send {
@@ -18,10 +20,11 @@ pub struct Desktop {
 pub fn open() -> Result<Desktop> {
     #[cfg(target_os = "linux")]
     {
-        ensure!(
-            std::env::var_os("WAYLAND_DISPLAY").is_none(),
-            "select a native Wayland backend"
-        );
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
+        {
+            return wlr::open();
+        }
         x11::open()
     }
     #[cfg(windows)]
