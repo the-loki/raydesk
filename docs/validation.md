@@ -141,3 +141,18 @@ Linux 主控在解码后将像素格式转换和缩小合并，按窗口可用�
 `./dev gpu env FPS=120 MBPS=30 SAMPLES=125 tests/perf.sh --native --scaled` 将 1920×1080 桌面缩至 960×540。质量参考图先按滚动时差校正，再按 2×2 像素区域平均缩小。结果与原尺寸组分别记录。
 
 `tests/browser.py` 还在活跃会话中通过 RandR 把远端 X11 根窗口从 800×600 缩至 640×360 再复原。两次均验证实际视频尺寸、指针位置、按键和点击反馈。
+
+## 分段耗时、进程资源与重复连接
+
+在窗口测试后加 `--stages`，观察器会额外在被控桌面读取一行像素，用按键序号记录从主控按键到被控应用重绘的时间 `toHost` 和从重绘到主控窗口可见的时间 `toViewer`。两次读取引入额外开销，分位数不能直接相加。全程由同一观察器使用单调时钟计时。
+
+`usage` 覆盖应用进程，不含 X 服务器或合成器。Chromium 合并隔离容器中测试期间持续存在的浏览器进程。每个 CPU 核满载计作 1，内存记录结束时的 RSS 和按比例分摊共享页面后的 PSS，未计入独立显存。动态桌面在按键采样期间统计，静态桌面从 3.5 秒后统计。无法读取内存分摊数据时 PSS 留空。
+
+```sh
+./dev gpu env SAMPLES=160 FPS=120 tests/perf.sh --native --scaled --stages
+./dev gpu env SAMPLES=100 tests/perf.sh --headed --stages
+./dev env BIN=target/release MAX_STANDBY_MIB=40 xvfb-run -a -s "-screen 0 800x600x24" python -u tests/reconnect.py
+./dev gpu env BIN=target/release xvfb-run -a -s "-screen 0 800x600x24" python -u tests/reconnect.py --relay
+```
+
+重复连接测试在同一被控进程下执行 12 次真实浏览器会话。每次验证首帧、点击和键盘，每三次会话中两次正常断开、一次直接关闭标签页。比较断开后文件描述符和线程数，记录每次等待下一次连接时的资源占用。可用 `CYCLES` 延长实验，用 `MAX_STANDBY_MIB` 断言末次断开后的被控端 PSS。

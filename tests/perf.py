@@ -1,6 +1,7 @@
 """Measure the whole session. All displays and files live in the container."""
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
+from usage import Usage, named
 from pathlib import Path
 from contextlib import nullcontext
 import json
@@ -14,6 +15,7 @@ import subprocess as sp
 COUNT=int(os.getenv("SAMPLES","100"))
 IDLE="--idle" in sys.argv
 SCALED="--scaled" in sys.argv
+STAGES="--stages" in sys.argv
 def summary(values,digits=2):
     if not values:return {}
     ordered=sorted(values)
@@ -162,11 +164,15 @@ def idle_quality(top):
     if "--long" in sys.argv:
         times.extend([30,32.5,36,41])
     traffic=[]
+    usage=None
     def pictures():
+        nonlocal usage
         start=time.monotonic()
         source=ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
         for at in times:
             time.sleep(max(0,start+at-time.monotonic()))
+            if at==3.5:measurements=start_usage()
+            if at==times[-1]:usage=finish_usage(measurements)
             traffic.append(sum(int(f.read_text()) for f in Path("/sys/class/net").glob("*/statistics/tx_bytes")))
             yield ImageGrab.grab(xdisplay=":92"),source
     scores=score(pictures(),top,4)
@@ -176,8 +182,17 @@ def idle_quality(top):
     screen=ImageGrab.grab(xdisplay=":92")
     assert tick(source,0)==137 and tick(screen,top)==137, "The settled view did not change"
     settled=score([(screen,source)],top,4)[0]
-    return {"width":1920,"height":1080,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
+    return {"width":1920,"height":1080,"usage":usage,"ssimY":scores,"qualityAt":dict(zip(times,scores)),"settledY":settled,
             "idleMbps":(traffic[-1]-traffic[4])*8e-6/(times[-1]-times[4])}
+
+
+def start_usage():
+    return {"host":Usage(named("raydesk-host")),
+            "controller":Usage(named("raydesk" if "--native" in sys.argv else "chromium"))}
+
+
+def finish_usage(usage):
+    return {role:measurement.report() for role,measurement in usage.items()}
 
 
 def observe(name,pid=None,begin=None):
@@ -185,6 +200,7 @@ def observe(name,pid=None,begin=None):
     from Xlib.ext import xtest
     from PIL import ImageGrab
     d=display.Display(":92")
+    remote=display.Display() if STAGES else None
     root=d.screen().root
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
@@ -206,11 +222,15 @@ def observe(name,pid=None,begin=None):
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,5)
         marker,stamp,press=sample()
         assert press == 0 and marker[2] > 190
+        usage=start_usage()
         last=time.monotonic()
         start=last
         delays=[]
         intervals=[]
         sent_at=[]
+        arrived=[]
+        inputs=[]
+        returns=[]
         sent=None
         next_press=start+.1
         while len(delays)<COUNT:
@@ -221,21 +241,30 @@ def observe(name,pid=None,begin=None):
                 xtest.fake_input(d,X.KeyPress,key)
                 xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
+            expected=(len(delays)+1)&255
+            if remote and sent and len(arrived)==len(delays):
+                pixels=remote.screen().root.get_image(0,52,192,1,X.ZPixmap,0xffffffff).data
+                if sum((pixels[(72+i*16)*4+1]>130)<<i for i in range(8))==expected:
+                    arrived.append(time.monotonic())
             marker,new_stamp,press=sample()
             now=time.monotonic()
             if stamp!=new_stamp:
                 intervals.append(1000*(now-last))
                 stamp=new_stamp
                 last=now
-            expected=(len(delays)+1)&255
             correct_color=(marker[1]>180 and marker[2]<75) if expected&1 else (marker[2]>180 and marker[1]<75)
             if sent and press==expected and correct_color:
                 delays.append(1000*(now-sent))
+                if remote:
+                    assert len(arrived)==len(delays)
+                    inputs.append(1000*(arrived[-1]-sent))
+                    returns.append(1000*(now-arrived[-1]))
                 sent=None
                 next_press=now+(.055+((len(delays)*31)%71)/1000)
             if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}, no frame change for {now-last:.2f} s")
             time.sleep(.0005)
         elapsed=now-start
+        usage=finish_usage(usage)
         memory=rss(pid) if pid else None
         from quality import score
         def pictures():
@@ -244,11 +273,13 @@ def observe(name,pid=None,begin=None):
                 time.sleep(.075)
         quality=score(pictures(),top,2 if int(os.getenv("FPS","60"))>60 else 4,divisor)
         return {"sentAt":sent_at,"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
+            "usage":usage,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "presentedWidth":1920//divisor,"presentedHeight":1080//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
+        if remote:remote.close()
         d.close()
 
 
@@ -267,9 +298,9 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
-        if transfer or IDLE:
+        if transfer or IDLE or STAGES:
             assert viewer=="native" or "--headed" in sys.argv
-        assert not (transfer and IDLE)
+        assert not (IDLE and (transfer or STAGES))
         if SCALED:assert viewer=="native" and not (transfer or IDLE)
         with network(work) as net,server(work,net) as url:
             code=register(url)
@@ -294,6 +325,7 @@ def main():
                 if netem:tag+="-netem"
                 if IDLE:tag+="-idle"
                 if SCALED:tag+="-scaled"
+                if STAGES:tag+="-stages"
                 if transfer:tag+="-"+transfer.mode
                 base=ART/f"{display}-{engine}-{mode}{tag}"
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)

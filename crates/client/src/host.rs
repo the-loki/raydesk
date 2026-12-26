@@ -228,8 +228,15 @@ async fn stream(
     let mut rate = crate::rate::Rate::new(limit);
     let target = Arc::new(AtomicU32::new(rate.initial()));
     let bitrate = target.clone();
-    let mut worker =
-        tokio::task::spawn_blocking(move || produce(capture, options, tx, force, wake, bitrate));
+    let mut worker = tokio::task::spawn_blocking(move || {
+        let result = produce(capture, options, tx, force, wake, bitrate);
+        // Reusable worker threads can retain several sessions of freed image buffers.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        unsafe {
+            libc::malloc_trim(0);
+        }
+        result
+    });
     loop {
         tokio::select! {
             result=&mut worker=>return result?,

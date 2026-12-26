@@ -6,7 +6,7 @@ fn option(key: &str) -> Option<String> {
     env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let address: SocketAddr = option("RAYDESK_LISTEN")
         .unwrap_or_else(|| "127.0.0.1:9120".into())
