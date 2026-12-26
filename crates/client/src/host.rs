@@ -172,7 +172,7 @@ pub async fn serve_once(
         let inbox = options.inbox.clone();
         let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
-            wire.serve(inbox).await
+            wire.serve(inbox, desktop.clipboard).await
         }));
         let stream = stream(desktop.capture, options, track, sender, wake);
         tokio::select! {

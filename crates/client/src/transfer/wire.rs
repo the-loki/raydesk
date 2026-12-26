@@ -22,14 +22,14 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
-    pub fn new(root: PathBuf) -> Self {
+    fn new(root: PathBuf, clipboard: Clipboard) -> Self {
         Self {
             root,
-            clipboard: Clipboard::new(),
+            clipboard,
             batch: vec![],
         }
     }
-    fn publish(&mut self, offer: &Offer, received: Received) -> Result<String> {
+    async fn publish(&mut self, offer: &Offer, received: Received) -> Result<String> {
         match received {
             Received::File(path) => {
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -37,13 +37,13 @@ impl Receiver {
                     self.batch.push(path);
                     if !offer.more {
                         let paths = std::mem::take(&mut self.batch);
-                        self.clipboard.set_files(&paths)?;
+                        self.clipboard.set_files(&paths).await?;
                     }
                 }
                 Ok(name)
             }
             Received::Clipboard(data) => {
-                self.clipboard.set(offer.kind, data)?;
+                self.clipboard.set(offer.kind, data).await?;
                 Ok(String::new())
             }
         }
@@ -139,7 +139,7 @@ impl Wire {
             progress(target.bytes, offer.size);
         }
         let received = target.finish()?;
-        let name = receiver.publish(&offer, received)?;
+        let name = receiver.publish(&offer, received).await?;
         self.message(json!({"type":"saved","name":name})).await?;
         Ok(name)
     }
@@ -183,7 +183,7 @@ impl Wire {
                     .await?;
             }
             Some("pull") => {
-                for source in receiver.clipboard.read()? {
+                for source in receiver.clipboard.read().await? {
                     self.send(source, |_, _| {}).await?;
                 }
             }
@@ -192,8 +192,8 @@ impl Wire {
         Ok(())
     }
 
-    pub async fn serve(mut self, root: PathBuf) -> Result<()> {
-        let mut receiver = Receiver::new(root);
+    pub async fn serve(mut self, root: PathBuf, clipboard: Clipboard) -> Result<()> {
+        let mut receiver = Receiver::new(root, clipboard);
         while let Some(request) = self.rx.recv().await {
             if !request.is_string || request.data.len() > CHUNK {
                 continue;
@@ -229,7 +229,7 @@ impl Wire {
         mut commands: mpsc::Receiver<Transfer>,
         events: mpsc::UnboundedSender<Event>,
     ) -> Result<()> {
-        let mut receiver = Receiver::new(root);
+        let mut receiver = Receiver::new(root, Clipboard::new());
         while let Some(cmd) = commands.recv().await {
             let mut percent = 0;
             let progress = |bytes: u64, total: u64| {
@@ -300,7 +300,7 @@ impl Wire {
                 format!("已保存到 {}", receiver.root.join(name).display())
             }
             Transfer::Push => {
-                for source in receiver.clipboard.read()? {
+                for source in receiver.clipboard.read().await? {
                     self.send(source, &mut progress).await?;
                 }
                 "已发送到远端剪贴板".into()

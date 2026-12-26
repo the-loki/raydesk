@@ -17,6 +17,7 @@ pub trait Capture: Send {
 pub struct Desktop {
     pub capture: Box<dyn Capture>,
     pub input: Controls,
+    pub(crate) clipboard: crate::transfer::Clipboard,
 }
 
 #[cfg(target_os = "linux")]

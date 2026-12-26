@@ -88,7 +88,11 @@ pub(super) fn open() -> Result<Desktop> {
         buffer: None,
     });
     eprintln!("Wayland · wlroots 屏幕共享");
-    Ok(Desktop { capture, input })
+    Ok(Desktop {
+        capture,
+        input,
+        clipboard: Default::default(),
+    })
 }
 
 #[derive(Default)]

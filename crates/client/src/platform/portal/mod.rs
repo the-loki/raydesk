@@ -62,7 +62,7 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
     let remote = RemoteDesktop::with_connection(bus.clone())
         .await
         .context("未安装 RemoteDesktop 桌面门户")?;
-    let screencast = Screencast::with_connection(bus).await?;
+    let screencast = Screencast::with_connection(bus.clone()).await?;
     let devices = DeviceType::KEYBOARD | DeviceType::POINTER;
     ensure!(
         remote.available_device_types().await?.contains(devices),
@@ -114,6 +114,7 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         .select_sources(&*grant.session, sources)
         .await?
         .response()?;
+    let clipboard = crate::transfer::Clipboard::request(bus, grant.session.clone()).await;
     eprintln!("Wayland · 等待系统桌面共享授权");
     let response = grant
         .remote
@@ -159,7 +160,11 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         height: height as u32,
     });
     eprintln!("Wayland · 已授权 {width}×{height}");
-    Ok(Desktop { capture, input })
+    Ok(Desktop {
+        capture,
+        input,
+        clipboard: clipboard.authorize(response.is_clipboard_enabled()),
+    })
 }
 
 struct Screen {

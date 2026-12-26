@@ -73,19 +73,20 @@ fn sender_only_exports_regular_inbox_files() {
     assert!(stream.next_chunk().unwrap().is_none());
 }
 
-#[test]
+#[tokio::test]
 #[cfg(target_os = "linux")]
 #[ignore = "needs an isolated clipboard"]
-fn text_png_and_files_round_trip_through_the_system_clipboard() {
+async fn text_png_and_files_round_trip_through_the_system_clipboard() {
     use raydesk_client::transfer::Clipboard;
     use std::io::Cursor;
     let mut clipboard = Clipboard::new();
     let text = "剪贴板测试\nsecond line";
     clipboard
         .set(Kind::Text, text.as_bytes().to_owned())
+        .await
         .unwrap();
-    let get = |clipboard: &mut Clipboard, expected| {
-        let mut items = clipboard.read().unwrap();
+    let get = async |clipboard: &mut Clipboard, expected| {
+        let mut items = clipboard.read().await.unwrap();
         assert_eq!(items.len(), 1);
         let mut item = items.pop().unwrap();
         assert_eq!(item.offer.kind, expected);
@@ -95,21 +96,21 @@ fn text_png_and_files_round_trip_through_the_system_clipboard() {
         }
         out
     };
-    assert_eq!(get(&mut clipboard, Kind::Text), text.as_bytes());
-    assert!(clipboard.set(Kind::Png, b"bogus".to_vec()).is_err());
+    assert_eq!(get(&mut clipboard, Kind::Text).await, text.as_bytes());
+    assert!(clipboard.set(Kind::Png, b"bogus".to_vec()).await.is_err());
     let mut png = Cursor::new(vec![]);
     let original = image::RgbaImage::from_pixel(17, 11, image::Rgba([0x15, 0x44, 0x66, 0xff]));
     original
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    clipboard.set(Kind::Png, png.into_inner()).unwrap();
-    let restored = image::load_from_memory(&get(&mut clipboard, Kind::Png))
+    clipboard.set(Kind::Png, png.into_inner()).await.unwrap();
+    let restored = image::load_from_memory(&get(&mut clipboard, Kind::Png).await)
         .unwrap()
         .to_rgba8();
     assert_eq!(restored, original);
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("剪贴板 1.txt");
     fs::write(&file, b"copied file").unwrap();
-    clipboard.set_files(&[file]).unwrap();
-    assert_eq!(get(&mut clipboard, Kind::Copy), b"copied file");
+    clipboard.set_files(&[file]).await.unwrap();
+    assert_eq!(get(&mut clipboard, Kind::Copy).await, b"copied file");
 }

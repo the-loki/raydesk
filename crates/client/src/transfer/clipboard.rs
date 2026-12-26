@@ -3,35 +3,50 @@ use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::p
 use std::io::Cursor;
 
 #[derive(Default)]
-pub struct Clipboard(Option<arboard::Clipboard>);
+pub struct Clipboard {
+    local: Option<arboard::Clipboard>,
+    #[cfg(target_os = "linux")]
+    access: portal::Access,
+}
+
+#[cfg(target_os = "linux")]
+mod portal;
 
 impl Clipboard {
     pub fn new() -> Self {
-        Self(None)
+        Self::default()
     }
 
     fn system(&mut self) -> Result<&mut arboard::Clipboard> {
-        if self.0.is_none() {
-            self.0 = Some(arboard::Clipboard::new()?);
+        if self.local.is_none() {
+            self.local = Some(arboard::Clipboard::new()?);
         }
-        Ok(self.0.as_mut().unwrap())
+        Ok(self.local.as_mut().unwrap())
     }
 
-    pub fn set_files(&mut self, paths: &[PathBuf]) -> Result<()> {
+    pub async fn set_files(&mut self, paths: &[PathBuf]) -> Result<()> {
         ensure!(
             !paths.is_empty() && paths.len() <= 32,
             "一次最多复制 32 个文件"
         );
+        #[cfg(target_os = "linux")]
+        if let Some(portal) = self.access.get()? {
+            return portal.set_files(paths).await;
+        }
         self.system()?.set().file_list(paths)?;
         Ok(())
     }
 
-    pub fn set(&mut self, kind: Kind, data: Vec<u8>) -> Result<()> {
+    pub async fn set(&mut self, kind: Kind, data: Vec<u8>) -> Result<()> {
         match kind {
             Kind::Text => {
                 ensure!(data.len() as u64 <= TEXT_MAX, "文本过长");
                 let text = String::from_utf8(data)?;
                 ensure!(!text.contains('\0'), "文本包含空字符");
+                #[cfg(target_os = "linux")]
+                if let Some(portal) = self.access.get()? {
+                    return portal.set(kind, text.into_bytes()).await;
+                }
                 self.system()?.set_text(text)?;
             }
             Kind::Png => {
@@ -44,6 +59,10 @@ impl Clipboard {
                 );
                 let rgba =
                     image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
+                #[cfg(target_os = "linux")]
+                if let Some(portal) = self.access.get()? {
+                    return portal.set(kind, data).await;
+                }
                 self.system()?.set_image(arboard::ImageData {
                     width: w as usize,
                     height: h as usize,
@@ -55,22 +74,16 @@ impl Clipboard {
         Ok(())
     }
 
-    pub fn read(&mut self) -> Result<Vec<Outgoing>> {
+    pub async fn read(&mut self) -> Result<Vec<Outgoing>> {
+        #[cfg(target_os = "linux")]
+        if let Some(portal) = self.access.get()? {
+            return portal.read().await;
+        }
         let system = self.system()?;
         if let Ok(paths) = system.get().file_list()
             && !paths.is_empty()
         {
-            ensure!(paths.len() <= 32, "一次最多复制 32 个文件");
-            let mut result = Vec::new();
-            for path in &paths {
-                ensure!(path.is_absolute(), "文件路径无效");
-                #[cfg(windows)]
-                ensure!(!path.to_string_lossy().starts_with(r"\\"), "只允许本地文件");
-                let mut file = Outgoing::local(path, Kind::Copy)?;
-                file.offer.more = result.len() + 1 < paths.len();
-                result.push(file);
-            }
-            return Ok(result);
+            return files(paths);
         }
         let (kind, data) = if let Ok(pixels) = system.get_image() {
             ensure!(
@@ -96,12 +109,31 @@ impl Clipboard {
                     .into_bytes(),
             )
         };
-        let offer = Offer {
-            kind,
-            size: data.len() as u64,
-            name: String::new(),
-            more: false,
-        };
-        Ok(vec![Outgoing::new(offer, Cursor::new(data))?])
+        memory(kind, data)
     }
+}
+
+fn files(paths: Vec<PathBuf>) -> Result<Vec<Outgoing>> {
+    ensure!(!paths.is_empty(), "没有可发送的文件");
+    ensure!(paths.len() <= 32, "一次最多复制 32 个文件");
+    let mut result = Vec::new();
+    for path in &paths {
+        ensure!(path.is_absolute(), "文件路径无效");
+        #[cfg(windows)]
+        ensure!(!path.to_string_lossy().starts_with(r"\\"), "只允许本地文件");
+        let mut file = Outgoing::local(path, Kind::Copy)?;
+        file.offer.more = result.len() + 1 < paths.len();
+        result.push(file);
+    }
+    Ok(result)
+}
+
+fn memory(kind: Kind, data: Vec<u8>) -> Result<Vec<Outgoing>> {
+    let offer = Offer {
+        kind,
+        size: data.len() as u64,
+        name: String::new(),
+        more: false,
+    };
+    Ok(vec![Outgoing::new(offer, Cursor::new(data))?])
 }

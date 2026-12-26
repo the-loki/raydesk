@@ -49,7 +49,11 @@ pub(super) fn open() -> Result<Desktop> {
         width,
         height,
     });
-    Ok(Desktop { capture, input })
+    Ok(Desktop {
+        capture,
+        input,
+        clipboard: Default::default(),
+    })
 }
 
 fn shared_memory(conn: &RustConnection, size: usize) -> Result<(u32, Mmap)> {

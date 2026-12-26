@@ -8,6 +8,12 @@ mkdir -p target/qa "$XDG_CONFIG_HOME/xdg-desktop-portal"
 desktop=$1
 pipewire >"target/qa/$desktop-pipewire.log" 2>&1 &
 pw=$!
+i=0
+while ! test -S "$XDG_RUNTIME_DIR/pipewire-0"; do
+    i=$((i+1))
+    if [ "$i" -gt 100 ] || ! kill -0 "$pw"; then cat "target/qa/$desktop-pipewire.log";exit 1;fi
+    sleep .05
+done
 wireplumber >"target/qa/$desktop-wireplumber.log" 2>&1 &
 wp=$!
 case "$desktop" in

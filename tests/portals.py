@@ -7,7 +7,7 @@ import tempfile
 import time
 
 from PIL import ImageGrab
-from browser import ART, expect, host, process, server, pixel, wait_for, sync_playwright
+from browser import ART, exchange_clipboard, exchange_files, expect, host, process, server, pixel, wait_for, sync_playwright
 from native import register
 
 desktop = os.environ["XDG_CURRENT_DESKTOP"]
@@ -81,13 +81,22 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 assert "click 512 38" in log.read_text(), log.read_text()
                 print(desktop, "authorized 1024x768 video, pointer and keyboard passed.")
                 page.screenshot(path=ART / f"{desktop}-session.png")
+                exchange_files(page, work)
+                sp.run(["wl-copy", "-t", "text/plain;charset=utf-8"], input=b"file:///tmp/plain-text-only",
+                       check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
                 disconnect.click()
                 time.sleep(.7)
                 connect.click(timeout=12000)
-                pixel(page, 0)
+                pixel(page, 1)
                 video.click()
                 pixel(page, 1)
                 print(desktop, "session restored with no second prompt.")
+                page.get_by_role("button", name="剪贴板", exact=True).click()
+                page.get_by_role("button", name="取回到本机", exact=True).click()
+                expect(page.locator("#file-status")).to_have_text("已复制到本机")
+                assert page.evaluate("navigator.clipboard.readText()") == "file:///tmp/plain-text-only"
+                page.get_by_role("button", name="关闭工具面板").click()
+                exchange_clipboard(page, work, wayland=True)
                 disconnect.click()
             finally:
                 print(log.read_text())
