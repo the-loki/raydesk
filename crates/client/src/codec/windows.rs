@@ -45,7 +45,7 @@ impl Codec {
         ))
     }
 
-    pub(super) fn encode(&mut self, frame: Option<&[u8]>, keyframe: bool) -> Result<Bytes> {
+    pub(super) fn encode(&mut self, frame: Option<&Bytes>, keyframe: bool) -> Result<Bytes> {
         if let Some(frame) = frame {
             self.yuv
                 .read_bgra8(BgraSliceU8::new(frame, self.yuv.dimensions()));

@@ -1,15 +1,15 @@
-use raydesk_client::codec::{Acceleration, Decoder, Encoder, Frame};
+use raydesk_client::codec::{Acceleration, Captured, Decoder, Encoder};
 
-fn sample(width: u32, height: u32, red: bool) -> Frame {
+fn sample(width: u32, height: u32, red: bool) -> Captured {
     let rgb = if red {
         [0, 0, 235, 255]
     } else {
         [210, 0, 0, 255]
     };
-    Frame {
+    Captured {
         width,
         height,
-        bgra: rgb.repeat(width as usize * height as usize),
+        bgra: rgb.repeat(width as usize * height as usize).into(),
     }
 }
 
@@ -96,4 +96,33 @@ fn vaapi_exposes_each_frame_without_delay_and_can_recover_an_idle_viewer() {
     let mut fresh = Decoder::new().unwrap();
     let out = fresh.decode(&enc.refresh(true).unwrap()).unwrap().unwrap();
     assert!(out.bgra[2] > 180 && out.bgra[0] < 24);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs an NVIDIA H.264 encoder"]
+fn nvenc_keeps_only_the_latest_capture_for_idle_refresh() {
+    use bytes::Bytes;
+    use std::sync::Arc;
+    let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, Acceleration::Nvidia).unwrap();
+    let mut buffers: [Arc<[u8]>; 2] =
+        std::array::from_fn(|i| Arc::from(sample(1920, 1080, i == 0).bgra.as_ref()));
+    for n in 0..6 {
+        let index = n % 2;
+        assert!(Arc::get_mut(&mut buffers[index]).is_some());
+        let frame = Captured {
+            width: 1920,
+            height: 1080,
+            bgra: Bytes::from_owner(buffers[index].clone()),
+        };
+        enc.encode(&frame, n == 0).unwrap();
+        drop(frame);
+        assert_eq!(Arc::strong_count(&buffers[index]), 2);
+        assert_eq!(Arc::strong_count(&buffers[index ^ 1]), 1);
+        let mut fresh = Decoder::new().unwrap();
+        let idle = fresh.decode(&enc.refresh(true).unwrap()).unwrap().unwrap();
+        assert!(idle.bgra[if index == 0 { 2 } else { 0 }] > 180);
+    }
+    drop(enc);
+    assert!(buffers.iter_mut().all(|b| Arc::get_mut(b).is_some()));
 }

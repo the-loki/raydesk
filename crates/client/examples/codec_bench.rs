@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use raydesk_client::codec::{Acceleration, Decoder, Encoder, Frame};
+use raydesk_client::codec::{Acceleration, Captured, Decoder, Encoder};
 use std::time::Instant;
 
 fn main() -> Result<()> {
@@ -12,25 +12,26 @@ fn main() -> Result<()> {
     };
     let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, backend)?;
     let mut dec = Decoder::new()?;
-    let mut frame = Frame {
-        width: 1920,
-        height: 1080,
-        bgra: vec![255; 1920 * 1080 * 4],
-    };
+    let mut pixels = vec![255; 1920 * 1080 * 4];
     let mut encode = Vec::new();
     let mut decode = Vec::new();
-    for (n, pixel) in frame.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+    for (n, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (n % 1920, n / 1920);
         pixel[..3].copy_from_slice(&[(x / 8) as u8, (y / 5) as u8, ((x ^ y) / 9) as u8]);
     }
     let mut size = 0;
     for i in 0..630 {
-        frame.bgra.rotate_left(32 * 4);
+        pixels.rotate_left(32 * 4);
         let col = (i * 12) % 1440;
         for y in 320..640 {
             let offset = (y * 1920 + col) * 4;
-            frame.bgra[offset..offset + 480 * 4].fill(if i % 2 == 0 { 0 } else { 255 });
+            pixels[offset..offset + 480 * 4].fill(if i % 2 == 0 { 0 } else { 255 });
         }
+        let frame = Captured {
+            width: 1920,
+            height: 1080,
+            bgra: pixels.clone().into(),
+        };
         let a = Instant::now();
         let data = enc.encode(&frame, i == 0)?;
         let b = Instant::now();

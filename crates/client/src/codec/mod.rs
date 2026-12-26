@@ -103,14 +103,14 @@ impl Encoder {
         })
     }
 
-    pub fn encode(&mut self, frame: &Frame<impl AsRef<[u8]>>, keyframe: bool) -> Result<Bytes> {
+    pub fn encode(&mut self, frame: &Captured, keyframe: bool) -> Result<Bytes> {
         ensure!(
             frame.width == self.width
                 && frame.height == self.height
-                && frame.bgra.as_ref().len() == frame_len(self.width, self.height)?,
+                && frame.bgra.len() == frame_len(self.width, self.height)?,
             "frame does not match encoder"
         );
-        let bytes = self.inner.encode(Some(frame.bgra.as_ref()), keyframe)?;
+        let bytes = self.inner.encode(Some(&frame.bgra), keyframe)?;
         self.has_picture = true;
         Ok(bytes)
     }

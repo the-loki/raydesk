@@ -14,7 +14,15 @@ unsafe extern "C" {
         va_device: *const c_char,
     ) -> *mut c_void;
     fn rd_bitrate(c: *mut c_void, bitrate: u32) -> i32;
-    fn rd_encode(c: *mut c_void, pixels: *const u8, keyframe: i32, out: *mut *const u8) -> i32;
+    fn rd_encode(
+        c: *mut c_void,
+        pixels: *const u8,
+        owner: *const c_void,
+        retain: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+        release: unsafe extern "C" fn(*mut c_void, *mut u8),
+        keyframe: i32,
+        out: *mut *const u8,
+    ) -> i32;
     fn rd_decoder() -> *mut c_void;
     fn rd_decode(
         c: *mut c_void,
@@ -25,6 +33,17 @@ unsafe extern "C" {
     ) -> i32;
     fn rd_pixels(c: *mut c_void, out: *mut u8, width: u32, height: u32) -> i32;
     fn rd_video_free(c: *mut c_void);
+}
+
+// The borrowed owner is valid for the call. FFmpeg may keep the read-only
+// frame longer, so give its buffer one independent reference to the pixels.
+unsafe extern "C" fn retain(owner: *const c_void) -> *mut c_void {
+    let bytes = unsafe { &*owner.cast::<Bytes>() };
+    Box::into_raw(Box::new(bytes.clone())).cast()
+}
+
+unsafe extern "C" fn release(owner: *mut c_void, _: *mut u8) {
+    unsafe { drop(Box::from_raw(owner.cast::<Bytes>())) }
 }
 
 pub(super) struct Codec(*mut c_void);
@@ -92,12 +111,15 @@ impl Codec {
         unsafe { rd_bitrate(self.0, target) == 1 }
     }
 
-    pub(super) fn encode(&mut self, frame: Option<&[u8]>, keyframe: bool) -> Result<Bytes> {
+    pub(super) fn encode(&mut self, frame: Option<&Bytes>, keyframe: bool) -> Result<Bytes> {
         let mut out = ptr::null();
         let n = unsafe {
             rd_encode(
                 self.0,
                 frame.map_or(ptr::null(), |data| data.as_ptr()),
+                frame.map_or(ptr::null(), |data| ptr::from_ref(data).cast()),
+                retain,
+                release,
                 keyframe.into(),
                 &mut out,
             )

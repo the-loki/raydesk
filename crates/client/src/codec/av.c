@@ -108,7 +108,7 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
         v->converter = sws_getContext(w, h, AV_PIX_FMT_BGRA, w, h, f->format, SWS_FAST_BILINEAR, NULL, NULL, NULL);
         if (!v->converter) goto fail;
     }
-    if (avcodec_open2(c, codec, NULL) < 0 || av_frame_get_buffer(f, 32) < 0) goto fail;
+    if (avcodec_open2(c, codec, NULL) < 0 || (!nvenc && av_frame_get_buffer(f, 32) < 0)) goto fail;
     return v;
 fail:
     rd_video_free(v);
@@ -123,19 +123,32 @@ int rd_bitrate(Video *v, int bitrate) {
     return 1;
 }
 
-int rd_encode(Video *v, const uint8_t *pixels, int keyframe, const uint8_t **out) {
+int rd_encode(Video *v, const uint8_t *pixels, const void *owner,
+              void *(*retain)(const void *), void (*release)(void *, uint8_t *),
+              int keyframe, const uint8_t **out) {
     AVFrame *f = v->frame;
-    if (pixels && av_frame_make_writable(f) < 0) return -1;
     const int stride = f->width * 4;
     if (!pixels) {
         // Reuse the encoder input on idle screens, including after a keyframe request.
         if (v->pts == 0) return -1;
     } else if (v->converter) {
+        if (av_frame_make_writable(f) < 0) return -1;
         const uint8_t *in[] = {pixels, NULL, NULL, NULL};
         const int steps[] = {stride, 0, 0, 0};
         if (sws_scale(v->converter, in, steps, 0, f->height, f->data, f->linesize) != f->height) return -1;
     } else {
-        for (int i=0;i<f->height;i++) memcpy(f->data[0]+i*f->linesize[0],pixels+i*stride,stride);
+        // NVENC accepts BGRA directly. Hold the last capture for idle refresh.
+        void *held = retain(owner);
+        AVBufferRef *ref = av_buffer_create((uint8_t *)pixels, (size_t)stride * f->height,
+                                             release, held, AV_BUFFER_FLAG_READONLY);
+        if (!ref) {
+            release(held, NULL);
+            return -1;
+        }
+        av_buffer_unref(&f->buf[0]);
+        f->buf[0] = ref;
+        f->data[0] = ref->data;
+        f->linesize[0] = stride;
     }
     if (v->hardware) {
         av_frame_unref(v->hardware);
