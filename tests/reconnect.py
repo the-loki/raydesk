@@ -4,6 +4,7 @@ from statistics import median
 import json
 import os
 import sys
+import subprocess as sp
 import tempfile
 import time
 
@@ -99,7 +100,15 @@ def desktop_sessions(work,url):
     from browser import pair_host
     from Xlib import X
     from Xlib.display import Display
-    from native import login, pixel, register, xdo
+    from native import login, pixel, register, screenshot, xdo
+    def first_picture(channel):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            bgr = window.get_image(330,300,1,1,X.ZPixmap,0xffffffff).data[:3]
+            if bgr[2-channel] > 150 and bgr[1] < 115 and bgr[channel] < 115:
+                return
+            time.sleep(.001)
+        raise TimeoutError("Missing first picture")
     def session(n):
         started = time.monotonic()
         if "--relay" in sys.argv:
@@ -107,16 +116,16 @@ def desktop_sessions(work,url):
         else:
             xdo("key","Return")
         try:
-            wait_for(lambda:pixel(0 if n else 2),10)
+            first_picture(0 if n else 2)
+            first_ms = round(1000*(time.monotonic()-started),2)
+            xdo("mousemove","--window",wid,400,358,"click",1)
+            wait_for(lambda:pixel(1))
         except TimeoutError:
-            from native import screenshot
             screenshot("reconnect-failed")
+            print("Host pointer",sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"},text=True))
             print(log.read_text()[-650:])
             raise
-        first_ms = round(1000*(time.monotonic()-started),2)
-        wait_for(lambda:window.query_tree().children)
-        xdo("mousemove","--window",wid,400,358,"click",1)
-        wait_for(lambda:pixel(1))
+        assert window.query_tree().children
         xdo("key","x")
         wait_for(lambda:pixel(0))
         xdo("key","ctrl+shift+F12")

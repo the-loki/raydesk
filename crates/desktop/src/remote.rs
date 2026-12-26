@@ -461,10 +461,14 @@ impl Remote {
     pub fn render(&mut self, w: &Window, cx: &Context<Desk>) -> Div {
         let full = w.is_fullscreen();
         self.overlay &= full;
+        let picture = self.image.as_ref().filter(|_| self.ready);
         #[cfg(target_os = "linux")]
         let direct = {
             let bounds = self.native_rect(w);
-            self.x11.as_mut().is_some_and(|o| o.active(bounds))
+            self.x11
+                .as_mut()
+                .zip(picture)
+                .is_some_and(|(o, image)| o.render(bounds, image))
         };
         #[cfg(not(target_os = "linux"))]
         let direct = false;
@@ -534,7 +538,7 @@ impl Remote {
             .items_center()
             .justify_center()
             .bg(rgb(0x0d1628))
-            .when_some(self.image.clone(), |el, pic| {
+            .when_some(picture.cloned(), |el, pic| {
                 el.child(
                     div()
                         .w(area.size.width)
@@ -595,7 +599,7 @@ impl Remote {
                         })),
                 )
             })
-            .when(self.image.is_none(), |el| {
+            .when(picture.is_none(), |el| {
                 el.child(div().text_color(white()).child(if self.ready {
                     "等待远端画面…"
                 } else {

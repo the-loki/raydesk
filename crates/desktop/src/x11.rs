@@ -39,7 +39,7 @@ impl Output {
         })
     }
 
-    pub fn active(&mut self, bounds: Option<Rectangle>) -> bool {
+    fn active(&mut self, bounds: Option<Rectangle>) -> Option<&Presenter> {
         let coords = |r: Rectangle| (r.x, r.y, r.width, r.height);
         if self
             .surface
@@ -48,16 +48,13 @@ impl Output {
         {
             self.surface = None;
         }
-        self.surface.is_some()
+        self.surface.as_ref()
     }
 
     pub fn frame(&mut self, bounds: Option<Rectangle>, image: &Arc<RenderImage>) -> bool {
-        let existing = self.active(bounds);
-        if self.allow_shared
-            && let Some(rect) = bounds
-        {
-            if self.present(rect, image).is_ok() {
-                return existing;
+        if let Some(current) = self.active(bounds) {
+            if current.latest.send(image.clone()).is_ok() {
+                return true;
             }
             self.allow_shared = false;
             self.surface = None;
@@ -81,11 +78,23 @@ impl Output {
         false
     }
 
-    fn present(&mut self, rect: Rectangle, image: &Arc<RenderImage>) -> Result<()> {
-        if let Some(presenter) = &self.surface {
-            presenter.latest.send(image.clone())?;
-            return Ok(());
+    // Publish the first picture with the GPUI frame that installs its input handlers.
+    pub fn render(&mut self, bounds: Option<Rectangle>, image: &Arc<RenderImage>) -> bool {
+        if self.active(bounds).is_some() {
+            return true;
         }
+        if self.allow_shared
+            && let Some(rect) = bounds
+        {
+            if self.start(rect, image).is_ok() {
+                return true;
+            }
+            self.allow_shared = false;
+        }
+        false
+    }
+
+    fn start(&mut self, rect: Rectangle, image: &Arc<RenderImage>) -> Result<()> {
         let mut surface = Surface::new(self.window, rect)?;
         let (latest, mut frames) = watch::channel(image.clone());
         frames.mark_changed();
