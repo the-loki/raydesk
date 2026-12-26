@@ -1,0 +1,415 @@
+use super::*;
+use crate::codec::frame_len;
+use anyhow::{Context, bail};
+use windows::{
+    Win32::{
+        Foundation::HMODULE,
+        Graphics::{
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::*,
+            Dxgi::{Common::*, *},
+            Gdi::*,
+        },
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::Interface,
+};
+
+pub(super) fn open() -> Result<Desktop> {
+    let _dpi = PhysicalPixels::enter();
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let (width, height) = ((w as u32) & !1, (h as u32) & !1);
+    frame_len(width, height)?;
+    let backend = match Duplication::new(w as u32, h as u32) {
+        Ok(capture) => Some(capture),
+        Err(e) => {
+            eprintln!("主显示器不支持桌面复制，使用 GDI，{e}");
+            None
+        }
+    };
+    Ok(Desktop {
+        capture: Box::new(Screen {
+            width,
+            height,
+            backend,
+            canvas: None,
+        }),
+        input: Controls::new(KeyboardMouse),
+        clipboard: Default::default(),
+    })
+}
+
+struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
+impl PhysicalPixels {
+    fn enter() -> Self {
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+impl Drop for PhysicalPixels {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = SetThreadDpiAwarenessContext(self.0);
+            }
+        }
+    }
+}
+
+struct Duplication {
+    output: IDXGIOutputDuplication,
+    context: ID3D11DeviceContext,
+    staging: ID3D11Texture2D,
+}
+
+impl Duplication {
+    fn new(width: u32, height: u32) -> Result<Self> {
+        let (mut device, mut context) = (None, None);
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.context("D3D11 设备不可用")?;
+            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let mut i = 0;
+            let monitor = loop {
+                let output = adapter.EnumOutputs(i)?;
+                let desc = output.GetDesc()?;
+                let rect = desc.DesktopCoordinates;
+                if desc.AttachedToDesktop.as_bool()
+                    && rect.left == 0
+                    && rect.top == 0
+                    && rect.right as u32 == width
+                    && rect.bottom as u32 == height
+                    && desc.Rotation == DXGI_MODE_ROTATION_IDENTITY
+                {
+                    break output;
+                }
+                i += 1;
+            };
+            let output = monitor.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            };
+            let mut staging = None;
+            device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            Ok(Self {
+                output,
+                context: context.context("D3D11 上下文不可用")?,
+                staging: staging.context("无法创建桌面纹理")?,
+            })
+        }
+    }
+
+    /// None denotes an unchanged screen. True asks GDI to composite the separate pointer.
+    fn copy(&mut self, canvas: &mut Canvas) -> Result<Option<bool>> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource = None;
+        unsafe {
+            if let Err(e) = self.output.AcquireNextFrame(0, &mut info, &mut resource) {
+                if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
+                    return Ok(None);
+                }
+                return Err(e).context("无法读取主显示器，桌面或显示模式可能已切换");
+            }
+            // Queue the GPU copy before releasing the acquired surface, even on errors.
+            let result = resource
+                .context("桌面资源为空")
+                .and_then(|r| Ok(r.cast::<ID3D11Texture2D>()?));
+            if let Ok(texture) = &result {
+                self.context.CopyResource(&self.staging, texture);
+            }
+            self.output.ReleaseFrame()?;
+            result?;
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let stride = mapped.RowPitch as usize;
+            let row = canvas.width as usize * 4;
+            let valid = !mapped.pData.is_null() && stride >= row;
+            if valid {
+                let from = mapped.pData.cast::<u8>();
+                for y in 0..canvas.height as usize {
+                    std::ptr::copy_nonoverlapping(
+                        from.add(y * stride),
+                        canvas.pixels.add(y * row),
+                        row,
+                    );
+                }
+            }
+            self.context.Unmap(&self.staging, 0);
+            ensure!(valid, "无效的桌面纹理行宽");
+        }
+        Ok(Some(info.PointerPosition.Visible.as_bool()))
+    }
+}
+
+struct Screen {
+    width: u32,
+    height: u32,
+    backend: Option<Duplication>,
+    canvas: Option<Canvas>,
+}
+
+impl Capture for Screen {
+    fn frame(&mut self) -> Result<Option<Frame>> {
+        let _dpi = PhysicalPixels::enter();
+        if self.canvas.is_none() {
+            self.canvas = Some(Canvas::new(self.width, self.height)?);
+        }
+        let canvas = self.canvas.as_mut().unwrap();
+        let cursor = match &mut self.backend {
+            Some(d) => match d.copy(canvas)? {
+                Some(visible) => visible,
+                None => return Ok(None),
+            },
+            None => {
+                canvas.blit()?;
+                true
+            }
+        };
+        if cursor {
+            canvas.cursor()
+        }
+        Ok(Some(canvas.frame()?))
+    }
+}
+
+// A top-down BGRA bitmap shared by the fallback capture and pointer compositing.
+// It is created lazily on the capture worker, never shared or used concurrently.
+struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    width: u32,
+    height: u32,
+    pixels: *mut u8,
+}
+unsafe impl Send for Canvas {}
+
+struct Primary(HDC);
+impl Primary {
+    fn acquire() -> Result<Self> {
+        let dc = unsafe { GetDC(None) };
+        ensure!(!dc.is_invalid(), "无法获取当前用户桌面");
+        Ok(Self(dc))
+    }
+}
+impl Drop for Primary {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseDC(None, self.0);
+        }
+    }
+}
+
+impl Canvas {
+    fn new(width: u32, height: u32) -> Result<Self> {
+        let primary = Primary::acquire()?;
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        unsafe {
+            let bitmap =
+                CreateDIBSection(Some(primary.0), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let dc = CreateCompatibleDC(Some(primary.0));
+            if dc.is_invalid() || bits.is_null() {
+                if !dc.is_invalid() {
+                    let _ = DeleteDC(dc);
+                }
+                let _ = DeleteObject(bitmap.into());
+                bail!("无法创建桌面位图");
+            }
+            let previous = SelectObject(dc, bitmap.into());
+            if previous.is_invalid() {
+                let _ = DeleteDC(dc);
+                let _ = DeleteObject(bitmap.into());
+                bail!("无法选择桌面位图");
+            }
+            Ok(Self {
+                width,
+                height,
+                dc,
+                bitmap,
+                previous,
+                pixels: bits.cast(),
+            })
+        }
+    }
+    fn blit(&mut self) -> Result<()> {
+        let src = Primary::acquire()?;
+        unsafe {
+            BitBlt(
+                self.dc,
+                0,
+                0,
+                self.width as i32,
+                self.height as i32,
+                Some(src.0),
+                0,
+                0,
+                SRCCOPY | CAPTUREBLT,
+            )?;
+        }
+        Ok(())
+    }
+    fn cursor(&mut self) {
+        let mut cursor = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut icon = ICONINFO::default();
+        unsafe {
+            if GetCursorInfo(&mut cursor).is_err() || cursor.flags != CURSOR_SHOWING {
+                return;
+            }
+            let handle = HICON(cursor.hCursor.0);
+            if GetIconInfo(handle, &mut icon).is_err() {
+                return;
+            }
+            let _ = DrawIconEx(
+                self.dc,
+                cursor.ptScreenPos.x - icon.xHotspot as i32,
+                cursor.ptScreenPos.y - icon.yHotspot as i32,
+                handle,
+                0,
+                0,
+                0,
+                None,
+                DI_NORMAL,
+            );
+            for bitmap in [icon.hbmColor, icon.hbmMask] {
+                if !bitmap.is_invalid() {
+                    let _ = DeleteObject(bitmap.into());
+                }
+            }
+        }
+    }
+    fn frame(&self) -> Result<Frame> {
+        let size = frame_len(self.width, self.height)?;
+        unsafe {
+            ensure!(GdiFlush().as_bool(), "无法完成桌面绘制");
+            let bgra = std::slice::from_raw_parts(self.pixels, size).to_vec();
+            Ok(Frame {
+                width: self.width,
+                height: self.height,
+                bgra,
+            })
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.dc, self.previous);
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bitmap.into());
+        }
+    }
+}
+
+struct KeyboardMouse;
+
+fn send(input: INPUT) -> Result<()> {
+    ensure!(
+        unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } == 1,
+        "当前桌面未接受输入"
+    );
+    Ok(())
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> Result<()> {
+    send(INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: data as u32,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    })
+}
+
+impl Inject for KeyboardMouse {
+    fn motion(&mut self, x: u16, y: u16) -> Result<()> {
+        mouse(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+            x.into(),
+            y.into(),
+            0,
+        )
+    }
+    fn button(&mut self, button: u8, down: bool) -> Result<()> {
+        let flag = match (button, down) {
+            (0, true) => MOUSEEVENTF_LEFTDOWN,
+            (0, false) => MOUSEEVENTF_LEFTUP,
+            (1, true) => MOUSEEVENTF_MIDDLEDOWN,
+            (1, false) => MOUSEEVENTF_MIDDLEUP,
+            (2, true) => MOUSEEVENTF_RIGHTDOWN,
+            (2, false) => MOUSEEVENTF_RIGHTUP,
+            _ => bail!("无效鼠标按钮"),
+        };
+        mouse(flag, 0, 0, 0)
+    }
+    fn key(&mut self, code: u16, down: bool) -> Result<()> {
+        let mut key = KEYBDINPUT::default();
+        if code == 119 {
+            key.wVk = VK_PAUSE;
+        } else {
+            let (scan, extended) = scan_code(code).context("无效键位")?;
+            key.wScan = scan;
+            key.dwFlags = KEYEVENTF_SCANCODE;
+            if extended {
+                key.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+            }
+        }
+        if !down {
+            key.dwFlags |= KEYEVENTF_KEYUP;
+        }
+        send(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: key },
+        })
+    }
+    fn scroll(&mut self, dx: i16, dy: i16) -> Result<()> {
+        if dy != 0 {
+            mouse(MOUSEEVENTF_WHEEL, 0, 0, -i32::from(dy) * 120)?;
+        }
+        if dx != 0 {
+            mouse(MOUSEEVENTF_HWHEEL, 0, 0, i32::from(dx) * 120)?;
+        }
+        Ok(())
+    }
+}

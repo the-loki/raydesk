@@ -40,3 +40,12 @@ RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render e
 ```
 
 KWin 虚拟显示需要可用的 OpenGL 合成。将 `RAYDESK_RENDER_NODE` 改成当前机器上 Mesa 支持的渲染节点。这里的 AMD 节点通过，NVIDIA 容器的虚拟合成器在开启录屏时退出。GNOME 使用软件渲染。该组镜像基于 Debian 13，FFmpeg 主版本与默认测试镜像不同，使用单独的构建目录。
+
+## 从 Linux 交叉构建 Windows 程序
+
+```sh
+docker build -t raydesk-win-build -f deploy/windows.Dockerfile .
+RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
+```
+
+脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 构建使用 OpenH264 软件编解码，支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。

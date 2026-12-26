@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 #[cfg(target_os = "linux")]
 mod portal;
+#[cfg(windows)]
+mod win;
 #[cfg(target_os = "linux")]
 mod wlr;
 #[cfg(target_os = "linux")]
@@ -51,7 +53,7 @@ pub fn open() -> Result<Desktop> {
     }
     #[cfg(windows)]
     {
-        anyhow::bail!("display not available")
+        win::open()
     }
 }
 
@@ -161,6 +163,7 @@ impl Drop for Controls {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn pixel(coord: u16, dimension: u32) -> u32 {
     (u32::from(coord) * (dimension - 1) + 32767) / 65535
 }
@@ -206,4 +209,39 @@ fn keycode(name: &str) -> Option<u16> {
             .position(|key| key == name)
             .map(|n| first + n as u16)
     })
+}
+
+// Scan code set 1 uses an E0 prefix for the dedicated navigation keys.
+#[cfg(any(windows, test))]
+fn scan_code(evdev: u16) -> Option<(u16, bool)> {
+    let extended = match evdev {
+        69 => 0x45,
+        1..=83 | 86..=88 => return Some((evdev, false)),
+        96..=100 => [0x1c, 0x1d, 0x35, 0x37, 0x38][usize::from(evdev - 96)],
+        102..=111 => {
+            [0x47, 0x48, 0x49, 0x4b, 0x4d, 0x4f, 0x50, 0x51, 0x52, 0x53][usize::from(evdev - 102)]
+        }
+        125..=127 => evdev - 125 + 0x5b,
+        _ => return None,
+    };
+    Some((extended, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_keystrokes_distinguish_navigation_and_numeric_keys() {
+        let scan = |code: &str| scan_code(keycode(code).unwrap());
+        assert_eq!(scan("KeyQ"), Some((0x10, false)));
+        assert_eq!(scan("ControlRight"), Some((0x1d, true)));
+        assert_eq!(scan("NumpadEnter"), Some((0x1c, true)));
+        assert_eq!(scan("Numpad4"), Some((0x4b, false)));
+        assert_eq!(scan("ArrowLeft"), Some((0x4b, true)));
+        assert_eq!(scan("Delete"), Some((0x53, true)));
+        assert_eq!(scan("MetaLeft"), Some((0x5b, true)));
+        assert_eq!(scan("F12"), Some((0x58, false)));
+        assert_eq!(scan_code(0), None);
+    }
 }
