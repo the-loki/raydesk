@@ -12,7 +12,7 @@ fi
 mkdir -p .cache/home .cache/cargo target dist
 if [ "${1:-}" = gpu ]; then
     shift
-    set -- --gpus all -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility "$image" "$@"
+    set -- --gpus all -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics,display "$image" "$@"
 else
     set -- "$image" "$@"
 fi

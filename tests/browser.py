@@ -98,12 +98,12 @@ def enroll(page, url):
 
 
 @contextmanager
-def host(work, url, code):
+def host(work, url, code, extra=()):
     config = work/"machine.json"
     app = [BIN / "raydesk-host","--config",config]
     sp.run([*app, "pair", "--server", url, "--name", "Studio Linux"], input=code+"\n", text=True, check=True)
     assert config.stat().st_mode & 0o077 == 0
-    with process(*app, "run", "--unattended", "--inbox", work/"inbox") as host_process:
+    with process(*app, "run", "--unattended", "--inbox", work/"inbox", *extra) as host_process:
         yield host_process
 
 

@@ -16,7 +16,9 @@ use webrtc::{
         peer_connection_state::RTCPeerConnectionState as State,
         policy::ice_transport_policy::RTCIceTransportPolicy,
     },
-    rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType},
+    rtp_transceiver::rtp_codec::{
+        RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability, RTPCodecType,
+    },
 };
 
 pub(crate) fn video_codec() -> RTCRtpCodecCapability {
@@ -44,6 +46,13 @@ impl Peer {
                 ..Default::default()
             },
             RTPCodecType::Video,
+        )?;
+        media.register_header_extension(
+            RTCRtpHeaderExtensionCapability {
+                uri: "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay".into(),
+            },
+            RTPCodecType::Video,
+            None,
         )?;
         let registry = register_default_interceptors(Registry::new(), &mut media)?;
         let mut ice_servers = vec![];

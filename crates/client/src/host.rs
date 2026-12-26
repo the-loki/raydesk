@@ -18,7 +18,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use webrtc::{
     media::Sample, rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
-    rtp_transceiver::rtp_sender::RTCRtpSender,
+    rtp::extension::HeaderExtension, rtp_transceiver::rtp_sender::RTCRtpSender,
     track::track_local::track_local_static_sample::TrackLocalStaticSample,
 };
 
@@ -142,6 +142,7 @@ pub async fn serve_once(
         let mut controls = desktop.input;
         let stop = tokio_util::sync::CancellationToken::new();
         let _release = stop.clone().drop_guard();
+        let (redraw, wake) = std::sync::mpsc::sync_channel(1);
         let mut inputs = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
             while let Some(event) = runtime.block_on(async {
@@ -151,7 +152,16 @@ pub async fn serve_once(
                     event=input.recv()=>event,
                 }
             }) {
+                let pressed = matches!(
+                    &event,
+                    Input::Key { down: true, .. }
+                        | Input::Button { down: true, .. }
+                        | Input::Wheel { .. }
+                );
                 controls.apply(event)?;
+                if pressed {
+                    let _ = redraw.try_send(Instant::now());
+                }
             }
             Ok::<(), anyhow::Error>(())
         });
@@ -160,7 +170,7 @@ pub async fn serve_once(
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
             wire.serve(inbox).await
         }));
-        let stream = stream(desktop.capture, options, track, sender);
+        let stream = stream(desktop.capture, options, track, sender, wake);
         tokio::select! {
             result=&mut inputs=>result?,
             result=stream=>result,
@@ -179,11 +189,13 @@ async fn stream(
     options: HostOptions,
     track: Arc<TrackLocalStaticSample>,
     sender: Arc<RTCRtpSender>,
+    wake: std::sync::mpsc::Receiver<Instant>,
 ) -> Result<()> {
     let keyframe = Arc::new(AtomicBool::new(true));
     let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
-    let mut worker = tokio::task::spawn_blocking(move || produce(capture, options, tx, force));
+    let mut worker =
+        tokio::task::spawn_blocking(move || produce(capture, options, tx, force, wake));
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
@@ -194,7 +206,7 @@ async fn stream(
                 }
             },
             Some(sample)=rx.recv()=>{
-                track.write_sample(&sample).await?;
+                track.write_sample_with_extensions(&sample,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
             }
         }
     }
@@ -205,6 +217,7 @@ fn produce(
     options: HostOptions,
     tx: mpsc::Sender<Sample>,
     force: Arc<AtomicBool>,
+    wake: std::sync::mpsc::Receiver<Instant>,
 ) -> Result<()> {
     ensure!(
         (1..=120).contains(&options.fps) && (1..=100).contains(&options.mbps),
@@ -218,7 +231,17 @@ fn produce(
     let mut samples = 0;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
     while !tx.is_closed() {
-        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        let wait = next.saturating_duration_since(Instant::now());
+        // Give applications time to repaint after input. Borrow at most half a frame
+        // and keep the next deadline on the original clock to avoid an FPS burst.
+        if let Ok(input) = wake.recv_timeout(wait) {
+            let before = next.min(
+                (input + Duration::from_micros(850))
+                    .max(next - period / 2)
+                    .max(last + period / 2),
+            );
+            std::thread::sleep(before.saturating_duration_since(Instant::now()));
+        }
         let now = Instant::now();
         next = (next + period).max(now);
         let Ok(slot) = tx.try_reserve() else { continue };
