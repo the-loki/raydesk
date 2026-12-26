@@ -75,6 +75,9 @@ for suite do
                     measure "native-$action" 60 15 --native "--$action"
                     measure "chromium-$action" 60 15 --headed "--$action"
                 done ;;
+            repaint)
+                measure native 60 15 --native --repaint --stages
+                measure chromium 60 15 --headed --repaint --stages ;;
             idle)
                 measure native 60 15 --idle --long --native
                 measure chromium 60 15 --idle --long --headed ;;

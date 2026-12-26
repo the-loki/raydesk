@@ -2,7 +2,7 @@
 set -eu
 mkdir -p target/qa
 cc -std=c11 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -Werror tests/perf/motion.c -lX11 -o target/qa/motion
-export BIN=target/release
+export BIN=${BIN:-target/release}
 export VIDEO_SIZE=${VIDEO_SIZE:-1920x1080}
 case "$VIDEO_SIZE" in
     1920x1080|2560x1440|3840x2160) ;;

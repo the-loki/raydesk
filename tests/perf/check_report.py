@@ -27,3 +27,9 @@ except ValueError:
     pass
 else:
     raise AssertionError("Different source refresh rates mixed in one result")
+try:
+    combined([dict(a,workload="repaint"),dict(b,workload="motion")])
+except ValueError:
+    pass
+else:
+    raise AssertionError("A settled desktop cannot be mixed with a scrolling desktop")

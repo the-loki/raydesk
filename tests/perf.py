@@ -18,6 +18,7 @@ DEFAULT_HZ=240 if int(os.getenv("FPS","60"))>60 else 120
 SOURCE_HZ=int(os.getenv("SOURCE_HZ",DEFAULT_HZ))
 assert SOURCE_HZ in (60,120,240)
 IDLE="--idle" in sys.argv
+REPAINT="--repaint" in sys.argv
 SCALED="--scaled" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
@@ -278,7 +279,7 @@ def observe(name,pid=None,begin=None):
                     inputs.append(1000*(arrived[-1]-sent))
                     returns.append(1000*(now-arrived[-1]))
                 sent=None
-                next_press=now+(.055+((len(delays)*31)%71)/1000)
+                next_press=now+(1.9 if REPAINT else .055)+((len(delays)*31)%71)/1000
             if sent and now-sent>3:raise RuntimeError(f"marker timeout: expected {expected} got {press}, no frame change for {now-last:.2f} s")
             time.sleep(.0005)
         elapsed=now-start
@@ -319,14 +320,14 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
-        if transfer or IDLE or STAGES:
+        if transfer or IDLE or STAGES or REPAINT:
             assert viewer=="native" or "--headed" in sys.argv
-        assert not (IDLE and (transfer or STAGES))
+        assert not ((IDLE and (transfer or STAGES or REPAINT)) or (REPAINT and transfer))
         if SCALED:assert viewer=="native" and not (transfer or IDLE)
         with network(work) as net,server(work,net) as url:
             code=register(url)
             scene = {"SOURCE_HZ":str(SOURCE_HZ)}
-            if IDLE:scene["STILL_DESKTOP"]="1"
+            if IDLE or REPAINT:scene["STILL_DESKTOP"]="1"
             if STAGES: scene.update(KEY_LOG=str(work/"presses"),MOTION_LOG=str(work/"frames"))
             if "--slow-source" in sys.argv: scene["SLOW_SOURCE"]="1"
             with process("target/qa/motion",env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log) as endpoint:
@@ -360,6 +361,7 @@ def main():
                 if WIDTH!=1920:tag+="-"+SIZE
                 if netem:tag+="-netem"
                 if IDLE:tag+="-idle"
+                if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
                 if STAGES:tag+="-stages"
                 if "--slow-display" in sys.argv:tag+="-slow"
@@ -368,6 +370,10 @@ def main():
                 base=Path(os.getenv("RAYDESK_RESULT", ART/f"{display}-{engine}-{mode}{tag}"))
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
+                data["workload"]="idle" if IDLE else "repaint" if REPAINT else "motion"
+                if REPAINT:
+                    assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"
+                    if STAGES:assert len(data["sourceIntervals"])==COUNT-1
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem
