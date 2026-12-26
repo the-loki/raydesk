@@ -20,6 +20,7 @@ pub(super) struct Remote {
     modifiers: Modifiers,
     seq: u32,
     paste_id: u64,
+    remote_copy: bool,
     held: u8,
     ready: bool,
     relay: bool,
@@ -141,6 +142,7 @@ impl Desk {
             modifiers: Modifiers::default(),
             seq: 0,
             paste_id: 0,
+            remote_copy: false,
             held: 0,
             ready: false,
             relay: false,
@@ -220,6 +222,7 @@ impl Remote {
     }
     pub fn reset(&mut self) {
         self.paste_id = self.paste_id.wrapping_add(1);
+        self.remote_copy = false;
         self.held = 0;
         self.modifiers = Modifiers::default();
         self.send(Input::Reset);
@@ -264,12 +267,27 @@ impl Remote {
         true
     }
 
+    pub fn local_paste(&self, k: &Keystroke) -> bool {
+        !self.remote_copy
+            && k.modifiers.control
+            && !k.modifiers.shift
+            && !k.modifiers.alt
+            && k.key == "v"
+    }
+
     pub fn key(&mut self, k: &Keystroke, down: bool) {
-        if k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && k.key == "v" {
+        if self.local_paste(k) {
             return;
         }
         if down {
             self.paste_id = self.paste_id.wrapping_add(1);
+            if k.modifiers.control
+                && !k.modifiers.shift
+                && !k.modifiers.alt
+                && matches!(k.key.as_str(), "c" | "x")
+            {
+                self.remote_copy = true;
+            }
         }
         self.modifiers(k.modifiers);
         if let Some(code) = key_code(&k.key) {

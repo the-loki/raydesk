@@ -194,12 +194,21 @@ export function connect(device, finish, notice) {
         e.preventDefault()
         input({type:'wheel',dx:Math.sign(e.deltaX),dy:Math.sign(e.deltaY)})
     })
+    let remoteCopy = false
     for (const name of ['keydown','keyup']) {
         on(video,name,e => {
-            if (e.code === 'KeyV' && (e.ctrlKey || e.metaKey) && !e.shiftKey) return
+            if (name === 'keydown' && e.ctrlKey && !e.shiftKey && !e.altKey &&
+                (e.code === 'KeyC' || e.code === 'KeyX')) remoteCopy = true
+            // Keep an in-session copy and paste entirely on the remote desktop.
+            if (e.code === 'KeyV' && (e.metaKey || (e.ctrlKey && !remoteCopy)) && !e.shiftKey) return
             e.preventDefault()
             if (!e.repeat) input({type:'key',code:e.code,down:name==='keydown'})
         })
     }
-    for (const name of ['blur','pointercancel']) on(video,name,()=>input({type:'reset'}))
+    function reset() {
+        remoteCopy = false
+        input({type:'reset'})
+    }
+    for (const name of ['blur','pointercancel']) on(video,name,reset)
+    on(window,'blur',reset)
 }

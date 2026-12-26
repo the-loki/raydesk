@@ -55,6 +55,20 @@ def clipboard(wid,work,endpoint):
     wait_for(pasted.exists, 4)
     assert pasted.read_bytes() == local, pasted.read_bytes()
     pasted.unlink()
+    for shortcut in ("ctrl+c","ctrl+x"):
+        xdo("key",shortcut)
+        wait_for(lambda:has(":91","UTF8_STRING",b"remote selection"))
+        xdo("key","ctrl+v")
+        wait_for(pasted.exists,4)
+        assert pasted.read_bytes()==b"remote selection", pasted.read_bytes()
+        pasted.unlink()
+        assert has(controller,"UTF8_STRING",local)
+        xdo("windowfocus","1")
+        time.sleep(.1)
+        xdo("windowfocus","--sync",wid,"key","ctrl+v")
+        wait_for(pasted.exists,4)
+        assert pasted.read_bytes()==local
+        pasted.unlink()
     item = work / "切换焦点.dat"
     item.write_bytes(b"ignore-delayed-paste" * 60000)
     put(controller,"text/uri-list",(item.as_uri()+"\r\n").encode())

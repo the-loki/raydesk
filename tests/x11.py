@@ -65,6 +65,17 @@ def control(page, wid, note):
     wait_for(lambda:text in sp.run(["xclip","-selection","clipboard","-out"],capture_output=True,text=True).stdout,4)
     page.wait_for_timeout(350)
     save(page,note,text)
+    page.evaluate("navigator.clipboard.writeText('local only')")
+    for command in ("Control+c","Control+x"):
+        page.keyboard.press("Control+a")
+        page.keyboard.press(command)
+        page.keyboard.type("abc",delay=15)
+        save(page,note,"abc")
+        page.keyboard.press("Control+a")
+        page.keyboard.press("Control+v")
+        page.wait_for_timeout(250)
+        save(page,note,text)
+        assert page.evaluate("navigator.clipboard.readText()") == "local only"
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
     page.get_by_role("button",name="剪贴板",exact=True).click()

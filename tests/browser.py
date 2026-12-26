@@ -235,6 +235,20 @@ def exchange_clipboard(page,work,wayland=False,check_paste=False):
         wait_for(pasted.exists, 5)
         assert pasted.read_bytes() == b"actual keyboard paste"
         pasted.unlink()
+        for shortcut in ("Control+c", "Control+x"):
+            page.keyboard.press(shortcut)
+            wait_for(lambda: read("UTF8_STRING") == b"remote selection")
+            page.keyboard.press("Control+v")
+            wait_for(pasted.exists, 5)
+            assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
+            pasted.unlink()
+            assert page.evaluate("navigator.clipboard.readText()") == "actual keyboard paste"
+            page.locator("video").blur()
+            page.locator("video").focus()
+            page.keyboard.press("Control+v")
+            wait_for(pasted.exists, 5)
+            assert pasted.read_bytes() == b"actual keyboard paste"
+            pasted.unlink()
     page.evaluate("""()=>{
         const transfer=new DataTransfer()
         transfer.items.add(new File(['from the browser'],'来自浏览器.txt',{type:'text/plain'}))

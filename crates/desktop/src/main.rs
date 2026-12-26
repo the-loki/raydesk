@@ -237,19 +237,18 @@ impl Desk {
 
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        if self.remote.is_some() {
+        if let Some(remote) = &mut self.remote {
             if k.modifiers.control
                 && ((k.modifiers.alt && k.key == "escape")
                     || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
             {
                 self.disconnect(w, cx);
-            } else if k.modifiers.control && !k.modifiers.shift && !k.modifiers.alt && k.key == "v"
-            {
+            } else if remote.local_paste(k) {
                 if !e.is_held {
                     self.push_clipboard(true);
                     cx.notify()
                 }
-            } else if let Some(remote) = &mut self.remote {
+            } else {
                 remote.key(k, true);
             }
             return;
