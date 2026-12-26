@@ -11,7 +11,7 @@ function pretty(bytes) {
 export function transfers(dc, on, notice, input, session) {
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = 64 * 1024
-    let busy = false, wake, failed
+    let busy = false, wake, failed, listing
     const queue = []
     function stop(error) {
         failed = error
@@ -67,6 +67,8 @@ export function transfers(dc, on, notice, input, session) {
         }
     }
     async function run(task) {
+        if (listing) await listing
+        if (session.aborted) return
         if (busy) return notice('请等待当前传输完成')
         if (dc.readyState !== 'open') return notice('文件通道尚未就绪')
         busy = true
@@ -200,6 +202,12 @@ export function transfers(dc, on, notice, input, session) {
         $('inbox-empty').hidden = !!files.length
     }
 
+    function refresh() {
+        if (busy || listing) return
+        $('inbox-empty').hidden = true
+        listing = run(list).finally(() => { listing = null })
+    }
+
     function panel(files) {
         $('tools').hidden = false
         $('file-tools').hidden = !files
@@ -290,13 +298,13 @@ export function transfers(dc, on, notice, input, session) {
 
     on($('files'), 'click', () => {
         panel(true)
-        run(list)
+        refresh()
     })
     on($('tools-close'),'click', () => {
         $('tools').hidden = true
         $('screen').focus()
     })
-    on($('reload-files'), 'click', () => run(list))
+    on($('reload-files'), 'click', refresh)
     on($('upload'), 'change', event => {
         const files = [...event.target.files]
         event.target.value = ''

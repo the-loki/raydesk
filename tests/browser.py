@@ -119,6 +119,18 @@ def pixel(page, channel):
 
 
 def exchange_files(page, work):
+    # A quick file selection can arrive while a remote directory is still loading.
+    page.evaluate("""()=>{
+        const send = RTCDataChannel.prototype.send
+        RTCDataChannel.prototype.send=function(data) {
+            if (this.label==='files' && typeof data==='string' && JSON.parse(data).type==='list') {
+                RTCDataChannel.prototype.send=send
+                setTimeout(()=>send.call(this,data),500)
+                return
+            }
+            return send.call(this,data)
+        }
+    }""")
     page.get_by_role("button",name="文件",exact=True).click()
     payload=bytes(range(256))*8192+b"file-tail"
     page.get_by_label("发送文件",exact=True).set_input_files(
