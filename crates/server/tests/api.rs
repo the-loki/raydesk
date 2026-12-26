@@ -476,3 +476,34 @@ async fn browser_can_bootstrap_without_spurious_login_errors() {
         StatusCode::NO_CONTENT
     );
 }
+
+#[tokio::test]
+async fn a_machine_can_revoke_only_its_own_pairing_without_a_controller_login() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let owner = s.register("alice").await;
+    let machine = s.pair(&owner, 1).await;
+    let other = s.pair(&owner, 1).await;
+    let path = format!("{}/api/host", s.url);
+    let missing = s
+        .client
+        .delete(&path)
+        .header(header::COOKIE, &owner)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    for _ in 0..2 {
+        let revoke = s
+            .client
+            .delete(&path)
+            .bearer_auth(machine["token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoke.status(), StatusCode::NO_CONTENT);
+    }
+    let devices = s.me(&owner).await;
+    let remaining = devices["orgs"][0]["devices"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["id"], other["id"]);
+}

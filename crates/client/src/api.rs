@@ -36,6 +36,31 @@ pub fn machine_path() -> Result<PathBuf> {
 }
 
 impl Machine {
+    pub async fn unpair(&self, path: &Path) -> Result<()> {
+        let server = Server::new(&self.server)?;
+        checked(
+            server
+                .client
+                .delete(format!("{}/api/host", server.origin))
+                .bearer_auth(&self.enrollment.token)
+                .send()
+                .await?,
+        )
+        .await?;
+        self.clear_local(path)
+    }
+
+    pub fn clear_local(&self, path: &Path) -> Result<()> {
+        ensure!(
+            Machine::load(path)?.enrollment.token == self.enrollment.token,
+            "本机配置已更改，请重新打开本机共享"
+        );
+        fs::remove_file(path)?;
+        #[cfg(target_os = "linux")]
+        crate::platform::forget_grant(&self.enrollment.token)?;
+        Ok(())
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let m: Self = serde_json::from_slice(
             &fs::read(path).with_context(|| format!("无法读取设备配置 {}", path.display()))?,

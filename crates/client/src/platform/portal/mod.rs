@@ -47,6 +47,16 @@ fn grant_path(key: &str) -> Option<PathBuf> {
     )
 }
 
+pub(crate) fn forget_grant(key: &str) -> Result<()> {
+    if let Some(path) = grant_path(key)
+        && let Err(error) = fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 fn save_token(path: &std::path::Path, token: &str) -> Result<()> {
     let folder = path.parent().context("无效的授权目录")?;
     fs::create_dir_all(folder)?;

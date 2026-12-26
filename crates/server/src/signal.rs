@@ -19,7 +19,7 @@ pub(super) struct Call {
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .route("/api/host", get(host))
+        .route("/api/host", get(host).delete(unpair))
         .route("/api/control/{device}", get(control))
 }
 
@@ -27,16 +27,30 @@ fn upgrade(ws: WebSocketUpgrade) -> WebSocketUpgrade {
     ws.max_message_size(65536).max_frame_size(65536)
 }
 
+fn host_key(headers: &HeaderMap) -> Result<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| !s.is_empty())
+        .ok_or(AUTH)
+}
+
+async fn unpair(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
+    let token = digest(host_key(&headers)?);
+    app.db
+        .lock()
+        .map_err(|_| INTERNAL)?
+        .execute("DELETE FROM devices WHERE token=?", [token])?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn host(
     State(app): State<App>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
-    let key = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or(AUTH)?;
+    let key = host_key(&headers)?;
     let device = app
         .db
         .lock()

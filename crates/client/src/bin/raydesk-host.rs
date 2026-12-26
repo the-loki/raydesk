@@ -29,6 +29,12 @@ enum Action {
         #[arg(long)]
         name: String,
     },
+    /// 从组织中移除此设备并清除本机凭据
+    Unpair {
+        /// 离线时仅清除本机凭据，服务器记录需由组织所有者撤销
+        #[arg(long)]
+        local: bool,
+    },
     /// 在当前用户的图形会话中共享桌面
     Run {
         /// 允许已配对组织的成员在本进程运行期间免确认控制
@@ -65,6 +71,16 @@ async fn main() -> Result<()> {
                 "已登记到「{}」，设备编号 {}",
                 m.enrollment.organization, m.enrollment.id
             );
+        }
+        Action::Unpair { local } => {
+            let machine = Machine::load(&path)?;
+            if local {
+                machine.clear_local(&path)?;
+                println!("已清除本机配对信息，服务器登记仍需由组织所有者移除。");
+            } else {
+                machine.unpair(&path).await?;
+                println!("已解除配对。");
+            }
         }
         Action::Run {
             unattended,

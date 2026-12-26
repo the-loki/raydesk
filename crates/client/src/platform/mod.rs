@@ -28,6 +28,9 @@ fn wayland() -> bool {
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use portal::forget_grant;
+
 pub(crate) async fn start(_remember: Option<&str>, _fps: u32) -> Result<Desktop> {
     #[cfg(target_os = "linux")]
     if wayland() {

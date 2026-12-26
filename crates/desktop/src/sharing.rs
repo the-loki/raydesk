@@ -144,7 +144,7 @@ impl Desk {
         let Some(share) = &mut self.sharing else {
             return;
         };
-        if share.task.is_some() || share.confirm_remove {
+        if self.busy || share.task.is_some() || share.confirm_remove {
             return;
         }
         let Some(machine) = share.machine.clone() else {
@@ -243,23 +243,39 @@ impl Desk {
         let Some(share) = &mut self.sharing else {
             return;
         };
-        if share.task.is_some() {
+        if share.task.is_some() || self.busy {
             return;
         }
         if !share.confirm_remove {
             share.confirm_remove = true;
             return;
         }
-        match machine_path().and_then(|path| Ok(std::fs::remove_file(path)?)) {
-            Ok(()) => {
-                share.machine = None;
-                share.status = "本机已解除配对，可由组织所有者移除离线记录。".into();
-                share.name.read(cx).focus_handle().focus(w, cx);
-            }
-            Err(e) => share.status = e.to_string(),
-        }
-        share.confirm_remove = false;
-        share.unattended = false;
+        let Some(machine) = share.machine.clone() else {
+            return;
+        };
+        self.busy = true;
+        share.status = "正在撤销设备凭据…".into();
+        let task = tokio::spawn(async move { machine.unpair(&machine_path()?).await });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await.unwrap_or_else(|e| Err(e.into()));
+            let _ = this.update_in(cx, |s, w, cx| {
+                s.busy = false;
+                if let Some(share) = &mut s.sharing {
+                    match result {
+                        Ok(()) => {
+                            share.machine = None;
+                            share.status = "已解除配对".into();
+                            share.name.read(cx).focus_handle().focus(w, cx);
+                        }
+                        Err(e) => share.status = format!("无法解除配对，{e}"),
+                    }
+                    share.confirm_remove = false;
+                    share.unattended = false;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
@@ -315,7 +331,9 @@ impl Sharing {
                 }));
             if self.confirm_remove {
                 form = form
-                    .child(label("清除本机凭据后，需使用新的配对码才能再次共享。"))
+                    .child(label(
+                        "这将从组织移除本机，并清除本地凭据。再次共享需要新的配对码。",
+                    ))
                     .child(
                         button("remove", "确认解除配对", true, cx, Desk::remove_pairing)
                             .bg(rgb(0xbb3344)),

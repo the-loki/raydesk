@@ -31,6 +31,11 @@ export function connect(device, finish, notice) {
         signal.close()
         pc?.close()
         video.srcObject = null
+        $('device-title').textContent = ''
+        $('file-status').textContent = ''
+        $('inbox').replaceChildren()
+        $('clip-text').value = ''
+        $('upload').value = ''
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
         view.hidden = true
         finish()

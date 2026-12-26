@@ -44,6 +44,9 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
         user.profile().await.unwrap().orgs[0].devices[0].name,
         "Studio"
     );
+    d.unpair(&path).await.unwrap();
+    assert!(!path.exists());
+    assert!(user.profile().await.unwrap().orgs[0].devices.is_empty());
 }
 
 use futures_util::StreamExt;
