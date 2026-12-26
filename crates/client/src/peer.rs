@@ -136,9 +136,10 @@ impl Peer {
                 credential: entry["credential"].as_str().unwrap_or_default().to_owned(),
             });
         }
+        let relay_only = start["relay"] == true;
         let config = RTCConfiguration {
             ice_servers,
-            ice_transport_policy: if start["relay"] == true {
+            ice_transport_policy: if relay_only {
                 RTCIceTransportPolicy::Relay
             } else {
                 RTCIceTransportPolicy::All
@@ -148,6 +149,10 @@ impl Peer {
         // Keep authenticated late packets for the same interval as the RTP reorder queue.
         let mut settings = SettingEngine::default();
         settings.set_srtp_replay_protection_window(512);
+        if relay_only {
+            // There are no direct candidates to wait for under a relay-only policy.
+            settings.set_relay_acceptance_min_wait(Some(std::time::Duration::ZERO));
+        }
         let api = APIBuilder::new()
             .with_setting_engine(settings)
             .with_media_engine(media)
