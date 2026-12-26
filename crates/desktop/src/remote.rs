@@ -177,6 +177,7 @@ impl Desk {
             }
             self.status = "远程连接已结束".into();
             self.focus.focus(w, cx);
+            cx.notify();
         }
     }
 

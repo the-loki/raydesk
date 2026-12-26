@@ -1,12 +1,13 @@
 """Exercise many real sessions against an enrolled, continuously running host."""
 from pathlib import Path
+from statistics import median
 import json
 import os
 import sys
 import tempfile
 import time
 
-from browser import ART, enroll, expect, host, network, pixel, process, server, sync_playwright
+from browser import ART, enroll, expect, host, network, pixel, process, server, sync_playwright, wait_for
 from usage import Usage, named
 
 
@@ -21,15 +22,40 @@ def sample(pids):
     return result
 
 
-def exercise(context, page, url, endpoint):
+def exercise(endpoint, session, **extra):
     server_pid, = named("raydesk-server")
-    pids = {"host":endpoint.pid, "server":server_pid}
+    pids = {"host":endpoint.pid, "server":server_pid, **extra}
     cycles = int(os.environ.get("CYCLES","12"))
     assert cycles >= 3
     report = {"waiting":sample(pids), "sessions":[]}
     print("Ready without an active controller", report["waiting"])
     for n in range(cycles):
         assert endpoint.poll() is None
+        first_ms = session(n)
+        time.sleep(.6)
+        info = sample(pids)
+        print(n + 1, first_ms, "ms to first picture", info["host"])
+        report["sessions"].append({"connectMs":first_ms,**info})
+    suffix = "-native" if "controller" in pids else ""
+    if "--relay" in sys.argv:suffix+="-relay"
+    target = ART / f"reconnect{suffix}.json"
+    target.write_text(json.dumps(report,indent=2)+"\n")
+    for role in pids:
+        baseline = report["sessions"][1][role]
+        last = report["sessions"][-1][role]
+        assert last["handles"] <= baseline["handles"] + 2, (role,baseline,last)
+        assert last["threads"] <= baseline["threads"] + 4, (role,baseline,last)
+    if os.getenv("MAX_CONNECT_MS"):
+        delay=median(s["connectMs"] for s in report["sessions"])
+        assert delay<=float(os.environ["MAX_CONNECT_MS"]), f"Slow connection setup: {delay} ms"
+    if os.getenv("MAX_STANDBY_MIB"):
+        assert report["sessions"][-1]["host"]["pssMiB"] <= float(os.environ["MAX_STANDBY_MIB"]), "High standby memory"
+    assert report["waiting"]["server"]["threads"] <= 8, "Too many idle broker threads"
+
+
+def browser_sessions(work,url):
+    def session(n):
+        nonlocal page
         connect = page.get_by_role("button",name="连接",exact=True).first
         expect(connect).to_be_enabled(timeout=10000)
         started = time.monotonic()
@@ -48,29 +74,70 @@ def exercise(context, page, url, endpoint):
             page.get_by_role("button",name="断开",exact=True).click()
             expect(page.locator("#session")).to_be_hidden()
             assert page.locator("video").evaluate("v => !v.srcObject")
-        time.sleep(.6)
-        info = sample(pids)
-        print(n + 1, first_ms, "ms to first picture", info["host"])
-        report["sessions"].append({"connectMs":first_ms,**info})
-    target = ART / ("reconnect-relay.json" if "--relay" in sys.argv else "reconnect.json")
-    target.write_text(json.dumps(report,indent=2)+"\n")
-    for role in pids:
-        baseline = report["sessions"][1][role]
-        last = report["sessions"][-1][role]
-        assert last["handles"] <= baseline["handles"] + 2, (role,baseline,last)
-        assert last["threads"] <= baseline["threads"] + 4, (role,baseline,last)
-    if os.getenv("MAX_STANDBY_MIB"):
-        assert report["sessions"][-1]["host"]["pssMiB"] <= float(os.environ["MAX_STANDBY_MIB"]), "High standby memory"
-    assert report["waiting"]["server"]["threads"] <= 8, "Too many idle broker threads"
-
-
-with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-    work = Path(tmp)
-    with network(work) as ice, server(work,ice) as url:
+        return first_ms
+    with sync_playwright() as pw:
         driver = pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True)
         context = driver.new_context()
         page = context.new_page()
         code = enroll(page,url)
         with process(sys.executable,"tests/surface.py"), host(work,url,code) as endpoint:
-            exercise(context,page,url,endpoint)
+            exercise(endpoint,session)
         driver.close()
+
+
+def desktop_sessions(work,url):
+    from browser import pair_host
+    from Xlib import X
+    from Xlib.display import Display
+    from native import login, pixel, register, xdo
+    def session(n):
+        started = time.monotonic()
+        if "--relay" in sys.argv:
+            xdo("mousemove","--sync","--window",wid,717,184,"click",1)
+        else:
+            xdo("key","Return")
+        try:
+            wait_for(lambda:pixel(0 if n else 2),10)
+        except TimeoutError:
+            from native import screenshot
+            screenshot("reconnect-failed")
+            print(log.read_text()[-650:])
+            raise
+        first_ms = round(1000*(time.monotonic()-started),2)
+        wait_for(lambda:window.query_tree().children)
+        xdo("mousemove","--window",wid,400,358,"click",1)
+        wait_for(lambda:pixel(1))
+        xdo("key","x")
+        wait_for(lambda:pixel(0))
+        xdo("key","ctrl+shift+F12")
+        def devices_visible():
+            if window.query_tree().children:
+                return False
+            return min(window.get_image(400,350,1,1,X.ZPixmap,0xffffffff).data[:3])>210
+        wait_for(devices_visible,1)
+        return first_ms
+
+    app=pair_host(work,url,register(url))
+    with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
+        wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
+        env={"DISPLAY":":91"}
+        # The saved device is offline at login. Start it just before pressing Enter,
+        # before the next background poll can refresh the list.
+        with process(sys.executable,"tests/surface.py",env=env), login(work,url,connect=False) as wid:
+            xdo("windowsize","--sync",wid,800,658)
+            display=Display()
+            window=display.create_resource_object('window',int(wid))
+            pid,=named("raydesk")
+            log=work/"endpoint.log"
+            with log.open("w") as out, process(*app,"run","--unattended","--inbox",work/"inbox",env=env,stderr=out) as endpoint:
+                wait_for(lambda:"已上线" in log.read_text())
+                exercise(endpoint,session,controller=pid)
+            display.close()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    os.environ.setdefault("XDG_RUNTIME_DIR",tmp)
+    with network(work) as ice, server(work,ice) as url:
+        if "--native" in sys.argv: desktop_sessions(work,url)
+        else: browser_sessions(work,url)

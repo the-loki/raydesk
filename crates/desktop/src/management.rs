@@ -307,15 +307,13 @@ impl Desk {
                         .text_color(rgb(MUTED)),
                     )
                 })
-                .when(d.online, |e| {
-                    e.child(button(
-                        ("connect", d.id as usize),
-                        "连接",
-                        true,
-                        cx,
-                        move |s, w, cx| s.connect(d.clone(), w, cx),
-                    ))
-                });
+                .child(button(
+                    ("connect", d.id as usize),
+                    if d.online { "连接" } else { "重试" },
+                    d.online,
+                    cx,
+                    move |s, w, cx| s.connect(d.clone(), w, cx),
+                ));
             list = list.child(tile);
         }
         if org.devices.is_empty() {

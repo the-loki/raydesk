@@ -288,10 +288,14 @@ impl Desk {
             }
             (None, "enter") => self.auth(w, cx),
             (Some((_, p)), "enter") if !e.is_held && !self.management => {
-                if let Some(device) = p
-                    .orgs
-                    .get(self.org)
-                    .and_then(|o| o.devices.iter().find(|d| d.online))
+                if let Some(device) =
+                    p.orgs
+                        .get(self.org)
+                        .and_then(|o| match o.devices.as_slice() {
+                            // A single saved machine can be back before the next status poll.
+                            [only] => Some(only),
+                            devices => devices.iter().find(|d| d.online),
+                        })
                 {
                     self.connect(device.clone(), w, cx)
                 }

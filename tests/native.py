@@ -101,7 +101,7 @@ def clipboard(wid,work,endpoint):
     xdo("mousemove","--window",wid,862,27,"click",1)
 
 @contextmanager
-def login(work,url):
+def login(work,url,connect=True):
     with process(BIN / "raydesk", env={"RAYDESK_SERVER":url,"HOME":str(work)}) as app_process:
         def window():
             assert app_process.poll() is None
@@ -120,7 +120,8 @@ def login(work,url):
         xdo("key","Return")
         time.sleep(1)
         screenshot("devices")
-        xdo("key","Return")
+        if connect:
+            xdo("key","Return")
         yield wid
 
 def resize_video(wid,work):
