@@ -175,12 +175,13 @@ int rd_decode(Video *v, const uint8_t *data, int len, int *w, int *h) {
     return 1;
 }
 
-int rd_pixels(Video *v, uint8_t *out) {
+int rd_pixels(Video *v, uint8_t *out, int width, int height) {
     AVFrame *f = v->frame;
+    int filter = width == f->width && height == f->height ? SWS_FAST_BILINEAR : SWS_AREA;
     v->converter = sws_getCachedContext(v->converter, f->width, f->height, f->format,
-        f->width, f->height, AV_PIX_FMT_BGRA, SWS_FAST_BILINEAR, NULL, NULL, NULL);
+        width, height, AV_PIX_FMT_BGRA, filter, NULL, NULL, NULL);
     if (!v->converter) return -1;
     uint8_t *dst[] = {out,NULL,NULL,NULL};
-    int stride[] = {f->width*4,0,0,0};
+    int stride[] = {width*4,0,0,0};
     return sws_scale(v->converter, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, stride);
 }

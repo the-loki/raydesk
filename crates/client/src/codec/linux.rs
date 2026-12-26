@@ -23,7 +23,7 @@ unsafe extern "C" {
         width: *mut u32,
         height: *mut u32,
     ) -> i32;
-    fn rd_pixels(c: *mut c_void, out: *mut u8) -> i32;
+    fn rd_pixels(c: *mut c_void, out: *mut u8, width: u32, height: u32) -> i32;
     fn rd_video_free(c: *mut c_void);
 }
 
@@ -114,6 +114,15 @@ impl Decoder {
     }
 
     pub fn decode(&mut self, packet: &[u8]) -> Result<Option<Frame>> {
+        self.decode_to_fit(packet, 0, 0)
+    }
+
+    pub fn decode_to_fit(
+        &mut self,
+        packet: &[u8],
+        max_w: u32,
+        max_h: u32,
+    ) -> Result<Option<Frame>> {
         ensure!(
             !packet.is_empty() && packet.len() <= 8 << 20,
             "invalid video packet length"
@@ -132,11 +141,17 @@ impl Decoder {
         if status == 0 {
             return Ok(None);
         }
+        frame_len(width, height)?;
+        let scale = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
+        if scale < 1. && scale * width.min(height) as f64 >= 16. {
+            width = (width as f64 * scale).round() as u32;
+            height = (height as f64 * scale).round() as u32;
+        }
         let len = frame_len(width, height)?;
         // Allow SIMD stores at the right edge of the last scanline.
         let mut bgra = vec![0; len + 64];
         ensure!(
-            unsafe { rd_pixels(self.0.0, bgra.as_mut_ptr()) } == height as i32,
+            unsafe { rd_pixels(self.0.0, bgra.as_mut_ptr(), width, height) } == height as i32,
             "failed to convert decoded frame"
         );
         bgra.truncate(len);

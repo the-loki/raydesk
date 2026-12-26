@@ -5,6 +5,7 @@ from pathlib import Path
 import http.cookiejar
 import json
 import os
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -35,7 +36,7 @@ def pixel(index):
     rgb=ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((352,320))
     return rgb[index]>150 and rgb[(index+1)%3]<115 and rgb[(index+2)%3]<115
 
-def clipboard(wid,work):
+def clipboard(wid,work,endpoint):
     controller=os.environ["DISPLAY"]
     def put(display,fmt,data):
         sp.run(["xclip","-display",display,"-selection","clipboard","-in","-target",fmt],
@@ -57,10 +58,18 @@ def clipboard(wid,work):
     item = work / "切换焦点.dat"
     item.write_bytes(b"ignore-delayed-paste" * 60000)
     put(controller,"text/uri-list",(item.as_uri()+"\r\n").encode())
-    xdo("key","ctrl+v","windowfocus","1")
+    # The release build can send the file before xdotool changes focus.
+    # Delay the receiving process so the acknowledgement always comes last.
+    endpoint.send_signal(signal.SIGSTOP)
+    try:
+        xdo("key","ctrl+v","windowfocus","1")
+        time.sleep(.1)
+        xdo("windowfocus","--sync",wid)
+        assert not (work/"inbox"/item.name).exists()
+    finally:
+        endpoint.send_signal(signal.SIGCONT)
     wait_for(lambda:(work/"inbox"/item.name).exists(),10)
     wait_for(lambda:has(":91","text/uri-list",b"inbox/"))
-    xdo("windowfocus","--sync",wid)
     time.sleep(.2)
     assert not pasted.exists()
     (work/"inbox"/item.name).unlink()
@@ -116,12 +125,16 @@ def login(work,url):
 
 def resize_video(wid,work):
     from Xlib.display import Display
+    from Xlib.error import BadDrawable
     display = Display()
     window = display.create_resource_object('window', int(wid))
-    def direct():
+    def direct(bounds=(0,58,800,600)):
         for child in window.query_tree().children:
-            g = child.get_geometry()
-            if (g.x, g.y, g.width, g.height) == (0, 58, 800, 600):
+            try:
+                g = child.get_geometry()
+            except BadDrawable:
+                continue  # The old surface can disappear between these X11 replies.
+            if (g.x, g.y, g.width, g.height) == bounds:
                 return True
         return False
     xdo("windowsize","--sync",wid,800,658)
@@ -143,15 +156,25 @@ def resize_video(wid,work):
         time.sleep(.3)
         assert direct(), "Clipboard status obscured the unscaled X11 video"
         print("Clipboard completion kept shared video active.")
+    xdo("windowsize","--sync",wid,800,650)
+    if os.getenv("EXPECT_XSHM"):
+        wait_for(lambda:direct((6,58,789,592)),5)
+    xdo("mousemove","--window",wid,400,354,"click",1)
+    wait_for(lambda:pixel(1))
+    pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
+    assert "x:400 y:300" in pos,pos
+    xdo("key","x")
+    wait_for(lambda:pixel(0))
+    print("Downscaled video with odd pixel width preserved pointer alignment.")
     xdo("windowsize","--sync",wid,1040,712)
-    wait_for(lambda:not direct())
+    wait_for(lambda:not direct((6,58,789,592)))
     xdo("mousemove","--window",wid,520,385,"click",1)
     wait_for(lambda:pixel(1))
     display.close()
     print("Native 1:1 and scaled views kept pointer alignment and live updates.")
 
 
-def app(work,url):
+def app(work,url,endpoint):
     with login(work,url) as wid:
         try:
             wait_for(lambda:pixel(2),15)
@@ -164,7 +187,7 @@ def app(work,url):
         xdo("key","x")
         wait_for(lambda:pixel(0))
         resize_video(wid,work)
-        clipboard(wid,work)
+        clipboard(wid,work,endpoint)
         xdo("windowsize","--sync",wid,904,696)
         time.sleep(.4)
         xdo("mousemove","--window",wid,452,377,"click",1)
@@ -234,9 +257,12 @@ def main():
                 with process(sys.executable,"tests/surface.py",env={"DISPLAY":":91","TEST_PASTED":str(work/"pasted")}):
                     viewer_display=os.environ["DISPLAY"]
                     os.environ["DISPLAY"]=":91"
-                    with host(work,url,code):
+                    with host(work,url,code) as endpoint:
                         os.environ["DISPLAY"]=viewer_display
-                        (fullscreen if full else app)(work,url)
+                        if full:
+                            fullscreen(work,url)
+                        else:
+                            app(work,url,endpoint)
 
 if __name__=="__main__":
     main()

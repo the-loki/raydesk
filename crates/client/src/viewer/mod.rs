@@ -58,17 +58,29 @@ pub enum Event {
     Closed(String),
 }
 
+#[derive(Default)]
+struct Picture {
+    latest: Option<Frame>,
+    #[cfg(target_os = "linux")]
+    viewport: (u32, u32),
+}
+
 pub struct Viewer {
     pub input: mpsc::Sender<Input>,
     pub files: mpsc::Sender<Transfer>,
     pub events: mpsc::UnboundedReceiver<Event>,
-    frame: Arc<Mutex<Option<Frame>>>,
+    frame: Arc<Mutex<Picture>>,
 }
 
 impl Viewer {
     // An unread frame is replaced in place. Slow redraws never build a video queue.
     pub fn take_frame(&self) -> Option<Frame> {
-        self.frame.lock().unwrap().take()
+        self.frame.lock().unwrap().latest.take()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn set_viewport(&self, width: u32, height: u32) {
+        self.frame.lock().unwrap().viewport = (width, height);
     }
 }
 
@@ -76,14 +88,14 @@ struct Session {
     input: mpsc::Receiver<Input>,
     files: mpsc::Receiver<Transfer>,
     events: mpsc::UnboundedSender<Event>,
-    frame: Arc<Mutex<Option<Frame>>>,
+    frame: Arc<Mutex<Picture>>,
 }
 
 pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
     let (input, keys) = mpsc::channel(256);
     let (files, commands) = mpsc::channel(32);
     let (tx, events) = mpsc::unbounded_channel();
-    let frame = Arc::new(Mutex::new(None));
+    let frame = Arc::new(Mutex::new(Picture::default()));
     let session = Session {
         input: keys,
         files: commands,

@@ -50,6 +50,33 @@ fn an_idle_stream_can_refresh_its_last_image_for_a_new_decoder() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn decoding_for_a_window_tracks_its_size_without_enlarging_the_source() {
+    let mut enc = Encoder::new(320, 240, 60, 4_000_000, Acceleration::Software).unwrap();
+    let mut dec = Decoder::new().unwrap();
+    for ((w, h), expected) in [
+        ((160, 160), (160, 120)),
+        ((221, 111), (148, 111)),
+        ((1000, 800), (320, 240)),
+        ((0, 0), (320, 240)),
+        ((151, 200), (151, 113)),
+    ] {
+        let packet = enc.encode(&sample(320, 240, true), false).unwrap();
+        let frame = dec.decode_to_fit(&packet, w, h).unwrap().unwrap();
+        assert_eq!((frame.width, frame.height), expected);
+        assert_eq!(frame.bgra.len(), (frame.width * frame.height * 4) as usize);
+        assert!(
+            frame
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[0] < 30 && p[2] > 180 && p[3] == 255)
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 #[ignore = "needs a VA-API H.264 encoder"]
 fn vaapi_exposes_each_frame_without_delay_and_can_recover_an_idle_viewer() {
     let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, Acceleration::Vaapi).unwrap();

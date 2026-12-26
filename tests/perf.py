@@ -13,6 +13,7 @@ import subprocess as sp
 
 COUNT=int(os.getenv("SAMPLES","100"))
 IDLE="--idle" in sys.argv
+SCALED="--scaled" in sys.argv
 def summary(values,digits=2):
     if not values:return {}
     ordered=sorted(values)
@@ -146,6 +147,7 @@ def native(url,work,transfer):
                 wait_for(can_connect,15)
             finally:
                 d.close()
+            if SCALED:xdo("windowsize","--sync",wid,960,650)
             xdo("key","Return")
             data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
             if transfer:
@@ -186,12 +188,15 @@ def observe(name,pid=None,begin=None):
     root=d.screen().root
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
-    line=110 if pid else 223
+    divisor=2 if SCALED else 1
+    top=84 if SCALED else 58 if pid else 143
+    line=top+52//divisor if pid else 223
     def sample():
         data=root.get_image(0,line,768,1,X.ZPixmap,0xffffffff).data
-        marker=data[52*4:52*4+3]
-        stamp=sum((data[(216+i*48)*4+1]>130)<<i for i in range(12))
-        press=sum((data[(72+i*16)*4+1]>130)<<i for i in range(8))
+        pos=52//divisor*4
+        marker=data[pos:pos+3]
+        stamp=sum((data[(216+i*48)//divisor*4+1]>130)<<i for i in range(12))
+        press=sum((data[(72+i*16)//divisor*4+1]>130)<<i for i in range(8))
         return marker,stamp,press
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
@@ -237,8 +242,9 @@ def observe(name,pid=None,begin=None):
             for _ in range(8):
                 yield ImageGrab.grab(xdisplay=":92"), ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
                 time.sleep(.075)
-        quality=score(pictures(),58 if pid else 143,2 if int(os.getenv("FPS","60"))>60 else 4)
+        quality=score(pictures(),top,2 if int(os.getenv("FPS","60"))>60 else 4,divisor)
         return {"sentAt":sent_at,"ssimY":quality,"width":1920,"height":1080,"route":"relay" if "--relay" in sys.argv else "direct",
+            "presentedWidth":1920//divisor,"presentedHeight":1080//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "controllerRSS_MiB":memory}
     finally:
@@ -264,6 +270,7 @@ def main():
         if transfer or IDLE:
             assert viewer=="native" or "--headed" in sys.argv
         assert not (transfer and IDLE)
+        if SCALED:assert viewer=="native" and not (transfer or IDLE)
         with network(work) as net,server(work,net) as url:
             code=register(url)
             fast = {"FAST_MOTION":"1"} if fps > 60 else {}
@@ -286,6 +293,7 @@ def main():
                 tag=f"-{fps}fps" if fps!=60 else ""
                 if netem:tag+="-netem"
                 if IDLE:tag+="-idle"
+                if SCALED:tag+="-scaled"
                 if transfer:tag+="-"+transfer.mode
                 base=ART/f"{display}-{engine}-{mode}{tag}"
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps)

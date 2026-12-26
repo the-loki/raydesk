@@ -61,6 +61,9 @@ impl Desk {
                                 r.dimensions = (f.width, f.height);
                                 #[cfg(target_os = "linux")]
                                 let presented = {
+                                    let (width, height, _) = r.viewport(w);
+                                    let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
+                                    view.set_viewport(pixels(width), pixels(height));
                                     let bounds = r.native_rect(w);
                                     r.x11.as_mut().is_some_and(|o| o.frame(bounds, &f.bgra))
                                 };
@@ -268,11 +271,16 @@ impl Remote {
         }
     }
 
-    fn area(&self, w: &Window) -> Bounds<Pixels> {
+    fn viewport(&self, w: &Window) -> (f32, f32, f32) {
         let window = w.viewport_size();
         let width = (f32::from(window.width) - if self.panel { 292. } else { 0. }).max(1.);
         let top = if w.is_fullscreen() { 0. } else { 58. };
         let h = (f32::from(window.height) - top).max(1.);
+        (width, h, top)
+    }
+
+    fn area(&self, w: &Window) -> Bounds<Pixels> {
+        let (width, h, top) = self.viewport(w);
         let (x, y) = self.dimensions;
         let ratio = (width / x.max(1) as f32).min(h / y.max(1) as f32);
         let (a, b) = (x as f32 * ratio, y as f32 * ratio);

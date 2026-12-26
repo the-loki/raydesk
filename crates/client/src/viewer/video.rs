@@ -63,7 +63,7 @@ impl AccessUnit {
 pub(super) async fn receive(
     track: Arc<TrackRemote>,
     pc: Arc<RTCPeerConnection>,
-    frame: Arc<Mutex<Option<Frame>>>,
+    frame: Arc<Mutex<Picture>>,
     events: mpsc::UnboundedSender<Event>,
     mut blocks: mpsc::Receiver<bytes::Bytes>,
 ) -> Result<()> {
@@ -72,9 +72,16 @@ pub(super) async fn receive(
     let mut worker = tokio::task::spawn_blocking(move || {
         let mut decoder = Decoder::new()?;
         while let Some(packet) = rx.blocking_recv() {
-            match decoder.decode(&packet) {
+            #[cfg(target_os = "linux")]
+            let decoded = {
+                let (w, h) = frame.lock().unwrap().viewport;
+                decoder.decode_to_fit(&packet, w, h)
+            };
+            #[cfg(not(target_os = "linux"))]
+            let decoded = decoder.decode(&packet);
+            match decoded {
                 Ok(Some(image)) => {
-                    if frame.lock().unwrap().replace(image).is_none()
+                    if frame.lock().unwrap().latest.replace(image).is_none()
                         && events.send(Event::Frame).is_err()
                     {
                         break;

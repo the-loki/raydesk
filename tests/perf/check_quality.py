@@ -13,10 +13,13 @@ def image(tick,top):
     tick &= 4095
     pattern=tick^(tick>>1)
     for i in range(12):
-        out.putpixel((216+48*i,top+42),(255,255,255) if (pattern>>i)&1 else (0,0,0))
+        ImageDraw.Draw(out).rectangle((216+48*i,top+42,217+48*i,top+43),
+                                      fill="white" if (pattern>>i)&1 else "black")
     return out
 
 pairs=[(image(4094,58),image(4097,0)), (image(3,58),image(9,0))]
 assert min(score(pairs,58,4))==1
 assert max(score(pairs,58,2))<.9
+small=[(a.resize((960,569),Image.Resampling.BOX),b) for a,b in pairs]
+assert min(score(small,29,4,divisor=2))==1
 print("Image comparison checks scroll timing, wrap and pixel alignment.")
