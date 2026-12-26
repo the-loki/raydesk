@@ -2,6 +2,7 @@
 
 mod field;
 mod remote;
+mod sharing;
 
 use field::Field;
 use gpui::{prelude::*, *};
@@ -100,6 +101,7 @@ struct Desk {
     account: Option<(User, Profile)>,
     org: usize,
     remote: Option<Remote>,
+    sharing: Option<sharing::Sharing>,
 }
 
 impl Desk {
@@ -158,6 +160,7 @@ impl Desk {
             account: None,
             org: 0,
             remote: None,
+            sharing: None,
         }
     }
 
@@ -220,6 +223,12 @@ impl Desk {
                 self.disconnect(w, cx);
             } else if let Some(remote) = &mut self.remote {
                 remote.key(k, true)
+            }
+            return;
+        }
+        if self.sharing.is_some() {
+            if !e.is_held {
+                self.sharing_key(k, w, cx)
             }
             return;
         }
@@ -349,10 +358,22 @@ impl Desk {
                 )
                 .bg(white()),
             );
-        row()
-            .size_full()
-            .child(art)
-            .child(col().flex_1().items_center().justify_center().child(form))
+        row().size_full().child(art).child(
+            col()
+                .relative()
+                .flex_1()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .child(form)
+                .child(div().absolute().top_6().right_8().child(button(
+                    "host",
+                    "本机共享",
+                    false,
+                    cx,
+                    Self::open_sharing,
+                ))),
+        )
     }
 
     fn devices(&self, p: &Profile, cx: &Context<Self>) -> Div {
@@ -378,12 +399,15 @@ impl Desk {
                 .when(i != self.org, |el| el.bg(white()).text_color(rgb(MUTED))),
             );
         }
-        side = side.child(choices).child(
-            row()
-                .justify_between()
-                .child(label(p.name.clone()).truncate())
-                .child(button("logout", "退出", false, cx, Self::logout).bg(white())),
-        );
+        side = side
+            .child(choices)
+            .child(button("host", "本机共享", false, cx, Self::open_sharing))
+            .child(
+                row()
+                    .justify_between()
+                    .child(label(p.name.clone()).truncate())
+                    .child(button("logout", "退出", false, cx, Self::logout).bg(white())),
+            );
         let mut content = col()
             .flex_1()
             .h_full()
@@ -459,6 +483,8 @@ impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if let Some(remote) = &self.remote {
             remote.render(w, cx)
+        } else if let Some(share) = &self.sharing {
+            share.render(&self.server, self.busy, cx)
         } else if let Some((_, p)) = &self.account {
             self.devices(p, cx)
         } else {

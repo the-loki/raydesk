@@ -10,6 +10,7 @@ xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/organizations.py
 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh
 export XDG_RUNTIME_DIR=$(mktemp -d)
+VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/sharing.py
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
     VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
