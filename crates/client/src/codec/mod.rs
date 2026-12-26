@@ -88,6 +88,16 @@ impl Encoder {
         self.inner.encode(None, keyframe)
     }
 
+    pub(crate) fn bitrate(&mut self, target: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.inner.bitrate(target);
+        #[cfg(windows)]
+        {
+            let _ = target;
+            false
+        }
+    }
+
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }

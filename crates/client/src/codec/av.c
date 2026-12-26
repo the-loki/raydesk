@@ -105,6 +105,14 @@ fail:
     return NULL;
 }
 
+int rd_bitrate(Video *v, int bitrate) {
+    AVCodecContext *c = v->ctx;
+    if (v->hardware) return 0;
+    c->bit_rate = c->rc_max_rate = bitrate;
+    c->rc_buffer_size = bitrate * 2 / c->framerate.num;
+    return 1;
+}
+
 int rd_encode(Video *v, const uint8_t *pixels, int keyframe, const uint8_t **out) {
     AVFrame *f = v->frame;
     if (pixels && av_frame_make_writable(f) < 0) return -1;

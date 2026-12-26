@@ -127,9 +127,9 @@ impl Session {
         let mut peer = Peer::new(start, &signal).await?;
         let pc = peer.pc.clone();
         let (video, mut tracks) = mpsc::channel(1);
-        pc.on_track(Box::new(move |track, _, _| {
+        pc.on_track(Box::new(move |track, receiver, _| {
             if track.kind() == RTPCodecType::Video {
-                let _ = video.try_send(track);
+                let _ = video.try_send((track, receiver));
             }
             Box::pin(async {})
         }));
@@ -147,7 +147,7 @@ impl Session {
                 "pointer",
                 Some(RTCDataChannelInit {
                     ordered: Some(false),
-                    max_retransmits: Some(0),
+                    max_packet_life_time: Some(35),
                     ..Default::default()
                 }),
             )
@@ -157,7 +157,7 @@ impl Session {
                 crate::repair::CHANNEL,
                 Some(RTCDataChannelInit {
                     ordered: Some(false),
-                    max_retransmits: Some(0),
+                    max_packet_life_time: Some(40),
                     ..Default::default()
                 }),
             )
@@ -175,10 +175,14 @@ impl Session {
         timeout(Duration::from_secs(30), peer.negotiate(&mut signal, true)).await??;
         let (connected, live) = oneshot::channel();
         let stream = async {
-            let track = timeout(Duration::from_secs(90), tracks.recv())
+            let (track, receiver) = timeout(Duration::from_secs(90), tracks.recv())
                 .await?
                 .context("远端未提供桌面画面")?;
-            video::receive(track, pc.clone(), self.frame, self.events.clone(), blocks).await
+            tokio::select! {
+                result=video::receive(track, pc.clone(), self.frame, self.events.clone(), blocks)=> result,
+                // Let the report interceptor consume sender timing for RTT feedback.
+                _=async {while receiver.read_rtcp().await.is_ok() {}}=>Ok(()),
+            }
         };
         let interaction = async {
             live.await?;

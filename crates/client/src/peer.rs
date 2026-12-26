@@ -6,17 +6,22 @@ use tokio::sync::watch;
 use webrtc::{
     api::{
         APIBuilder,
-        interceptor_registry::register_default_interceptors,
+        interceptor_registry::configure_twcc_receiver_only,
         media_engine::{MIME_TYPE_H264, MediaEngine},
         setting_engine::SettingEngine,
     },
     ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
-    interceptor::registry::Registry,
+    interceptor::{
+        nack::responder::Responder,
+        registry::Registry,
+        report::{receiver::ReceiverReport, sender::SenderReport},
+    },
     peer_connection::{
         RTCPeerConnection, configuration::RTCConfiguration,
         peer_connection_state::RTCPeerConnectionState as State,
         policy::ice_transport_policy::RTCIceTransportPolicy,
     },
+    rtp_transceiver::RTCPFeedback,
     rtp_transceiver::rtp_codec::{
         RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability, RTPCodecType,
     },
@@ -55,7 +60,23 @@ impl Peer {
             RTPCodecType::Video,
             None,
         )?;
-        let registry = register_default_interceptors(Registry::new(), &mut media)?;
+        // The viewer requests a gap once, immediately. A second, periodic NACK
+        // generator would keep requesting expired frames during congestion.
+        for parameter in ["", "pli"] {
+            media.register_feedback(
+                RTCPFeedback {
+                    typ: "nack".into(),
+                    parameter: parameter.into(),
+                },
+                RTPCodecType::Video,
+            );
+        }
+        let mut registry = Registry::new();
+        registry.add(Box::new(Responder::builder().with_log2_size(9)));
+        let interval = std::time::Duration::from_millis(250);
+        registry.add(Box::new(ReceiverReport::builder().with_interval(interval)));
+        registry.add(Box::new(SenderReport::builder().with_interval(interval)));
+        let registry = configure_twcc_receiver_only(registry, &mut media)?;
         let mut ice_servers = vec![];
         for entry in start["iceServers"].as_array().context("无效的网络配置")? {
             ice_servers.push(RTCIceServer {

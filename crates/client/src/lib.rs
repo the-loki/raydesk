@@ -4,6 +4,7 @@ pub mod host;
 mod input_wire;
 mod peer;
 pub mod platform;
+mod rate;
 mod repair;
 mod signal;
 pub mod transfer;

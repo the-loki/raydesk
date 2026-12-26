@@ -13,6 +13,7 @@ unsafe extern "C" {
         nvenc: i32,
         va_device: *const c_char,
     ) -> *mut c_void;
+    fn rd_bitrate(c: *mut c_void, bitrate: u32) -> i32;
     fn rd_encode(c: *mut c_void, pixels: *const u8, keyframe: i32, out: *mut *const u8) -> i32;
     fn rd_decoder() -> *mut c_void;
     fn rd_decode(
@@ -79,6 +80,10 @@ impl Codec {
         let cpu = unsafe { rd_encoder(w, h, fps, bitrate, 0, ptr::null()) };
         ensure!(!cpu.is_null(), "libx264 unavailable");
         Ok((Self(cpu), "x264"))
+    }
+
+    pub(super) fn bitrate(&mut self, target: u32) -> bool {
+        unsafe { rd_bitrate(self.0, target) == 1 }
     }
 
     pub(super) fn encode(&mut self, frame: Option<&Frame>, keyframe: bool) -> Result<Bytes> {

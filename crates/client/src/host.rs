@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -22,6 +22,7 @@ use webrtc::{
     data_channel::RTCDataChannel,
     media::Sample,
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
+    rtcp::receiver_report::ReceiverReport,
     rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack,
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
     rtp_transceiver::rtp_sender::RTCRtpSender,
@@ -223,13 +224,23 @@ async fn stream(
     let keyframe = Arc::new(AtomicBool::new(true));
     let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
+    let limit = options.mbps.clamp(1, 100) * 1_000_000;
+    let mut rate = crate::rate::Rate::new(limit);
+    let target = Arc::new(AtomicU32::new(rate.initial()));
+    let bitrate = target.clone();
     let mut worker =
-        tokio::task::spawn_blocking(move || produce(capture, options, tx, force, wake));
+        tokio::task::spawn_blocking(move || produce(capture, options, tx, force, wake, bitrate));
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
             feedback=sender.read_rtcp()=>{
                 let (packets,_)=feedback?;
+                for p in &packets {
+                    if let Some(rr)=p.as_any().downcast_ref::<ReceiverReport>()
+                        && let Some(report)=rr.reports.first() {
+                        target.store(rate.feedback(report),Ordering::Relaxed);
+                    }
+                }
                 if packets.iter().any(|p|p.as_any().is::<TransportLayerNack>()) {
                     repair_until = Instant::now() + Duration::from_secs(5);
                 }
@@ -267,6 +278,7 @@ fn produce(
     tx: mpsc::Sender<Sample>,
     force: Arc<AtomicBool>,
     wake: std::sync::mpsc::Receiver<Instant>,
+    target: Arc<AtomicU32>,
 ) -> Result<()> {
     ensure!(
         (1..=120).contains(&options.fps) && (1..=100).contains(&options.mbps),
@@ -276,9 +288,11 @@ fn produce(
     let mut next = Instant::now();
     let mut last = next - period;
     let mut encoder: Option<Encoder> = None;
+    let mut bitrate = target.load(Ordering::Relaxed);
     let mut initial_refresh = true;
     let mut start = Instant::now();
     let mut samples = 0;
+    let mut encoded = 0u64;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
     while !tx.is_closed() {
         let wait = next.saturating_duration_since(Instant::now());
@@ -297,6 +311,16 @@ fn produce(
         let Ok(slot) = tx.try_reserve() else { continue };
         let frame = capture.frame()?;
         let grabbed = Instant::now();
+        let desired = target.load(Ordering::Relaxed);
+        if frame.is_some() && desired != bitrate {
+            bitrate = desired;
+            if let Some(enc) = encoder.as_mut()
+                && !enc.bitrate(bitrate)
+            {
+                encoder = None;
+            }
+            force.store(true, Ordering::Relaxed);
+        }
         if let Some(frame) = &frame
             && encoder
                 .as_ref()
@@ -307,13 +331,7 @@ fn produce(
             } else {
                 Acceleration::Auto
             };
-            let enc = Encoder::new(
-                frame.width,
-                frame.height,
-                options.fps,
-                options.mbps * 1_000_000,
-                acc,
-            )?;
+            let enc = Encoder::new(frame.width, frame.height, options.fps, bitrate, acc)?;
             eprintln!(
                 "H.264 {} {}x{} {}fps",
                 enc.backend, frame.width, frame.height, options.fps
@@ -338,6 +356,7 @@ fn produce(
         if samples > 0 {
             initial_refresh = false;
         }
+        encoded += data.len() as u64;
         slot.send(Sample {
             data,
             duration: now - last,
@@ -349,12 +368,14 @@ fn produce(
         codec += grabbed.elapsed();
         if start.elapsed() >= Duration::from_secs(5) {
             eprintln!(
-                "fps={:.1} capture={:.2}ms encode={:.2}ms",
+                "fps={:.1} capture={:.2}ms encode={:.2}ms video={:.2}Mbit/s",
                 samples as f64 / start.elapsed().as_secs_f64(),
                 (grab / samples).as_secs_f64() * 1000.,
-                (codec / samples).as_secs_f64() * 1000.
+                (codec / samples).as_secs_f64() * 1000.,
+                encoded as f64 * 8e-6 / start.elapsed().as_secs_f64(),
             );
             start = Instant::now();
+            encoded = 0;
             (samples, grab, codec) = (0, Duration::ZERO, Duration::ZERO);
         }
     }
