@@ -389,8 +389,14 @@ fn produce(
             } else {
                 Acceleration::Auto
             };
-            let enc =
-                Encoder::with_format(frame.width, frame.height, options.fps, bitrate, acc, format)?;
+            let enc = Encoder::reopen(
+                &mut encoder,
+                (frame.width, frame.height),
+                options.fps,
+                bitrate,
+                acc,
+                format,
+            )?;
             eprintln!(
                 "{} {} {}x{} {}fps",
                 format.name(),
@@ -399,7 +405,6 @@ fn produce(
                 frame.height,
                 options.fps
             );
-            encoder = Some(enc);
             force.store(true, Ordering::Relaxed);
         }
         let Some(enc) = encoder.as_mut() else {

@@ -81,6 +81,27 @@ fn fit(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 }
 
 impl Encoder {
+    pub(crate) fn reopen(
+        slot: &mut Option<Self>,
+        (width, height): (u32, u32),
+        fps: u32,
+        bitrate: u32,
+        acceleration: Acceleration,
+        format: VideoFormat,
+    ) -> Result<&mut Self> {
+        // Closing a previous session after opening the next one can bring
+        // down the NVENC worker while it is still processing the new input.
+        drop(slot.take());
+        Ok(slot.insert(Self::with_format(
+            width,
+            height,
+            fps,
+            bitrate,
+            acceleration,
+            format,
+        )?))
+    }
+
     pub fn new(
         width: u32,
         height: u32,

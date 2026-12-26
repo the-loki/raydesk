@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+#[ignore = "needs an NVIDIA H.264 encoder"]
+fn nvenc_handles_full_and_half_size_transitions_in_one_viewer() -> Result<()> {
+    let mut decoder = Decoder::new()?;
+    let mut encoder = None;
+    let source = Captured {
+        width: 1920,
+        height: 1080,
+        bgra: [0, 10, 227, 255].repeat(1920 * 1080).into(),
+    };
+    let small = Captured {
+        width: 960,
+        height: 540,
+        bgra: [0, 10, 227, 255].repeat(960 * 540).into(),
+    };
+    for frame in [&source, &small, &source] {
+        let enc = Encoder::reopen(
+            &mut encoder,
+            (frame.width, frame.height),
+            60,
+            1_000_000,
+            Acceleration::Nvidia,
+            VideoFormat::H264,
+        )?;
+        for n in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            let packet = enc.encode(frame, n == 0)?;
+            let out = decoder.decode(&packet)?.unwrap();
+            assert_eq!((out.width, out.height), (frame.width, frame.height));
+            assert!(out.bgra[2] > 190);
+        }
+    }
+    Ok(())
+}
+
 fn tiles(n: u32) -> Bytes {
     let mut rows = Vec::with_capacity(640 * 360 * 4);
     for y in 0..15 {
