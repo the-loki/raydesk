@@ -125,6 +125,78 @@ async fn saved_account_survives_restart_and_logout_invalidates_only_that_session
 }
 
 #[tokio::test]
+async fn changing_password_preserves_the_profile_and_signs_out_all_own_sessions() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let account = s.register("alice").await;
+    let other = s.register("bruce").await;
+    let before = s.me(&account).await;
+    let old = "test-passphrase-long";
+    let new = "  another passphrase with spaces ";
+    let login = |password| {
+        s.post(
+            "/api/login",
+            "",
+            json!({"name":"alice","password":password}),
+        )
+    };
+    let second = login(old).await;
+    let second = second.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let change = |current, next| json!({"currentPassword":current,"newPassword":next});
+    for (cookie, current, next, status) in [
+        ("", old, new, StatusCode::UNAUTHORIZED),
+        (
+            account.as_str(),
+            "wrong password",
+            new,
+            StatusCode::FORBIDDEN,
+        ),
+        (&account, old, "short", StatusCode::BAD_REQUEST),
+        (&account, old, old, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            s.post("/api/password", cookie, change(current, next))
+                .await
+                .status(),
+            status
+        );
+    }
+    assert_eq!(s.me(second).await, before);
+    let changed = s.post("/api/password", &account, change(old, new)).await;
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    assert!(
+        changed.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    for cookie in [account.as_str(), second] {
+        assert_eq!(
+            s.get("/api/me", cookie).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(s.me(&other).await["name"], "bruce");
+    assert_eq!(login(old).await.status(), StatusCode::UNAUTHORIZED);
+    let fresh = login(new).await;
+    assert_eq!(fresh.status(), StatusCode::OK);
+    assert_eq!(
+        s.me(fresh.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap())
+            .await,
+        before
+    );
+}
+
+#[tokio::test]
 async fn only_the_owner_can_invite_and_remove_members_and_codes_are_single_use() {
     let s = Server::start(Path::new(":memory:")).await;
     let owner = s.register("alice").await;

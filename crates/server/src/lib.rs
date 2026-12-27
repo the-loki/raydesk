@@ -93,6 +93,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
     Ok(Router::new()
         .route("/api/register", post(register))
         .route("/api/login", post(login))
+        .route("/api/password", post(change_password))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/session", get(current_session))
@@ -179,6 +180,30 @@ struct Credentials {
     signup_key: Option<String>,
 }
 
+fn validate_password(password: &str) -> Result<()> {
+    if password.chars().count() < 12 || password.len() > 256 {
+        return Err(Error(
+            StatusCode::BAD_REQUEST,
+            "密码至少需要 12 个字符，最多 256 字节",
+        ));
+    }
+    Ok(())
+}
+
+fn hash_password(password: &str) -> Result<String> {
+    Argon2::default()
+        .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+        .map(|h| h.to_string())
+        .map_err(|_| INTERNAL)
+}
+
+fn matches_password(password: &str, hash: &str) -> Result<bool> {
+    let stored = PasswordHash::new(hash).map_err(|_| INTERNAL)?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &stored)
+        .is_ok())
+}
+
 async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
     if app.config.signup_key.is_some() && app.config.signup_key != input.signup_key {
         return Err(Error(StatusCode::FORBIDDEN, "请向服务管理员索取注册码"));
@@ -194,19 +219,11 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
             "账号需要 3 到 32 个字母、数字、汉字或 ._-",
         ));
     }
-    if input.password.chars().count() < 12 || input.password.len() > 256 {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "密码至少需要 12 个字符，最多 256 字节",
-        ));
-    }
+    validate_password(&input.password)?;
     let permit = app.capacity(name)?;
     let hash = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        Argon2::default()
-            .hash_password(input.password.as_bytes(), &SaltString::generate(&mut OsRng))
-            .map(|h| h.to_string())
-            .map_err(|_| INTERNAL)
+        hash_password(&input.password)
     })
     .await
     .map_err(|_| INTERNAL)??;
@@ -299,21 +316,76 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
         )
         .optional()?
         .ok_or(AUTH)?;
-    tokio::task::spawn_blocking(move || {
+    let checked = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let stored = PasswordHash::new(&hash).map_err(|_| INTERNAL)?;
-        Argon2::default()
-            .verify_password(input.password.as_bytes(), &stored)
-            .map_err(|_| AUTH)
+        if !matches_password(&input.password, &hash)? {
+            return Err(AUTH);
+        }
+        Ok(hash)
     })
     .await
     .map_err(|_| INTERNAL)??;
+    let db = app.db.lock().map_err(|_| INTERNAL)?;
+    // A concurrent password change can complete while verification runs.
+    if !db.query_row(
+        "SELECT password=? FROM accounts WHERE id=?",
+        params![checked, id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(AUTH);
+    }
     app.attempts
         .lock()
         .map_err(|_| INTERNAL)?
         .remove(&input.name.trim().to_ascii_lowercase());
-    let db = app.db.lock().map_err(|_| INTERNAL)?;
     new_session(&db, id)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasswordChange {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<PasswordChange>,
+) -> Result<Response> {
+    let (id, name, hash): (_, String, String) = {
+        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let id = account(&db, &headers)?;
+        db.query_row("SELECT name,password FROM accounts WHERE id=?", [id], |r| {
+            Ok((id, r.get(0)?, r.get(1)?))
+        })?
+    };
+    validate_password(&input.new_password)?;
+    if input.current_password == input.new_password {
+        return Err(Error(StatusCode::BAD_REQUEST, "新密码应与当前密码不同"));
+    }
+    let permit = app.capacity(&name)?;
+    let replacement = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if !matches_password(&input.current_password, &hash)? {
+            return Err(Error(StatusCode::FORBIDDEN, "当前密码不正确"));
+        }
+        hash_password(&input.new_password)
+    })
+    .await
+    .map_err(|_| INTERNAL)??;
+    let mut db = app.db.lock().map_err(|_| INTERNAL)?;
+    let tx = db.transaction()?;
+    if account(&tx, &headers)? != id {
+        return Err(AUTH);
+    }
+    tx.execute(
+        "UPDATE accounts SET password=? WHERE id=?",
+        params![replacement, id],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE account=?", [id])?;
+    tx.commit()?;
+    Ok(clear_cookie())
 }
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
@@ -321,14 +393,18 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> 
         .lock()
         .map_err(|_| INTERNAL)?
         .execute("DELETE FROM sessions WHERE token=?", [session(&headers)?])?;
-    Ok((
+    Ok(clear_cookie())
+}
+
+fn clear_cookie() -> Response {
+    (
         [(
             header::SET_COOKIE,
             "raydesk=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0",
         )],
         StatusCode::NO_CONTENT,
     )
-        .into_response())
+        .into_response()
 }
 
 async fn boundary(
