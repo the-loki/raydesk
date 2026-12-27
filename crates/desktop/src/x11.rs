@@ -1,3 +1,4 @@
+use super::remote::Rectangle;
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::Window;
@@ -42,22 +43,23 @@ impl Output {
     }
 
     fn active(&mut self, bounds: Option<Rectangle>) -> Option<&Presenter> {
-        let coords = |r: Rectangle| (r.x, r.y, r.width, r.height);
         if self
             .surface
             .as_ref()
-            .is_some_and(|s| Some(coords(s.rect)) != bounds.map(coords))
+            .is_some_and(|s| Some(s.rect) != bounds)
         {
             self.surface = None;
         }
         self.surface.as_ref()
     }
+}
 
-    pub fn targets(&self) -> Option<[DisplayBuffer; 2]> {
+impl super::remote::Output for Output {
+    fn targets(&self) -> Option<[DisplayBuffer; 2]> {
         self.surface.as_ref()?.targets.clone()
     }
 
-    pub fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
+    fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
         if let Some(current) = self.active(bounds) {
             if current.latest.send(image.clone()).is_ok() {
                 return true;
@@ -85,7 +87,7 @@ impl Output {
     }
 
     // Publish the first picture with the GPUI frame that installs its input handlers.
-    pub fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool {
+    fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool {
         if self.active(bounds).is_some() {
             return true;
         }
@@ -100,7 +102,9 @@ impl Output {
         }
         false
     }
+}
 
+impl Output {
     fn start(&mut self, rect: Rectangle, image: &Bytes) -> Result<()> {
         let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
         let mut surface = Surface::new(self.window, rect, prefer_pixmap)?;

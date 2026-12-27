@@ -7,7 +7,7 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle,
     backend::Backend,
     delegate_noop, event_created_child,
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::WlDataDeviceManager,
@@ -31,6 +31,7 @@ pub struct Selection {
     device: WlDataDevice,
     seat: WlSeat,
     queue: EventQueue<Offers>,
+    globals: GlobalList,
     conn: Connection,
     _platform: Rc<dyn Platform>,
 }
@@ -55,9 +56,15 @@ impl Selection {
             device,
             seat,
             queue,
+            globals,
             conn,
             _platform: platform,
         }))
+    }
+    pub fn video(&self, w: &Window) -> Option<Box<dyn super::remote::Output>> {
+        super::wayland::Output::new(w, &self.conn, &self.globals, self._platform.clone())
+            .ok()
+            .map(|output| Box::new(output) as _)
     }
     pub fn dispatch(&mut self) {
         let _ = self.queue.dispatch_pending(&mut self.offers);

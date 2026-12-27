@@ -7,6 +7,8 @@ mod remote;
 mod selection;
 mod sharing;
 #[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
 mod x11;
 
 use field::Field;
@@ -110,6 +112,8 @@ struct Desk {
     revision: u64,
     remote: Option<Remote>,
     #[cfg(target_os = "linux")]
+    video: Option<Box<dyn remote::Output>>,
+    #[cfg(target_os = "linux")]
     selection: Option<selection::Selection>,
     sharing: Option<sharing::Sharing>,
 }
@@ -179,6 +183,8 @@ impl Desk {
             dialog: None,
             revision: 0,
             remote: None,
+            #[cfg(target_os = "linux")]
+            video: None,
             #[cfg(target_os = "linux")]
             selection: selection::Selection::new(w, _platform).ok().flatten(),
             sharing: None,
@@ -430,7 +436,12 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if let Some(remote) = &mut self.remote {
-            remote.render(w, cx)
+            remote.render(
+                w,
+                cx,
+                #[cfg(target_os = "linux")]
+                &mut self.video,
+            )
         } else if let Some(share) = &self.sharing {
             share.render(&self.server, self.busy, cx)
         } else if let Some(dialog) = &self.dialog {

@@ -43,7 +43,7 @@ pub(super) fn convert(
 // A published image keeps it read-only until all readers let go.
 #[derive(Clone)]
 pub struct DisplayBuffer {
-    map: Arc<Mutex<Arc<MmapMut>>>,
+    map: Arc<Mutex<Option<Arc<MmapMut>>>>,
     address: usize,
     len: usize,
 }
@@ -65,7 +65,7 @@ impl DisplayBuffer {
         Self {
             address: map.as_ptr() as usize,
             len: map.len() - Self::PADDING,
-            map: Arc::new(Mutex::new(Arc::new(map))),
+            map: Arc::new(Mutex::new(Some(Arc::new(map)))),
         }
     }
 
@@ -77,12 +77,21 @@ impl DisplayBuffer {
         self.len
     }
 
+    /// Prevent stale decoder handles from writing after the presenter stops
+    /// tracking releases. Existing read-only images retain their mapping.
+    pub fn retire(&self) {
+        self.map.lock().unwrap().take();
+    }
+
     /// The writable slice includes padding. Readers see just the pixels.
     pub fn write(&self, fill: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<Option<Bytes>> {
         let Ok(mut owner) = self.map.try_lock() else {
             return Ok(None);
         };
-        let Some(pixels) = Arc::get_mut(&mut owner) else {
+        let Some(owner) = owner.as_mut() else {
+            return Ok(None);
+        };
+        let Some(pixels) = Arc::get_mut(owner) else {
             return Ok(None);
         };
         fill(pixels)?;

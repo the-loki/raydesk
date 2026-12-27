@@ -8,6 +8,29 @@ use raydesk_shared::Device;
 use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 
+#[cfg(target_os = "linux")]
+use {bytes::Bytes, raydesk_client::codec::DisplayBuffer};
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Rectangle {
+    pub x: i16,
+    pub y: i16,
+    pub width: u16,
+    pub height: u16,
+    pub source: (u32, u32),
+}
+
+#[cfg(target_os = "linux")]
+pub(super) trait Output {
+    fn compositor_scales(&self) -> bool {
+        false
+    }
+    fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool;
+    fn targets(&self) -> Option<[DisplayBuffer; 2]>;
+    fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool;
+}
+
 pub(super) struct Remote {
     _session: Task<()>,
     name: String,
@@ -15,8 +38,6 @@ pub(super) struct Remote {
     files: mpsc::Sender<Transfer>,
     image: Option<Arc<RenderImage>>,
     pixels: Option<bytes::Bytes>,
-    #[cfg(target_os = "linux")]
-    x11: Option<x11::Output>,
     dimensions: (u32, u32),
     modifiers: Modifiers,
     seq: u32,
@@ -39,6 +60,14 @@ impl Desk {
         };
         if self.remote.is_some() {
             return;
+        }
+        #[cfg(target_os = "linux")]
+        if self.video.is_none() {
+            self.video = self
+                .selection
+                .as_ref()
+                .and_then(|s| s.video(w))
+                .or_else(|| x11::Output::new(w).map(|o| Box::new(o) as _));
         }
         let mut view = viewer::connect(user.clone(), device.id, HostOptions::default().inbox);
         let input = view.input.clone();
@@ -66,8 +95,8 @@ impl Desk {
                                 view.set_viewport(pixels(width), pixels(height));
                                 #[cfg(target_os = "linux")]
                                 let presented = {
-                                    let bounds = r.native_rect(w);
-                                    r.x11.as_mut().is_some_and(|o| {
+                                    s.video.as_mut().is_some_and(|o| {
+                                        let bounds = r.native_rect(w, o.compositor_scales());
                                         let shown = o.frame(bounds, &f.bgra);
                                         view.set_targets(o.targets());
                                         shown
@@ -137,8 +166,6 @@ impl Desk {
             files,
             image: None,
             pixels: None,
-            #[cfg(target_os = "linux")]
-            x11: x11::Output::new(w),
             dimensions: (0, 0),
             modifiers: Modifiers::default(),
             seq: 0,
@@ -174,6 +201,10 @@ impl Desk {
 
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut r) = self.remote.take() {
+            #[cfg(target_os = "linux")]
+            if let Some(o) = &mut self.video {
+                o.render(None, None);
+            }
             r.reset();
             if let Some(old) = r.image.take() {
                 cx.drop_image(old, Some(w))
@@ -437,46 +468,58 @@ impl Remote {
     }
 
     #[cfg(target_os = "linux")]
-    fn native_rect(&self, w: &Window) -> Option<x11rb::protocol::xproto::Rectangle> {
+    fn native_rect(&self, w: &Window, compositor_scales: bool) -> Option<Rectangle> {
         if self.overlay
-            || self.panel
+            || (self.panel && !compositor_scales)
             || (w.is_fullscreen() && self.message().is_some())
             || self.dimensions.0 == 0
         {
             return None;
         }
         let area = self.area(w);
-        let pixels = |p: Pixels| (f32::from(p) * w.scale_factor()).round();
+        let scale = if compositor_scales {
+            1.
+        } else {
+            w.scale_factor()
+        };
+        let pixels = |p: Pixels| (f32::from(p) * scale).round();
         let width = pixels(area.size.width) as u32;
         let height = pixels(area.size.height) as u32;
         let (src_w, src_h) = self.dimensions;
-        if (width, height) != self.dimensions
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if !compositor_scales
+            && (width, height) != self.dimensions
             && ((width, height) != (2 * src_w, 2 * src_h)
                 || raydesk_client::codec::frame_len(width, height).is_err())
         {
             return None;
         }
-        Some(x11rb::protocol::xproto::Rectangle {
+        Some(Rectangle {
             x: pixels(area.left()) as i16,
             y: pixels(area.top()) as i16,
-            width: width as u16,
-            height: height as u16,
+            width: width.try_into().ok()?,
+            height: height.try_into().ok()?,
+            source: self.dimensions,
         })
     }
 
-    pub fn render(&mut self, w: &Window, cx: &Context<Desk>) -> Div {
+    pub fn render(
+        &mut self,
+        w: &Window,
+        cx: &Context<Desk>,
+        #[cfg(target_os = "linux")] video: &mut Option<Box<dyn Output>>,
+    ) -> Div {
         let full = w.is_fullscreen();
         self.overlay &= full;
         let picture = self.ready && self.dimensions.0 > 0;
         #[cfg(target_os = "linux")]
-        let direct = {
-            let bounds = self.native_rect(w);
-            picture
-                && self
-                    .x11
-                    .as_mut()
-                    .is_some_and(|o| o.render(bounds, self.pixels.as_ref()))
-        };
+        let direct = picture
+            && video.as_mut().is_some_and(|o| {
+                let bounds = self.native_rect(w, o.compositor_scales());
+                o.render(bounds, self.pixels.as_ref())
+            });
         #[cfg(not(target_os = "linux"))]
         let direct = false;
         if picture

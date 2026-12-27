@@ -178,6 +178,16 @@ RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render e
 
 三种 Wayland 主控都验证了远端应用收到 Ctrl+V 的实际内容，以及文本、图片、文件的双向交换。主控在窗口创建时登记 Wayland 数据设备，收到焦点后只保存可用格式，用户主动发送时才从当前选择读取。无法使用普通本机剪贴板接口时，主控使用 `wl-clipboard`。被控端若被桌面门户拒绝剪贴板授权，不启用该路径。
 
+Wayland 主控可在独立的[子表面](https://wayland.freedesktop.org/docs/html/apa.html)提交视频。子表面的输入区域为空，GPUI 接收全部键鼠事件。通过 [wp_viewporter](https://wayland.app/protocols/viewporter) 按窗口中的逻辑坐标设置位置与大小。三个共享缓冲区轮换使用，合成器释放前保持只读。表面隐藏或尺寸改变时，解码线程持有的旧映射停止接受写入。不支持所需协议时仍可使用 GPUI 纹理。
+
+```sh
+./dev env EXPECT_WAYLAND_SHM=1 CYCLES=12 xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native
+./dev env RAYDESK_WAYLAND_SHM=0 xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh sway-viewer
+```
+
+第一项检查共享呈现和直接解码。第二项强制使用 GPUI 纹理。两项都会开合文件面板，检查视频面积和输入，逐次验证断开后设备列表重新可见。最后一项用 X11 被控端和 Sway 内的 GPUI 主控，在外层虚拟显示器观察最终像素。主控合成器采用 Pixman，测试环境约 60 Hz，即使被控端编码 120 FPS 也应以实际观察到的帧率为准。
+
 本次容器中的 GNOME 将 Ctrl+Alt+Esc 分配给了系统面板切换，故用 Ctrl+Shift+F12 断开。其他桌面使用 Ctrl+Alt+Esc。两种快捷键之外，均可使用工具栏的「断开」。
 
 ## 硬件编码与回退

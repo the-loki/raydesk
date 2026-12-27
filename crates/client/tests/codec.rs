@@ -76,6 +76,19 @@ fn decoding_reuses_only_matching_released_display_buffers() {
     let next = show(true, 320);
     assert!(targets[0].contains(&next));
     assert!(back[0] > 180);
+    let obsolete = targets[0].clone();
+    targets[0].retire();
+    assert!(next[2] > 180);
+    drop(next);
+    assert!(
+        obsolete
+            .write(|_| panic!("retired mapping reused"))
+            .unwrap()
+            .is_none()
+    );
+    drop(back);
+    let after_resize = show(false, 320);
+    assert!(targets[1].contains(&after_resize));
 }
 
 #[test]

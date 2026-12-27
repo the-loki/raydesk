@@ -51,6 +51,19 @@ def clipboard(work):
     assert len(y)>100
     def click(dx):
         xdo("mousemove", int((x.min()+x.max())/2) - dx, int((y.min()+y.max())/2), "click", 1)
+    def red_area():
+        image=np.asarray(screen())[:,:,:3]
+        return int(((image[:,:,0]>170)&(image[:,:,1]<90)&(image[:,:,2]<90)).sum())
+    original=red_area()
+    click(136)
+    wait_for(lambda:original*.2 < red_area() < original*.88)
+    click(136)
+    wait_for(lambda:red_area()>.96*original)
+    xdo("mousemove",520,385,"click",1)
+    wait_for(lambda:pixel(1))
+    xdo("key","x")
+    wait_for(lambda:pixel(0))
+    print("The video followed the file panel and accepted mouse and keyboard input again.")
     text = "Wayland 主控输入".encode()
     sp.run(["wl-copy","--type","text/plain;charset=utf-8"], input=text, check=True, timeout=4)
     wait_for(lambda: text in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
@@ -130,18 +143,34 @@ def exercise(app, work):
     wait_for(lambda: pixel(0), 5)
     screen().save(ART / f"{prefix}-control.png")
     clipboard(work)
-    xdo("key", "ctrl+shift+F12" if desktop == "GNOME" else "ctrl+alt+Escape")
-    wait_for(lambda: not pixel(0))
+    cycles=int(os.getenv("CYCLES","3"))
+    for n in range(cycles):
+        if n:
+            xdo("key","Return")
+            wait_for(lambda:pixel(0),10)
+            xdo("mousemove",520,385,"click",1)
+            wait_for(lambda:pixel(1))
+            xdo("key","x")
+            wait_for(lambda:pixel(0))
+        xdo("key","ctrl+shift+F12" if desktop == "GNOME" else "ctrl+alt+Escape")
+        wait_for(lambda:min(screen().getpixel((352,320))[:3])>210,3)
+    print(f"Clean video teardown after {cycles} sessions.")
     print("GPUI native Wayland video, mouse, keyboard and disconnect passed.")
 
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    with network(work) as ice, server(work, ice) as url, x11_host(work, url), process(
-        BIN / "raydesk", env={"RAYDESK_SERVER": url, "HOME": str(work), "RAYDESK_RENDER_LOG": "1"}
+    log=work/"viewer.log"
+    with network(work) as ice, server(work, ice) as url, x11_host(work, url), log.open("w") as errors, process(
+        BIN / "raydesk", env={"RAYDESK_SERVER": url, "HOME": str(work), "RAYDESK_RENDER_LOG": "1"},stderr=errors
     ) as app:
         try:
             exercise(app, work)
+            if os.getenv("EXPECT_WAYLAND_SHM"):
+                trace=log.read_text()
+                assert "Wayland shared video" in trace and "Wayland direct decode" in trace, "Missing native video"
         except Exception:
             screen().save(ART / f"{prefix}-failure.png")
             raise
+        finally:
+            print(log.read_text())
