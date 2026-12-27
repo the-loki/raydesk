@@ -10,12 +10,13 @@ fn main() -> Result<()> {
         Some("cpu") => Acceleration::Software,
         _ => Acceleration::Auto,
     };
-    let factor = if std::env::args().any(|arg| arg == "--4k") {
-        2
+    let (w, h, factor) = if std::env::args().any(|arg| arg == "--laptop") {
+        (1366, 768, 1)
+    } else if std::env::args().any(|arg| arg == "--4k") {
+        (3840, 2160, 2)
     } else {
-        1
+        (1920, 1080, 1)
     };
-    let (w, h) = (1920 * factor, 1080 * factor);
     let (width, height) = if std::env::args().any(|arg| arg == "--window") {
         (1040, 585)
     } else if std::env::args().any(|arg| arg == "--half") {
@@ -36,7 +37,7 @@ fn main() -> Result<()> {
     for i in 0..630 {
         pixels.rotate_left(32 * 4);
         let col = (i * 12) % (w - 480);
-        for y in 320 * factor..640 * factor {
+        for y in h / 2 - 220 * factor..h / 2 + 100 * factor {
             let offset = ((y * w + col) * 4) as usize;
             pixels[offset..offset + 480 * 4].fill(if i % 2 == 0 { 0 } else { 255 });
         }

@@ -136,26 +136,61 @@ impl Decoder {
         let (width, height) = yuv.dimensions();
         let (width, height) = (width as u32, height as u32);
         frame_len(width, height)?;
+        ensure!(
+            width.is_multiple_of(2) && height.is_multiple_of(2),
+            "invalid I420 dimensions"
+        );
         let target = fit(width, height, max_w, max_h);
         display::convert(target, buffers, |out| {
             let bgra = &mut out[..(target.0 * target.1 * 4) as usize];
-            if (target.0 * 2, target.1 * 2) == (width, height) {
-                half(&yuv, target.0, bgra);
-            } else if target != (width, height) {
-                resize(&yuv, target, bgra);
-            } else {
-                yuv.write_rgba8(bgra);
-                for p in bgra.as_chunks_mut::<4>().0.iter_mut() {
-                    p.swap(0, 2)
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") {
+                #[target_feature(enable = "avx2")]
+                fn accelerated(yuv: &impl YUVSource, target: (u32, u32), bgra: &mut [u8]) {
+                    render(yuv, target, bgra);
                 }
+                unsafe { accelerated(&yuv, target, bgra) };
+                return Ok(());
             }
+            render(&yuv, target, bgra);
             Ok(())
         })
     }
 }
 
+#[inline(always)]
+fn render(yuv: &impl YUVSource, target: (u32, u32), bgra: &mut [u8]) {
+    let (w, h) = yuv.dimensions();
+    let source = (w as u32, h as u32);
+    if (target.0 * 2, target.1 * 2) == source {
+        half(yuv, target.0, bgra);
+    } else if target != source {
+        resize(yuv, target, bgra);
+    } else {
+        pairs(yuv, bgra);
+    }
+}
+
+// Write each pair directly to the display, including screens whose width
+// is not a multiple of eight. The decoder's planes have independent strides.
+#[inline(always)]
+fn pairs(yuv: &impl YUVSource, bgra: &mut [u8]) {
+    let (w, _) = yuv.dimensions();
+    let (ys, us, vs) = yuv.strides();
+    for (row, out) in bgra.chunks_exact_mut(w * 4).enumerate() {
+        let y = yuv.y()[row * ys..row * ys + w].as_chunks::<2>().0;
+        let u = &yuv.u()[row / 2 * us..row / 2 * us + w / 2];
+        let v = &yuv.v()[row / 2 * vs..row / 2 * vs + w / 2];
+        for (i, pixels) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            pixels[..4].copy_from_slice(&color(y[i][0], u[i], v[i]));
+            pixels[4..].copy_from_slice(&color(y[i][1], u[i], v[i]));
+        }
+    }
+}
+
 // An I420 chroma pair already covers exactly one output pixel at half size.
 // Average its four luma samples before the limited-range BT.601 conversion.
+#[inline(always)]
 fn half(yuv: &impl YUVSource, width: u32, bgra: &mut [u8]) {
     let (ys, us, vs) = yuv.strides();
     let w = width as usize;
@@ -173,6 +208,7 @@ fn half(yuv: &impl YUVSource, width: u32, bgra: &mut [u8]) {
     }
 }
 
+#[inline(always)]
 fn color(y: u8, u: u8, v: u8) -> [u8; 4] {
     let y = 298 * (i32::from(y) - 16);
     let u = i32::from(u) - 128;
@@ -187,6 +223,7 @@ fn color(y: u8, u: u8, v: u8) -> [u8; 4] {
 }
 
 // Filter each plane at its native resolution before expanding to BGRA.
+#[inline(always)]
 fn resize(yuv: &impl YUVSource, (width, height): (u32, u32), bgra: &mut [u8]) {
     let (w, h) = yuv.dimensions();
     let (ys, us, vs) = yuv.strides();
@@ -212,6 +249,7 @@ fn boxes(input: usize, output: u32) -> impl Iterator<Item = (usize, usize, u32, 
     })
 }
 
+#[inline(always)]
 fn plane(src: &[u8], stride: usize, w: usize, h: usize, width: u32, height: u32) -> Vec<u8> {
     let cols = boxes(w, width).collect::<Vec<_>>();
     let mut band = vec![0u32; w];
@@ -238,4 +276,45 @@ fn plane(src: &[u8], stride: usize, w: usize, h: usize, width: u32, height: u32)
         }
     }
     output
+}
+
+#[test]
+fn full_size_and_scaled_pictures_include_the_last_column_on_padded_rows() -> Result<()> {
+    for width in [638, 640, 1366, 1920] {
+        let height = 94;
+        let bgra = (0..width * height)
+            .flat_map(|i| [i as u8, (i / 21) as u8, (i / 43) as u8, 255])
+            .collect::<Vec<_>>();
+        let mut encoder = Encoder::new(width, height, 60, 12_000_000, Acceleration::Software)?;
+        let key = encoder.encode(
+            &Captured {
+                width,
+                height,
+                bgra: bgra.into(),
+            },
+            true,
+        )?;
+        let mut reference = decoder::Decoder::new()?;
+        let yuv = reference.decode(&key)?.unwrap();
+        let mut expected = vec![0; (width * height * 4) as usize];
+        yuv.write_rgba8(&mut expected);
+        for pixel in expected.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        for max in [width, width / 2, width - 41] {
+            let frame = Decoder::new()?.decode_to_fit(&key, max, height)?.unwrap();
+            let mut generic = vec![0; frame.bgra.len()];
+            render(&yuv, (frame.width, frame.height), &mut generic);
+            assert_eq!(frame.bgra, generic);
+            if max == width {
+                for (&actual, &value) in frame.bgra.iter().zip(&expected) {
+                    assert!(
+                        actual.abs_diff(value) <= 2,
+                        "width {width} expected {value}, got {actual}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
