@@ -290,6 +290,14 @@ done
 
 原生主控重复连接测试使用两个独立的 X 服务器。登录时设备已登记且离线，开始共享后在列表再次刷新前按回车连接。中继组使用鼠标点击设备行。每次在窗口中读到首帧像素后立即点击，确认点击与键盘生效，再按 Ctrl+Shift+F12。测试检查视频子窗口消失并在一秒内看到设备列表，记录主控、被控端和服务端的线程数、文件描述符和内存。可用 `MAX_CONNECT_MS` 检查首帧时间中位数。首帧时间包含测试输入操作，按 1 毫秒间隔轮询窗口像素，不能用作会话内的按键延迟。
 
+可将被控端改为 3840×2160，用 800×600 的视频区域查看，反复连接后分别对比主控和被控的空闲匿名内存。下列命令要求每轮断开后相比首次连接前的增长不超过 15 MiB。
+
+```sh
+./dev env BIN=target/release HOST_SIZE=3840x2160 MAX_IDLE_ANON_MIB=15 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s "-screen 0 1152x800x24" dbus-run-session -- python -u tests/reconnect.py --native
+```
+
+Linux 的两个客户端程序在启动线程前将 [glibc 的大块映射阈值](https://sourceware.org/glibc/manual/latest/html_node/Malloc-Tunable-Parameters.html) 设为 512 KiB，避免多次解码高分辨率图像后在工作线程的堆上留下整帧空闲页。设置 `MALLOC_MMAP_THRESHOLD_`、`MALLOC_TRIM_THRESHOLD_` 或使用 `GLIBC_TUNABLES` 指定 glibc 分配器参数会跳过程序内设置。其他 C 运行库和 Windows 沿用系统分配策略。
+
 ## 安装包与独立安装测试
 
 发布构建、打包和运行验证均在 Linux 容器中进行。先按上文构建开发镜像、GNOME 镜像和 Windows 工具链。Windows 构建结束后，使用 Linux 开发镜像中的 Python 整理和检查压缩包。

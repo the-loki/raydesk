@@ -98,6 +98,9 @@ pub(super) async fn receive(
                 }
             }
         }
+        drop(decoder);
+        drop(frame);
+        raydesk_shared::release_idle_memory();
         Ok::<(), anyhow::Error>(())
     });
     let mut packets = super::reorder::Reorder::default();

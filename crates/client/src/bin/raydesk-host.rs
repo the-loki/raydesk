@@ -69,8 +69,14 @@ fn answers(unattended: bool) -> mpsc::Receiver<(Instant, bool)> {
     rx
 }
 
+fn main() -> Result<()> {
+    // SAFETY: the runtime and desktop have not been started yet.
+    unsafe { raydesk_client::configure_video_memory() };
+    run()
+}
+
 #[tokio::main(worker_threads = 3)]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     let args = Args::parse();
     let path = match args.config {
         Some(p) => p,

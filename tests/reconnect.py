@@ -33,6 +33,8 @@ def exercise(endpoint, session, **extra):
     cycles = int(os.environ.get("CYCLES","12"))
     assert cycles >= 3
     report = {"waiting":sample(pids), "sessions":[]}
+    if "controller" in extra:
+        report["hostSize"] = os.getenv("HOST_SIZE","800x600")
     print("Ready without an active controller", report["waiting"])
     for n in range(cycles):
         assert endpoint.poll() is None
@@ -52,6 +54,8 @@ def exercise(endpoint, session, **extra):
 
 def verify(report):
     suffix = "-native" if "controller" in report["waiting"] else ""
+    if report.get("hostSize","800x600") != "800x600":
+        suffix += "-" + report["hostSize"]
     if "--relay" in sys.argv:suffix+="-relay"
     target = ART / f"reconnect{suffix}.json"
     target.write_text(json.dumps(report,indent=2)+"\n")
@@ -66,6 +70,13 @@ def verify(report):
         assert delay<=float(os.environ["MAX_CONNECT_MS"]), f"Slow connection setup: {delay} ms"
     if os.getenv("MAX_STANDBY_MIB"):
         assert report["sessions"][-1]["host"]["pssMiB"] <= float(os.environ["MAX_STANDBY_MIB"]), "High standby memory"
+    if limit:=os.getenv("MAX_IDLE_ANON_MIB"):
+        for role in ("host","controller"):
+            if role not in report["waiting"]:continue
+            baseline=report["waiting"][role]["anonymousMiB"]
+            growth=[round(s[role]["anonymousMiB"]-baseline,1) for s in report["sessions"]]
+            print(role,"anonymous MiB above standby",growth)
+            assert max(growth)<=float(limit),(role,growth)
     assert report["waiting"]["server"]["threads"] <= 8, "Too many idle broker threads"
 
 
@@ -143,7 +154,9 @@ def desktop_sessions(work,url):
         return first_ms
 
     app=pair_host(work,url,register(url))
-    with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
+    size=os.getenv("HOST_SIZE","800x600")
+    assert size in ("800x600","1920x1080","3840x2160")
+    with process("Xvfb",":91","-screen","0",size+"x24","-nolisten","tcp"):
         wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
         env={"DISPLAY":":91"}
         # The saved device is offline at login. Start it just before pressing Enter,

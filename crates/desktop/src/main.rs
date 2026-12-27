@@ -493,6 +493,8 @@ impl log::Log for Diagnostics {
 }
 
 fn main() {
+    // SAFETY: the runtime and desktop have not been started yet.
+    unsafe { raydesk_client::configure_video_memory() };
     if std::env::var_os("RAYDESK_RENDER_LOG").is_some() {
         let _ = log::set_logger(&Diagnostics);
         log::set_max_level(log::LevelFilter::Info);
