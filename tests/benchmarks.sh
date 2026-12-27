@@ -71,6 +71,9 @@ for suite do
             sway)
                 SOURCE_HZ=60 measure native 60 30 --native --stages --sway
                 SOURCE_HZ=60 measure chromium 60 30 --headed --stages --sway ;;
+            sway-viewer)
+                measure native 60 30 --native --stages --sway-viewer
+                measure native120 120 30 --native --stages --sway-viewer ;;
             gnome|kde)
                 adapter=
                 bin=target/trixie/release

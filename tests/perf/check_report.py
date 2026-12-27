@@ -39,6 +39,7 @@ assert drop["interruptedMs"]==[577.2,801.3]
 assert drop["outageMs"]==[504.1,510.0]
 assert drop["nack"]==[2,5]
 for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
+                       ("controller","gpui-x11","gpui-sway"),
                        ("workload","repaint","motion"), ("desktop","x11","sway")]:
     try:
         combined([{**a,key:left},{**b,key:right}])

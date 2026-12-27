@@ -4,7 +4,7 @@ from native import register
 from usage import Usage, named
 from results import summary, capture_rates
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import closing, nullcontext, contextmanager
 from fractions import Fraction
 import json
 import os
@@ -25,6 +25,7 @@ WINDOW="--window" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
+SWAY_VIEWER="--sway-viewer" in sys.argv
 PANELS="--panels" in sys.argv
 SETTLE="--settle" in sys.argv
 OUTAGE="--outage" in sys.argv
@@ -152,21 +153,47 @@ def browser(url,transfer):
         driver.close()
         return data
 
+@contextmanager
+def controller_desktop(work,env):
+    if not SWAY_VIEWER:
+        yield env
+        return
+    config=work/"sway.conf"
+    config.write_text(f"""xwayland disable
+default_border none
+output * mode {WIDTH}x{HEIGHT+58}
+seat seat0 hide_cursor 0
+focus_follows_mouse no
+""")
+    with process("sway","--unsupported-gpu","-c",str(config),env={
+            **env,"WLR_BACKENDS":"x11","WLR_RENDERER":"pixman","WLR_LIBINPUT_NO_DEVICES":"1"}) as compositor:
+        def socket():
+            assert compositor.poll() is None
+            return next((s.name for s in work.glob("wayland-*") if s.is_socket()),None)
+        yield {**env,"DISPLAY":"","WAYLAND_DISPLAY":wait_for(socket),
+               "XDG_SESSION_TYPE":"wayland","XDG_CURRENT_DESKTOP":"sway"}
+
+
 def native(url,work,transfer):
     env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
-    if "--vulkan" not in sys.argv:
+    if "--vulkan" not in sys.argv and not SWAY_VIEWER:
         env["VK_ICD_FILENAMES"]="/dev/null"
     with process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+58}x24","-nolisten","tcp"):
         wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-        with process(BIN/"raydesk",env=env) as controller:
+        with controller_desktop(work,env) as desktop,process(BIN/"raydesk",env=desktop) as controller:
             def xdo(*args):
                 return sp.run(["xdotool",*map(str,args)],env=env,text=True,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.strip()
             def window():
                 assert controller.poll() is None
+                if SWAY_VIEWER:
+                    from Xlib.display import Display
+                    with closing(Display(":92")) as d:
+                        return next((w.id for w in d.screen().root.query_tree().children
+                                     if w.get_geometry().width==WIDTH),None)
                 return xdo("search","--onlyvisible","--name","Raydesk")
             wid=wait_for(window,15)
             xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+58,"windowfocus",wid)
-            time.sleep(.5)
+            time.sleep(1.4 if SWAY_VIEWER else .5)
             xdo("type","alice")
             xdo("key","Tab")
             xdo("type","test-passphrase-long")
@@ -179,6 +206,10 @@ def native(url,work,transfer):
                 return p[0]>190 and p[1]<125 and p[2]<80
             try:
                 wait_for(can_connect,15)
+            except TimeoutError:
+                from PIL import ImageGrab
+                ImageGrab.grab(xdisplay=":92").save(ART/"controller-login-failed.png")
+                raise
             finally:
                 d.close()
             if SCALED:xdo("windowsize","--sync",wid,WIDTH//2,HEIGHT//2+110)
@@ -380,6 +411,9 @@ def main():
     engine="gpu" if "--cpu" not in sys.argv else "cpu"
     viewer="native" if "--native" in sys.argv else "browser"
     display="window" if "--headed" in sys.argv else "vulkan" if "--vulkan" in sys.argv else viewer
+    if SWAY_VIEWER:
+        assert viewer=="native" and not (SCALED or WINDOW)
+        display="gpui-sway"
     if FIREFOX:
         assert viewer=="browser" and engine=="cpu", "Use --firefox --cpu for the VP8 test"
         display="firefox-window" if "--headed" in sys.argv else "firefox"
@@ -485,6 +519,8 @@ def main():
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
                 data["desktop"]=DESKTOP
+                data["controller"]=("gpui-sway" if SWAY_VIEWER else "gpui-x11" if viewer=="native"
+                                    else ("firefox" if FIREFOX else "chromium")+("-window" if "--headed" in sys.argv else "-callback"))
                 data["workload"]="idle" if IDLE else "repaint" if REPAINT else "panels" if PANELS else "motion"
                 if REPAINT:
                     assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"
