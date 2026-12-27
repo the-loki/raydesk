@@ -265,13 +265,14 @@ def delayed_input(page, work):
     page.locator("video").focus()
     page.evaluate("""() => {
         const send = RTCDataChannel.prototype.send
-        const reliable = [], copies = []
+        const reliable = [], copies = [], pressedAt = []
         RTCDataChannel.prototype.send = function(data) {
             if (typeof data === 'string' && this.label === 'control' && JSON.parse(data).code === 'KeyT') {
                 reliable.push(()=>send.call(this,data))
                 return
             }
             if (typeof data === 'string' && this.label === 'pointer' && JSON.parse(data).input?.code === 'KeyT') {
+                if (JSON.parse(data).input.down) pressedAt.push(performance.now())
                 copies.push(()=>send.call(this,data))
                 if (copies.length === 4) for (const i of [3,2,2,3]) copies[i]()
                 return
@@ -281,17 +282,19 @@ def delayed_input(page, work):
         window.releaseKeys = () => {
             RTCDataChannel.prototype.send = send
             reliable.forEach(f=>f())
-            return [reliable.length,copies.length]
+            return [reliable.length,copies.length,pressedAt[1]-pressedAt[0]]
         }
     }""")
     page.keyboard.press("t")
     typed = work / "typed"
     wait_for(typed.exists, 2)
     page.wait_for_timeout(320)
-    assert page.evaluate("window.releaseKeys()") == [2,4], "Copies did not stop after acknowledgement"
+    down_up, count, retry_ms = page.evaluate("window.releaseKeys()")
+    assert (down_up,count) == (2,4), "Copies did not stop after acknowledgement"
+    assert 0 < retry_ms < 80, f"Slow retry after a lost input copy: {retry_ms:.1f} ms"
     page.wait_for_timeout(250)
     assert typed.read_text() == "t"
-    print("Lost copies retried, delivered once in order and stopped after acknowledgement.")
+    print(f"Lost key retried in {retry_ms:.1f} ms, delivered once in order and stopped after acknowledgement.")
 
 
 def hold_pointer(page, types):

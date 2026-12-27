@@ -623,7 +623,7 @@ def main():
                     if transfer:
                         assert data["transferSamples"]>COUNT//2, "File transfer ended before the interruption"
                     assert 1150<=data["outageMs"]<1500, "Unstable data interruption"
-                    assert data["pausedInputs"]>=2 and data["pausedMaxMs"]<800, "Input waited for the data channel"
+                    assert data["pausedInputs"]>=4 and data["pausedMaxMs"]<160, "Delayed input during data interruption"
                 if OUTAGE:
                     assert 480<=data["outageMs"]<750, "Unstable outage duration"
                     assert data["outageMs"]-70<data["interruptedMs"]<800, "Slow input recovery after the simulated outage"

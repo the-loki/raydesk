@@ -279,8 +279,8 @@ impl Session {
                         } else {
                             // Bulk transfer can stall every stream on the SCTP association.
                             // Only repeat late actions and the last stationary pointer position.
-                            if caps.input_feedback && age>=RETRY_PERIOD {
-                                feedback.retry(id,&copy.text,copy.created+RETRY_LIFETIME);
+                            if caps.input_feedback {
+                                feedback.retry(id,&copy.text,copy.created+Duration::from_millis(20),copy.created+RETRY_LIFETIME);
                             }
                             if pointer.buffered_amount().await <= 8192 {
                                 let _ = pointer.send_text(copy.text.clone()).await;

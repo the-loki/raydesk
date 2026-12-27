@@ -145,7 +145,7 @@ impl Peer {
         let reports = if let Some(pending) = retries {
             // Wrap only outgoing feedback, before the report generator binds its writer.
             registry.add(Box::new(pending));
-            feedback::REPORT_INTERVAL
+            feedback::SAMPLE_INTERVAL
         } else {
             interval
         };

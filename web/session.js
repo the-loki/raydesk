@@ -191,7 +191,8 @@ export function connect(device, finish, notice) {
                 return
             }
             if (pointer.bufferedAmount <= 8192) pointer.send(copy)
-            const delay = gaps ? gaps.shift() : 90
+            // Retry isolated actions promptly. Back off when more input is outstanding.
+            const delay = gaps ? gaps.shift() : copies.size <= 4 ? 40 : 90
             if (delay) copies.set(id, setTimeout(retry,delay))
             else copies.delete(id)
         }
