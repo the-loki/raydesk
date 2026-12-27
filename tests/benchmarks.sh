@@ -76,6 +76,13 @@ for suite do
                     SOURCE_HZ=120 measure native120hz 60 30 --native --cpu --stages --gnome
                     SOURCE_HZ=120 measure native120 120 30 --native --cpu --stages --gnome
                 fi ;;
+            window)
+                measure native 60 30 --native --window --stages
+                SOURCE_HZ=60 VIDEO_SIZE=3840x2160 measure native4k 60 30 --native --window --stages
+                adapter=
+                bin=target/portable/release
+                measure portable 60 30 --native --window --stages --cpu --openh264
+                SOURCE_HZ=60 VIDEO_SIZE=3840x2160 measure portable4k 60 30 --native --window --stages --cpu --openh264 ;;
             large)
                 VIDEO_SIZE=2560x1440 measure native1440 60 30 --native --stages
                 VIDEO_SIZE=3840x2160 measure native4k 60 30 --native --stages

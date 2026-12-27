@@ -5,6 +5,7 @@ from usage import Usage, named
 from results import summary, capture_rates
 from pathlib import Path
 from contextlib import nullcontext
+from fractions import Fraction
 import json
 import os
 import re
@@ -20,6 +21,7 @@ assert SOURCE_HZ in (60,120,240)
 IDLE="--idle" in sys.argv
 REPAINT="--repaint" in sys.argv
 SCALED="--scaled" in sys.argv
+WINDOW="--window" in sys.argv
 STAGES="--stages" in sys.argv
 FIREFOX="--firefox" in sys.argv
 SWAY="--sway" in sys.argv
@@ -180,6 +182,7 @@ def native(url,work,transfer):
             finally:
                 d.close()
             if SCALED:xdo("windowsize","--sync",wid,WIDTH//2,HEIGHT//2+110)
+            if WINDOW:xdo("windowsize","--sync",wid,1040,712)
             xdo("key","Return")
             if PORTAL:
                 from portal_dialog import choose
@@ -250,7 +253,7 @@ def observe(name,pid=None,begin=None):
     root=d.screen().root
     key=d.keysym_to_keycode(XK.string_to_keysym("x"))
     # Read a single scanline on the controller display, independent of the decoder.
-    divisor=2 if SCALED else 1
+    divisor=Fraction(WIDTH,1040) if WINDOW else 2 if SCALED else 1
     def browser_top():
         # Browser chrome varies by engine. Find the 144-pixel red marker on screen.
         data=root.get_image(32,0,1,500,X.ZPixmap,0xffffffff).data
@@ -258,14 +261,16 @@ def observe(name,pid=None,begin=None):
         for y in range(500):
             run=run+1 if data[y*4+2]>180 and data[y*4+1]<75 else 0
             if run==128:return y-run+1
-    top=84 if SCALED else 58 if pid else wait_for(browser_top)
+    top=93 if WINDOW else 84 if SCALED else 58 if pid else wait_for(browser_top)
     line=top+52//divisor
+    pos=52//divisor*4
+    stamp_offsets=[(216+i*48)//divisor*4+1 for i in range(12)]
+    press_offsets=[(72+i*16)//divisor*4+1 for i in range(8)]
     def sample():
         data=root.get_image(0,line,768,1,X.ZPixmap,0xffffffff).data
-        pos=52//divisor*4
         marker=data[pos:pos+3]
-        stamp=sum((data[(216+i*48)//divisor*4+1]>130)<<i for i in range(12))
-        press=sum((data[(72+i*16)//divisor*4+1]>130)<<i for i in range(8))
+        stamp=sum((data[offset]>130)<<i for i,offset in enumerate(stamp_offsets))
+        press=sum((data[offset]>130)<<i for i,offset in enumerate(press_offsets))
         return marker,stamp,press
     try:
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,10)
@@ -385,7 +390,8 @@ def main():
         if transfer or IDLE or STAGES or REPAINT or SETTLE:
             assert viewer=="native" or "--headed" in sys.argv
         assert not ((IDLE and (transfer or STAGES or REPAINT)) or (REPAINT and transfer))
-        if SCALED:assert viewer=="native" and not (transfer or IDLE)
+        if SCALED or WINDOW:assert viewer=="native" and not (transfer or IDLE)
+        assert not (SCALED and WINDOW)
         with network(work) as net,server(work,net) as url:
             code=register(url)
             scene = {"SOURCE_HZ":str(SOURCE_HZ)}
@@ -463,6 +469,7 @@ def main():
                 if SETTLE:tag+="-settle"
                 if REPAINT:tag+="-repaint"
                 if SCALED:tag+="-scaled"
+                if WINDOW:tag+="-window"
                 if STAGES:tag+="-stages"
                 if "--slow-display" in sys.argv:tag+="-slow"
                 if "--slow-source" in sys.argv:tag+="-overdraw"

@@ -1,5 +1,6 @@
 """A delayed screen has the same content after undoing the measured scroll."""
 from PIL import Image, ImageChops, ImageDraw
+from fractions import Fraction
 from quality import score
 
 background = Image.new("RGB",(1920,1080),"black")
@@ -13,7 +14,7 @@ def image(tick,top):
     tick &= 4095
     pattern=tick^(tick>>1)
     for i in range(12):
-        ImageDraw.Draw(out).rectangle((216+48*i,top+42,217+48*i,top+43),
+        ImageDraw.Draw(out).rectangle((210+48*i,top+36,222+48*i,top+48),
                                       fill="white" if (pattern>>i)&1 else "black")
     return out
 
@@ -52,3 +53,10 @@ delayed=[(panels(4095,27),panels(4098,0))]
 assert score(delayed,27,4,panels=True)==[1.0]
 assert score(delayed,27,4)[0]<.8
 print("Independent motion in opposite directions survives the frame counter wrap.")
+source=image(0,0)
+for y in range(160,1080,4):
+    ImageDraw.Draw(source).line((0,y,1919,y),fill="white",width=2)
+screen=Image.new("RGB",(1040,712))
+screen.paste(source.resize((1040,585),Image.Resampling.BOX),(0,93))
+assert score([(screen,source)],93,4,divisor=Fraction(24,13))==[1.]
+print("Fractional resizing preserved row alignment at the default window size.")

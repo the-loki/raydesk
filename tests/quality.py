@@ -21,6 +21,8 @@ def score(pairs,top,step,divisor=1,from_origin=False,panels=False):
     first=next(remaining)
     width,height=first[1].size
     w,h=width//divisor,(height-160)//divisor
+    full_height=height//divisor
+    header=full_height-h
     with tempfile.TemporaryDirectory() as directory:
         inputs=[]
         src=Path(directory)/"host"
@@ -44,9 +46,13 @@ def score(pairs,top,step,divisor=1,from_origin=False,panels=False):
                 else:
                     region=ImageChops.offset(region,ticks*step,0)
                 if divisor!=1:
-                    region=region.resize((w,h),Image.Resampling.BOX)
+                    # Retain the vertical sampling origin when the header
+                    # covers a fractional number of rows in the window.
+                    picture=host.convert("L")
+                    picture.paste(region,(0,160))
+                    region=picture.resize((w,full_height),Image.Resampling.BOX).crop((0,header,w,full_height))
                 source.write(region.tobytes())
-                y=top+160//divisor
+                y=top+header
                 visible.write(screen.crop((0,y,w,y+h)).convert("L").tobytes())
                 count+=1
         data=subprocess.check_output(["ffmpeg","-loglevel","error",*inputs,"-lavfi",

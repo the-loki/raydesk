@@ -369,9 +369,12 @@ BIN=target/release tests/services.sh
 ./dev gpu env VIDEO_SIZE=3840x2160 SAMPLES=90 tests/perf.sh --headed
 ./dev gpu env VIDEO_SIZE=3840x2160 SOURCE_HZ=60 SAMPLES=90 tests/perf.sh --native --stages
 SAMPLES=90 REPEATS=3 tests/benchmarks.sh large
+SAMPLES=90 REPEATS=3 tests/benchmarks.sh window
 ```
 
 `VIDEO_SIZE` 可选 1920×1080、2560×1440 和 3840×2160，使用小写 `x` 分隔宽高。默认以 60 fps、最高 30 Mbit/s 发送原始桌面分辨率。图案中的窗口和背景图块随屏幕面积增加。去除顶端 160 行标记后，在剩余整幅图像上比较亮度。`--scaled` 在原生主控上以一半宽高显示，4K 对应 1920×1080。
+
+`--window` 使用 GPUI 的初始窗口 1040×712，视频区域为 1040×585。比较画质时先还原滚动位置，按完整画面缩放参考图，再裁去标记所在的行，保留非整数比例下的像素对齐。测试组 `window` 分别用 NVENC 和轻量版 OpenH264 编码，包含 1080p 和 4K 两种源。
 
 `SOURCE_HZ` 可选 60、120、240，指定测试桌面尝试重绘的频率，滚动速度始终为每秒 480 像素。默认值取决于目标帧率，60 fps 及以下使用 120 Hz，更高帧率使用 240 Hz。X 服务器繁忙时源端可能跳过重绘。同一目标帧率下，60 Hz 源与 120 Hz 源的结果分开报告。可用 `FIRST_ROUND=2 REPEATS=3` 只运行第 2 和第 3 轮。
 
