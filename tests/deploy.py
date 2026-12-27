@@ -1,5 +1,5 @@
 """Exercise the packaged deployment from an isolated Linux desktop."""
-from browser import ART, expect, host, pixel, process, sync_playwright, wait_for
+from browser import ART, expect, host, pixel, process, sync_playwright, verify_assets, wait_for
 from organizations import button, code
 from pathlib import Path
 import base64
@@ -54,7 +54,8 @@ def exercise(page):
     assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
     if not signup:
         expect(page.get_by_role("heading", name="Studio Linux")).to_be_visible()
-        print("Account and device persisted across server restart.")
+        verify_assets(url, context)
+        print("Account, device and current web assets verified after server restart.")
         return
     page.locator("#pair").click()
     pair = code(page, "配对码")

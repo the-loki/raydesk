@@ -8,6 +8,7 @@ import tempfile
 import time
 import secrets
 import sys
+from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -75,6 +76,15 @@ def network(work):
                 return check.connect_ex((ip,3478)) == 0
         wait_for(ready)
         yield {"RAYDESK_ICE":f"turn:{ip}:3478?transport=udp","RAYDESK_TURN_SECRET":secret,"RAYDESK_RELAY_ONLY":"1"}
+
+
+def verify_assets(url, context=None):
+    for asset in sorted(Path("web").iterdir()):
+        if asset.name.startswith(".") or not asset.is_file():
+            continue
+        path = "/" if asset.name == "index.html" else "/" + asset.name
+        with urlopen(url + path, context=context, timeout=3) as response:
+            assert response.read() == asset.read_bytes(), f"Outdated web asset at {path}"
 
 
 def enroll(page, url):
@@ -568,6 +578,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         work=Path(temp)
         with network(work) as settings, server(work, settings) as url:
+            verify_assets(url)
             browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True)
             context=browser.new_context(viewport={"width":1380,"height":870},permissions=["clipboard-read","clipboard-write"])
             page=context.new_page()

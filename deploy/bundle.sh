@@ -2,7 +2,7 @@
 # Build the three runtime images and assemble the offline archive in Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ${1:-} != --no-build ]]; then deploy/build.sh; fi
+deploy/build.sh
 version=$(./dev python deploy/package.py version)
 images=()
 for service in server edge turn; do
