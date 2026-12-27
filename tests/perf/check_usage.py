@@ -3,7 +3,7 @@ import os
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from usage import CpuLoad, Usage, named
+from usage import CpuLoad, Usage, named, udp_receive_drops
 
 measurement = Usage([os.getpid()])
 start = time.process_time()
@@ -22,6 +22,11 @@ print("CPU time, proportional memory and executable matching passed.")
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
+    snmp = root/"snmp"
+    snmp.write_text("Ip: InReceives\nIp: 180\nUdp: InErrors RcvbufErrors SndbufErrors\n"
+                    "Udp: 32 18 6\nUdpLite: RcvbufErrors\nUdpLite: 64\n")
+    assert udp_receive_drops(snmp) == 18
+    assert isinstance(udp_receive_drops(), int)
     stats = root/"stat"
     (root/"cpu.stat").write_text("usage_usec 1000000\nuser_usec 200000\n")
     (root/"cpu.pressure").write_text("some avg10=0.21 total=500000\nfull avg10=0.00 total=9000\n")

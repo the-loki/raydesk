@@ -4,6 +4,12 @@ from pathlib import Path
 import time
 
 
+def udp_receive_drops(stats=Path("/proc/net/snmp")):
+    """Count IPv4 UDP datagrams dropped at a full receive buffer in this network namespace."""
+    keys, values = (line.split() for line in stats.read_text().splitlines() if line.startswith("Udp:"))
+    return int(values[keys.index("RcvbufErrors")])
+
+
 def named(command):
     for comm in Path("/proc").glob("[0-9]*/comm"):
         try:

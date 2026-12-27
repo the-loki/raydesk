@@ -108,6 +108,17 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 `repaint` 组通过原生和浏览器主控测量静止后的首次输入回显。1080p 设为 60 FPS 和 15 Mbit/s 上限，4K 设为 60 FPS 和 30 Mbit/s 上限。在上一次画面返回至少 1.9 秒后，再按键切换整张桌面。每次按键应对应唯一一次重绘和一次画面变化。该组的帧率只反映测试按键频率。可以在 `tests/perf.sh` 前设置 `BIN` 指向不同版本的程序目录，复用同一测试脚本对比两版。
 
+重绘组在每次按键发出前和窗口像素匹配后，读取测试容器内 `/proc/net/snmp` 的 IPv4 UDP `RcvbufErrors` 计数。原始记录的 `udpReceiveDrops` 逐次保存差值。它能反映[接收缓冲区不足时的丢包](https://github.com/torvalds/linux/blob/master/net/ipv4/udp.c)，范围包括容器内的所有 IPv4 UDP 套接字。它不统计链路上的全部丢包，也不区分应用或连接。两次读计数都在输入延迟计时区间外。
+
+在能稳定进行 4K 采集和硬件编解码的机器上，用以下命令检查大画面更新期间的本地丢包与回显。每次测试使用新的结果目录。下面的上限适用于这次同机对照，其他硬件和网络需另行定标。
+
+```sh
+./dev gpu env BIN=target/release VIDEO_SIZE=3840x2160 SOURCE_HZ=60 \
+    FPS=60 MBPS=30 SAMPLES=20 MAX_UDP_DROPS=0 MAX_P95_MS=80 \
+    RAYDESK_RESULT="target/qa/repaint-4k-$(date +%s)/native/1" \
+    tests/perf.sh --native --repaint --stages
+```
+
 被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，通常用不超过 1.5 秒的帧数预算，低于 2 Mbit/s 时最多用 4 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
 
 ## 复测桌面门户

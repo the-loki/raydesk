@@ -1,7 +1,7 @@
 """Measure the whole session. All displays and files live in the container."""
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
-from usage import CpuLoad, Usage, named
+from usage import CpuLoad, Usage, named, udp_receive_drops
 from results import summary, capture_rates, decoder_rates
 from pathlib import Path
 from contextlib import closing, nullcontext, contextmanager
@@ -379,12 +379,16 @@ def observe(name,pid=None,begin=None,measured_page=None):
         inputs=[]
         returns=[]
         sent=None
+        drops=[]
         next_press=start+.1
         while len(delays)<COUNT:
             now=time.monotonic()
             if sent is None and now>next_press:
                 if (OUTAGE or DATA_OUTAGE) and len(delays)==COUNT//2:
                     interrupt_link()
+                    now=time.monotonic()
+                if REPAINT:
+                    before_drops=udp_receive_drops()
                     now=time.monotonic()
                 sent=now
                 sent_at.append(time.time())
@@ -415,6 +419,8 @@ def observe(name,pid=None,begin=None,measured_page=None):
                 if not animated and previous_press!=press:
                     input_only+=1
                 delays.append(1000*(now-sent))
+                if REPAINT:
+                    drops.append(udp_receive_drops()-before_drops)
                 if remote:
                     assert len(arrived)==len(delays)
                     inputs.append(1000*(arrived[-1]-sent))
@@ -426,7 +432,7 @@ def observe(name,pid=None,begin=None,measured_page=None):
         elapsed=now-start
         wire=(transmitted_bytes()-initial_bytes)*8e-6/elapsed
         usage=finish_usage(usage)
-        video={}
+        video={"udpReceiveDrops":drops} if REPAINT else {}
         if measured_page:
             timestamp,received,decoded=media_counters(measured_page)
             span=(timestamp-before[0])/1000
@@ -672,6 +678,8 @@ def main():
                     assert data["wireMbps"]<=float(os.environ["MAX_WIRE_MBPS"]), "Excessive network traffic"
                 if os.getenv("MAX_AVG_ENCODE_MS"):
                     assert report["encodeAvgMs"]["p50"]<=float(os.environ["MAX_AVG_ENCODE_MS"]), "Excessive encoding time"
+                if os.getenv("MAX_UDP_DROPS"):
+                    assert sum(data["udpReceiveDrops"])<=int(os.environ["MAX_UDP_DROPS"]), "UDP receive buffer overflow"
                 if os.getenv("MAX_P95_MS"):
                     if transfer:
                         assert report["transferRt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Too slow during transfer"
