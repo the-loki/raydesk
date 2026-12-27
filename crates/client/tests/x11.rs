@@ -88,20 +88,29 @@ fn capture_and_control_a_real_x11_root() {
     assert_ne!(current.bgra.as_ptr(), frame.bgra.as_ptr());
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     let input = &mut desktop.input;
-    input
-        .apply(Input::Move {
-            x: 65535,
-            y: 0,
-            seq: 2,
-        })
-        .unwrap();
-    input
-        .apply(Input::Move {
-            x: 0,
-            y: 65535,
-            seq: 1,
-        })
-        .unwrap();
+    let movement = Input::Move {
+        x: 65535,
+        y: 0,
+        seq: 2,
+    };
+    assert!(
+        input.apply(movement.clone()).unwrap(),
+        "New movement should wake capture"
+    );
+    assert!(
+        !input.apply(movement).unwrap(),
+        "A copy must not wake capture"
+    );
+    assert!(
+        !input
+            .apply(Input::Move {
+                x: 0,
+                y: 65535,
+                seq: 1
+            })
+            .unwrap(),
+        "An older position must not wake capture"
+    );
     until(|| {
         let pos = conn.query_pointer(root).unwrap().reply().unwrap();
         (pos.root_x, pos.root_y) == (799, 0)

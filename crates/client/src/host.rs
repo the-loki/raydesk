@@ -3,7 +3,7 @@ use crate::{
     codec::{Acceleration, Captured, Encoder, VideoFormat},
     input_wire::{Message, Sequence},
     peer::{self, Peer},
-    platform::{self, Capture, Input},
+    platform::{self, Capture},
     repair,
     signal::Signal,
 };
@@ -194,15 +194,7 @@ pub async fn serve_once(
                 }
             }) {
                 order.deliver(message, |event| {
-                    let pressed = matches!(
-                        &event,
-                        Input::Key { down: true, .. }
-                            | Input::Button { down: true, .. }
-                            | Input::Wheel { .. }
-                            | Input::WheelAt { .. }
-                    );
-                    controls.apply(event)?;
-                    if pressed {
+                    if controls.apply(event)? {
                         let _ = redraw.try_send(Instant::now());
                     }
                     Ok(())

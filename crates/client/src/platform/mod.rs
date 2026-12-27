@@ -150,13 +150,16 @@ impl Controls {
         }
     }
 
-    pub fn apply(&mut self, event: Input) -> Result<()> {
-        match event {
+    /// Return true when an applied input should bring the next capture forward.
+    pub fn apply(&mut self, event: Input) -> Result<bool> {
+        let refresh = match event {
             Input::Move { x, y, seq } => {
-                if self.seq.is_none_or(|s| (seq.wrapping_sub(s) as i32) > 0) {
-                    self.seq = Some(seq);
-                    self.inject.motion(x, y)?;
+                if self.seq.is_some_and(|s| (seq.wrapping_sub(s) as i32) <= 0) {
+                    return Ok(false);
                 }
+                self.seq = Some(seq);
+                self.inject.motion(x, y)?;
+                true
             }
             Input::Button {
                 x,
@@ -166,32 +169,41 @@ impl Controls {
                 down,
             } => {
                 ensure!(button <= 2, "unsupported button");
-                self.apply(Input::Move { x, y, seq })?;
+                let moved = self.apply(Input::Move { x, y, seq })?;
                 if down {
                     self.buttons.insert(button);
                 } else if !self.buttons.remove(&button) {
-                    return Ok(());
+                    return Ok(moved);
                 }
                 self.inject.button(button, down)?;
+                down || moved
             }
             Input::Key { code, down } => {
-                if let Some(code) = keycode(&code) {
-                    if down {
-                        self.keys.insert(code);
-                    } else if !self.keys.remove(&code) {
-                        return Ok(());
-                    }
-                    self.inject.key(code, down)?;
+                let Some(code) = keycode(&code) else {
+                    return Ok(false);
+                };
+                if down {
+                    self.keys.insert(code);
+                } else if !self.keys.remove(&code) {
+                    return Ok(false);
                 }
+                self.inject.key(code, down)?;
+                down
             }
-            Input::Wheel { dx, dy } => self.inject.scroll(dx.clamp(-8, 8), dy.clamp(-8, 8))?,
+            Input::Wheel { dx, dy } => {
+                self.inject.scroll(dx.clamp(-8, 8), dy.clamp(-8, 8))?;
+                true
+            }
             Input::WheelAt { x, y, seq, dx, dy } => {
                 self.apply(Input::Move { x, y, seq })?;
-                self.apply(Input::Wheel { dx, dy })?;
+                self.apply(Input::Wheel { dx, dy })?
             }
-            Input::Reset => self.reset(),
-        }
-        Ok(())
+            Input::Reset => {
+                self.reset();
+                false
+            }
+        };
+        Ok(refresh)
     }
 
     fn reset(&mut self) {
