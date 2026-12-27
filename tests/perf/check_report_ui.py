@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         "refresh/xorg120":{**row,"controller":"chromium-window","browserDisplay":"Xorg 120 Hz",
             "targetFps":120,"animationHz":[119.5,120.1],"receivedFps":[116,117],"decodeFps":[112,113]},
         "data-outage/native-upload":{**row,"netem":{"outage":"data-1200ms"},
-            "outageMs":[1202,1207],"interruptedMs":[200,230],"pausedInputs":[4,5],"pausedMaxMs":[245,257]},
+            "outageMs":[1202,1207],"interruptedMs":[200,230],"pausedInputs":[4,5],"pausedMaxMs":[245,257],
+            "pausedToAppMs":[180,220],"pausedToViewerMs":[36,65]},
         "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
                             "decodeFps":[57,59],"fps":None,"visibleFps":None},
         "idle/native":{**row,"rt":None,"fps":None,"visibleFps":None,"workload":"idle",
@@ -47,6 +48,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             entries.filter(has_text="data-outage/native-upload").click()
             expect(page.locator("#detail")).to_contain_text("数据通道中断")
             expect(page.locator("#detail")).to_contain_text("245–257 ms")
+            expect(page.locator("#detail")).to_contain_text("180–220 ms",timeout=1000)
+            expect(page.locator("#detail")).to_contain_text("36–65 ms",timeout=1000)
             expect(page.locator("#detail")).not_to_contain_text("模拟断网")
             entries.filter(has_text="pointer/native").click()
             expect(page.locator("#detail")).to_contain_text("鼠标移动到窗口像素变化",timeout=1000)

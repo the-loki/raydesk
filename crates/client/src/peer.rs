@@ -234,6 +234,7 @@ impl Peer {
             let mut message = serde_json::to_value(answer)?;
             message["orderedMotion"] = json!(true);
             message["positionedWheel"] = json!(true);
+            message["refreshVideo"] = json!(true);
             if remote.input.input_feedback {
                 message["inputFeedback"] = json!(1);
             }

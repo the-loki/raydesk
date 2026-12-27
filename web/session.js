@@ -11,6 +11,7 @@ export function connect(device, finish, notice) {
     const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
     let pc, control, pointer, timer, seq = 0, order = 0, lastStats
     let orderedMotion = false, positionedWheel = false, afterPointer = 0
+    let refreshVideo = false, cancelProbe
     const copies = new Map()
     const candidates = []
     const pending = $('waiting')
@@ -32,6 +33,7 @@ export function connect(device, finish, notice) {
         if (lifecycle.signal.aborted) return
         lifecycle.abort()
         clearInterval(timer)
+        cancelProbe?.()
         for (const timer of copies.values()) clearTimeout(timer)
         copies.clear()
         signal.close()
@@ -119,6 +121,7 @@ export function connect(device, finish, notice) {
         } else if (msg.type === 'answer') {
             orderedMotion = msg.orderedMotion === true
             positionedWheel = msg.positionedWheel === true
+            refreshVideo = msg.refreshVideo === true
             await pc.setRemoteDescription(msg)
             for (const c of candidates) await pc.addIceCandidate(c)
             candidates.length = 0
@@ -182,13 +185,37 @@ export function connect(device, finish, notice) {
         if (copies.size < 64) resend(id,JSON.stringify({order:id,input:event}))
     }
 
+    // Watch only after a delayed input. A normal video frame stops the probe.
+    function watchVideo() {
+        if (!refreshVideo || cancelProbe || !video.requestVideoFrameCallback || document.hidden) return
+        const frame = video.requestVideoFrameCallback(stop)
+        let remaining = 12
+        const check = setInterval(() => {
+            if (document.hidden || video.paused || pointer.readyState !== 'open') return stop()
+            if (pointer.bufferedAmount <= 8192) pointer.send('{"type":"refresh"}')
+            if (--remaining === 0) stop()
+        }, 100)
+        function stop() {
+            clearInterval(check)
+            video.cancelVideoFrameCallback(frame)
+            cancelProbe = undefined
+        }
+        cancelProbe = stop
+    }
+
     function resend(id,copy) {
-        const expires = performance.now() + 900
+        const start = performance.now()
+        let watched = false
         const gaps = id === 0 ? [80,450] : null
         function retry() {
-            if (lifecycle.signal.aborted || pointer.readyState !== 'open' || performance.now() >= expires) {
+            const age = performance.now() - start
+            if (lifecycle.signal.aborted || pointer.readyState !== 'open' || age >= 900) {
                 copies.delete(id)
                 return
+            }
+            if (!watched && age >= 90) {
+                watchVideo()
+                watched = true
             }
             if (pointer.bufferedAmount <= 8192) pointer.send(copy)
             // Retry isolated actions promptly. Back off when more input is outstanding.

@@ -60,9 +60,10 @@ drop = combined([{**a,"interruptedMs":577.2,"outageMs":504.1,"nack":5},
 assert drop["interruptedMs"]==[577.2,801.3]
 assert drop["outageMs"]==[504.1,510.0]
 assert drop["nack"]==[2,5]
-pause=combined([{**a,"pausedInputs":4,"pausedMaxMs":247.5},
-                {**b,"pausedInputs":5,"pausedMaxMs":211.3}])
+pause=combined([{**a,"pausedInputs":4,"pausedMaxMs":247.5,"pausedToAppMs":207.2,"pausedToViewerMs":43.23},
+                {**b,"pausedInputs":5,"pausedMaxMs":211.3,"pausedToAppMs":156.66,"pausedToViewerMs":56.08}])
 assert pause["pausedInputs"]==[4,5] and pause["pausedMaxMs"]==[211.3,247.5]
+assert pause["pausedToAppMs"]==[156.66,207.2] and pause["pausedToViewerMs"]==[43.23,56.08]
 clock=combined([{**a,"browserDisplay":"Xorg 120 Hz","animationHz":119.8,"receivedFps":114,"decodeFps":111},
                 {**b,"browserDisplay":"Xorg 120 Hz","animationHz":119.2,"receivedFps":115,"decodeFps":113}])
 assert clock["browserDisplay"]=="Xorg 120 Hz" and clock["animationHz"]==[119.2,119.8]

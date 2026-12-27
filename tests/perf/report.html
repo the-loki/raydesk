@@ -220,6 +220,8 @@ function show(id) {
     band('pausedInputs','中断期间发出的输入',' 次')
     band('interruptedMs','中断时首次输入反馈',' ms')
     band('pausedMaxMs','中断期间最慢输入反馈',' ms')
+    band('pausedToAppMs','中断期间最慢输入送达',' ms')
+    band('pausedToViewerMs','中断期间最慢重绘后回显',' ms')
   } else {
     band('outageMs','模拟断网',' ms')
     band('interruptedMs','断网时输入反馈',' ms')

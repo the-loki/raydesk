@@ -120,8 +120,10 @@ pub async fn serve_once(
     let recovered = tx.clone();
     let (file_tx, mut file_rx) = mpsc::channel(1);
     let (repair_tx, repair_rx) = mpsc::channel(1);
+    let (refresh_tx, refresh_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
         let repair_tx = repair_tx.clone();
+        let refresh_tx = refresh_tx.clone();
         let tx = tx.clone();
         let file_tx = file_tx.clone();
         Box::pin(async move {
@@ -139,6 +141,10 @@ pub async fn serve_once(
             }
             let reply = Arc::downgrade(&dc);
             dc.on_message(Box::new(move |msg| {
+                if pointer && msg.is_string && msg.data.as_ref() == br#"{"type":"refresh"}"# {
+                    let _ = refresh_tx.try_send(());
+                    return Box::pin(async {});
+                }
                 let tx = tx.clone();
                 let reply = reply.clone();
                 Box::pin(async move {
@@ -216,6 +222,7 @@ pub async fn serve_once(
             wake,
             Feedback {
                 repair: repair_rx,
+                refresh: refresh_rx,
                 input: caps.input_feedback.then_some(recovered),
             },
             format,
@@ -234,6 +241,7 @@ pub async fn serve_once(
 }
 
 struct Feedback {
+    refresh: mpsc::Receiver<()>,
     repair: mpsc::Receiver<Arc<RTCDataChannel>>,
     input: Option<mpsc::Sender<Message>>,
 }
@@ -248,6 +256,7 @@ async fn stream(
     format: VideoFormat,
 ) -> Result<()> {
     let mut repair_until = Instant::now();
+    let mut allow_refresh = Instant::now();
     let mut repair_channel = None;
     let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
@@ -271,6 +280,13 @@ async fn stream(
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
+            Some(())=feedback.refresh.recv()=>{
+                let now = Instant::now();
+                if now >= allow_refresh {
+                    keyframe.store(true, Ordering::Relaxed);
+                    allow_refresh = now + Duration::from_millis(250);
+                }
+            }
             incoming=sender.read_rtcp()=>{
                 let (packets,_)=incoming?;
                 if let Some(tx)=&feedback.input

@@ -141,6 +141,15 @@ def browser(url,transfer):
         page.add_init_script("""window.RTCPeerConnection = class extends RTCPeerConnection {
             constructor(options) {super(options); window.measured=this}
         }""")
+        if OUTAGE:
+            page.add_init_script("""{
+                const send = RTCDataChannel.prototype.send
+                window.refreshRequests = 0
+                RTCDataChannel.prototype.send = function(message) {
+                    if (this.label === 'pointer' && message === '{"type":"refresh"}') ++window.refreshRequests
+                    return send.call(this, message)
+                }
+            }""")
         page.goto(url)
         page.get_by_label("用户名",exact=True).fill("alice")
         page.get_by_label("密码",exact=True).fill("test-passphrase-long")
@@ -182,6 +191,8 @@ def browser(url,transfer):
             meters=start_usage()
             data=page.evaluate(Path("tests/perf/browser.js").read_text(),COUNT)
             data["usage"]=finish_usage(meters)
+        if OUTAGE:
+            data["refreshRequests"]=page.evaluate("window.refreshRequests")
         page.screenshot(path=ART/"motion.png")
         driver.close()
         return data
@@ -602,6 +613,10 @@ def main():
                         during=[latency for t,latency in zip(sent_at[COUNT//2:],data["rt"][COUNT//2:]) if t<end]
                         data["pausedInputs"]=len(during)
                         data["pausedMaxMs"]=max(during)
+                        if STAGES:
+                            paused=slice(COUNT//2,COUNT//2+len(during))
+                            data["pausedToAppMs"]=max(data["toApp"][paused])
+                            data["pausedToViewerMs"]=max(data["toViewer"][paused])
                 report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k not in ("videoSizes","cpuSet") else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 def publish():
@@ -628,6 +643,8 @@ def main():
                     assert 480<=data["outageMs"]<750, "Unstable outage duration"
                     assert data["outageMs"]-70<data["interruptedMs"]<800, "Slow input recovery after the simulated outage"
                     assert max(data["intervals"])>420, "Missing presentation gap"
+                    if viewer=="browser":
+                        assert 0<data["refreshRequests"]<=12, "Missing or excessive refresh requests during a video stall"
                     if "keyframes" in data:
                         repaired=data["nack"]>0 and data["lost"]<=0
                         assert repaired or data["keyframes"]>0, "Missing retransmission or keyframe recovery"
