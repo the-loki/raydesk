@@ -444,6 +444,19 @@ RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --rela
 
 Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接到该桌面，用鼠标定位、键盘输入、粘贴中文并保存 Mousepad 或 Pluma 的文件。测试读取磁盘内容并验证取回的剪贴板，检查首帧后的连接路径。加 `--native` 则在该桌面运行 GPUI 主控，控制另一个独立 X11 显示器并检查断开快捷键。
 
+## 浏览器系统剪贴板
+
+```sh
+for mode in --direct --relay; do
+    ./dev env BIN=target/release xvfb-run -a -s '-screen 0 800x600x24' dbus-run-session -- python tests/browser_paste.py "$mode"
+    ./dev env BIN=target/release xvfb-run -a -s '-screen 0 800x600x24' dbus-run-session -- python tests/browser_paste.py --firefox "$mode"
+done
+```
+
+Firefox 需先在开发容器中执行 `./dev playwright install firefox`。测试让被控端和浏览器各用一个独立的 X11 显示器。用 xclip 在主控端写入中文、PNG 和包含两个本地文件的 URI 列表，再用 xdotool 在真实浏览器窗口按 Ctrl+V。核对远端粘贴事件、文字内容、图片尺寸与像素、文件字节和被控端本地路径。另检查手动文本框中的粘贴只修改本机内容。
+
+在本次环境中，Chromium 向网页提供了两个文件，Firefox 只提供第一个。测试独立记录浏览器粘贴事件中的文件名，再核对实际接收的文件与提示数量。两款浏览器还要通过「文件」面板一次上传两个文件，逐一核对内容。
+
 ## 浏览器大文件
 
 ```sh
@@ -477,7 +490,7 @@ SAMPLES=60 REPEATS=3 tests/benchmarks.sh pointer-outage
 ./dev env SAMPLES=120 tests/perf.sh --cpu --firefox --headed
 ```
 
-使用 Playwright 对应的 Linux Firefox，独立浏览器配置不加载 WebRTC H.264 插件。测试通过页面注册、登录和配对，用 VP8 检查远端画面、键鼠、路径、2 MiB 文件收发和文本框发送中文。额外的性能测试分别记录视频帧回调的时刻、实际窗口中的变色和帧率。两种浏览器的窗口测试均按测试色块定位视频上边缘，避免标题栏高度影响画质对比。系统剪贴板权限与图片、文件粘贴在 Chromium 中验证。
+使用 Playwright 对应的 Linux Firefox，独立浏览器配置不加载 WebRTC H.264 插件。测试通过页面注册、登录和配对，用 VP8 检查远端画面、键鼠、路径、2 MiB 文件收发和文本框发送中文。额外的性能测试分别记录视频帧回调的时刻、实际窗口中的变色和帧率。两种浏览器的窗口测试均按测试色块定位视频上边缘，避免标题栏高度影响画质对比。工具栏的异步剪贴板读写在 Chromium 中授权验证。两款浏览器均实测了[从独立系统剪贴板粘贴文字、PNG 和文件](#浏览器系统剪贴板)。
 
 ## 重复实验
 

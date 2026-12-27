@@ -19,6 +19,7 @@ xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/organizations.py
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/consent.py
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/large_files.py
+xvfb-run -a -s '-screen 0 800x600x24' dbus-run-session -- python -u tests/browser_paste.py
 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh --capture
 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh
 EXPECT_WAYLAND_SHM=1 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh --native

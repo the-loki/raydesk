@@ -301,7 +301,10 @@ export function transfers(dc, on, notice, input, session) {
     const cancelPaste = () => { pasteId++ }
     for (const event of ['blur', 'keydown', 'pointerdown']) on($('screen'), event, cancelPaste)
     on(window, 'blur', cancelPaste)
-    on($('screen'),'paste',e => {
+    // Firefox can target the stage even when its video has keyboard focus.
+    $('stage').addEventListener('paste',e => {
+        if (document.activeElement !== $('screen') ||
+            (e.target !== $('screen') && e.target !== e.currentTarget)) return
         const id = ++pasteId
         const files = [...e.clipboardData.files]
         const text = e.clipboardData.getData('text/plain')
@@ -313,6 +316,7 @@ export function transfers(dc, on, notice, input, session) {
             } else if (files.length) {
                 if (files.length > 32) throw new Error('一次最多复制 32 个文件')
                 for (const [n,file] of files.entries()) await send(file,'copy',file.name,n+1<files.length)
+                if (!session.aborted) notice('已发送 ' + files.length + ' 个文件到远端剪贴板')
             } else if (text) await send(new Blob([text]),'text')
             else throw new Error('剪贴板中没有可发送的内容')
             if (pasteId !== id || document.activeElement !== $('screen') || dc.readyState !== 'open') return
@@ -320,7 +324,7 @@ export function transfers(dc, on, notice, input, session) {
                 input({type:'key',code,down})
             }
         })
-    })
+    }, {capture:true,signal:session})
 
     on($('files'), 'click', () => {
         panel(true)
