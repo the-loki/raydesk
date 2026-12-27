@@ -2,7 +2,7 @@
 
 用浏览器或 Rust + GPUI 桌面应用，远程操作组织里的 Windows 和 Linux 电脑。一个账号可以加入多个组织。设备只需配对一次，离线时仍会保留在列表中。
 
-[连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [复现测试](docs/validation.md)
+[连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [性能实测](docs/performance.md) · [复现测试](docs/validation.md)
 
 ![GPUI 主控连接 Xfce，文件面板中显示之前由浏览器上传的操作说明](docs/images/xfce-handoff-native.webp)
 
@@ -36,6 +36,8 @@ Wayland 能否记住授权取决于桌面门户。其他合成器需提供兼容
 - **连接**使用 WebRTC 的 ICE 协商直连，直连失败自动尝试已配置的 TURN 中继。视频、键鼠、文件使用不同的传输通道。原生主控支持按需冗余、丢包重传和受限重排。
 - **画面**优先使用 H.264。常规 Linux 版支持 NVIDIA NVENC、VA-API 和 x264。浏览器缺少 H.264 时，可用 libvpx 软件编码 VP8。Windows 和[无需 FFmpeg 的可选 Linux 版](docs/validation.md#openh264-构建)按需加载 NVIDIA 驱动，硬件编码初始化失败时改用 OpenH264。桌面主控支持 NVDEC 硬件解码和软件回退，按窗口大小缩放。X11 和 Wayland 均可通过共享内存呈现。
 - **画质选择**提供 30、60 和 120 FPS 三档上限。码率随反馈调整，静止画面减少刷新。实际帧率和延迟取决于桌面、编解码器、显示和网络，详见[验证范围](docs/validation.md)。
+
+在同机 Linux 容器的 1080p60 默认档，使用 NVENC 直连时，从按键到窗口可见的 P50 / P95 为 GPUI 9.87 / 21.68 毫秒，Chromium 24.50 / 36.90 毫秒。两端和虚拟桌面合用四个 CPU 核。测试未计入物理屏幕和公网延迟，详见[每档帧率、画质、资源占用与负载影响](docs/performance.md)。
 
 ## 源码构建与测试
 
