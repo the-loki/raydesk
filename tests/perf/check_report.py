@@ -38,6 +38,12 @@ assert summary["rt"]["p95"] == 90
 assert summary["ssimY"]["p50"] == .97
 assert summary["pssMiB"] == {"host":100,"controller":200}
 assert "loadByRun" not in summary
+assert "udpReceiveDrops" not in summary
+drops = combined([{**a, "udpReceiveDrops":[0,0,18,0,2]}, {**b, "udpReceiveDrops":[0,0,0,0,0]}])
+assert drops["udpReceiveDrops"] == 20 and drops["inputsWithDrops"] == 2
+clean = combined([{**a, "udpReceiveDrops":[0]*5}])
+assert clean["udpReceiveDrops"] == 0 and clean["inputsWithDrops"] == 0
+assert "udpReceiveDrops" not in combined([a,{**b,"udpReceiveDrops":[0]*5}])
 load = combined([{**a,"usage":{**a["usage"],"system":{"otherCores":.2,"pressurePct":2.4}}},
                  {**b,"usage":{**b["usage"],"system":{"otherCores":1.8,"pressurePct":15.}}}])
 assert [r["otherCores"] for r in load["loadByRun"]] == [.2,1.8]

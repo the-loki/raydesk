@@ -63,6 +63,9 @@ def combined(runs):
         if all(r.get(key) is not None for r in runs):
             values = [r[key] for r in runs]
             result["fps" if key == "distinctFps" else key] = [round(min(values),4),round(max(values),4)]
+    if all("udpReceiveDrops" in r for r in runs):
+        drops = [n for r in runs for n in r["udpReceiveDrops"]]
+        result.update(udpReceiveDrops=sum(drops), inputsWithDrops=sum(n>0 for n in drops))
     if "usage" in first:
         for metric in ("pssMiB","cpuCores"):
             result[metric] = {}

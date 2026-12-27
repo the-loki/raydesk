@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
                           "rt":{**row["rt"],"p95":29.6}},
         "pointer/native":{**row,"workload":"pointer"},
+        "repaint/native":{**row,"workload":"repaint","udpReceiveDrops":0,"inputsWithDrops":0},
+        "presets/native60":{**row,"targetMbps":15},
+        "presets/chromium60":{**row,"controller":"chromium-window","targetMbps":15},
         "refresh/xorg120":{**row,"controller":"chromium-window","browserDisplay":"Xorg 120 Hz",
             "targetFps":120,"animationHz":[119.5,120.1],"receivedFps":[116,117],"decodeFps":[112,113]},
         "data-outage/native-upload":{**row,"netem":{"outage":"data-1200ms"},
@@ -42,9 +45,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
             page.goto(report.as_uri())
             entries=page.locator("#rows button")
-            expect(entries).to_have_count(7)
+            expect(entries).to_have_count(10)
+            expect(entries.first).to_have_attribute("aria-pressed", "true")
+            expect(entries.first).to_contain_text("presets/native60", timeout=1000)
+            expect(entries.first).to_contain_text("默认 60 FPS")
+            expect(page.locator("#detail")).to_contain_text("15 Mbit/s")
             page.get_by_label("主控端").select_option("gpui")
-            expect(entries).to_have_count(4)
+            expect(entries).to_have_count(6)
+            entries.filter(has_text="repaint/native").click()
+            expect(page.locator("#detail")).to_contain_text("0 个包，涉及 0 次输入", timeout=1000)
             entries.filter(has_text="data-outage/native-upload").click()
             expect(page.locator("#detail")).to_contain_text("数据通道中断")
             expect(page.locator("#detail")).to_contain_text("245–257 ms")
@@ -68,11 +77,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             expect(rows.nth(1)).to_contain_text("19.47")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_label("主控端").select_option("chromium")
-            expect(entries).to_have_count(2)
+            expect(entries).to_have_count(3)
+            expect(entries.first).to_contain_text("presets/chromium60")
+            expect(entries.first).to_contain_text("默认 60 FPS")
             entries.filter(has_text="relay/chromium").click()
             expect(page.locator("#detail")).to_contain_text("29.6")
             page.get_by_label("按场景搜索").fill("Xorg")
             expect(entries).to_have_count(1)
+            expect(entries.first).to_contain_text("Xorg 120 Hz")
+            expect(entries.first).to_contain_text("120 FPS")
             expect(page.locator("#detail")).to_contain_text("Xorg 120 Hz")
             expect(page.locator("#detail")).to_contain_text("119.5–120.1 Hz")
             expect(page.locator("#detail")).to_contain_text("116–117 FPS")

@@ -103,14 +103,16 @@ const $ = id => document.getElementById(id)
 const data = JSON.parse($('data').textContent)
 const suites = {
   nvenc:'硬件直连', cpu:'CPU 编码', portable:'OpenH264', vaapi:'VA-API',
+  'cpu-default':'默认 60 FPS · x264', 'vaapi-default':'默认 60 FPS · VA-API',
   'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
   network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
   'data-outage':'数据通道中断', pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包', 'pointer-outage':'鼠标移动与断网',
-  presets:'共享预设', decoder:'硬件与软件解码', refresh:'浏览器刷新率',
+  presets:'共享预设', decoder:'硬件与软件解码', refresh:'浏览器刷新率', 'refresh-default':'浏览器刷新率',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
   firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
 }
-const priority = ['nvenc/native','nvenc/chromium','nvenc/native120','cpu/native','cpu/chromium']
+const priority = ['presets/native60','presets/chromium60','presets/native120','presets/chromium120',
+                  'presets/native30','presets/chromium30','nvenc/native','nvenc/chromium','nvenc/native120','cpu/native','cpu/chromium']
 const rank = key => priority.includes(key) ? priority.indexOf(key) : priority.length
 const keys = Object.keys(data).sort((a,b) => rank(a)-rank(b))
 let selected = keys[0]
@@ -125,7 +127,13 @@ function add(parent,tag,text,style) {
 }
 const client = id => id.startsWith('gpui') ? (id.endsWith('sway')?'GPUI (Sway)':'GPUI (X11)') :
     (id.startsWith('firefox')?'Firefox':'Chromium') + (id.endsWith('callback')?' 回调':' 窗口')
-const suite = id => suites[id.split('/')[0]] || id.split('/')[0]
+function suite(id) {
+  const group = id.split('/')[0]
+  const v = data[id]
+  if (group === 'presets') return (v.targetFps === 60 ? '默认 ' : '共享预设 ') + v.targetFps + ' FPS'
+  if (group === 'refresh' || group === 'refresh-default') return v.targetFps + ' FPS · ' + v.browserDisplay
+  return suites[group] || group
+}
 const route = name => ['中继','relay'].includes(name)?'中继':['直连','direct'].includes(name)?'直连':''
 const fmt = (n,d=2) => Number.isFinite(n) ? String(Number(n.toFixed(d))) : '—'
 function range(array,d=2) {
@@ -215,6 +223,10 @@ function show(id) {
   band('wireMbps','容器总发送流量',' Mbit/s')
   if (v.wireMbps && v.route==='relay') add(box,'small','容器总流量包括中继转发。')
   band('idleMbps','空闲带宽',' Mbit/s',4)
+  if (Number.isFinite(v.udpReceiveDrops)) {
+    metric('UDP 接收缓冲区丢包',v.udpReceiveDrops+' 个包，涉及 '+v.inputsWithDrops+' 次输入')
+    add(box,'small','仅统计每次按键到窗口重绘期间，测试容器内 IPv4 UDP 接收缓冲区的丢包。')
+  }
   if (v.pausedInputs) {
     band('outageMs','数据通道中断',' ms')
     band('pausedInputs','中断期间发出的输入',' 次')
@@ -245,7 +257,7 @@ function filter() {
   const ids = keys.filter(id=>{
     const v = data[id]
     return v.controller.startsWith($('client').value) &&
-      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.decoder,v.desktop,v.browserDisplay,v.width+'x'+v.height,
+      [id,client(v.controller),suites[id.split('/')[0]],suite(id),route(v.route),v.encoder,v.decoder,v.desktop,v.width+'x'+v.height,
         v.targetFps+'fps'].join(' ').toLowerCase().includes(term)
   })
   for (const id of ids) {
