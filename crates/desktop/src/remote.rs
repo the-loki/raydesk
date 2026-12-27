@@ -71,6 +71,7 @@ impl Desk {
                 .or_else(|| x11::Output::new(w).map(|o| Box::new(o) as _));
         }
         let mut view = viewer::connect(user.clone(), device.id, HostOptions::default().inbox);
+        Remote::size_video(&view, w, false);
         let input = view.input.clone();
         let files = view.files.clone();
         self.status.clear();
@@ -90,10 +91,11 @@ impl Desk {
                             }
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
+                                if r.dimensions.0 == 0 {
+                                    log::info!("First video surface {}x{}", f.width, f.height);
+                                }
                                 r.dimensions = (f.width, f.height);
-                                let (width, height, _) = r.viewport(w);
-                                let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
-                                view.set_viewport(pixels(width), pixels(height));
+                                Remote::size_video(&view, w, r.panel);
                                 #[cfg(target_os = "linux")]
                                 let presented = {
                                     s.video.as_mut().is_some_and(|o| {
@@ -330,16 +332,22 @@ impl Remote {
         }
     }
 
-    fn viewport(&self, w: &Window) -> (f32, f32, f32) {
+    fn size_video(view: &viewer::Viewer, w: &Window, panel: bool) {
+        let (width, height, _) = Self::viewport(w, panel);
+        let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
+        view.set_viewport(pixels(width), pixels(height));
+    }
+
+    fn viewport(w: &Window, panel: bool) -> (f32, f32, f32) {
         let window = w.viewport_size();
-        let width = (f32::from(window.width) - if self.panel { 292. } else { 0. }).max(1.);
+        let width = (f32::from(window.width) - if panel { 292. } else { 0. }).max(1.);
         let top = if w.is_fullscreen() { 0. } else { 58. };
         let h = (f32::from(window.height) - top).max(1.);
         (width, h, top)
     }
 
     fn area(&self, w: &Window) -> Bounds<Pixels> {
-        let (width, h, top) = self.viewport(w);
+        let (width, h, top) = Self::viewport(w, self.panel);
         let (x, y) = self.dimensions;
         let ratio = (width / x.max(1) as f32).min(h / y.max(1) as f32);
         let (a, b) = (x as f32 * ratio, y as f32 * ratio);

@@ -156,6 +156,8 @@ def desktop_sessions(work,url):
     app=pair_host(work,url,register(url))
     size=os.getenv("HOST_SIZE","800x600")
     assert size in ("800x600","1920x1080","3840x2160")
+    if size != "800x600":
+        os.environ.setdefault("EXPECT_XSHM","pixmap")
     with process("Xvfb",":91","-screen","0",size+"x24","-nolisten","tcp"):
         wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
         env={"DISPLAY":":91"}
@@ -171,6 +173,11 @@ def desktop_sessions(work,url):
                 wait_for(lambda:"已上线" in log.read_text())
                 report=exercise(endpoint,session,controller=pid)
             display.close()
+            if size != "800x600":
+                # The first surface should already fit the window's 800x600 canvas.
+                sizes = [line.split()[-1] for line in (work/"viewer.log").read_text().splitlines()
+                         if "First video surface" in line]
+                assert sizes == ["800x450"]*len(report["sessions"]),sizes
             return report
 
 
