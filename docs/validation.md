@@ -160,7 +160,15 @@ RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM
 
 虚拟输出并不总有外层可截图窗口。这两组以原始背景图为画质参照，依据主控窗口中的帧编号还原横向位移。应用绘制、合成器采样、编码和窗口显示的时刻可能不同。测试记录的 `sourceFps` 是应用画面编号变化频率，`distinctFps` 是主控窗口画面编号变化频率。延迟从主控实际按键计到该窗口出现对应像素。
 
-遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 10% 的余量，减少高刷新率下因微小时间偏差导致的跳帧，编码仍按所选档位限速。参见 [Mutter 录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 fps 两档。
+遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 40% 的余量。60 FPS 档请求最高 84 FPS，只保留最新的未读画面，编码仍按所选档位限速。桌面可以协商更低的值。Mutter 48 从[输出模式读取刷新率](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-monitor-stream-src.c)，在[录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)中按协商结果检查相邻帧间隔。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 FPS 两档。
+
+在与本次测量相近的 GNOME 120 Hz 环境中，可以用以下命令检查默认档的动画帧率和分辨率。54 FPS 是本次对照的验证目标。60 Hz 虚拟屏幕上的结果单独列出。
+
+```sh
+RAYDESK_IMAGE=raydesk-gnome ./dev gpu env BIN=target/trixie/release \
+    SOURCE_HZ=120 FPS=60 MBPS=15 SAMPLES=85 MIN_FPS=54 REQUIRE_FULL_SIZE=1 \
+    tests/perf.sh --gnome --native --stages
+```
 
 被控端约每五秒输出一次本地统计。`receivedHz` 包含后端接收的画面，`overwrittenHz` 计数被更新的 PipeWire 缓冲区替换的未读画面，`changedHz` 统计提交编码的不同画面，`encodedHz` 还包括关键帧重发、静止细节补充等。各项单位均为每秒帧数。采集耗时包含等待新图像的时间。日志时间段可包含预热阶段，与按键采样窗口不完全重合。可以在持续运动时设置 `MAX_REPEAT_HZ=5` 检查输出和变动帧率之差。
 

@@ -103,10 +103,10 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
     if (!p->stream) goto fail;
     pw_stream_add_listener(p->stream, &p->listener, &events, p);
     uint8_t storage[1024];
-    // Leave room for variation between compositor refreshes. A frame a few
-    // microseconds early should not cost another full refresh on a fast panel.
-    // The capture worker still paces actual encoding at the requested rate.
-    uint32_t source_fps = fps + (fps + 9) / 10;
+    // Give the compositor 40% headroom for uneven refreshes. At 60 fps this
+    // allows a new sample after 11.9 ms. Keep only the latest buffer and let
+    // the capture worker pace encoding at the requested rate.
+    uint32_t source_fps = fps + (fps * 2 + 4) / 5;
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
     const struct spa_pod *param = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
         SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
