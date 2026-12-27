@@ -64,7 +64,7 @@ impl Sequence {
                 if order <= self.applied {
                     return emit(input);
                 }
-                // Coalesce motion behind the button it follows, even if the
+                // Coalesce motion behind the pointer action it follows, even if the
                 // datagrams themselves arrived out of sequence.
                 if order - self.applied <= COPY_LIMIT as u64 {
                     if let (Input::Move { seq, .. }, Some(Input::Move { seq: old, .. })) =

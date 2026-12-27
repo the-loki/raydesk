@@ -210,8 +210,7 @@ impl Session {
         let dc = pc.create_data_channel("files", None).await?;
         let ready = (opened(&control), opened(&pointer), opened(&dc));
         let wire = Wire::open(dc).await;
-        let ordered_motion =
-            timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
+        let caps = timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
         let (connected, live) = oneshot::channel();
         let stream = async {
             let (track, receiver) = timeout(Duration::from_secs(90), tracks.recv())
@@ -244,7 +243,7 @@ impl Session {
                 self.events.clone(),
             )));
             let mut order = 0u64;
-            let mut after_button = 0;
+            let mut after_pointer = 0;
             let mut copies = std::collections::BTreeMap::<u64, Retry>::new();
             loop {
                 let (id, deadline) = copies
@@ -271,18 +270,22 @@ impl Session {
                         let Some(event)=event else {return Ok(())};
                         if matches!(&event,Input::Move{..}) {
                             if pointer.buffered_amount().await<=8192 {
-                                let text = if after_button == 0 {
+                                let text = if after_pointer == 0 {
                                     serde_json::to_string(&event)?
                                 } else {
-                                    serde_json::to_string(&input_wire::Copy { order:after_button, input:event })?
+                                    serde_json::to_string(&input_wire::Copy { order:after_pointer, input:event })?
                                 };
                                 pointer.send_text(text).await?;
                             }
                         } else {
+                            let event = match event {
+                                Input::WheelAt { dx, dy, .. } if !caps.positioned_wheel => Input::Wheel { dx, dy },
+                                event => event,
+                            };
                             control.send_text(serde_json::to_string(&event)?).await?;
                             order+=1;
-                            if ordered_motion && matches!(&event, Input::Button{..}) {
-                                after_button=order;
+                            if caps.ordered_motion && matches!(&event, Input::Button{..} | Input::WheelAt{..}) {
+                                after_pointer=order;
                             }
                             if copies.len()<input_wire::COPY_LIMIT {
                                 let text = serde_json::to_string(&input_wire::Copy {order,input:event})?;

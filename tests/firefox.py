@@ -4,7 +4,7 @@ import subprocess as sp
 import sys
 import tempfile
 from browser import (ART, enroll, expect, host, network, pixel, process, server,
-                     sync_playwright, exchange_files, delayed_drag, letterbox)
+                     sync_playwright, exchange_files, delayed_drag, delayed_wheel, letterbox)
 
 
 def control(page, work):
@@ -22,6 +22,7 @@ def control(page, work):
     page.screenshot(path=ART/"firefox.png")
     delayed_drag(page,work)
     letterbox(page,work)
+    delayed_wheel(page,work)
     exchange_files(page,work)
     page.get_by_role("button",name="剪贴板",exact=True).click()
     text = "火狐测试 • Firefox"

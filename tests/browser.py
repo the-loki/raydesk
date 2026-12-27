@@ -294,27 +294,34 @@ def delayed_input(page, work):
     print("Lost copies retried, delivered once in order and stopped after acknowledgement.")
 
 
-def delayed_drag(page,work):
-    # Motion can overtake a reliable press and its redundant copies.
-    page.evaluate("""() => {
+def hold_pointer(page, types):
+    # Later positions can arrive before an action and all its redundant copies.
+    page.evaluate("""types => {
         const send = RTCDataChannel.prototype.send
         const held = []
         RTCDataChannel.prototype.send = function(data) {
             if (typeof data === 'string' && ['control','pointer'].includes(this.label)) {
                 const event = JSON.parse(data)
-                if ((event.input || event).type === 'button') {
+                const type = (event.input || event).type
+                if (types.includes(type)) {
                     held.push(()=>send.call(this,data))
                     return
                 }
+                if (type === 'move' && !held.length) return
             }
             return send.call(this,data)
         }
-        window.flushDrag = () => {
+        window.heldPointer = () => held.length
+        window.flushPointer = () => {
             RTCDataChannel.prototype.send = send
             for (const release of held) release()
             return held.length
         }
-    }""")
+    }""",types)
+
+
+def delayed_drag(page,work):
+    hold_pointer(page,["button"])
     log=work/"buttons"
     log.write_text("")
     box=page.locator("video").bounding_box()
@@ -327,8 +334,35 @@ def delayed_drag(page,work):
     page.mouse.up()
     page.mouse.move(center+delta,y)
     page.wait_for_timeout(120)
-    assert page.evaluate("window.flushDrag()")>=4
+    assert page.evaluate("window.flushPointer()")>=4
     check_drag(work)
+
+
+def delayed_wheel(page,work):
+    hold_pointer(page,["wheel","wheelAt"])
+    (work/"buttons").write_text("")
+    box=page.locator("video").bounding_box()
+    y=box["y"]+box["height"]/2
+    center=box["x"]+box["width"]/2
+    delta=min(box["width"],box["height"]*4/3)/4
+    page.mouse.move(center-delta,y)
+    page.mouse.wheel(0,80)
+    page.wait_for_function("heldPointer() > 0",timeout=2000)
+    page.mouse.move(center+delta,y)
+    page.wait_for_timeout(120)
+    assert page.evaluate("window.flushPointer()")>=2
+    check_wheel(work,200)
+
+
+def check_wheel(work,x,screen=None):
+    log=work/"buttons"
+    wait_for(lambda:log.read_text(),2)
+    clicks=log.read_text().splitlines()
+    assert len(clicks)==1,clicks
+    kind,px,py=clicks[0].split()
+    assert kind=="ButtonPress" and abs(int(px)-x)<3 and abs(int(py)-300)<3,clicks
+    check_final_pointer(screen)
+    print("Wheel reached the target despite a missing move.")
 
 
 def letterbox(page,work):
@@ -370,6 +404,11 @@ def check_drag(work,screen=None):
     for line, event, x in zip(clicks,["ButtonPress","ButtonRelease"],[200,400]):
         kind,px,py=line.split()
         assert kind==event and abs(int(px)-x)<3 and abs(int(py)-300)<3,clicks
+    check_final_pointer(screen)
+    print("An overtaking pointer preserved the drag endpoints and final position.")
+
+
+def check_final_pointer(screen):
     from Xlib import display
     connection=display.Display(screen)
     try:
@@ -377,7 +416,6 @@ def check_drag(work,screen=None):
         wait_for(lambda:abs(root.query_pointer().root_x-600)<3,2)
     finally:
         connection.close()
-    print("An overtaking pointer preserved the drag endpoints and final position.")
 
 
 def resize_desktop(page):
@@ -444,6 +482,7 @@ def operate(page,work):
     delayed_input(page,work)
     delayed_drag(page,work)
     letterbox(page,work)
+    delayed_wheel(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.

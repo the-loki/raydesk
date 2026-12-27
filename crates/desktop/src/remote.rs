@@ -41,6 +41,7 @@ pub(super) struct Remote {
     dimensions: (u32, u32),
     modifiers: Modifiers,
     seq: u32,
+    scroll: Point<f32>,
     paste_id: u64,
     remote_copy: bool,
     held: u8,
@@ -169,6 +170,7 @@ impl Desk {
             dimensions: (0, 0),
             modifiers: Modifiers::default(),
             seq: 0,
+            scroll: point(0., 0.),
             paste_id: 0,
             remote_copy: false,
             held: 0,
@@ -253,6 +255,7 @@ impl Remote {
         }
     }
     pub fn reset(&mut self) {
+        self.scroll = point(0., 0.);
         self.paste_id = self.paste_id.wrapping_add(1);
         self.remote_copy = false;
         self.held = 0;
@@ -346,9 +349,9 @@ impl Remote {
         )
     }
 
-    fn point(&mut self, p: Point<Pixels>, button: Option<(MouseButton, bool)>, w: &Window) {
+    fn coords(&mut self, p: Point<Pixels>, w: &Window) -> Option<(u16, u16, u32)> {
         if self.dimensions.0 == 0 {
-            return;
+            return None;
         }
         let area = self.area(w);
         let coord = |v: Pixels, max: Pixels| {
@@ -357,7 +360,13 @@ impl Remote {
         let x = coord(p.x - area.left(), area.size.width);
         let y = coord(p.y - area.top(), area.size.height);
         self.seq = self.seq.wrapping_add(1);
-        let seq = self.seq;
+        Some((x, y, self.seq))
+    }
+
+    fn point(&mut self, p: Point<Pixels>, button: Option<(MouseButton, bool)>, w: &Window) {
+        let Some((x, y, seq)) = self.coords(p, w) else {
+            return;
+        };
         if let Some((button, down)) = button {
             let button = match button {
                 MouseButton::Left => 0,
@@ -635,25 +644,21 @@ impl Remote {
                                 r.point(e.position, None, w)
                             }
                         }))
-                        .on_scroll(cx.listener(|s, e: &ScrollEvent, _, _| {
-                            if let Some(r) = &s.remote {
-                                let steps = |d: f32| {
-                                    if d == 0. {
-                                        0
-                                    } else {
-                                        (-d).round().clamp(-8., 8.) as i16
-                                    }
-                                };
-                                let delta = match e.delta {
-                                    ScrollDelta::Lines(p) => p,
-                                    ScrollDelta::Pixels(p) => {
-                                        point(f32::from(p.x) / 30., f32::from(p.y) / 30.)
-                                    }
-                                };
-                                r.send(Input::Wheel {
-                                    dx: steps(delta.x),
-                                    dy: steps(delta.y),
-                                });
+                        .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {
+                            let Some(r) = &mut s.remote else { return };
+                            // GPUI reports three lines per wheel detent on Linux.
+                            let delta = match e.delta {
+                                ScrollDelta::Lines(p) => point(p.x / 3., p.y / 3.),
+                                ScrollDelta::Pixels(p) => {
+                                    point(f32::from(p.x) / 60., f32::from(p.y) / 60.)
+                                }
+                            };
+                            let dx = wheel_steps(&mut r.scroll.x, delta.x);
+                            let dy = wheel_steps(&mut r.scroll.y, delta.y);
+                            if (dx != 0 || dy != 0)
+                                && let Some((x, y, seq)) = r.coords(e.position, w)
+                            {
+                                r.send(Input::WheelAt { x, y, seq, dx, dy });
                             }
                         })),
                 )
@@ -771,4 +776,28 @@ fn key_code(key: &str) -> Option<String> {
         }
     };
     Some(name.into())
+}
+
+fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
+    let total = *remainder - delta;
+    *remainder = total.fract();
+    total.clamp(-8., 8.) as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wheel_steps;
+
+    #[test]
+    fn fine_scroll_accumulates_into_wheel_ticks() {
+        let mut remainder = 0.;
+        for _ in 0..7 {
+            assert_eq!(wheel_steps(&mut remainder, -0.125), 0);
+        }
+        assert_eq!(wheel_steps(&mut remainder, -0.125), 1);
+        assert_eq!(wheel_steps(&mut remainder, 2.25), -2);
+        assert_eq!(wheel_steps(&mut remainder, 0.75), -1);
+        assert_eq!(wheel_steps(&mut remainder, 99.), -8);
+        assert_eq!(wheel_steps(&mut remainder, 0.), 0);
+    }
 }

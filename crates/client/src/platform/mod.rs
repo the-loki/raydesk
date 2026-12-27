@@ -112,6 +112,13 @@ pub enum Input {
         dx: i16,
         dy: i16,
     },
+    WheelAt {
+        x: u16,
+        y: u16,
+        seq: u32,
+        dx: i16,
+        dy: i16,
+    },
     Key {
         code: String,
         down: bool,
@@ -178,6 +185,10 @@ impl Controls {
                 }
             }
             Input::Wheel { dx, dy } => self.inject.scroll(dx.clamp(-8, 8), dy.clamp(-8, 8))?,
+            Input::WheelAt { x, y, seq, dx, dy } => {
+                self.apply(Input::Move { x, y, seq })?;
+                self.apply(Input::Wheel { dx, dy })?;
+            }
             Input::Reset => self.reset(),
         }
         Ok(())

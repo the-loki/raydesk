@@ -199,6 +199,7 @@ pub async fn serve_once(
                         Input::Key { down: true, .. }
                             | Input::Button { down: true, .. }
                             | Input::Wheel { .. }
+                            | Input::WheelAt { .. }
                     );
                     controls.apply(event)?;
                     if pressed {

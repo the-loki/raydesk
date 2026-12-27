@@ -10,7 +10,7 @@ export function connect(device, finish, notice) {
     const lifecycle = new AbortController()
     const on = (target, type, handler) => target.addEventListener(type, handler, {signal: lifecycle.signal})
     let pc, control, pointer, timer, seq = 0, order = 0, lastStats
-    let orderedMotion = false, afterButton = 0
+    let orderedMotion = false, positionedWheel = false, afterPointer = 0
     const copies = new Map()
     const candidates = []
     const pending = $('waiting')
@@ -118,6 +118,7 @@ export function connect(device, finish, notice) {
             timer = setInterval(() => status().catch(() => {}), 1000)
         } else if (msg.type === 'answer') {
             orderedMotion = msg.orderedMotion === true
+            positionedWheel = msg.positionedWheel === true
             await pc.setRemoteDescription(msg)
             for (const c of candidates) await pc.addIceCandidate(c)
             candidates.length = 0
@@ -166,13 +167,13 @@ export function connect(device, finish, notice) {
         if (channel?.readyState !== 'open') return
         if (channel === pointer) {
             if (channel.bufferedAmount <= 4096) {
-                channel.send(JSON.stringify(afterButton ? {order:afterButton, input:event} : event))
+                channel.send(JSON.stringify(afterPointer ? {order:afterPointer, input:event} : event))
             }
             return
         }
         channel.send(JSON.stringify(event))
         const id = ++order
-        if (orderedMotion && event.type === 'button') afterButton = id
+        if (orderedMotion && (event.type === 'button' || event.type === 'wheelAt')) afterPointer = id
         if (copies.size >= 64) return
         const copy = JSON.stringify({order:id,input:event})
         const expires = performance.now() + 900
@@ -233,7 +234,11 @@ export function connect(device, finish, notice) {
     on(video,'lostpointercapture', () => { if (held) reset() })
     on(video,'wheel', e => {
         e.preventDefault()
-        if (point(e)) input({type:'wheel',dx:Math.sign(e.deltaX),dy:Math.sign(e.deltaY)})
+        const pos = point(e)
+        if (!pos) return
+        const dx = Math.sign(e.deltaX), dy = Math.sign(e.deltaY)
+        if (positionedWheel) input({type:'wheelAt',...pos,seq:++seq >>> 0,dx,dy})
+        else input({type:'wheel',dx,dy})
     })
     let remoteCopy = false
     for (const name of ['keydown','keyup']) {
