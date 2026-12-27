@@ -150,11 +150,13 @@ KWin 虚拟显示需要可用的 OpenGL 合成。将 `RAYDESK_RENDER_NODE` 改�
 RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --release --workspace --bins
 RAYDESK_IMAGE=raydesk-gnome SAMPLES=100 REPEATS=3 tests/benchmarks.sh gnome
 RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 SAMPLES=100 REPEATS=3 tests/benchmarks.sh kde
+RAYDESK_IMAGE=raydesk-gnome SAMPLES=85 REPEATS=3 tests/benchmarks.sh gnome-auto
+RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 SAMPLES=85 REPEATS=3 tests/benchmarks.sh kde-auto
 RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release SOURCE_HZ=120 tests/perf.sh --gnome --native --cpu --stages
 RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM_Y=.92 tests/perf.sh --gnome --native --cpu --idle
 ```
 
-在 1920×1080 的独立合成器中显示动态 GTK 应用。两组都经过桌面授权和 PipeWire，用 x264 软件编码，控制端在另一块虚拟屏幕通过 GPUI 或 Chromium 操作。默认 60 Hz，可单独改变 GNOME 嵌套屏幕的刷新率。参见 [Mutter 虚拟显示配置](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-monitor-manager-dummy.c) 和 [KWin 虚拟显示](https://raw.githubusercontent.com/KDE/kwin/v6.3.6/src/backends/virtual/virtual_output.cpp)。
+在 1920×1080 的独立合成器中显示动态 GTK 应用。桌面授权后通过 PipeWire 捕获画面，控制端在另一块虚拟屏幕通过 GPUI 或 Chromium 操作。`gnome` 和 `kde` 组用 x264 软件编码，码率上限 30 Mbit/s。`gnome-auto` 和 `kde-auto` 组使用应用默认的 60 FPS、15 Mbit/s 上限，分别向容器提供 NVIDIA 驱动和 AMD 渲染节点，检查实际选用的硬件编码器。`gnome-auto` 组还会保持默认档不变，将虚拟屏幕提升至 120 Hz，两种主控各测一次。默认 60 Hz，可单独改变 GNOME 嵌套屏幕的刷新率。参见 [Mutter 虚拟显示配置](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-monitor-manager-dummy.c) 和 [KWin 虚拟显示](https://raw.githubusercontent.com/KDE/kwin/v6.3.6/src/backends/virtual/virtual_output.cpp)。
 
 虚拟输出并不总有外层可截图窗口。这两组以原始背景图为画质参照，依据主控窗口中的帧编号还原横向位移。应用绘制、合成器采样、编码和窗口显示的时刻可能不同。测试记录的 `sourceFps` 是应用画面编号变化频率，`distinctFps` 是主控窗口画面编号变化频率。延迟从主控实际按键计到该窗口出现对应像素。
 

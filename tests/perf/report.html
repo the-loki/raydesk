@@ -109,7 +109,8 @@ const suites = {
   'data-outage':'数据通道中断', pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包', 'pointer-outage':'鼠标移动与断网',
   presets:'共享预设', decoder:'硬件与软件解码', refresh:'浏览器刷新率', 'refresh-default':'浏览器刷新率',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
-  firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
+  firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控',
+  'gnome-auto':'GNOME 被控 · 默认档', 'kde-auto':'Plasma 被控 · 默认档'
 }
 const priority = ['presets/native60','presets/chromium60','presets/native120','presets/chromium120',
                   'presets/native30','presets/chromium30','nvenc/native','nvenc/chromium','nvenc/native120','cpu/native','cpu/chromium']
@@ -132,6 +133,7 @@ function suite(id) {
   const v = data[id]
   if (group === 'presets') return (v.targetFps === 60 ? '默认 ' : '共享预设 ') + v.targetFps + ' FPS'
   if (group === 'refresh' || group === 'refresh-default') return v.targetFps + ' FPS · ' + v.browserDisplay
+  if (group === 'gnome-auto') return suites[group] + ' · ' + v.sourceHz + ' Hz'
   return suites[group] || group
 }
 const route = name => ['中继','relay'].includes(name)?'中继':['直连','direct'].includes(name)?'直连':''

@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
                           "rt":{**row["rt"],"p95":29.6}},
         "pointer/native":{**row,"workload":"pointer"},
         "repaint/native":{**row,"workload":"repaint","udpReceiveDrops":0,"inputsWithDrops":0},
+        "gnome-auto/native120hz":{**row,"desktop":"gnome","targetMbps":15},
+        "kde-auto/native":{**row,"desktop":"kde","targetMbps":15,"encoder":"VA-API"},
         "presets/native60":{**row,"targetMbps":15},
         "presets/chromium60":{**row,"controller":"chromium-window","targetMbps":15},
         "refresh/xorg120":{**row,"controller":"chromium-window","browserDisplay":"Xorg 120 Hz",
@@ -45,13 +47,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
             page.goto(report.as_uri())
             entries=page.locator("#rows button")
-            expect(entries).to_have_count(10)
+            expect(entries).to_have_count(12)
             expect(entries.first).to_have_attribute("aria-pressed", "true")
             expect(entries.first).to_contain_text("presets/native60", timeout=1000)
             expect(entries.first).to_contain_text("默认 60 FPS")
             expect(page.locator("#detail")).to_contain_text("15 Mbit/s")
             page.get_by_label("主控端").select_option("gpui")
-            expect(entries).to_have_count(6)
+            expect(entries).to_have_count(8)
+            expect(entries.filter(has_text="gnome-auto/native120hz")).to_contain_text("GNOME 被控 · 默认档 · 120 Hz",timeout=1000)
+            expect(entries.filter(has_text="kde-auto/native")).to_contain_text("Plasma 被控 · 默认档",timeout=1000)
             entries.filter(has_text="repaint/native").click()
             expect(page.locator("#detail")).to_contain_text("0 个包，涉及 0 次输入", timeout=1000)
             entries.filter(has_text="data-outage/native-upload").click()

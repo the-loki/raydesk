@@ -26,7 +26,7 @@ ENV PATH="/opt/qa/bin:/usr/local/cargo/bin:${PATH}" RUSTUP_HOME=/usr/local/rustu
 WORKDIR /src
 FROM test AS kde
 RUN apt-get -o Acquire::Retries=5 install --no-install-recommends -y \
-    kwin-wayland kwin-common kwin-style-breeze plasma-workspace at-spi2-core python3-pyatspi \
+    mesa-va-drivers kwin-wayland kwin-common kwin-style-breeze plasma-workspace at-spi2-core python3-pyatspi \
     qml6-module-org-kde-desktop qml6-module-qtquick-shapes qml6-module-qtquick-effects qml6-module-org-kde-pipewire \
     qml6-module-qtquick-window qml6-module-qtqml-workerscript qml6-module-qtquick-dialogs qml6-module-qt-labs-platform \
     xdg-desktop-portal-kde qt6-wayland qml6-module-org-kde-kirigami qml6-module-qtquick-controls \

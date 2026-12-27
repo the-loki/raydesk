@@ -100,6 +100,15 @@ for suite do
             sway-viewer)
                 measure native 60 30 --native --stages --sway-viewer
                 measure native120 120 30 --native --stages --sway-viewer ;;
+            gnome-auto|kde-auto)
+                bin=target/trixie/release
+                if [ "$suite" = kde-auto ]; then adapter=render; fi
+                SOURCE_HZ=60 measure native 60 15 --native --stages "--${suite%-auto}"
+                SOURCE_HZ=60 measure chromium 60 15 --headed --stages "--${suite%-auto}"
+                if [ "$suite" = gnome-auto ]; then
+                    SOURCE_HZ=120 measure native120hz 60 15 --native --stages --gnome
+                    SOURCE_HZ=120 measure chromium120hz 60 15 --headed --stages --gnome
+                fi ;;
             gnome|kde)
                 adapter=
                 bin=target/trixie/release
