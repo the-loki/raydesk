@@ -80,7 +80,7 @@ footer { padding:4px 0 36px; color:var(--muted); font-size:13px }
 <header><div class="brand"><!--logo-->Raydesk <span>Linux 容器测试 · <span id="total"></span></span></div></header>
 <main>
 <h1>远程桌面性能实测</h1>
-<p>选择测试场景，查看按键生效后画面返回的时间、实际帧率和资源用量。窗口测试以虚拟显示器上的像素变化为终点，浏览器回调测试单列。</p>
+<p>选择测试场景，查看输入生效后画面返回的时间、实际帧率和资源用量。窗口测试以虚拟显示器上的像素变化为终点，浏览器回调测试单列。</p>
 <div class="layout">
 <article>
 <form>
@@ -105,6 +105,7 @@ const suites = {
   nvenc:'硬件直连', cpu:'CPU 编码', portable:'OpenH264', vaapi:'VA-API',
   'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
   network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
+  pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
   firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
 }
@@ -157,7 +158,7 @@ function show(id) {
   if (v.cpuSet) add(box,'p','容器共享 '+v.cpuSet.length+' 个逻辑 CPU（'+v.cpuSet.join('、')+'）')
   if (net.DELAY) add(box,'p','模拟单向延迟 '+net.DELAY+' · 丢包 '+net.LOSS+' · 限速 '+net.RATE)
   if (v.rt) {
-    add(box,'h3',callback?'按键事件到视频帧回调':'按键到窗口像素变化')
+    add(box,'h3',callback?'按键事件到视频帧回调':v.workload==='pointer'?'鼠标移动到窗口像素变化':'按键到窗口像素变化')
     const bars = add(box,'div',null,'bars')
     for (const p of ['p50','p95','p99','p100']) {
       if (!Number.isFinite(v.rt[p])) continue
@@ -196,7 +197,7 @@ function show(id) {
   band('sourceFps','源动画帧率',' FPS')
   band('fps','动画帧率',' FPS')
   band('visibleFps','可见更新帧率',' FPS')
-  if (v.visibleFps) add(box,'small','可见更新包含仅按键标记变化的帧。动画帧率只统计滚动标记发生变化的帧。')
+  if (v.visibleFps) add(box,'small','可见更新包含仅输入标记变化的帧。动画帧率只统计滚动标记发生变化的帧。')
   band('decodeFps','解码帧率',' FPS')
   band('decodeAvg','单帧平均解码',' ms')
   band('jitterAvg','平均抖动缓冲时间',' ms')

@@ -363,6 +363,14 @@ Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接
 
 Chromium 和 Firefox 都在比远端画面更宽的窗口中检查黑边点击、黑边滚轮、拖出画面松开、左键和右键同时按住再依次松开。测试在被控端记录应用收到的按钮事件并比对坐标。主控按 [Pointer Events 的组合按钮规则](https://www.w3.org/TR/pointerevents3/#chorded-buttons) 在指针移动时也检查按键状态。另一组测试刻意让位置先于按钮到达，验证拖拽起点、终点和最后一次移动。
 
+## 鼠标移动反馈
+
+```sh
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh pointer pointer-network
+```
+
+分别在 GPUI 和 Chromium 主控窗口用 XTest 移动鼠标。被控应用只在收到下一处指定坐标时改变色块与序号，丢弃无关移动和重复坐标。观察器检查主控窗口中的返回画面，不使用本地光标位置作为终点。每次等待上一条反馈后再移动，测量单次定位及停下时的响应。`pointer-network` 使用与 `network` 相同的 10 ms 单向延迟、0.5% 随机丢包和 60 Mbit/s 限速。独立运行 `./dev tests/perf.sh --source` 检查测试应用。
+
 ## Firefox 主控
 
 ```sh

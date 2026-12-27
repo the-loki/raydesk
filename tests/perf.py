@@ -20,6 +20,7 @@ SOURCE_HZ=int(os.getenv("SOURCE_HZ",DEFAULT_HZ))
 assert SOURCE_HZ in (60,120,240)
 IDLE="--idle" in sys.argv
 REPAINT="--repaint" in sys.argv
+POINTER="--pointer" in sys.argv
 SCALED="--scaled" in sys.argv
 WINDOW="--window" in sys.argv
 STAGES="--stages" in sys.argv
@@ -336,8 +337,12 @@ def observe(name,pid=None,begin=None):
                 sent=now
                 sent_at.append(time.time())
                 if STAGES:presses.append(sent)
-                xtest.fake_input(d,X.KeyPress,key)
-                xtest.fake_input(d,X.KeyRelease,key)
+                if POINTER:
+                    goal=(len(delays)+1)&255
+                    xtest.fake_input(d,X.MotionNotify,x=256+((goal*73)&255)*5,y=top+420+200*(goal%2))
+                else:
+                    xtest.fake_input(d,X.KeyPress,key)
+                    xtest.fake_input(d,X.KeyRelease,key)
                 d.flush()
             expected=(len(delays)+1)&255
             if remote and sent and len(arrived)==len(delays):
@@ -438,6 +443,10 @@ def main():
         with network(work) as net,server(work,net) as url:
             code=register(url)
             scene = {"SOURCE_HZ":str(SOURCE_HZ)}
+            if POINTER:
+                assert viewer=="native" or "--headed" in sys.argv
+                assert not (WAYLAND or SWAY_VIEWER or SCALED or WINDOW or transfer or IDLE or REPAINT or PANELS)
+                scene["POINTER_MARKER"]="1"
             if PANELS:
                 assert not (WAYLAND or IDLE or REPAINT)
                 scene["PANELS"]="1"
@@ -511,6 +520,7 @@ def main():
                 if PANELS:tag+="-panels"
                 if SETTLE:tag+="-settle"
                 if REPAINT:tag+="-repaint"
+                if POINTER:tag+="-pointer"
                 if SCALED:tag+="-scaled"
                 if WINDOW:tag+="-window"
                 if STAGES:tag+="-stages"
@@ -524,7 +534,7 @@ def main():
                 data["cpuSet"]=sorted(os.sched_getaffinity(0))
                 data["controller"]=("gpui-sway" if SWAY_VIEWER else "gpui-x11" if viewer=="native"
                                     else ("firefox" if FIREFOX else "chromium")+("-window" if "--headed" in sys.argv else "-callback"))
-                data["workload"]="idle" if IDLE else "repaint" if REPAINT else "panels" if PANELS else "motion"
+                data["workload"]="idle" if IDLE else "repaint" if REPAINT else "panels" if PANELS else "pointer" if POINTER else "motion"
                 if REPAINT:
                     assert len(data["intervals"])==COUNT, "Each isolated press should produce one new picture"
                     if STAGES:assert len(data["sourceIntervals"])==COUNT-1

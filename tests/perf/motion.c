@@ -1,4 +1,4 @@
-// Full-screen, repeatable motion. X toggles a high-contrast response patch.
+// Full-screen, repeatable motion. Matched input toggles a high-contrast patch.
 #include <X11/Xlib.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
@@ -22,6 +22,7 @@ int main(int argc, char **argv){
     const int passes = getenv("SLOW_SOURCE") ? 32 : 1;
     int still=getenv("STILL_DESKTOP") != NULL;
     const int panels=getenv("PANELS") != NULL;
+    const int pointer=getenv("POINTER_MARKER") != NULL;
     const char *log_path=getenv("KEY_LOG");
     FILE *events=log_path ? fopen(log_path,"w") : NULL;
     if(log_path && !events) return 4;
@@ -35,7 +36,7 @@ int main(int argc, char **argv){
     Window window=XCreateSimpleWindow(d,DefaultRootWindow(d),0,0,w,h,0,0,0);
     Bool supported=False;
     if (!XkbSetDetectableAutoRepeat(d,True,&supported) || !supported) return 3;
-    XSelectInput(d,window,KeyPressMask|KeyReleaseMask);
+    XSelectInput(d,window,KeyPressMask|KeyReleaseMask|(pointer ? PointerMotionMask : 0));
     XMapRaised(d,window);
     XSetInputFocus(d,window,RevertToParent,CurrentTime);
     GC gc=XCreateGC(d,window,0,NULL);
@@ -89,12 +90,20 @@ int main(int argc, char **argv){
                 next=0;
             }
             if(e.type==KeyRelease && e.xkey.keycode==key) pressed=0;
-            if(e.type==KeyPress && e.xkey.keycode==key && !pressed){
+            int match=e.type==KeyPress && e.xkey.keycode==key && !pressed;
+            if(pointer){
+                // Require the next position. Ignore duplicates and stale or incidental motion.
+                int goal=(response+1)&255;
+                match=e.type==MotionNotify &&
+                    abs(e.xmotion.x-(256+((goal*73)&255)*5))<=2 &&
+                    abs(e.xmotion.y-(420+200*(goal%2)))<=2;
+            }
+            if(match){
                 if(events){
                     fprintf(events,"%.9f\n",ns()/1e9);
                     fflush(events);
                 }
-                pressed=1;
+                pressed=!pointer;
                 response=(response+1)&255;
                 if(still) next=0;
                 dirty=1;

@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             dict(containerCores=1.17,otherCores=2.10,pressurePct=11.35,fps=54.5,p95=19.47)]},
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
                           "rt":{**row["rt"],"p95":29.6}},
+        "pointer/native":{**row,"workload":"pointer"},
         "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
                             "decodeFps":[57,59],"fps":None,"visibleFps":None},
         "idle/native":{**row,"rt":None,"fps":None,"visibleFps":None,"workload":"idle",
@@ -36,9 +37,11 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
             page.goto(report.as_uri())
             entries=page.locator("#rows button")
-            expect(entries).to_have_count(4)
+            expect(entries).to_have_count(5)
             page.get_by_label("主控端").select_option("gpui")
-            expect(entries).to_have_count(2)
+            expect(entries).to_have_count(3)
+            entries.filter(has_text="pointer/native").click()
+            expect(page.locator("#detail")).to_contain_text("鼠标移动到窗口像素变化",timeout=1000)
             entries.filter(has_text="nvenc/native").click()
             expect(page.locator("#detail")).to_contain_text("12.25")
             expect(page.locator("#detail")).to_contain_text("54.5")
