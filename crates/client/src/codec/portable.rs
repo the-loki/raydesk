@@ -89,6 +89,17 @@ impl Decoder {
         max_w: u32,
         max_h: u32,
     ) -> Result<Option<Frame>> {
+        Ok(self
+            .decode_to_display(packet, max_w, max_h, &[])?
+            .map(Captured::into_owned))
+    }
+    pub fn decode_to_display(
+        &mut self,
+        packet: &[u8],
+        max_w: u32,
+        max_h: u32,
+        buffers: &[DisplayBuffer],
+    ) -> Result<Option<Captured>> {
         ensure!(
             !packet.is_empty() && packet.len() <= 8 << 20,
             "invalid video packet length"
@@ -98,33 +109,30 @@ impl Decoder {
         };
         let (width, height) = yuv.dimensions();
         let (width, height) = (width as u32, height as u32);
-        let len = frame_len(width, height)?;
+        frame_len(width, height)?;
         let target = fit(width, height, max_w, max_h);
-        if (target.0 * 2, target.1 * 2) == (width, height) {
-            return Ok(Some(half(&yuv, target)));
-        }
-        if target != (width, height) {
-            return Ok(Some(resize(&yuv, target)));
-        }
-        let mut bgra = vec![0; len];
-        yuv.write_rgba8(&mut bgra);
-        for p in bgra.as_chunks_mut::<4>().0.iter_mut() {
-            p.swap(0, 2)
-        }
-        Ok(Some(Frame {
-            width,
-            height,
-            bgra,
-        }))
+        display::convert(target, buffers, |out| {
+            let bgra = &mut out[..(target.0 * target.1 * 4) as usize];
+            if (target.0 * 2, target.1 * 2) == (width, height) {
+                half(&yuv, target.0, bgra);
+            } else if target != (width, height) {
+                resize(&yuv, target, bgra);
+            } else {
+                yuv.write_rgba8(bgra);
+                for p in bgra.as_chunks_mut::<4>().0.iter_mut() {
+                    p.swap(0, 2)
+                }
+            }
+            Ok(())
+        })
     }
 }
 
 // An I420 chroma pair already covers exactly one output pixel at half size.
 // Average its four luma samples before the limited-range BT.601 conversion.
-fn half(yuv: &impl YUVSource, (width, height): (u32, u32)) -> Frame {
+fn half(yuv: &impl YUVSource, width: u32, bgra: &mut [u8]) {
     let (ys, us, vs) = yuv.strides();
     let w = width as usize;
-    let mut bgra = vec![0; w * height as usize * 4];
     for (row, out) in bgra.chunks_exact_mut(w * 4).enumerate() {
         let offset = 2 * row * ys;
         let top = yuv.y()[offset..offset + 2 * w].as_chunks::<2>().0;
@@ -136,11 +144,6 @@ fn half(yuv: &impl YUVSource, (width, height): (u32, u32)) -> Frame {
             let [c, d] = bottom[x].map(i32::from);
             *pixel = color(((a + b + c + d + 2) >> 2) as u8, us[x], vs[x]);
         }
-    }
-    Frame {
-        width,
-        height,
-        bgra,
     }
 }
 
@@ -158,20 +161,14 @@ fn color(y: u8, u: u8, v: u8) -> [u8; 4] {
 }
 
 // Filter each plane at its native resolution before expanding to BGRA.
-fn resize(yuv: &impl YUVSource, (width, height): (u32, u32)) -> Frame {
+fn resize(yuv: &impl YUVSource, (width, height): (u32, u32), bgra: &mut [u8]) {
     let (w, h) = yuv.dimensions();
     let (ys, us, vs) = yuv.strides();
     let y = plane(yuv.y(), ys, w, h, width, height);
     let u = plane(yuv.u(), us, w / 2, h / 2, width, height);
     let v = plane(yuv.v(), vs, w / 2, h / 2, width, height);
-    let mut bgra = vec![0; y.len() * 4];
     for (((pixel, y), u), v) in bgra.as_chunks_mut::<4>().0.iter_mut().zip(y).zip(u).zip(v) {
         *pixel = color(y, u, v);
-    }
-    Frame {
-        width,
-        height,
-        bgra,
     }
 }
 

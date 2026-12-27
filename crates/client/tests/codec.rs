@@ -36,6 +36,49 @@ fn h264_displays_every_frame_without_lookahead_and_refreshes_on_demand() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn decoding_reuses_only_matching_released_display_buffers() {
+    use raydesk_client::codec::DisplayBuffer;
+    let len = 320 * 240 * 4;
+    let targets =
+        [(); 2].map(|_| DisplayBuffer::new(memmap2::MmapMut::map_anon(len + 64).unwrap()));
+    let mut enc = Encoder::new(320, 240, 60, 4_000_000, Acceleration::Software).unwrap();
+    let mut dec = Decoder::new().unwrap();
+    let mut show = |red, w| {
+        let data = enc.encode(&sample(320, 240, red), true).unwrap();
+        let frame = dec
+            .decode_to_display(&data, w, 240, &targets)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.bgra.len(), (frame.width * frame.height * 4) as usize);
+        assert!(
+            frame
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|c| c[3] == 255 && c[if red { 2 } else { 0 }] > 180)
+        );
+        frame.bgra
+    };
+    let front = show(true, 320);
+    let held = front.clone();
+    drop(front);
+    assert!(targets[0].contains(&held));
+    let back = show(false, 320);
+    assert!(targets[1].contains(&back));
+    let extra = show(false, 320);
+    assert!(!targets.iter().any(|t| t.contains(&extra)));
+    assert!(held[2] > 180);
+    drop(held);
+    let small = show(false, 221);
+    assert!(!targets.iter().any(|t| t.contains(&small)));
+    let next = show(true, 320);
+    assert!(targets[0].contains(&next));
+    assert!(back[0] > 180);
+}
+
+#[test]
 fn an_idle_stream_can_refresh_its_last_image_for_a_new_decoder() {
     let mut enc = Encoder::new(320, 240, 60, 2_000_000, Acceleration::Software).unwrap();
     assert!(enc.refresh(true).is_err());

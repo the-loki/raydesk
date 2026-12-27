@@ -8,6 +8,7 @@ PYTHONPATH=tests python tests/perf/check_quality.py
 PYTHONPATH=tests python tests/perf/check_usage.py
 PYTHONPATH=tests python tests/perf/check_report.py
 tests/init.sh
+xvfb-run -a cargo test -p raydesk --locked direct_frame_remains_read_only -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24 -extension MIT-SHM' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test client -- --ignored
@@ -26,9 +27,10 @@ CYCLES=3 MAX_CONNECT_MS=1500 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
     if [ "$mode" = --direct ]; then
-        export EXPECT_XSHM=pixmap
+        export EXPECT_XSHM=pixmap EXPECT_DIRECT_DECODE=1
     else
         export EXPECT_XSHM=image RAYDESK_X11_SHM=put
+        unset EXPECT_DIRECT_DECODE
     fi
     VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py "$mode"
 done

@@ -3,7 +3,7 @@ mod video;
 
 use crate::input_wire;
 use crate::{
-    api::User, codec::Frame, peer::Peer, platform::Input, signal::Signal, transfer::wire::Wire,
+    api::User, codec::Captured, peer::Peer, platform::Input, signal::Signal, transfer::wire::Wire,
 };
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -60,9 +60,9 @@ pub enum Event {
 
 #[derive(Default)]
 struct Picture {
-    latest: Option<Frame>,
-    #[cfg(target_os = "linux")]
+    latest: Option<Captured>,
     viewport: (u32, u32),
+    targets: Option<[crate::codec::DisplayBuffer; 2]>,
 }
 
 pub struct Viewer {
@@ -74,13 +74,16 @@ pub struct Viewer {
 
 impl Viewer {
     // An unread frame is replaced in place. Slow redraws never build a video queue.
-    pub fn take_frame(&self) -> Option<Frame> {
+    pub fn take_frame(&self) -> Option<Captured> {
         self.frame.lock().unwrap().latest.take()
     }
 
-    #[cfg(target_os = "linux")]
     pub fn set_viewport(&self, width: u32, height: u32) {
         self.frame.lock().unwrap().viewport = (width, height);
+    }
+
+    pub fn set_targets(&self, targets: Option<[crate::codec::DisplayBuffer; 2]>) {
+        self.frame.lock().unwrap().targets = targets;
     }
 }
 

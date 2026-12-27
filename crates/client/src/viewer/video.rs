@@ -72,13 +72,18 @@ pub(super) async fn receive(
     let mut worker = tokio::task::spawn_blocking(move || {
         let mut decoder = Decoder::new()?;
         while let Some(packet) = rx.blocking_recv() {
-            #[cfg(target_os = "linux")]
             let decoded = {
-                let (w, h) = frame.lock().unwrap().viewport;
-                decoder.decode_to_fit(&packet, w, h)
+                let ((w, h), targets) = {
+                    let picture = frame.lock().unwrap();
+                    (picture.viewport, picture.targets.clone())
+                };
+                decoder.decode_to_display(
+                    &packet,
+                    w,
+                    h,
+                    targets.as_ref().map_or(&[], |t| t.as_slice()),
+                )
             };
-            #[cfg(not(target_os = "linux"))]
-            let decoded = decoder.decode(&packet);
             match decoded {
                 Ok(Some(image)) => {
                     if frame.lock().unwrap().latest.replace(image).is_none()

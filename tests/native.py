@@ -187,6 +187,8 @@ def resize_video(wid,work):
         backend=os.getenv("EXPECT_XSHM")
         if backend in ("image","pixmap"):
             assert f"X11 shared {backend} 800x600" in (work/"viewer.log").read_text(), backend
+        if os.getenv("EXPECT_DIRECT_DECODE"):
+            assert "X11 direct decode 800x600" in (work/"viewer.log").read_text(), "No direct decode to shared pixels"
         print("Clipboard completion and expose kept shared video active.")
     xdo("windowsize","--sync",wid,800,650)
     if os.getenv("EXPECT_XSHM"):
@@ -197,6 +199,8 @@ def resize_video(wid,work):
     assert "x:400 y:300" in pos,pos
     xdo("key","x")
     wait_for(lambda:pixel(0))
+    if os.getenv("EXPECT_DIRECT_DECODE"):
+        wait_for(lambda:"X11 direct decode 789x592" in (work/"viewer.log").read_text(),4)
     print("Downscaled video with odd pixel width preserved pointer alignment.")
     if os.getenv("EXPECT_XSHM"):
         xdo("windowsize","--sync",wid,1600,1258)

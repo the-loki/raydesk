@@ -14,6 +14,7 @@ pub(super) struct Remote {
     input: mpsc::Sender<Input>,
     files: mpsc::Sender<Transfer>,
     image: Option<Arc<RenderImage>>,
+    pixels: Option<bytes::Bytes>,
     #[cfg(target_os = "linux")]
     x11: Option<x11::Output>,
     dimensions: (u32, u32),
@@ -60,21 +61,20 @@ impl Desk {
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
                                 r.dimensions = (f.width, f.height);
-                                let Some(pix) =
-                                    image::RgbaImage::from_raw(f.width, f.height, f.bgra)
-                                else {
-                                    return;
-                                };
-                                let next = Arc::new(RenderImage::new(vec![image::Frame::new(pix)]));
+                                let (width, height, _) = r.viewport(w);
+                                let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
+                                view.set_viewport(pixels(width), pixels(height));
                                 #[cfg(target_os = "linux")]
                                 let presented = {
-                                    let (width, height, _) = r.viewport(w);
-                                    let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
-                                    view.set_viewport(pixels(width), pixels(height));
                                     let bounds = r.native_rect(w);
-                                    r.x11.as_mut().is_some_and(|o| o.frame(bounds, &next))
+                                    r.x11.as_mut().is_some_and(|o| {
+                                        let shown = o.frame(bounds, &f.bgra);
+                                        view.set_targets(o.targets());
+                                        shown
+                                    })
                                 };
-                                if let Some(old) = r.image.replace(next) {
+                                r.pixels = Some(f.bgra);
+                                if let Some(old) = r.image.take() {
                                     cx.drop_image(old, Some(w))
                                 }
                                 frames += 1;
@@ -136,6 +136,7 @@ impl Desk {
             input,
             files,
             image: None,
+            pixels: None,
             #[cfg(target_os = "linux")]
             x11: x11::Output::new(w),
             dimensions: (0, 0),
@@ -315,7 +316,7 @@ impl Remote {
     }
 
     fn point(&mut self, p: Point<Pixels>, button: Option<(MouseButton, bool)>, w: &Window) {
-        if self.image.is_none() {
+        if self.dimensions.0 == 0 {
             return;
         }
         let area = self.area(w);
@@ -466,17 +467,27 @@ impl Remote {
     pub fn render(&mut self, w: &Window, cx: &Context<Desk>) -> Div {
         let full = w.is_fullscreen();
         self.overlay &= full;
-        let picture = self.image.as_ref().filter(|_| self.ready);
+        let picture = self.ready && self.dimensions.0 > 0;
         #[cfg(target_os = "linux")]
         let direct = {
             let bounds = self.native_rect(w);
-            self.x11
-                .as_mut()
-                .zip(picture)
-                .is_some_and(|(o, image)| o.render(bounds, image))
+            picture
+                && self
+                    .x11
+                    .as_mut()
+                    .is_some_and(|o| o.render(bounds, self.pixels.as_ref()))
         };
         #[cfg(not(target_os = "linux"))]
         let direct = false;
+        if picture
+            && !direct
+            && let Some(bytes) = self.pixels.take()
+        {
+            let (width, height) = self.dimensions;
+            if let Some(pix) = image::RgbaImage::from_raw(width, height, bytes.into()) {
+                self.image = Some(Arc::new(RenderImage::new(vec![image::Frame::new(pix)])));
+            }
+        }
         let route = if !self.ready {
             "连接中".into()
         } else {
@@ -543,12 +554,12 @@ impl Remote {
             .items_center()
             .justify_center()
             .bg(rgb(0x0d1628))
-            .when_some(picture.cloned(), |el, pic| {
+            .when(picture, |el| {
                 el.child(
                     div()
                         .w(area.size.width)
                         .h(area.size.height)
-                        .when(!direct, |el| {
+                        .when_some(self.image.clone(), |el, pic| {
                             el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
                         })
                         .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, _| {
@@ -604,7 +615,7 @@ impl Remote {
                         })),
                 )
             })
-            .when(picture.is_none(), |el| {
+            .when(!picture, |el| {
                 el.child(div().text_color(white()).child(if self.ready {
                     "等待远端画面…"
                 } else {

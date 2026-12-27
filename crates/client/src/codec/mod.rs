@@ -24,6 +24,9 @@ pub struct Frame<B = Vec<u8>> {
 
 pub type Captured = Frame<Bytes>;
 
+mod display;
+pub use display::DisplayBuffer;
+
 impl Captured {
     pub(crate) fn half(&self) -> Self {
         let width = (self.width / 2) & !1;

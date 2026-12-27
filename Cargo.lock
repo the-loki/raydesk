@@ -5340,6 +5340,7 @@ name = "raydesk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "gpui",
  "gpui_platform",
  "image",

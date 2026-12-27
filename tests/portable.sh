@@ -15,4 +15,4 @@ done
 cargo test --locked --release -p raydesk-client --features portable-h264 --test codec
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py --direct
 export XDG_RUNTIME_DIR=$(mktemp -d)
-EXPECT_XSHM=1 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py --relay
+EXPECT_XSHM=pixmap EXPECT_DIRECT_DECODE=1 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py --relay

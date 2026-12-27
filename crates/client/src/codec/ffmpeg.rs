@@ -151,6 +151,18 @@ impl Decoder {
         max_w: u32,
         max_h: u32,
     ) -> Result<Option<Frame>> {
+        Ok(self
+            .decode_to_display(packet, max_w, max_h, &[])?
+            .map(Captured::into_owned))
+    }
+
+    pub fn decode_to_display(
+        &mut self,
+        packet: &[u8],
+        max_w: u32,
+        max_h: u32,
+        buffers: &[DisplayBuffer],
+    ) -> Result<Option<Captured>> {
         ensure!(
             !packet.is_empty() && packet.len() <= 8 << 20,
             "invalid video packet length"
@@ -171,18 +183,12 @@ impl Decoder {
         }
         frame_len(width, height)?;
         let (width, height) = fit(width, height, max_w, max_h);
-        let len = frame_len(width, height)?;
-        // Allow SIMD stores at the right edge of the last scanline.
-        let mut bgra = vec![0; len + 64];
-        ensure!(
-            unsafe { rd_pixels(self.0.0, bgra.as_mut_ptr(), width, height) } == height as i32,
-            "failed to convert decoded frame"
-        );
-        bgra.truncate(len);
-        Ok(Some(Frame {
-            width,
-            height,
-            bgra,
-        }))
+        display::convert((width, height), buffers, |bgra| {
+            ensure!(
+                unsafe { rd_pixels(self.0.0, bgra.as_mut_ptr(), width, height) } == height as i32,
+                "failed to convert decoded frame"
+            );
+            Ok(())
+        })
     }
 }

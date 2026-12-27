@@ -11,6 +11,7 @@ portable-h264 = ["dep:openh264"]
 raydesk-shared.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
+memmap2 = "0.9"
 futures-util.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -35,7 +36,6 @@ wayland-protocols-misc = { version="0.3", features=["client"] }
 xkbcommon = "0.8"
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "remote_desktop", "screencast", "clipboard"] }
 sha2.workspace = true
-memmap2 = "0.9"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

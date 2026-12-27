@@ -1,8 +1,9 @@
 use anyhow::{Result, ensure};
-use gpui::{RenderImage, Window};
+use bytes::Bytes;
+use gpui::Window;
 use memmap2::MmapMut;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::Arc;
+use raydesk_client::codec::DisplayBuffer;
 use tokio::sync::watch;
 use x11rb::{
     connection::Connection,
@@ -23,7 +24,8 @@ pub struct Output {
 
 struct Presenter {
     rect: Rectangle,
-    latest: watch::Sender<Arc<RenderImage>>,
+    latest: watch::Sender<Bytes>,
+    targets: Option<[DisplayBuffer; 2]>,
 }
 
 impl Output {
@@ -51,7 +53,11 @@ impl Output {
         self.surface.as_ref()
     }
 
-    pub fn frame(&mut self, bounds: Option<Rectangle>, image: &Arc<RenderImage>) -> bool {
+    pub fn targets(&self) -> Option<[DisplayBuffer; 2]> {
+        self.surface.as_ref()?.targets.clone()
+    }
+
+    pub fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
         if let Some(current) = self.active(bounds) {
             if current.latest.send(image.clone()).is_ok() {
                 return true;
@@ -79,12 +85,13 @@ impl Output {
     }
 
     // Publish the first picture with the GPUI frame that installs its input handlers.
-    pub fn render(&mut self, bounds: Option<Rectangle>, image: &Arc<RenderImage>) -> bool {
+    pub fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool {
         if self.active(bounds).is_some() {
             return true;
         }
         if self.allow_shared
             && let Some(rect) = bounds
+            && let Some(image) = image
         {
             if self.start(rect, image).is_ok() {
                 return true;
@@ -94,7 +101,7 @@ impl Output {
         false
     }
 
-    fn start(&mut self, rect: Rectangle, image: &Arc<RenderImage>) -> Result<()> {
+    fn start(&mut self, rect: Rectangle, image: &Bytes) -> Result<()> {
         let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
         let mut surface = Surface::new(self.window, rect, prefer_pixmap)?;
         let mode = match &surface.destination {
@@ -102,6 +109,10 @@ impl Output {
             Destination::Upload { .. } => "image",
         };
         let (latest, mut frames) = watch::channel(image.clone());
+        let targets = match &surface.destination {
+            Destination::Swap(front) => Some([surface.back.pixels.clone(), front.pixels.clone()]),
+            Destination::Upload { .. } => None,
+        };
         frames.mark_changed();
         // X11 can block on a slow compositor. Never wait for it on the UI thread,
         // and replace old pictures instead of queueing them while it is busy.
@@ -109,14 +120,16 @@ impl Output {
             let runtime = tokio::runtime::Handle::current();
             while runtime.block_on(frames.changed()).is_ok() {
                 let frame = frames.borrow_and_update().clone();
-                if frames.has_changed().is_err()
-                    || surface.present(frame.as_bytes(0).unwrap()).is_err()
-                {
+                if frames.has_changed().is_err() || surface.present(&frame).is_err() {
                     break;
                 }
             }
         });
-        self.surface = Some(Presenter { rect, latest });
+        self.surface = Some(Presenter {
+            rect,
+            latest,
+            targets,
+        });
         log::info!("X11 shared {mode} {}x{}", rect.width, rect.height);
         Ok(())
     }
@@ -131,6 +144,8 @@ struct Surface {
     back: Buffer,
     destination: Destination,
     shown: bool,
+    current: Option<Bytes>,
+    direct: bool,
 }
 
 enum Destination {
@@ -141,7 +156,7 @@ enum Destination {
 struct Buffer {
     pixmap: Pixmap,
     segment: u32,
-    pixels: MmapMut,
+    pixels: DisplayBuffer,
 }
 
 impl Buffer {
@@ -153,7 +168,7 @@ impl Buffer {
         shared: bool,
     ) -> Result<Self> {
         let (width, height) = (rect.width, rect.height);
-        let size = u32::from(width) * u32::from(height) * 4;
+        let size = u32::from(width) * u32::from(height) * 4 + DisplayBuffer::PADDING as u32;
         let segment = conn.generate_id()?;
         let fd = conn
             .shm_create_segment(segment, size, false)?
@@ -174,7 +189,7 @@ impl Buffer {
         Ok(Self {
             pixmap,
             segment,
-            pixels,
+            pixels: DisplayBuffer::new(pixels),
         })
     }
 }
@@ -224,6 +239,10 @@ impl Surface {
         // All input, focus, and drag-and-drop still belong to GPUI.
         conn.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, child, 0, 0, &[])?
             .check()?;
+        let current = match &destination {
+            Destination::Swap(front) => front.pixels.write(|_| Ok(()))?,
+            Destination::Upload { .. } => None,
+        };
         Ok(Self {
             conn,
             rect,
@@ -231,17 +250,37 @@ impl Surface {
             back,
             destination,
             shown: false,
+            current,
+            direct: false,
         })
     }
 
-    fn present(&mut self, pixels: &[u8]) -> Result<()> {
+    fn present(&mut self, pixels: &Bytes) -> Result<()> {
         let (w, h) = (self.rect.width, self.rect.height);
-        if self.back.pixels.len() == pixels.len() {
-            self.back.pixels.copy_from_slice(pixels);
+        let output = &self.back.pixels;
+        let next = if output.contains(pixels) {
+            if !self.direct {
+                log::info!("X11 direct decode {w}x{h}");
+                self.direct = true;
+            }
+            pixels.clone()
         } else {
-            ensure!(w % 2 == 0 && h % 2 == 0 && self.back.pixels.len() == 4 * pixels.len());
-            double(pixels, &mut self.back.pixels, usize::from(w) * 4);
-        }
+            let Some(image) = output.write(|map| {
+                let target = &mut map[..output.byte_len()];
+                if target.len() == pixels.len() {
+                    target.copy_from_slice(pixels);
+                } else {
+                    ensure!(w % 2 == 0 && h % 2 == 0 && target.len() == 4 * pixels.len());
+                    double(pixels, target, usize::from(w) * 4);
+                }
+                Ok(())
+            })?
+            else {
+                // A newer frame already owns the back buffer.
+                return Ok(());
+            };
+            image
+        };
         let update = match self.destination {
             Destination::Swap(_) => self.conn.change_window_attributes(
                 self.child,
@@ -274,6 +313,8 @@ impl Surface {
         update.check()?;
         if let Destination::Swap(front) = &mut self.destination {
             std::mem::swap(front, &mut self.back);
+            // Keep the displayed mapping read-only until the next swap is acknowledged.
+            self.current = Some(next);
         }
         self.shown = true;
         Ok(())
@@ -330,6 +371,49 @@ fn doubling_preserves_corners_and_interpolates_both_axes() {
 }
 
 #[test]
+#[ignore = "needs an isolated X display with shared pixmaps"]
+fn direct_frame_remains_read_only_until_the_replacement_is_visible() -> Result<()> {
+    let (conn, index) = x11rb::connect(None)?;
+    let root = conn.setup().roots[index].root;
+    let mut surface = Surface::new(
+        root,
+        Rectangle {
+            width: 96,
+            height: 64,
+            ..Default::default()
+        },
+        true,
+    )?;
+    let sample = |window| -> Result<u8> {
+        conn.clear_area(false, window, 8, 8, 1, 1)?;
+        Ok(conn
+            .get_image(ImageFormat::Z_PIXMAP, window, 8, 8, 1, 1, !0)?
+            .reply()?
+            .data[0])
+    };
+    assert!(matches!(surface.destination, Destination::Swap(_)));
+    let first = surface.back.pixels.clone();
+    let paint = |target: &DisplayBuffer, color: u8| {
+        target.write(|map| {
+            map.fill(color);
+            Ok(())
+        })
+    };
+    let pixels = paint(&first, 0x34)?.unwrap();
+    surface.present(&pixels)?;
+    drop(pixels);
+    assert!(paint(&first, 0x17)?.is_none());
+    assert_eq!(sample(surface.child)?, 0x34);
+    let newer = paint(&surface.back.pixels, 0xee)?.unwrap();
+    surface.present(&Bytes::from(vec![1; 96 * 64 * 4]))?;
+    assert_eq!(sample(surface.child)?, 0x34);
+    surface.present(&newer)?;
+    assert!(paint(&first, 0x41)?.is_some());
+    assert_eq!(sample(surface.child)?, 0xee);
+    Ok(())
+}
+
+#[test]
 #[ignore = "needs an isolated X display with two equal-height video regions"]
 fn redraw_latest_pixels_after_swapping_backgrounds() -> Result<()> {
     use std::time::Instant;
@@ -350,7 +434,7 @@ fn redraw_latest_pixels_after_swapping_backgrounds() -> Result<()> {
     ];
     assert!(matches!(surfaces[1].destination, Destination::Swap(_)));
     let len = usize::from(rect.width) * usize::from(rect.height) * 4;
-    let colors = [vec![0x21; len], vec![0xbc; len], vec![0x83; len]];
+    let colors = [0x21, 0xbc, 0x83].map(|c| Bytes::from(vec![c; len]));
     let mut elapsed = [Vec::new(), Vec::new()];
     for n in 0..210 {
         let pixels = &colors[n % colors.len()];
