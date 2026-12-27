@@ -286,6 +286,7 @@ def observe(name,pid=None,begin=None):
         start=last
         delays=[]
         intervals=[]
+        input_only=0
         sent_at=[]
         presses=[]
         arrived=[]
@@ -310,14 +311,19 @@ def observe(name,pid=None,begin=None):
                 pixels=remote.screen().root.get_image(0,52,192,1,X.ZPixmap,0xffffffff).data
                 if sum((pixels[(72+i*16)*4+1]>130)<<i for i in range(8))==expected:
                     arrived.append(time.monotonic())
+            previous_press=press
             marker,new_stamp,press=sample()
             now=time.monotonic()
-            if stamp!=new_stamp:
+            animated=stamp!=new_stamp
+            if animated:
                 intervals.append(1000*(now-last))
                 stamp=new_stamp
                 last=now
             correct_color=(marker[1]>180 and marker[2]<75) if expected&1 else (marker[2]>180 and marker[1]<75)
             if sent and press==expected and correct_color:
+                # A key can repaint its patch between two animation ticks.
+                if not animated and previous_press!=press:
+                    input_only+=1
                 delays.append(1000*(now-sent))
                 if remote:
                     assert len(arrived)==len(delays)
@@ -361,6 +367,7 @@ def observe(name,pid=None,begin=None):
             "usage":usage,"pressed":presses,**({"toHost":inputs,"toViewer":returns} if remote else {}),
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
+            "visibleFps":(len(intervals)+input_only)/elapsed,"inputOnlyFrames":input_only,
             "controllerRSS_MiB":memory,"wireMbps":wire,**settled}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
