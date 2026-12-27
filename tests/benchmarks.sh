@@ -59,6 +59,11 @@ for suite do
                 measure chromium 60 30 --headed
                 measure native120 120 30 --native
                 measure scaled120 120 30 --native --scaled ;;
+            presets)
+                for preset in 30/5 60/15 120/30; do
+                    measure "native${preset%/*}" "${preset%/*}" "${preset#*/}" --native
+                    measure "chromium${preset%/*}" "${preset%/*}" "${preset#*/}" --headed
+                done ;;
             panels)
                 measure native 60 30 --native --panels --stages
                 measure chromium 60 30 --headed --panels --stages

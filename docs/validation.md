@@ -48,6 +48,10 @@ export DOCKER_BUILDKIT=0
 
 在无丢包回环环境运行 `./dev gpu env SAMPLES=128 CHECK_STEADY_STREAM=1 tests/perf.sh`。Chromium 在预热后读取接收统计，检查超过十秒的持续运动中没有额外关键帧、丢包和画面丢失请求。窗口画质测试和丢包重传测试分别运行。
 
+### 桌面应用中的三档共享配置
+
+`SAMPLES=120 REPEATS=3 tests/benchmarks.sh presets` 在 X11 上用 NVIDIA 编码，分别对 GPUI 和 Chromium 窗口测量 30 FPS 与 5 Mbit/s、60 FPS 与 15 Mbit/s、120 FPS 与 30 Mbit/s 这三档。每轮均使用全尺寸 1080p 画面。浏览器的窗口呈现还受显示刷新率限制。命令行被控端传入与应用一致的帧率和码率参数，实际输出会随内容和网络反馈改变。
+
 ## 画质对照
 
 `--headed` 和 `--native` 窗口模式在完成延迟采样后额外截取八对画面，用顶端格雷码恢复原始时刻，把已知的匀速滚动偏移还原到相同位置。以 FFmpeg 的 SSIM 滤镜比较转换为灰度的 1920×920 区域，排除顶端测试标记和窗口装饰，报告 `ssimY` 的原始数值及分位数。控制器上的光标等可见内容也会影响结果。该数值仅描述本组滚动图案的亮度保真度，不代表色度、所有应用或整段会话的平均画质。可用 `MIN_SSIM_Y` 检查中位数。
