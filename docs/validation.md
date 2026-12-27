@@ -52,15 +52,17 @@ export DOCKER_BUILDKIT=0
 
 `SAMPLES=120 REPEATS=3 tests/benchmarks.sh presets` 在 X11 上用 NVIDIA 编码，分别对 GPUI 和 Chromium 窗口测量 30 FPS 与 5 Mbit/s、60 FPS 与 15 Mbit/s、120 FPS 与 30 Mbit/s 这三档。每轮均使用全尺寸 1080p 画面。浏览器的窗口呈现还受显示刷新率限制。命令行被控端传入与应用一致的帧率和码率参数，实际输出会随内容和网络反馈改变。
 
+在没有 NVIDIA 显卡的环境里，`SAMPLES=120 REPEATS=3 tests/benchmarks.sh cpu-default` 以 x264 软件编码复测默认档，`SAMPLES=120 REPEATS=3 tests/benchmarks.sh vaapi-default` 通过选中的渲染节点做 VA-API 硬件编码。两组都需要 FFmpeg 常规版，主控和被控端共用四核时可对照 CPU 用量、内存、发送带宽与输入反馈。
+
 ### Chromium 的虚拟显示刷新率
 
 ```sh
 docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} \
     -f deploy/high-hz.Dockerfile -t raydesk-high-hz .
-RAYDESK_IMAGE=raydesk-high-hz SAMPLES=120 REPEATS=3 tests/benchmarks.sh refresh
+RAYDESK_IMAGE=raydesk-high-hz SAMPLES=120 REPEATS=3 tests/benchmarks.sh refresh refresh-default
 ```
 
-先构建默认的 `raydesk-test` 开发镜像和发布版程序。若开发镜像另有名称，添加 `--build-arg BASE=镜像名`。这个可选镜像增加 Xorg、虚拟显示驱动和 xrandr。测试容器中没有宿主机的桌面套接字。被控桌面始终是独立的 1920×1080 Xvfb，源动画目标为 240 Hz，编码上限为 120 FPS、30 Mbit/s。
+先构建默认的 `raydesk-test` 开发镜像和发布版程序。若开发镜像另有名称，添加 `--build-arg BASE=镜像名`。这个可选镜像增加 Xorg、虚拟显示驱动和 xrandr。测试容器中没有宿主机的桌面套接字。被控桌面始终是独立的 1920×1080 Xvfb。`refresh` 组的源动画目标为 240 Hz，编码上限为 120 FPS、30 Mbit/s。`refresh-default` 组的源动画目标为 120 Hz，使用默认的 60 FPS、15 Mbit/s 上限，偶数轮调换两种显示环境的测试顺序。
 
 两组都在真实 Chromium 窗口中播放相同的画面，浏览器参数相同。第一组使用 Xvfb，第二组使用 [Xorg 自定义显示模式](https://xorg.freedesktop.org/archive/current/doc/man/man5/xorg.conf.5.xhtml)和虚拟驱动。Xorg 的 1920×1270 显示区域为浏览器边框和工具栏留出高度，视频保持 1920×1080。测试检查 xrandr 当前选中的 120 Hz 模式，不关闭浏览器帧率限制。
 
@@ -117,7 +119,13 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
     FPS=60 MBPS=30 SAMPLES=20 MAX_UDP_DROPS=0 MAX_P95_MS=80 \
     RAYDESK_RESULT="target/qa/repaint-4k-$(date +%s)/native/1" \
     tests/perf.sh --native --repaint --stages
+./dev gpu env BIN=target/release VIDEO_SIZE=3840x2160 SOURCE_HZ=60 \
+    FPS=60 MBPS=30 SAMPLES=20 MAX_UDP_DROPS=0 MAX_P95_MS=80 \
+    RAYDESK_RESULT="target/qa/repaint-4k-$(date +%s)/chromium-relay/1" \
+    tests/perf.sh --headed --relay --repaint --stages
 ```
+
+第二条命令用 Chromium 窗口经 TURN 连接。移除 `--relay` 即可检查浏览器直连。中继试验的计数范围包括同容器的 coturn。原生主控和浏览器中继在大帧上会分批发送，详见[丢包处理](adr/0003-repair.md)。
 
 被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，通常用不超过 1.5 秒的帧数预算，低于 2 Mbit/s 时最多用 4 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
 
@@ -508,7 +516,7 @@ deploy/bundle.sh
 BIN=target/release tests/services.sh
 ```
 
-在开发镜像、Rust 依赖和主控二进制就绪后执行。`deploy/bundle.sh` 先构建服务镜像，按工作区版本标记镜像，再将 `docker image save` 的输出交给 Linux 打包容器。离线包只包含指定的镜像、配置模板、初始化脚本、说明和组件声明。自动检查标签、架构、非 root 用户、归档文件及初始化权限。`tests/services.sh` 在临时目录解包，加载归档镜像，在隔离的 Compose 项目中用包内的配方复测 HTTPS、WSS、中继和重启后的持久化。验证结束时只清理这次生成的临时目录、项目及其卷。
+在开发镜像、Rust 依赖和主控二进制就绪后执行。`deploy/bundle.sh` 每次先用当前源码构建服务镜像，按工作区版本标记镜像，再将 `docker image save` 的输出交给 Linux 打包容器。离线包只包含指定的镜像、配置模板、初始化脚本、说明和组件声明。自动检查标签、架构、非 root 用户、归档文件及初始化权限。`tests/services.sh` 在临时目录解包，加载归档镜像，在隔离的 Compose 项目中用包内的配方复测 HTTPS、WSS、中继和重启后的持久化。重启后还要通过 HTTPS 获取网页主控的每个文件，与工作区版本逐字节比对。验证结束时只清理这次生成的临时目录、项目及其卷。
 
 ## 大屏与不同呈现尺寸
 

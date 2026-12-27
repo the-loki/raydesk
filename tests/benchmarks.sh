@@ -53,15 +53,16 @@ for suite do
                 measure native 60 30 --native
                 measure chromium 60 30 --headed
                 measure native120 120 30 --native ;;
-            cpu|vaapi)
-                if [ "$suite" = cpu ]; then
+            cpu|vaapi|cpu-default|vaapi-default)
+                case "$suite" in *-default) bitrate=15 ;; *) bitrate=30 ;; esac
+                if [ "${suite%-default}" = cpu ]; then
                     adapter=
-                    measure native 60 30 --native --cpu
-                    measure chromium 60 30 --headed --cpu
+                    measure native 60 "$bitrate" --native --cpu
+                    measure chromium 60 "$bitrate" --headed --cpu
                 else
                     adapter=render
-                    measure native 60 30 --native
-                    measure chromium 60 30 --headed
+                    measure native 60 "$bitrate" --native
+                    measure chromium 60 "$bitrate" --headed
                 fi ;;
             nvenc)
                 measure native 60 30 --native
@@ -76,6 +77,14 @@ for suite do
             refresh)
                 measure xvfb 120 30 --headed --stages --refresh
                 measure xorg120 120 30 --headed --stages --xorg120 ;;
+            refresh-default)
+                if [ "$((i % 2))" -eq 1 ]; then
+                    measure xvfb 60 15 --headed --stages --refresh
+                    measure xorg120 60 15 --headed --stages --xorg120
+                else
+                    measure xorg120 60 15 --headed --stages --xorg120
+                    measure xvfb 60 15 --headed --stages --refresh
+                fi ;;
             panels)
                 measure native 60 30 --native --panels --stages
                 measure chromium 60 30 --headed --panels --stages
