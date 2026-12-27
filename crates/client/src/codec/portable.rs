@@ -106,7 +106,7 @@ impl Decoder {
     pub fn new() -> Result<Self> {
         Ok(Self(decoder::Decoder::new()?))
     }
-    #[cfg(test)]
+    #[cfg(all(test, ffmpeg))]
     pub fn decode(&mut self, packet: &[u8]) -> Result<Option<Frame>> {
         self.decode_to_fit(packet, 0, 0)
     }

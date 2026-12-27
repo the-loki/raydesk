@@ -26,7 +26,7 @@ pub struct Output {
 struct Presenter {
     rect: Rectangle,
     latest: watch::Sender<Bytes>,
-    targets: Option<[DisplayBuffer; 2]>,
+    targets: Vec<DisplayBuffer>,
 }
 
 impl Output {
@@ -56,7 +56,16 @@ impl Output {
 
 impl super::remote::Output for Output {
     fn targets(&self) -> Option<[DisplayBuffer; 2]> {
-        self.surface.as_ref()?.targets.clone()
+        let surface = self.surface.as_ref()?;
+        let targets = &surface.targets;
+        if let [a, b] = targets.as_slice() {
+            return Some([a.clone(), b.clone()]);
+        }
+        // Prefer the first pair. The spare is needed only while the server
+        // still owns one image and a newer picture is waiting to replace it.
+        let latest = surface.latest.borrow();
+        let mut available = targets.iter().filter(|b| !b.contains(&latest));
+        Some([available.next()?.clone(), available.next()?.clone()])
     }
 
     fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
@@ -113,10 +122,7 @@ impl Output {
             Destination::Upload { .. } => "image",
         };
         let (latest, mut frames) = watch::channel(image.clone());
-        let targets = match &surface.destination {
-            Destination::Swap(front) => Some([surface.back.pixels.clone(), front.pixels.clone()]),
-            Destination::Upload { .. } => None,
-        };
+        let targets = surface.targets();
         frames.mark_changed();
         // X11 can block on a slow compositor. Never wait for it on the UI thread,
         // and replace old pictures instead of queueing them while it is busy.
@@ -146,6 +152,7 @@ struct Surface {
     rect: Rectangle,
     child: xproto::Window,
     back: Buffer,
+    spare: Option<Buffer>,
     destination: Destination,
     shown: bool,
     current: Option<Bytes>,
@@ -225,6 +232,11 @@ impl Surface {
                 .check()?;
             (Destination::Upload { gc, depth }, back.pixmap)
         };
+        let spare = if shared && u32::from(rect.width) * u32::from(rect.height) > 1920 * 1080 {
+            Buffer::new(&conn, parent, rect, depth, true).ok()
+        } else {
+            None
+        };
         let child = conn.generate_id()?;
         conn.create_window(
             depth,
@@ -252,6 +264,7 @@ impl Surface {
             rect,
             child,
             back,
+            spare,
             destination,
             shown: false,
             current,
@@ -259,8 +272,26 @@ impl Surface {
         })
     }
 
+    fn targets(&self) -> Vec<DisplayBuffer> {
+        match &self.destination {
+            Destination::Swap(front) => {
+                let mut targets = vec![self.back.pixels.clone(), front.pixels.clone()];
+                if let Some(spare) = &self.spare {
+                    targets.push(spare.pixels.clone());
+                }
+                targets
+            }
+            Destination::Upload { .. } => Vec::new(),
+        }
+    }
+
     fn present(&mut self, pixels: &Bytes) -> Result<()> {
         let (w, h) = (self.rect.width, self.rect.height);
+        if let Some(spare) = &mut self.spare
+            && spare.pixels.contains(pixels)
+        {
+            std::mem::swap(spare, &mut self.back);
+        }
         let output = &self.back.pixels;
         let next = if output.contains(pixels) {
             if !self.direct {
@@ -372,6 +403,44 @@ fn doubling_preserves_corners_and_interpolates_both_axes() {
             assert_eq!(*pixel, [[0, 50, 150, 200][x], [0, 30, 90, 120][y], 20, 255]);
         }
     }
+}
+
+#[test]
+#[ignore = "needs a display with X11 shared pixmaps"]
+fn direct_frame_can_replace_a_queued_4k_picture_before_the_screen_is_released() -> Result<()> {
+    let (conn, index) = x11rb::connect(None)?;
+    let root = conn.setup().roots[index].root;
+    let rect = Rectangle {
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let mut surface = Surface::new(root, rect, true)?;
+    let targets = surface.targets();
+    let paint = |value: u8| -> Result<Bytes> {
+        for target in &targets {
+            if let Some(pixels) = target.write(|pixels| {
+                pixels.fill(value);
+                Ok(())
+            })? {
+                return Ok(pixels);
+            }
+        }
+        anyhow::bail!("no writable shared picture")
+    };
+    surface.present(&paint(0x41)?)?;
+    let older = paint(0x42)?;
+    let latest = paint(0x43)?;
+    assert!(paint(0x44).is_err());
+    surface.present(&latest)?;
+    let pixel = conn
+        .get_image(ImageFormat::Z_PIXMAP, surface.child, 8, 8, 1, 1, !0)?
+        .reply()?
+        .data[0];
+    assert_eq!(pixel, 0x43);
+    assert_eq!(older[0], 0x42);
+    assert!(paint(0x45).is_ok());
+    Ok(())
 }
 
 #[test]
