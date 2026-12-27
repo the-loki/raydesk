@@ -122,7 +122,7 @@ impl Output {
     }
 }
 
-// Unscaled video need not be uploaded to a GPU atlas.
+// Full and half-resolution video need not be uploaded to a GPU atlas.
 // A dedicated connection owns the child window and all its server-side resources.
 struct Surface {
     conn: RustConnection,
@@ -236,8 +236,12 @@ impl Surface {
 
     fn present(&mut self, pixels: &[u8]) -> Result<()> {
         let (w, h) = (self.rect.width, self.rect.height);
-        ensure!(self.back.pixels.len() == pixels.len());
-        self.back.pixels.copy_from_slice(pixels);
+        if self.back.pixels.len() == pixels.len() {
+            self.back.pixels.copy_from_slice(pixels);
+        } else {
+            ensure!(w % 2 == 0 && h % 2 == 0 && self.back.pixels.len() == 4 * pixels.len());
+            double(pixels, &mut self.back.pixels, usize::from(w) * 4);
+        }
         let update = match self.destination {
             Destination::Swap(_) => self.conn.change_window_attributes(
                 self.child,
@@ -273,6 +277,55 @@ impl Surface {
         }
         self.shown = true;
         Ok(())
+    }
+}
+
+// Bilinear 2x at pixel centers. Each odd line holds the horizontal result
+// until the next row arrives, so no intermediate image is needed.
+fn double(source: &[u8], target: &mut [u8], stride: usize) {
+    let mix = |a: u8, b: u8| ((3 * u16::from(a) + u16::from(b) + 2) >> 2) as u8;
+    let mut previous: Option<&mut [u8]> = None;
+    for (pixels, rows) in source
+        .chunks_exact(stride / 2)
+        .zip(target.chunks_exact_mut(stride * 2))
+    {
+        let (even, odd) = rows.split_at_mut(stride);
+        odd[..4].copy_from_slice(&pixels[..4]);
+        odd[stride - 4..].copy_from_slice(&pixels[pixels.len() - 4..]);
+        for (pair, neighbors) in odd[4..stride - 4]
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(pixels.windows(8).step_by(4))
+        {
+            for c in 0..4 {
+                pair[c] = mix(neighbors[c], neighbors[c + 4]);
+                pair[c + 4] = mix(neighbors[c + 4], neighbors[c]);
+            }
+        }
+        if let Some(prev) = previous {
+            for ((a, b), out) in prev.iter_mut().zip(odd.iter()).zip(even) {
+                *out = mix(*b, *a);
+                *a = mix(*a, *b);
+            }
+        } else {
+            even.copy_from_slice(odd);
+        }
+        previous = Some(odd);
+    }
+}
+
+#[test]
+fn doubling_preserves_corners_and_interpolates_both_axes() {
+    let pixels = [
+        0, 0, 20, 255, 200, 0, 20, 255, 0, 120, 20, 255, 200, 120, 20, 255,
+    ];
+    let mut out = [0; 64];
+    double(&pixels, &mut out, 16);
+    for (y, row) in out.as_chunks::<16>().0.iter().enumerate() {
+        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(*pixel, [[0, 50, 150, 200][x], [0, 30, 90, 120][y], 20, 255]);
+        }
     }
 }
 

@@ -446,8 +446,13 @@ impl Remote {
         }
         let area = self.area(w);
         let pixels = |p: Pixels| (f32::from(p) * w.scale_factor()).round();
-        let (width, height) = self.dimensions;
-        if pixels(area.size.width) as u32 != width || pixels(area.size.height) as u32 != height {
+        let width = pixels(area.size.width) as u32;
+        let height = pixels(area.size.height) as u32;
+        let (src_w, src_h) = self.dimensions;
+        if (width, height) != self.dimensions
+            && ((width, height) != (2 * src_w, 2 * src_h)
+                || raydesk_client::codec::frame_len(width, height).is_err())
+        {
             return None;
         }
         Some(x11rb::protocol::xproto::Rectangle {

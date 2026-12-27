@@ -223,9 +223,9 @@ done
 
 ## X11 呈现与缩放
 
-Linux 主控在解码后将像素格式转换和缩小合并，按窗口可用空间保持比例。X11 按解码尺寸呈现时使用无输入区域的子窗口，由 GPUI 接收键鼠事件。支持 [MIT-SHM 共享像素图](https://xorg.freedesktop.org/archive/X11R7.7/doc/xextproto/shm.html) 且格式为 ZPixmap 时交替使用两个背景图，服务器确认上一轮重绘后再复用旧图。只支持共享图像时改用 ShmPutImage。放大、显示面板、尺寸不匹配或扩展不可用时回退到 GPUI 纹理。
+Linux 主控在解码后将像素格式转换和缩小合并，按窗口可用空间保持比例。X11 按解码尺寸呈现时使用无输入区域的子窗口，由 GPUI 接收键鼠事件。支持 [MIT-SHM 共享像素图](https://xorg.freedesktop.org/archive/X11R7.7/doc/xextproto/shm.html) 且格式为 ZPixmap 时交替使用两个背景图，服务器确认上一轮重绘后再复用旧图。只支持共享图像时改用 ShmPutImage。当视频降到显示区域宽高的一半，按像素中心做双线性插值，直接写入下一张共享图，不另分配中间图。可用分辨率上限同解码器。其他放大比例、显示面板或扩展不可用时回退到 GPUI 纹理。
 
-用 `RAYDESK_X11_SHM=put` 强制上传共享图像，用 `RAYDESK_X11_SHM=0` 强制使用 GPUI 纹理，用 `RAYDESK_RENDER_LOG=1` 检查实际路径。`tests/native.py` 通过 `EXPECT_XSHM=pixmap` 或 `EXPECT_XSHM=image` 检查相应路径，以及窗口重绘、原尺寸与奇数宽度缩放、放大后的纹理回退、三种尺寸的指针坐标和实际键盘输入。
+用 `RAYDESK_X11_SHM=put` 强制上传共享图像，用 `RAYDESK_X11_SHM=0` 强制使用 GPUI 纹理，用 `RAYDESK_RENDER_LOG=1` 检查实际路径。`tests/native.py` 通过 `EXPECT_XSHM=pixmap` 或 `EXPECT_XSHM=image` 检查相应路径，以及窗口重绘、原尺寸与奇数宽度缩放、两倍放大、其他放大比例的纹理回退、各尺寸的指针坐标和实际键盘输入。
 
 下列测试在同一专用显示器的上半区和下半区交替呈现两种路径。预热 10 次后每种测量 200 次，包含写入共享内存和等待 X 服务器确认绘制。每次另触发一次局部重绘并检查像素值。它只测显示步骤，不含网络、解码和屏幕扫描。
 
