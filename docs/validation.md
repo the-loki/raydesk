@@ -186,7 +186,9 @@ Wayland 主控可在独立的[子表面](https://wayland.freedesktop.org/docs/ht
 SAMPLES=160 REPEATS=3 tests/benchmarks.sh sway-viewer
 ```
 
-第一项检查共享呈现和直接解码。第二项强制使用 GPUI 纹理。两项都会开合文件面板，检查视频面积和输入，逐次验证断开后设备列表重新可见。最后一项用 X11 被控端和 Sway 内的 GPUI 主控，在外层虚拟显示器观察最终像素。主控合成器采用 Pixman，测试环境约 60 Hz，即使被控端编码 120 FPS 也应以实际观察到的帧率为准。
+第一项检查共享呈现和直接解码。第二项强制使用 GPUI 纹理。两项都会开合文件面板，检查视频面积和输入，逐次验证断开后设备列表重新可见。wlroots 采集和 Wayland 视频呈现使用固定长度的匿名内存文件。测试在主控进程的 `/proc/<pid>/maps` 中检查共享视频的三块 `memfd:raydesk-video` 映射，并验证每次断开后映射数降为零。
+
+最后一项用 X11 被控端和 Sway 内的 GPUI 主控，在外层虚拟显示器观察最终像素。主控合成器采用 Pixman，测试环境约 60 Hz，即使被控端编码 120 FPS 也应以实际观察到的帧率为准。
 
 本次容器中的 GNOME 将 Ctrl+Alt+Esc 分配给了系统面板切换，故用 Ctrl+Shift+F12 断开。其他桌面使用 Ctrl+Alt+Esc。两种快捷键之外，均可使用工具栏的「断开」。
 

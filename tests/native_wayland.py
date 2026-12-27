@@ -141,6 +141,10 @@ def exercise(app, work):
     wait_for(lambda: pixel(1), 5)
     xdo("key", "x")
     wait_for(lambda: pixel(0), 5)
+    def buffers():
+        return Path(f"/proc/{app.pid}/maps").read_text().count("/memfd:raydesk-video")
+    if os.getenv("EXPECT_WAYLAND_SHM"):
+        assert buffers()==3, "Expected three shared video buffers"
     screen().save(ART / f"{prefix}-control.png")
     clipboard(work)
     cycles=int(os.getenv("CYCLES","3"))
@@ -154,6 +158,10 @@ def exercise(app, work):
             wait_for(lambda:pixel(0))
         xdo("key","ctrl+shift+F12" if desktop == "GNOME" else "ctrl+alt+Escape")
         wait_for(lambda:min(screen().getpixel((352,320))[:3])>210,3)
+        try:
+            wait_for(lambda:buffers()==0,3)
+        except TimeoutError:
+            raise AssertionError(f"{buffers()} video mappings still present after session {n+1}") from None
     print(f"Clean video teardown after {cycles} sessions.")
     print("GPUI native Wayland video, mouse, keyboard and disconnect passed.")
 

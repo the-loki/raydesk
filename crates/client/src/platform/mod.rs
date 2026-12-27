@@ -12,6 +12,20 @@ mod wlr;
 #[cfg(target_os = "linux")]
 mod x11;
 
+/// Fixed-length shared memory for Wayland capture and presentation.
+/// Both sides can update pixels without resizing the other side's mapping.
+#[cfg(target_os = "linux")]
+pub fn video_memory(len: usize) -> Result<std::fs::File> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let file = std::fs::File::from(memfd_create(
+        c"raydesk-video",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?);
+    file.set_len(len as u64)?;
+    fcntl_add_seals(&file, SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL)?;
+    Ok(file)
+}
+
 #[cfg(target_os = "linux")]
 struct Pixels<T>(std::sync::Arc<T>);
 

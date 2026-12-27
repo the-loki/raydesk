@@ -258,9 +258,8 @@ impl Screen {
             "不支持 Wayland 像素格式 {format:?}"
         );
         ensure!(stride >= width * 4 && stride <= 65536, "无效的像素行宽");
-        let file = tempfile::tempfile()?;
         let len = stride * height;
-        file.set_len(len.into())?;
+        let file = video_memory(len as usize)?;
         let q = self.queue.handle();
         let pool = self.shm.create_pool(file.as_fd(), len as i32, &q, ());
         let object = pool.create_buffer(

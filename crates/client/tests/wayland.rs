@@ -6,6 +6,20 @@ use raydesk_client::{
 use std::time::{Duration, Instant};
 mod support;
 
+#[test]
+fn shared_video_storage_cannot_be_resized_but_pixels_can_be_updated() {
+    use std::os::unix::fs::FileExt;
+    let file = platform::video_memory(8192).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 8192);
+    assert!(file.set_len(4096).is_err());
+    assert!(file.set_len(16384).is_err());
+    let copy = file.try_clone().unwrap();
+    copy.write_all_at(b"BGRA", 8188).unwrap();
+    let mut pixel = [0; 4];
+    file.read_exact_at(&mut pixel, 8188).unwrap();
+    assert_eq!(&pixel, b"BGRA");
+}
+
 fn color(desktop: &mut Desktop, channel: usize) -> Captured {
     let start = Instant::now();
     loop {

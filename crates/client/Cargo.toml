@@ -28,6 +28,7 @@ arboard = { version = "3.7", features = ["wayland-data-control"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 openh264 = { version = "0.9", optional = true }
 x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage"] }
 wayland-client = "0.31"

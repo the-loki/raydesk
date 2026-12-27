@@ -53,8 +53,7 @@ impl Slot {
     fn new(shm: &WlShm, q: &QueueHandle<Events>, rect: Rectangle) -> Result<Self> {
         let (w, h) = (rect.source.0 as i32, rect.source.1 as i32);
         let bytes = frame_len(w as u32, h as u32)? + DisplayBuffer::PADDING;
-        let file = tempfile::tempfile()?;
-        file.set_len(bytes as u64)?;
+        let file = raydesk_client::platform::video_memory(bytes)?;
         // This anonymous file has a fixed size and the compositor only reads it.
         let pixels = DisplayBuffer::new(unsafe { MmapMut::map_mut(&file)? });
         let pool = shm.create_pool(file.as_fd(), bytes as i32, q, ());
@@ -67,6 +66,9 @@ impl Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         self.pixels.retire();
+        // A release event can still be queued after disconnect. With writes
+        // disabled, that event no longer needs to retain the last picture.
+        self.buffer.data::<Pin>().unwrap().lock().unwrap().take();
         self.buffer.destroy();
     }
 }
@@ -171,8 +173,8 @@ impl Output {
             if !video.direct {
                 log::info!(
                     "Wayland direct decode {}x{}",
-                    video.rect.width,
-                    video.rect.height
+                    video.rect.source.0,
+                    video.rect.source.1
                 );
                 video.direct = true;
             }
@@ -218,11 +220,13 @@ impl super::remote::Output for Output {
 
     fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
         if let Some(active) = &self.active
-            && Some(active.rect) == bounds
+            && let Some(rect) = bounds
+            && active.rect.source == rect.source
             && active.slots[0].pixels.byte_len() == image.len()
         {
+            let positioned = active.rect == rect;
             if self.present(image).unwrap_or(false) {
-                return true;
+                return positioned;
             }
             self.hide();
         }
