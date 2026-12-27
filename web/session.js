@@ -232,11 +232,26 @@ export function connect(device, finish, notice) {
         })
     }
     on(video,'lostpointercapture', () => { if (held) reset() })
+    let wheelX = 0, wheelY = 0, wheelUnit
     on(video,'wheel', e => {
         e.preventDefault()
         const pos = point(e)
         if (!pos) return
-        const dx = Math.sign(e.deltaX), dy = Math.sign(e.deltaY)
+        const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 3 :
+            e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 1/8 : 80
+        if (unit !== wheelUnit) {
+            wheelUnit = unit
+            wheelX = wheelY = 0
+        }
+        // Accumulate trackpad motion, keep a single wheel detent at one tick.
+        const amount = d => unit === 80 && Math.abs(d) >= unit ? Math.trunc(d / unit) * unit : d
+        wheelX += amount(e.deltaX)
+        wheelY += amount(e.deltaY)
+        const ticks = d => Math.max(-8, Math.min(8, Math.trunc(d / unit)))
+        const dx = ticks(wheelX), dy = ticks(wheelY)
+        wheelX %= unit
+        wheelY %= unit
+        if (!dx && !dy) return
         if (positionedWheel) input({type:'wheelAt',...pos,seq:++seq >>> 0,dx,dy})
         else input({type:'wheel',dx,dy})
     })
@@ -253,6 +268,7 @@ export function connect(device, finish, notice) {
     }
     function reset() {
         held = 0
+        wheelX = wheelY = 0
         remoteCopy = false
         input({type:'reset'})
     }

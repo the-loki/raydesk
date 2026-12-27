@@ -352,6 +352,19 @@ def delayed_wheel(page,work):
     page.wait_for_timeout(120)
     assert page.evaluate("window.flushPointer()")>=2
     check_wheel(work,200)
+    log=work/"buttons"
+    log.write_text("")
+    page.locator("video").evaluate("""(video,[clientX,clientY]) => {
+        const roll = (deltaMode,deltaY) => video.dispatchEvent(new WheelEvent("wheel", {
+            clientX, clientY, deltaMode, deltaY, cancelable:true
+        }))
+        for(let i=0;i<10;i++) roll(WheelEvent.DOM_DELTA_PIXEL,8)
+        roll(WheelEvent.DOM_DELTA_LINE,6)
+    }""",[center+delta,y])
+    wait_for(lambda:len(log.read_text().splitlines())>=3,2)
+    page.wait_for_timeout(120)
+    assert len(log.read_text().splitlines())==3,log.read_text()
+    print("Fine pixel scrolling and multi-line wheel events produced three ticks.")
 
 
 def check_wheel(work,x,screen=None):
