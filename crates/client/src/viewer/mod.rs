@@ -96,9 +96,12 @@ struct Session {
 
 struct Retry {
     next: Instant,
-    expires: Instant,
+    created: Instant,
     text: String,
 }
+
+const RETRY_PERIOD: Duration = Duration::from_millis(90);
+const RETRY_LIFETIME: Duration = Duration::from_millis(900);
 
 pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
     let (input, keys) = mpsc::channel(256);
@@ -151,7 +154,14 @@ impl Session {
         .await
         .context("无法连接设备，可能已离线或正在使用")?;
         let start = signal.expect("start").await.context("远端未接受连接")?;
-        let mut peer = Peer::new(start, &signal, crate::codec::VideoFormat::H264).await?;
+        let feedback = input_wire::feedback::Pending::default();
+        let mut peer = Peer::new(
+            start,
+            &signal,
+            crate::codec::VideoFormat::H264,
+            Some(feedback.clone()),
+        )
+        .await?;
         let pc = peer.pc.clone();
         let (video, mut tracks) = mpsc::channel(1);
         pc.on_track(Box::new(move |track, receiver, _| {
@@ -256,18 +266,27 @@ impl Session {
                     .unwrap_or_else(|| (0, Instant::now()));
                 tokio::select! {
                     result=&mut files=>return result?,
-                    Some(id)=confirmed.recv()=>{copies.remove(&id);}
+                    Some(id)=confirmed.recv()=>{
+                        copies.remove(&id);
+                        feedback.cancel(id);
+                    }
                     _=tokio::time::sleep_until(deadline), if !copies.is_empty()=> {
                         let now=Instant::now();
                         let copy=copies.get_mut(&id).unwrap();
-                        if now >= copy.expires {
+                        let age=now.duration_since(copy.created);
+                        if age >= RETRY_LIFETIME {
                             copies.remove(&id);
                         } else {
+                            // Bulk transfer can stall every stream on the SCTP association.
+                            // Only repeat late actions and the last stationary pointer position.
+                            if caps.input_feedback && age>=RETRY_PERIOD {
+                                feedback.retry(id,&copy.text,copy.created+RETRY_LIFETIME);
+                            }
                             if pointer.buffered_amount().await <= 8192 {
                                 let _ = pointer.send_text(copy.text.clone()).await;
                             }
                             if id != MOTION {
-                                copy.next=now+Duration::from_millis(90);
+                                copy.next=now+RETRY_PERIOD;
                             } else if let Some((&delay, rest))=gaps.split_first() {
                                 gaps=rest;
                                 copy.next=now+Duration::from_millis(delay);
@@ -279,6 +298,7 @@ impl Session {
                     event=self.input.recv()=> {
                         let Some(event)=event else {return Ok(())};
                         if matches!(&event,Input::Move{..}) {
+                            feedback.cancel(MOTION);
                             let text = if after_pointer == 0 {
                                 serde_json::to_string(&event)?
                             } else {
@@ -291,12 +311,13 @@ impl Session {
                             gaps=&[80,450];
                             copies.insert(MOTION,Retry {
                                 next:now+Duration::from_millis(20),
-                                expires:now+Duration::from_millis(900),
+                                created:now,
                                 text
                             });
                         } else {
                             if matches!(&event, Input::Button{..} | Input::WheelAt{..} | Input::Reset) {
                                 copies.remove(&MOTION);
+                                feedback.cancel(MOTION);
                             }
                             let event = match event {
                                 Input::WheelAt { dx, dy, .. } if !caps.positioned_wheel => Input::Wheel { dx, dy },
@@ -312,7 +333,7 @@ impl Session {
                                 let now = Instant::now();
                                 copies.insert(order,Retry {
                                     next:now+Duration::from_millis(4),
-                                    expires:now+Duration::from_millis(900),
+                                    created:now,
                                     text
                                 });
                             }

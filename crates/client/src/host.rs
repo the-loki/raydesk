@@ -1,7 +1,7 @@
 use crate::{
     api::{Machine, Server},
     codec::{Acceleration, Captured, Encoder, VideoFormat},
-    input_wire::{Message, Sequence},
+    input_wire::{Message, Sequence, feedback},
     peer::{self, Peer},
     platform::{self, Capture},
     repair,
@@ -109,7 +109,7 @@ pub async fn serve_once(
     )
     .await??;
     let format = offer.video()?;
-    let mut peer = Peer::new(start, &link, format).await?;
+    let mut peer = Peer::new(start, &link, format, None).await?;
     let track = Arc::new(TrackLocalStaticRTP::new(
         peer::video_codec(format),
         "screen".into(),
@@ -117,6 +117,7 @@ pub async fn serve_once(
     ));
     let sender = peer.pc.add_track(track.clone()).await?;
     let (tx, mut input) = mpsc::channel::<Message>(256);
+    let recovered = tx.clone();
     let (file_tx, mut file_rx) = mpsc::channel(1);
     let (repair_tx, repair_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
@@ -162,7 +163,7 @@ pub async fn serve_once(
             }));
         })
     }));
-    tokio::time::timeout(
+    let caps = tokio::time::timeout(
         Duration::from_secs(30),
         peer.negotiate(&mut link, Some(offer)),
     )
@@ -213,7 +214,10 @@ pub async fn serve_once(
             track,
             sender,
             wake,
-            repair_rx,
+            Feedback {
+                repair: repair_rx,
+                input: caps.input_feedback.then_some(recovered),
+            },
             format,
         );
         tokio::select! {
@@ -229,13 +233,18 @@ pub async fn serve_once(
     }
 }
 
+struct Feedback {
+    repair: mpsc::Receiver<Arc<RTCDataChannel>>,
+    input: Option<mpsc::Sender<Message>>,
+}
+
 async fn stream(
     capture: Box<dyn Capture>,
     options: HostOptions,
     track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
     wake: std::sync::mpsc::Receiver<Instant>,
-    mut repair_rx: mpsc::Receiver<Arc<RTCDataChannel>>,
+    mut feedback: Feedback,
     format: VideoFormat,
 ) -> Result<()> {
     let mut repair_until = Instant::now();
@@ -262,8 +271,18 @@ async fn stream(
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
-            feedback=sender.read_rtcp()=>{
-                let (packets,_)=feedback?;
+            incoming=sender.read_rtcp()=>{
+                let (packets,_)=incoming?;
+                if let Some(tx)=&feedback.input
+                    && let [rr,app]=packets.as_slice()
+                    && let Some(rr)=rr.as_any().downcast_ref::<ReceiverReport>()
+                    && let Some(app)=app.as_any().downcast_ref::<webrtc::rtcp::raw_packet::RawPacket>()
+                    && let Some(events)=feedback::recover(app,rr.ssrc)
+                {
+                    for event in events {
+                        let _=tx.try_send(event);
+                    }
+                }
                 for p in &packets {
                     if let Some(rr)=p.as_any().downcast_ref::<ReceiverReport>()
                         && let Some(report)=rr.reports.first() {
@@ -285,7 +304,7 @@ async fn stream(
                 // Timestamp this picture at capture time, including gaps between repaints.
                 packets.skip_samples((sample.duration.as_secs_f64()*f64::from(codec.clock_rate)).round() as u32);
                 if repair_channel.is_none() {
-                    repair_channel = repair_rx.try_recv().ok();
+                    repair_channel = feedback.repair.try_recv().ok();
                 }
                 let repair = repair_channel.as_ref().filter(|_| Instant::now() < repair_until);
                 for group in packets.packetize(&sample.data, 0)?.chunks(repair::BLOCK) {

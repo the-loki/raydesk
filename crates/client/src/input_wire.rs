@@ -3,6 +3,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod feedback;
+
 pub const COPY_LIMIT: usize = 64;
 
 #[derive(Deserialize, Serialize)]

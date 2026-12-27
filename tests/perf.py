@@ -30,6 +30,7 @@ SWAY_VIEWER="--sway-viewer" in sys.argv
 PANELS="--panels" in sys.argv
 SETTLE="--settle" in sys.argv
 OUTAGE="--outage" in sys.argv
+DATA_OUTAGE="--data-outage" in sys.argv
 PORTAL=os.getenv("PORTAL_SOURCE")
 WAYLAND=bool(PORTAL) or SWAY
 DESKTOP=os.environ["PORTAL_TEST_DESKTOP"].lower() if PORTAL else "sway" if SWAY else "x11"
@@ -341,7 +342,7 @@ def observe(name,pid=None,begin=None):
         while len(delays)<COUNT:
             now=time.monotonic()
             if sent is None and now>next_press:
-                if OUTAGE and len(delays)==COUNT//2:
+                if (OUTAGE or DATA_OUTAGE) and len(delays)==COUNT//2:
                     interrupt_link()
                     now=time.monotonic()
                 sent=now
@@ -444,6 +445,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
+        if DATA_OUTAGE:assert viewer=="native" and not OUTAGE
         if SETTLE:assert PANELS and not transfer
         if transfer or IDLE or STAGES or REPAINT or SETTLE:
             assert viewer=="native" or "--headed" in sys.argv
@@ -482,7 +484,7 @@ def main():
                         xdo("mousemove",WIDTH//2,HEIGHT//2,"key","Escape")
                         time.sleep(.6)
                     data=native(url,work,transfer) if viewer=="native" else browser(url,transfer)
-                    data.pop("sentAt",None)
+                    sent_at=data.pop("sentAt",None)
                     start=data.pop("startedAt",None)
                     pressed=data.pop("pressed",None)
                     if STAGES:
@@ -551,11 +553,18 @@ def main():
                 data["hostRSS_MiB"]=rss(endpoint.pid)
                 data["samples"]=len(data["ssimY"]) if IDLE else COUNT
                 data["netem"]=netem
-                if OUTAGE:
+                if OUTAGE or DATA_OUTAGE:
                     gate=Path(os.environ["OUTAGE_GATE"])
                     data["outageMs"]=((gate/"up").stat().st_mtime_ns-(gate/"down").stat().st_mtime_ns)/1e6
-                    data["netem"]["outage"]="500ms"
+                    data["netem"]["outage"]="data-1200ms" if DATA_OUTAGE else "500ms"
                     data["interruptedMs"]=data["rt"][COUNT//2]
+                    if DATA_OUTAGE:
+                        dropped=re.search(r"dropped (\d+)",(gate/"counters").read_text())
+                        assert dropped and int(dropped[1])>0,"The data channel was not interrupted"
+                        end=(gate/"up").stat().st_mtime
+                        during=[latency for t,latency in zip(sent_at[COUNT//2:],data["rt"][COUNT//2:]) if t<end]
+                        data["pausedInputs"]=len(during)
+                        data["pausedMaxMs"]=max(during)
                 report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k not in ("videoSizes","cpuSet") else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
                 def publish():
@@ -573,6 +582,11 @@ def main():
                     publish()
                     return
                 assert len(data["rt"])==COUNT
+                if DATA_OUTAGE:
+                    if transfer:
+                        assert data["transferSamples"]>COUNT//2, "File transfer ended before the interruption"
+                    assert 1150<=data["outageMs"]<1500, "Unstable data interruption"
+                    assert data["pausedInputs"]>=2 and data["pausedMaxMs"]<800, "Input waited for the data channel"
                 if OUTAGE:
                     assert 480<=data["outageMs"]<750, "Unstable outage duration"
                     assert data["outageMs"]-70<data["interruptedMs"]<800, "Slow input recovery after the simulated outage"

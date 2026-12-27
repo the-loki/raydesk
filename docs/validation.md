@@ -171,6 +171,16 @@ SAMPLES=60 REPEATS=3 tests/benchmarks.sh outage
 
 主控在断流开始时按键。测试要求按键序号和色块都匹配，且后续操作继续生效。`outageMs` 记录网络模拟的持续时间，`interruptedMs` 记录这一次按键到回显的时间，包含中断期间的等待。三种观测分别为 GPUI 窗口、Chromium 窗口和 Chromium 视频帧回调。回调测试还检查浏览器接收统计，允许通过重传补全丢包，或通过关键帧恢复。
 
+## 数据通道单独中断
+
+```sh
+SAMPLES=60 REPEATS=3 tests/benchmarks.sh data-outage
+```
+
+在单独的 Linux 容器中，用 20 Mbit/s、单向 10 毫秒延迟和 0.1% 随机丢包模拟连接。GPUI 主控连接 X11 被控端。采样一半时，仅暂停回环接口上承载数据通道的 DTLS 应用数据约 1.2 秒，保持视频和媒体反馈畅通。过滤规则只适用于此处的 IPv4 UDP 测试环境。先确认规则确实丢弃了数据包，随后移除规则。该测试对容器内的网络模拟进程授予修改本容器网络的权限，应用本身不持有该权限。
+
+分别在上传和下载 8 MiB 文件时输入按键，另测独立的鼠标移动。三组都检查中断期间有至少两次输入、每次反馈小于 800 毫秒，并核对输入序号。传输结束时逐字节比较文件。`outageMs` 为仅数据通道的中断时长，`pausedInputs` 为这段时间发出的操作数，`pausedMaxMs` 为这些操作中最慢一次的回显时间。使用新旧主控或被控端搭配时，不启用额外的原生输入补发。
+
 ## 复测自动中继
 
 先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。

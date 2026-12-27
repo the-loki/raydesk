@@ -19,7 +19,7 @@ docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm --init --netw
     sh -ec '
         tc qdisc replace dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256
         tc qdisc show dev lo
-        case " $* " in *" --outage "*)
+        case " $* " in *" --outage "*|*" --data-outage "*)
             # Only this container and its own loopback. The unprivileged
             # measurement can trigger one fixed interruption.
             OUTAGE_GATE=$(mktemp -d)
@@ -28,10 +28,23 @@ docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm --init --netw
             mkfifo -m 622 "$OUTAGE_GATE/start"
             (
                 read -r signal <"$OUTAGE_GATE/start"
-                tc qdisc change dev lo root netem loss 100%
-                touch "$OUTAGE_GATE/down"
-                sleep .50
-                tc qdisc change dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256
+                case " $* " in
+                    *" --data-outage "*)
+                        # Pause DTLS application data on the isolated IPv4 loopback.
+                        # Leave video, media feedback, ICE and signaling untouched.
+                        tc qdisc add dev lo clsact
+                        tc filter add dev lo egress protocol ip u32 match ip protocol 17 0xff \
+                            match u8 0x17 0xff at 28 action drop
+                        touch "$OUTAGE_GATE/down"
+                        sleep 1.20
+                        tc -s filter show dev lo egress >"$OUTAGE_GATE/counters"
+                        tc qdisc del dev lo clsact ;;
+                    *)
+                        tc qdisc change dev lo root netem loss 100%
+                        touch "$OUTAGE_GATE/down"
+                        sleep .50
+                        tc qdisc change dev lo root netem delay "$DELAY" loss "$LOSS" rate "$RATE" limit 256 ;;
+                esac
                 touch "$OUTAGE_GATE/up"
             ) &
             ;;

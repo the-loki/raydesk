@@ -10,6 +10,7 @@ portable-h264 = ["dep:openh264"]
 [dependencies]
 raydesk-shared.workspace = true
 anyhow.workspace = true
+async-trait = "0.1"
 bytes.workspace = true
 memmap2 = "0.9"
 futures-util.workspace = true

@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
                           "rt":{**row["rt"],"p95":29.6}},
         "pointer/native":{**row,"workload":"pointer"},
+        "data-outage/native-upload":{**row,"netem":{"outage":"data-1200ms"},
+            "outageMs":[1202,1207],"interruptedMs":[200,230],"pausedInputs":[4,5],"pausedMaxMs":[245,257]},
         "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
                             "decodeFps":[57,59],"fps":None,"visibleFps":None},
         "idle/native":{**row,"rt":None,"fps":None,"visibleFps":None,"workload":"idle",
@@ -37,9 +39,13 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
             page.goto(report.as_uri())
             entries=page.locator("#rows button")
-            expect(entries).to_have_count(5)
+            expect(entries).to_have_count(6)
             page.get_by_label("主控端").select_option("gpui")
-            expect(entries).to_have_count(3)
+            expect(entries).to_have_count(4)
+            entries.filter(has_text="data-outage/native-upload").click()
+            expect(page.locator("#detail")).to_contain_text("数据通道中断")
+            expect(page.locator("#detail")).to_contain_text("245–257 ms")
+            expect(page.locator("#detail")).not_to_contain_text("模拟断网")
             entries.filter(has_text="pointer/native").click()
             expect(page.locator("#detail")).to_contain_text("鼠标移动到窗口像素变化",timeout=1000)
             entries.filter(has_text="nvenc/native").click()

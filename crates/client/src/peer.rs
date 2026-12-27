@@ -1,4 +1,4 @@
-use crate::{codec::VideoFormat, signal::Signal};
+use crate::{codec::VideoFormat, input_wire::feedback, signal::Signal};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -54,6 +54,7 @@ pub(crate) struct Remote {
 pub(crate) struct InputCapabilities {
     pub ordered_motion: bool,
     pub positioned_wheel: bool,
+    pub input_feedback: bool,
 }
 
 impl Remote {
@@ -70,6 +71,7 @@ impl Remote {
                 input: InputCapabilities {
                     ordered_motion: msg["orderedMotion"] == true,
                     positioned_wheel: msg["positionedWheel"] == true,
+                    input_feedback: msg["inputFeedback"] == 1,
                 },
                 sdp: serde_json::from_value(msg)?,
                 pending,
@@ -104,7 +106,12 @@ pub(crate) struct Peer {
 }
 
 impl Peer {
-    pub async fn new(start: Value, link: &Signal, format: VideoFormat) -> Result<Self> {
+    pub async fn new(
+        start: Value,
+        link: &Signal,
+        format: VideoFormat,
+        retries: Option<feedback::Pending>,
+    ) -> Result<Self> {
         let mut media = MediaEngine::default();
         media.register_codec(
             RTCRtpCodecParameters {
@@ -135,7 +142,14 @@ impl Peer {
         let mut registry = Registry::new();
         registry.add(Box::new(Responder::builder().with_log2_size(9)));
         let interval = std::time::Duration::from_millis(250);
-        registry.add(Box::new(ReceiverReport::builder().with_interval(interval)));
+        let reports = if let Some(pending) = retries {
+            // Wrap only outgoing feedback, before the report generator binds its writer.
+            registry.add(Box::new(pending));
+            feedback::REPORT_INTERVAL
+        } else {
+            interval
+        };
+        registry.add(Box::new(ReceiverReport::builder().with_interval(reports)));
         registry.add(Box::new(SenderReport::builder().with_interval(interval)));
         let registry = configure_twcc_receiver_only(registry, &mut media)?;
         let mut ice_servers = vec![];
@@ -202,7 +216,9 @@ impl Peer {
         if offerer {
             let offer = pc.create_offer(None).await?;
             pc.set_local_description(offer.clone()).await?;
-            link.outgoing.send(serde_json::to_value(offer)?).await?;
+            let mut message = serde_json::to_value(offer)?;
+            message["inputFeedback"] = json!(1);
+            link.outgoing.send(message).await?;
         }
         let remote = match offer {
             Some(offer) => offer,
@@ -218,6 +234,9 @@ impl Peer {
             let mut message = serde_json::to_value(answer)?;
             message["orderedMotion"] = json!(true);
             message["positionedWheel"] = json!(true);
+            if remote.input.input_feedback {
+                message["inputFeedback"] = json!(1);
+            }
             link.outgoing.send(message).await?;
         }
         Ok(remote.input)

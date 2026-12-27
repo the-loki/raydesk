@@ -17,7 +17,7 @@ measure() {
     mkdir -p "$output/$suite/$scenario"
     echo "$suite/$scenario $i/$rounds"
     case "$suite" in
-        network|limited|transfer|outage|pointer-network|pointer-outage)
+        network|limited|transfer|outage|pointer-network|pointer-outage|data-outage)
             delay=10ms
             if [ "$suite" = outage ] || [ "$suite" = pointer-outage ]; then delay=2ms; fi
             RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=$delay \
@@ -143,6 +143,12 @@ for suite do
                 measure native 60 30 --native --stages --outage --panels
                 measure chromium 60 30 --headed --stages --outage --panels
                 measure callback 60 30 --outage --panels ;;
+            data-outage)
+                rate=20mbit
+                loss=0.1%
+                measure native-upload 60 15 --native --upload --stages --data-outage
+                measure native-download 60 15 --native --download --stages --data-outage
+                measure native-pointer 60 15 --native --pointer --stages --data-outage ;;
             transfer)
                 rate=20mbit
                 loss=0.1%

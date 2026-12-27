@@ -5363,6 +5363,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "ashpd 0.14.3",
+ "async-trait",
  "axum",
  "bytes",
  "cc",
