@@ -1,5 +1,6 @@
 use crate::codec::{Captured, frame_len};
 use anyhow::{Result, ensure};
+use bytes::{Bytes, BytesMut};
 use std::{
     ffi::c_void,
     os::fd::{IntoRawFd, OwnedFd},
@@ -22,7 +23,13 @@ unsafe extern "C" {
     fn rd_pw_close(p: *mut c_void);
 }
 
-pub(super) struct Stream(NonNull<c_void>);
+pub(super) struct Stream {
+    raw: NonNull<c_void>,
+    frames: Frames,
+}
+
+#[derive(Default)]
+struct Frames([Bytes; 2]);
 
 // The PipeWire thread loop owns its callbacks. Its mutex protects the one
 // outstanding buffer and we move the unique handle only between reads.
@@ -30,26 +37,27 @@ unsafe impl Send for Stream {}
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        unsafe { rd_pw_close(self.0.as_ptr()) }
+        unsafe { rd_pw_close(self.raw.as_ptr()) }
     }
 }
 
-struct Borrowed<'a>(&'a mut Stream);
+struct Borrowed<'a>(&'a mut NonNull<c_void>);
 impl Drop for Borrowed<'_> {
     fn drop(&mut self) {
-        unsafe { rd_pw_release(self.0.0.as_ptr()) }
+        unsafe { rd_pw_release(self.0.as_ptr()) }
     }
 }
 
 impl Stream {
     pub fn take_overwritten(&mut self) -> u32 {
-        unsafe { rd_pw_take_overwritten(self.0.as_ptr()) }
+        unsafe { rd_pw_take_overwritten(self.raw.as_ptr()) }
     }
     pub fn open(fd: OwnedFd, node: u32, fps: u32) -> Result<Self> {
         let stream = unsafe { rd_pw_open(fd.into_raw_fd(), node, fps) };
-        Ok(Self(NonNull::new(stream).ok_or_else(|| {
-            anyhow::anyhow!("无法打开 PipeWire 桌面流")
-        })?))
+        Ok(Self {
+            raw: NonNull::new(stream).ok_or_else(|| anyhow::anyhow!("无法打开 PipeWire 桌面流"))?,
+            frames: Frames::default(),
+        })
     }
     pub fn read(&mut self, wait: Duration) -> Result<Option<Captured>> {
         let mut data = ptr::null();
@@ -57,7 +65,7 @@ impl Stream {
         let wait_ns = wait.as_nanos().min(i64::MAX as u128) as i64;
         let format = unsafe {
             rd_pw_acquire(
-                self.0.as_ptr(),
+                self.raw.as_ptr(),
                 wait_ns,
                 &mut data,
                 &mut w,
@@ -69,20 +77,46 @@ impl Stream {
             return Ok(None);
         }
         ensure!(format > 0, "PipeWire 已停止或像素格式不兼容");
-        let _buffer = Borrowed(self);
-        let (width, height) = (w & !1, h & !1);
-        let mut bgra = Vec::with_capacity(frame_len(width, height)?);
+        let _buffer = Borrowed(&mut self.raw);
         let step = stride.unsigned_abs() as usize;
         // The native side checks the full extent and holds the loop lock until release.
         let pixels = unsafe { std::slice::from_raw_parts(data, step * h as usize) };
-        for row in 0..height {
-            let y = if stride < 0 { h - 1 - row } else { row } as usize;
-            let line = &pixels[y * step..(y + 1) * step];
-            if format >= 4 {
-                bgra.extend_from_slice(&line[..width as usize * 4])
-            } else {
-                for p in line.as_chunks::<3>().0.iter().take(width as usize) {
-                    bgra.extend_from_slice(&[p[0], p[1], p[2], 255]);
+        self.frames.copy(pixels, w, h, stride, format).map(Some)
+    }
+}
+
+impl Frames {
+    fn copy(
+        &mut self,
+        pixels: &[u8],
+        w: u32,
+        h: u32,
+        stride: i32,
+        format: i32,
+    ) -> Result<Captured> {
+        let (width, height) = (w & !1, h & !1);
+        let len = frame_len(width, height)?;
+        // A held image can remain in the encoder beyond the following capture.
+        let mut slot = self.0.iter_mut().find(|s| s.is_unique() || s.is_empty());
+        let mut bgra = slot
+            .as_deref_mut()
+            .filter(|s| s.len() == len)
+            .and_then(|s| std::mem::take(s).try_into_mut().ok())
+            .unwrap_or_else(|| BytesMut::with_capacity(len));
+        bgra.clear();
+        let step = stride.unsigned_abs() as usize;
+        if format >= 4 && stride == width as i32 * 4 {
+            bgra.extend_from_slice(&pixels[..len]);
+        } else {
+            for row in 0..height {
+                let y = if stride < 0 { h - 1 - row } else { row } as usize;
+                let line = &pixels[y * step..(y + 1) * step];
+                if format >= 4 {
+                    bgra.extend_from_slice(&line[..width as usize * 4])
+                } else {
+                    for p in line.as_chunks::<3>().0.iter().take(width as usize) {
+                        bgra.extend_from_slice(&[p[0], p[1], p[2], 255]);
+                    }
                 }
             }
         }
@@ -91,10 +125,52 @@ impl Stream {
                 p.swap(0, 2)
             }
         }
-        Ok(Some(Captured {
+        let bgra = bgra.freeze();
+        if let Some(slot) = slot {
+            *slot = bgra.clone();
+        }
+        Ok(Captured {
             width,
             height,
-            bgra: bgra.into(),
-        }))
+            bgra,
+        })
     }
+}
+
+#[test]
+fn pipewire_keeps_published_pixels_and_reuses_released_storage() -> Result<()> {
+    let mut frames = Frames::default();
+    let line = |n| [n; 16 * 16 * 4];
+    let a = frames.copy(&line(15), 16, 16, 64, 4)?;
+    let b = frames.copy(&line(20), 16, 16, 64, 4)?;
+    let c = frames.copy(&line(25), 16, 16, 64, 4)?;
+    assert!(!b.bgra.is_unique());
+    assert!(c.bgra.is_unique());
+    let addr = b.bgra.as_ptr();
+    drop(b);
+    let d = frames.copy(&line(30), 16, 16, 64, 4)?;
+    assert_eq!(d.bgra.as_ptr(), addr);
+    drop(frames);
+    for (picture, value) in [(a, 15), (c, 25), (d, 30)] {
+        assert_eq!(&picture.bgra[..], &line(value));
+    }
+    Ok(())
+}
+
+#[test]
+fn pipewire_crops_and_flips_padded_rgb() -> Result<()> {
+    let mut pixels = [0; 17 * 56];
+    for (i, row) in pixels.as_chunks_mut::<56>().0.iter_mut().enumerate() {
+        for p in row[..51].as_chunks_mut::<3>().0 {
+            p.copy_from_slice(&[i as u8, 48, 86]);
+        }
+    }
+    let frame = Frames::default().copy(&pixels, 17, 17, -56, 2)?;
+    assert_eq!(
+        (frame.width, frame.height, frame.bgra.len()),
+        (16, 16, 1024)
+    );
+    assert_eq!(&frame.bgra[..4], &[86, 48, 16, 255]);
+    assert_eq!(&frame.bgra[1020..], &[86, 48, 1, 255]);
+    Ok(())
 }
