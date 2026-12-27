@@ -367,9 +367,12 @@ Chromium 和 Firefox 都在比远端画面更宽的窗口中检查黑边点击�
 
 ```sh
 SAMPLES=160 REPEATS=3 tests/benchmarks.sh pointer pointer-network
+SAMPLES=60 REPEATS=3 tests/benchmarks.sh pointer-outage
 ```
 
 分别在 GPUI 和 Chromium 主控窗口用 XTest 移动鼠标。被控应用只在收到下一处指定坐标时改变色块与序号，丢弃无关移动和重复坐标。观察器检查主控窗口中的返回画面，不使用本地光标位置作为终点。每次等待上一条反馈后再移动，测量单次定位及停下时的响应。`pointer-network` 使用与 `network` 相同的 10 ms 单向延迟、0.5% 随机丢包和 60 Mbit/s 限速。独立运行 `./dev tests/perf.sh --source` 检查测试应用。
+
+`pointer-outage` 在指定的一次移动前中断环回链路 500 ms，检查远端在恢复后仍能收到最后的位置，单独记录这次输入到画面变化的耗时。两种主控都只为最后一个位置安排补发，约在 20、100、550 ms 时各尝试一次。新位置会替换旧位置，按钮、带位置的滚轮和重置输入会取消待发的移动。被控端按位置序号去重。持续断网或连续丢失全部副本仍可能导致位置不同步。
 
 ## Firefox 主控
 

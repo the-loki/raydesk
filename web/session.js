@@ -163,29 +163,39 @@ export function connect(device, finish, notice) {
 
     function input(event) {
         if (lifecycle.signal.aborted) return
+        // Ordered actions start at one. Slot zero tracks just the last cursor position.
+        if (['move','button','wheelAt','reset'].includes(event.type)) {
+            clearTimeout(copies.get(0))
+            copies.delete(0)
+        }
         const channel = event.type === 'move' ? pointer : control
         if (channel?.readyState !== 'open') return
         if (channel === pointer) {
-            if (channel.bufferedAmount <= 4096) {
-                channel.send(JSON.stringify(afterPointer ? {order:afterPointer, input:event} : event))
-            }
+            const text = JSON.stringify(afterPointer ? {order:afterPointer, input:event} : event)
+            if (channel.bufferedAmount <= 4096) channel.send(text)
+            resend(0,text)
             return
         }
         channel.send(JSON.stringify(event))
         const id = ++order
         if (orderedMotion && (event.type === 'button' || event.type === 'wheelAt')) afterPointer = id
-        if (copies.size >= 64) return
-        const copy = JSON.stringify({order:id,input:event})
+        if (copies.size < 64) resend(id,JSON.stringify({order:id,input:event}))
+    }
+
+    function resend(id,copy) {
         const expires = performance.now() + 900
+        const gaps = id === 0 ? [80,450] : null
         function retry() {
             if (lifecycle.signal.aborted || pointer.readyState !== 'open' || performance.now() >= expires) {
                 copies.delete(id)
                 return
             }
             if (pointer.bufferedAmount <= 8192) pointer.send(copy)
-            copies.set(id, setTimeout(retry, 90))
+            const delay = gaps ? gaps.shift() : 90
+            if (delay) copies.set(id, setTimeout(retry,delay))
+            else copies.delete(id)
         }
-        copies.set(id, setTimeout(retry, 4))
+        copies.set(id, setTimeout(retry, id === 0 ? 20 : 4))
     }
 
     function point(event, clamp = false) {

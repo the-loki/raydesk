@@ -245,6 +245,9 @@ impl Session {
             let mut order = 0u64;
             let mut after_pointer = 0;
             let mut copies = std::collections::BTreeMap::<u64, Retry>::new();
+            // Ordered actions start at one. Slot zero is superseded by every new position.
+            const MOTION: u64 = 0;
+            let mut gaps: &[u64] = &[];
             loop {
                 let (id, deadline) = copies
                     .iter()
@@ -263,21 +266,38 @@ impl Session {
                             if pointer.buffered_amount().await <= 8192 {
                                 let _ = pointer.send_text(copy.text.clone()).await;
                             }
-                            copy.next=now+Duration::from_millis(90);
+                            if id != MOTION {
+                                copy.next=now+Duration::from_millis(90);
+                            } else if let Some((&delay, rest))=gaps.split_first() {
+                                gaps=rest;
+                                copy.next=now+Duration::from_millis(delay);
+                            } else {
+                                copies.remove(&id);
+                            }
                         }
                     }
                     event=self.input.recv()=> {
                         let Some(event)=event else {return Ok(())};
                         if matches!(&event,Input::Move{..}) {
+                            let text = if after_pointer == 0 {
+                                serde_json::to_string(&event)?
+                            } else {
+                                serde_json::to_string(&input_wire::Copy { order:after_pointer, input:event })?
+                            };
                             if pointer.buffered_amount().await<=8192 {
-                                let text = if after_pointer == 0 {
-                                    serde_json::to_string(&event)?
-                                } else {
-                                    serde_json::to_string(&input_wire::Copy { order:after_pointer, input:event })?
-                                };
-                                pointer.send_text(text).await?;
+                                pointer.send_text(text.clone()).await?;
                             }
+                            let now = Instant::now();
+                            gaps=&[80,450];
+                            copies.insert(MOTION,Retry {
+                                next:now+Duration::from_millis(20),
+                                expires:now+Duration::from_millis(900),
+                                text
+                            });
                         } else {
+                            if matches!(&event, Input::Button{..} | Input::WheelAt{..} | Input::Reset) {
+                                copies.remove(&MOTION);
+                            }
                             let event = match event {
                                 Input::WheelAt { dx, dy, .. } if !caps.positioned_wheel => Input::Wheel { dx, dy },
                                 event => event,

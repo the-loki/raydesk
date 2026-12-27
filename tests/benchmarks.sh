@@ -17,9 +17,9 @@ measure() {
     mkdir -p "$output/$suite/$scenario"
     echo "$suite/$scenario $i/$rounds"
     case "$suite" in
-        network|limited|transfer|outage|pointer-network)
+        network|limited|transfer|outage|pointer-network|pointer-outage)
             delay=10ms
-            if [ "$suite" = outage ]; then delay=2ms; fi
+            if [ "$suite" = outage ] || [ "$suite" = pointer-outage ]; then delay=2ms; fi
             RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=$delay \
                 tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
         *)
@@ -110,6 +110,11 @@ for suite do
                 loss=0.5%
                 measure native 60 30 --native --stages --pointer
                 measure chromium 60 30 --headed --stages --pointer ;;
+            pointer-outage)
+                rate=160mbit
+                loss=0%
+                measure native 60 30 --native --stages --pointer --outage
+                measure chromium 60 30 --headed --stages --pointer --outage ;;
             firefox)
                 adapter=
                 measure window 60 30 --firefox --cpu --headed

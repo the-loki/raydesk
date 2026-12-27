@@ -105,7 +105,7 @@ const suites = {
   nvenc:'硬件直连', cpu:'CPU 编码', portable:'OpenH264', vaapi:'VA-API',
   'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
   network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
-  pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包',
+  pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包', 'pointer-outage':'鼠标移动与断网',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
   firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
 }
@@ -209,7 +209,7 @@ function show(id) {
   if (v.wireMbps && v.route==='relay') add(box,'small','容器总流量包括中继转发。')
   band('idleMbps','空闲带宽',' Mbit/s',4)
   band('outageMs','模拟断网',' ms')
-  band('interruptedMs','断网时按键反馈',' ms')
+  band('interruptedMs','断网时输入反馈',' ms')
   if (v.transferSeconds) {
     metric(v.transfer==='download'?'下载':'上传',fmt(v.transferBytes/1048576)+' MiB')
     band('transferSeconds','传输用时',' 秒')

@@ -320,6 +320,39 @@ def hold_pointer(page, types):
     }""",types)
 
 
+def lost_final_move(page):
+    box=page.locator("video").bounding_box()
+    y=box["y"]+box["height"]/2
+    center=box["x"]+box["width"]/2
+    delta=min(box["width"],box["height"]*4/3)/4
+    page.mouse.move(center-delta,y)
+    check_final_pointer(None,200)
+    page.evaluate("""() => {
+        const send = RTCDataChannel.prototype.send
+        const moves = []
+        RTCDataChannel.prototype.send = function(data) {
+            if (this.label === 'pointer' && typeof data === 'string') {
+                const event = JSON.parse(data)
+                const move = event.input || event
+                if (move.type === 'move' && move.x > 40000) {
+                    moves.push(data)
+                    if (moves.length < 3) return
+                }
+            }
+            return send.call(this,data)
+        }
+        window.restoreMotion = () => {
+            RTCDataChannel.prototype.send = send
+            return [moves.length, new Set(moves).size]
+        }
+    }""")
+    page.mouse.move(center+delta,y)
+    check_final_pointer(None)
+    page.wait_for_timeout(850)
+    assert page.evaluate("restoreMotion()")==[4,1]
+    print("Final cursor position arrived after two lost datagrams, then retries stopped.")
+
+
 def delayed_drag(page,work):
     hold_pointer(page,["button"])
     log=work/"buttons"
@@ -421,12 +454,12 @@ def check_drag(work,screen=None):
     print("An overtaking pointer preserved the drag endpoints and final position.")
 
 
-def check_final_pointer(screen):
+def check_final_pointer(screen,x=600):
     from Xlib import display
     connection=display.Display(screen)
     try:
         root=connection.screen().root
-        wait_for(lambda:abs(root.query_pointer().root_x-600)<3,2)
+        wait_for(lambda:abs(root.query_pointer().root_x-x)<3,2)
     finally:
         connection.close()
 
@@ -493,6 +526,7 @@ def operate(page,work):
     print("Full screen browser video and overlay toolbar passed.")
     resize_desktop(page)
     delayed_input(page,work)
+    lost_final_move(page)
     delayed_drag(page,work)
     letterbox(page,work)
     delayed_wheel(page,work)
