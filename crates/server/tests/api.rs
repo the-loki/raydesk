@@ -431,6 +431,32 @@ async fn signaling_requires_membership_host_consent_and_an_active_login() {
 }
 
 #[tokio::test]
+async fn reconnect_waits_for_the_host_to_return_but_never_queues_behind_an_active_viewer() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let device = s.pair(&alice, 1).await;
+    let key = format!("Bearer {}", device["token"].as_str().unwrap());
+    let mut host = s.socket("/api/host", &key).await.unwrap();
+    receive(&mut host).await;
+    let mut first = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "request");
+    assert_eq!(s.socket("/api/control/1", &alice).await.unwrap_err(), 409);
+    first.close(None).await.unwrap();
+    assert_eq!(receive(&mut host).await, Value::Null);
+
+    let (second, mut host) = tokio::join!(s.socket("/api/control/1", &alice), async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        s.socket("/api/host", &key).await.unwrap()
+    });
+    let _second = second.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    assert_eq!(
+        receive(&mut host).await,
+        json!({"type":"request","user":"alice"})
+    );
+}
+
+#[tokio::test]
 async fn relay_only_sessions_get_distinct_short_lived_credentials_after_approval() {
     let mut config = Config::local(Path::new(":memory:"));
     config.ice_urls = vec![

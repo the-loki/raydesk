@@ -68,11 +68,13 @@ async fn host(
                 entry.insert(Some(tx));
             }
         }
+        app.host_ready.notify_waiters();
         let guard = Host { app, device };
         if send(&mut socket, json!({"type":"ready"})).await.is_some()
             && let Some(mut call) = guard.wait_for_viewer(&mut socket, rx).await
         {
             guard.connect(&mut socket, &mut call).await;
+            drop(guard);
             let _ = timeout(
                 Duration::from_secs(1),
                 call.socket.send(Message::Close(None)),
@@ -117,13 +119,21 @@ async fn control(
         let db = app.db.lock().map_err(|_| INTERNAL)?;
         viewer(&db, device, session)?
     };
-    let mut hosts = app.hosts.lock().unwrap();
-    let slot = hosts
-        .get_mut(&device)
-        .ok_or(Error(StatusCode::NOT_FOUND, "设备离线"))?;
-    let tx = slot
-        .take()
-        .ok_or(Error(StatusCode::CONFLICT, "已有成员正在使用这台设备"))?;
+    // Each connection consumes a registration. Allow a brief gap while the
+    // host releases the previous desktop and opens a new signaling socket.
+    let tx = timeout(Duration::from_secs(1), async {
+        loop {
+            let ready = app.host_ready.notified();
+            if let Some(slot) = app.hosts.lock().unwrap().get_mut(&device) {
+                return slot
+                    .take()
+                    .ok_or(Error(StatusCode::CONFLICT, "已有成员正在使用这台设备"));
+            }
+            ready.await;
+        }
+    })
+    .await
+    .map_err(|_| Error(StatusCode::NOT_FOUND, "设备离线"))??;
     Ok(upgrade(ws).on_upgrade(move |socket| async move {
         let _ = tx.send(Call {
             socket,

@@ -48,6 +48,7 @@ impl Config {
 struct App {
     db: Arc<Mutex<Connection>>,
     hosts: signal::Hosts,
+    host_ready: Arc<tokio::sync::Notify>,
     config: Arc<Config>,
     attempts: Arc<Mutex<std::collections::HashMap<String, (i64, u8)>>>,
     hashing: Arc<tokio::sync::Semaphore>,
@@ -89,6 +90,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         config: Arc::new(config),
         db: Arc::new(Mutex::new(db)),
         hosts: Default::default(),
+        host_ready: Default::default(),
     };
     Ok(Router::new()
         .route("/api/register", post(register))
