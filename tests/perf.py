@@ -519,6 +519,7 @@ def main():
                 base.parent.mkdir(parents=True,exist_ok=True)
                 data.update(encoder=backend[1], targetFps=fps,targetMbps=mbps,sourceHz=SOURCE_HZ)
                 data["desktop"]=DESKTOP
+                data["cpuSet"]=sorted(os.sched_getaffinity(0))
                 data["controller"]=("gpui-sway" if SWAY_VIEWER else "gpui-x11" if viewer=="native"
                                     else ("firefox" if FIREFOX else "chromium")+("-window" if "--headed" in sys.argv else "-callback"))
                 data["workload"]="idle" if IDLE else "repaint" if REPAINT else "panels" if PANELS else "motion"

@@ -15,12 +15,12 @@ if [ "${1:-}" = --portable ]; then
     package="*-debian12-amd64-openh264.tar.gz"
     shift
 fi
-docker build --build-arg BASE="$base" --build-arg DEB="$suite" --build-arg PACKAGE="$package" --build-arg TEST_UID="$(id -u)" \
+docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --build-arg BASE="$base" --build-arg DEB="$suite" --build-arg PACKAGE="$package" --build-arg TEST_UID="$(id -u)" \
     -t "$image" "$@" -f - dist < tests/packages.Dockerfile
 mkdir -p "target/qa/debian$suite"
 # ICE needs a non-loopback candidate. Keep the test network private.
 network=raydesk-package-$$
 docker network create --internal "$network" >/dev/null
 trap 'docker network rm "$network" >/dev/null' EXIT
-docker run --rm --init --shm-size=1g --network "$network" \
+docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm --init --shm-size=1g --network "$network" \
     -v "$PWD/tests:/src/tests:ro" -v "$PWD/target/qa/debian$suite:/src/target/qa" "$image"

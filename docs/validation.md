@@ -11,6 +11,18 @@
 
 性能目标参考 [Parsec 的延迟指南](https://support.parsec.app/hc/en-us/articles/32381352822804-Troubleshooting-Lag-Latency-and-Quality-Issues) 和[帧间隔测试条件](https://parsec.app/blog/steam-in-home-streaming-latency-test-versus-parsec-7884144b29f1)。首轮以 1920×1080、60 fps、最高 30 Mbit/s 为参照，单帧编码和解码分别争取低于 15 ms。记录分位数，单独报告输入到远端图像返回的时间。分项过线不能替代同条件实机对照。
 
+## 限制构建和测试的 CPU
+
+在 Linux 上可以给所有开发容器指定同一组逻辑 CPU。先根据主机 CPU 拓扑选择编号。以下示例只使用 4 至 7，多个测试容器也共享这四个编号。使用支持 `--cpuset-cpus` 的 Docker 构建器。手动调用 `docker build` 时也需传入该选项。
+
+```sh
+export RAYDESK_CPUSET=4-7
+export DOCKER_BUILDKIT=0
+./dev sh -c 'nproc && grep Cpus_allowed_list /proc/self/status'
+```
+
+`./dev`、服务镜像构建、网络模拟、独立安装和测试用 Compose 配置都读取 `RAYDESK_CPUSET`。生产环境的 Compose 配置独立于测试限制。
+
 ## 登录与本地确认
 
 `tests/organizations.py` 在独立 Chromium 用户配置中实际注册、邀请和移除成员，切换控制者，再从手机尺寸的视口改密。原连接必须断开，已配对的机器应在重新登录后保留。`tests/management.py` 覆盖 GPUI 的改密、重新登录和另一台主控改密时的退出。被控程序在会话结束后重新登记，信令服务在机器短暂离线时最多等待 1 秒，遇到占用立即返回。
@@ -84,7 +96,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 ```sh
 for name in gnome kde; do
-    docker build --build-arg TEST_UID="$(id -u)" --target "$name" -t "raydesk-$name" -f deploy/desktops.Dockerfile .
+    docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --build-arg TEST_UID="$(id -u)" --target "$name" -t "raydesk-$name" -f deploy/desktops.Dockerfile .
 done
 RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --workspace --bins
 RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1200x900x24" dbus-run-session -- tests/portals.sh gnome
@@ -116,7 +128,7 @@ RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM
 ## 从 Linux 交叉构建 Windows 程序
 
 ```sh
-docker build -t raydesk-win-build -f deploy/windows.Dockerfile .
+docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} -t raydesk-win-build -f deploy/windows.Dockerfile .
 RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 ```
 
@@ -323,7 +335,7 @@ tests/packages.sh 13
 ## X11 桌面实测
 
 ```sh
-docker build -f deploy/x11.Dockerfile -t raydesk-xorg .
+docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} -f deploy/x11.Dockerfile -t raydesk-xorg .
 for desktop in xfce mate; do
     RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh "$desktop"
     RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh "$desktop" --native

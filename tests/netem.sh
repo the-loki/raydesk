@@ -10,7 +10,7 @@ case " $* " in
     *" --cpu "*) gpu= ;;
     *) gpu="--gpus=all" ;;
 esac
-docker run --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $gpu \
+docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm --init --network "$network" --shm-size=1g --cap-add NET_ADMIN $gpu \
     -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics,display \
     -e HOME=/tmp -e TEST_UID="$(id -u)" -e TEST_GID="$(id -g)" \
     -e RAYDESK_RESULT -e VIDEO_SIZE -e SOURCE_HZ -e MIN_SSIM_Y -e MIN_FPS -e MAX_P95_MS -e FPS -e MBPS -e SAMPLES="${SAMPLES:-100}" \

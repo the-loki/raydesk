@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     root = Path(directory)
-    row = dict(runs=2, samples=20, targetFps=60, targetMbps=30, sourceHz=120, width=1920, height=1080,
+    row = dict(runs=2, samples=20, cpuSet=[4,5,6,7], targetFps=60, targetMbps=30, sourceHz=120, width=1920, height=1080,
                desktop="x11", controller="gpui-x11", workload="motion", encoder="NVENC", netem={},
                route="direct", ssimY={"p50":.97}, visibleFps=[59.8,60.1], fps=[54.5,58.2],
                rt={"p50":6.5,"p95":12.25,"p99":17.1,"p100":27.01})
@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             entries.filter(has_text="nvenc/native").click()
             expect(page.locator("#detail")).to_contain_text("12.25")
             expect(page.locator("#detail")).to_contain_text("54.5")
+            expect(page.locator("#detail")).to_contain_text("4 个逻辑 CPU")
             page.get_by_label("主控端").select_option("chromium")
             expect(entries).to_have_count(1)
             expect(page.locator("#detail")).to_contain_text("29.6")

@@ -1,14 +1,19 @@
 services:
+  server:
+    cpuset: "${RAYDESK_CPUSET:-}"
   edge:
+    cpuset: "${RAYDESK_CPUSET:-}"
     ports: !reset []
     networks:
       default:
         aliases: [desk.internal]
   turn:
+    cpuset: "${RAYDESK_CPUSET:-}"
     ports: !reset []
     environment:
       RAYDESK_TURN_IP: ""
   probe:
+    cpuset: "${RAYDESK_CPUSET:-}"
     command: [register]
     image: ${RAYDESK_IMAGE:-raydesk-test}
     working_dir: /src

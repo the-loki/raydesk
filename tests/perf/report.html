@@ -148,6 +148,7 @@ function show(id) {
   const screen = [host,v.width+'×'+v.height, v.sourceHz+' Hz', v.encoder, v.targetFps+' FPS 上限',
                   v.targetMbps+' Mbit/s', route(v.route)]
   add(box,'p',screen.filter(Boolean).join(' · '))
+  if (v.cpuSet) add(box,'p','容器共享 '+v.cpuSet.length+' 个逻辑 CPU（'+v.cpuSet.join('、')+'）')
   if (net.DELAY) add(box,'p','模拟单向延迟 '+net.DELAY+' · 丢包 '+net.LOSS+' · 限速 '+net.RATE)
   if (v.rt) {
     add(box,'h3',callback?'按键事件到视频帧回调':'按键到窗口像素变化')

@@ -3,6 +3,7 @@ x-test: &test
   user: "${TEST_UID}:${TEST_GID}"
   working_dir: /src
   init: true
+  cpuset: "${RAYDESK_CPUSET:-}"
   volumes:
     - ..:/src:ro
     - ../target/qa:/src/target/qa
