@@ -76,6 +76,8 @@ assert clock["browserDisplay"]=="Xorg 120 Hz" and clock["animationHz"]==[119.2,1
 assert clock["receivedFps"]==[114,115] and clock["decodeFps"]==[111,113]
 for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
                        ("browserDisplay","Xorg 120 Hz","Xvfb"),
+                       ("outerDisplay","Xorg 120 Hz","Xvfb"),
+                       ("swayRefreshHz",120,60),
                        ("decoder","NVDEC","OpenH264"),
                        ("cpuSet",[4,5,6,7],[0,1,2,3,4,5,6,7]),
                        ("controller","gpui-x11","gpui-sway"),

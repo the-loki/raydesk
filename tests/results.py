@@ -37,7 +37,8 @@ def summary(values, digits=2):
 def combined(runs):
     first = runs[0]
     result = {"runs":len(runs), "samples":sum(r["samples"] for r in runs)}
-    for key in ("cpuSet","targetFps","targetMbps","sourceHz","browserDisplay","workload","desktop","controller","encoder","decoder","width","height","presentedWidth",
+    for key in ("cpuSet","targetFps","targetMbps","sourceHz","browserDisplay","outerDisplay","swayRefreshHz",
+                "workload","desktop","controller","encoder","decoder","width","height","presentedWidth",
                 "presentedHeight","transfer","transferBytes","netem"):
         if any(r.get(key) != first.get(key) for r in runs):
             raise ValueError(f"Non-comparable {key}")

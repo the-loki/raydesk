@@ -261,6 +261,17 @@ SAMPLES=160 REPEATS=3 tests/benchmarks.sh sway-viewer
 
 最后一项用 X11 被控端和 Sway 内的 GPUI 主控，在外层虚拟显示器观察最终像素。主控合成器采用 Pixman，测试环境约 60 Hz，即使被控端编码 120 FPS 也应以实际观察到的帧率为准。
 
+要单独检查外层显示器的影响，使用前文[高刷新率测试镜像](#chromium-的虚拟显示刷新率)。以下三次均由独立的 X11 被控端发送 1080p 画面。前两次将 Sway 嵌在 Xvfb 或 120 Hz Xorg 里，第三次在同一 Xorg 模式下直接运行 X11 主控。
+
+```sh
+export RAYDESK_IMAGE=raydesk-high-hz
+./dev gpu env FPS=120 MBPS=30 SAMPLES=90 tests/perf.sh --native --stages --sway-viewer
+./dev gpu env FPS=120 MBPS=30 SAMPLES=90 tests/perf.sh --native --stages --sway-viewer --xorg120
+./dev gpu env FPS=120 MBPS=30 SAMPLES=90 tests/perf.sh --native --stages --xorg120
+```
+
+测试用 xrandr 验证 Xorg 的当前模式，用 swaymsg 记录 Sway 输出的尺寸和报告的刷新率。嵌套输出可能返回 0，表示此处没有可用的刷新率读数。原始记录中的 `outerDisplay` 表示外层环境，`swayRefreshHz` 来自合成器，`encodedHz` 来自被控端，`distinctFps` 来自主控窗口像素。不同外层环境或合成器刷新率的样本不能合并。
+
 本次容器中的 GNOME 将 Ctrl+Alt+Esc 分配给了系统面板切换，故用 Ctrl+Shift+F12 断开。其他桌面使用 Ctrl+Alt+Esc。两种快捷键之外，均可使用工具栏的「断开」。
 
 ## 原生主控硬件解码

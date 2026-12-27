@@ -114,24 +114,31 @@ def media_counters(page):
     }""")
 
 
-def browser(url,transfer):
-    headed="--headed" in sys.argv
-    env=dict(os.environ)
-    if headed: env["DISPLAY"]=":92"
+@contextmanager
+def viewer_screen(env,extra):
     high="--xorg120" in sys.argv
-    measure_display=high or "--refresh" in sys.argv
-    if measure_display:assert headed and not FIREFOX and not IDLE
     if high:
         assert SIZE=="1920x1080"
         server=process("/usr/lib/xorg/Xorg",":92","-config","virtual-120.conf","-noreset","-nolisten","tcp",
                        env={"XDG_DATA_HOME":"/tmp/virtual-xorg"})
     else:
-        server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+190}x24","-nolisten","tcp") if headed else nullcontext()
-    with server, sync_playwright() as pw:
-        if headed:wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
+        server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+extra}x24","-nolisten","tcp")
+    with server:
+        wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
         if high:
             modes=sp.check_output(["xrandr","--current"],env=env,text=True)
             assert re.search(r"1920x1270.*\b120\.00\*",modes), "Expected active 120 Hz Xorg mode"
+        yield "Xorg 120 Hz" if high else "Xvfb"
+
+
+def browser(url,transfer):
+    headed="--headed" in sys.argv
+    env=dict(os.environ)
+    if headed: env["DISPLAY"]=":92"
+    measure_display="--xorg120" in sys.argv or "--refresh" in sys.argv
+    if measure_display:assert headed and not FIREFOX and not IDLE
+    server=viewer_screen(env,190) if headed else nullcontext()
+    with server as screen, sync_playwright() as pw:
         if FIREFOX:
             driver=pw.firefox.launch(headless=not headed,env=env)
         else:
@@ -180,7 +187,7 @@ def browser(url,transfer):
                 data=observe("firefox" if FIREFOX else "chromium",begin=lambda:transfer.web(page) if transfer else None,
                              measured_page=page if measure_display else None)
             if measure_display:
-                data.update(browserDisplay="Xorg 120 Hz" if high else "Xvfb",animationHz=animation_hz)
+                data.update(browserDisplay=screen,animationHz=animation_hz)
             if transfer:
                 if event:
                     assert event.value.suggested_filename==transfer.source.name
@@ -222,8 +229,7 @@ def native(url,work,transfer):
     env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
     if "--vulkan" not in sys.argv and not SWAY_VIEWER:
         env["VK_ICD_FILENAMES"]="/dev/null"
-    with process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+58}x24","-nolisten","tcp"):
-        wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
+    with viewer_screen(env,58) as screen:
         log=work/"viewer.log"
         with controller_desktop(work,env) as desktop,log.open("w") as stream,process(BIN/"raydesk",env=desktop,stderr=stream) as controller:
             def xdo(*args):
@@ -239,6 +245,11 @@ def native(url,work,transfer):
             wid=wait_for(window,15)
             xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+58,"windowfocus",wid)
             time.sleep(1.4 if SWAY_VIEWER else .5)
+            if SWAY_VIEWER:
+                socket,=work.glob("sway-ipc.*.sock")
+                output,=json.loads(sp.check_output(["swaymsg","-s",socket,"-r","-t","get_outputs"],env=env))
+                mode=output["current_mode"]
+                assert (mode["width"],mode["height"])==(WIDTH,HEIGHT+58)
             xdo("type","alice")
             xdo("key","Tab")
             xdo("type","test-passphrase-long")
@@ -266,6 +277,10 @@ def native(url,work,transfer):
             slow="--slow-display" in sys.argv
             with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
                 data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
+            if SWAY_VIEWER:
+                data["swayRefreshHz"]=mode["refresh"]/1000
+            if SWAY_VIEWER or "--xorg120" in sys.argv:
+                data["outerDisplay"]=screen
             trace=log.read_text(errors="replace")
             data.update(decoder_rates(trace))
             decoders=re.findall(r"^Video decoder (\S+)$",trace,re.M)
@@ -585,7 +600,7 @@ def main():
                 if PANELS:tag+="-panels"
                 if SETTLE:tag+="-settle"
                 if REPAINT:tag+="-repaint"
-                if "browserDisplay" in data:tag+="-xorg120" if "--xorg120" in sys.argv else "-xvfb"
+                if "browserDisplay" in data or "outerDisplay" in data:tag+="-xorg120" if "--xorg120" in sys.argv else "-xvfb"
                 if POINTER:tag+="-pointer"
                 if SCALED:tag+="-scaled"
                 if WINDOW:tag+="-window"
