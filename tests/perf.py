@@ -534,16 +534,21 @@ def main():
                     data["outageMs"]=((gate/"up").stat().st_mtime_ns-(gate/"down").stat().st_mtime_ns)/1e6
                     data["netem"]["outage"]="500ms"
                     data["interruptedMs"]=data["rt"][COUNT//2]
-                base.with_suffix(".json").write_text(json.dumps(data,indent=2))
-                report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k!="videoSizes" else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
+                report={k:summary(v,4 if k=="ssimY" else 2) if isinstance(v,list) and k not in ("videoSizes","cpuSet") else round(v,2) if isinstance(v,float) else v for k,v in data.items()}
                 print(json.dumps(report,ensure_ascii=False,indent=2))
-                base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
+                def publish():
+                    # Only complete runs with passing assertions may enter the pooled results.
+                    tmp=base.with_suffix(".pending.json")
+                    tmp.write_text(json.dumps(data,indent=2))
+                    base.with_suffix(".summary.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
+                    tmp.replace(base.with_suffix(".json"))
                 assert (data["width"],data["height"])==(WIDTH,HEIGHT)
                 if IDLE:
                     assert data["idleMbps"] < 1, "Excessive idle bandwidth"
                     if os.getenv("MIN_SSIM_Y"):
                         assert min(data["ssimY"][2:]) >= float(os.environ["MIN_SSIM_Y"]), "Poor idle quality"
                         assert data["settledY"] >= float(os.environ["MIN_SSIM_Y"]), "Poor quality after repaint"
+                    publish()
                     return
                 assert len(data["rt"])==COUNT
                 if OUTAGE:
@@ -581,6 +586,7 @@ def main():
                     if transfer:
                         assert report["transferRt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Too slow during transfer"
                     assert report["rt"]["p95"] <= float(os.environ["MAX_P95_MS"]), "Response too slow"
+                publish()
 
 if __name__=="__main__":
     main()
