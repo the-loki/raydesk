@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn portable_high_rate_slices_are_decodable_and_low_bandwidth_stays_single_slice() -> Result<()> {
+    let source: Bytes = [16, 48, 212, 255].repeat(1920 * 1080).into();
+    let cpus = std::thread::available_parallelism()?.get();
+    for (fps, rate, limit) in [
+        (120, 30_000_000, 4),
+        (60, 15_000_000, 2),
+        (30, 5_000_000, 1),
+        (60, 1_000_000, 1),
+    ] {
+        let (mut enc, _) = portable::Codec::open(
+            1920,
+            1080,
+            fps,
+            rate,
+            Acceleration::Software,
+            VideoFormat::H264,
+        )?;
+        for idle in [false, true] {
+            let key = enc.encode((!idle).then_some(&source), true)?;
+            let slices = key
+                .windows(4)
+                .filter(|nal| nal[..3] == [0, 0, 1] && nal[3] & 31 == 5)
+                .count();
+            assert_eq!(slices, limit.min(cpus), "fps {fps} rate {rate}");
+            for image in [
+                Decoder::new()?.decode(&key)?,
+                portable::Decoder::new()?.decode(&key)?,
+            ] {
+                let frame = image.unwrap();
+                assert_eq!((frame.width, frame.height), (1920, 1080));
+                assert!(
+                    frame
+                        .bgra
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|c| c[2] > 185 && c[0] < 40)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "needs an NVIDIA H.264 encoder"]
 fn nvenc_handles_full_and_half_size_transitions_in_one_viewer() -> Result<()> {
     let mut decoder = Decoder::new()?;

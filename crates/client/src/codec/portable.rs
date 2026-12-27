@@ -37,6 +37,22 @@ impl Codec {
             .background_detection(false)
             .adaptive_quantization(false)
             .skip_frames(true);
+        // Limit the memory and bitrate overhead of parallel slices to busy streams.
+        let limit = if bitrate < 2_000_000 || w * h < 1920 * 1080 {
+            1
+        } else if w * h >= 2560 * 1440 || fps > 60 {
+            4
+        } else if fps > 30 {
+            2
+        } else {
+            1
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(limit));
+        let config = if threads > 1 {
+            config.num_threads(threads as u16).max_slice_len(64 * 1024)
+        } else {
+            config
+        };
         let codec = encoder::Encoder::with_api_config(OpenH264API::from_source(), config)?;
         Ok((
             Self {
