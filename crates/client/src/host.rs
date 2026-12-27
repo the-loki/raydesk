@@ -323,12 +323,21 @@ async fn stream(
                     repair_channel = feedback.repair.try_recv().ok();
                 }
                 let repair = repair_channel.as_ref().filter(|_| Instant::now() < repair_until);
-                for group in packets.packetize(&sample.data, 0)?.chunks(repair::BLOCK) {
-                    for packet in group {
-                        track.write_rtp_with_extensions(packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                // Large pictures can overflow the UDP buffer of the native viewer.
+                // Leave browser delivery and the first batch of each picture unpaced.
+                let mut next_burst = Instant::now();
+                for burst in packets.packetize(&sample.data, 0)?.chunks(2 * repair::BLOCK) {
+                    if repair_channel.is_some() && Instant::now() < next_burst {
+                        tokio::time::sleep_until(next_burst.into()).await;
                     }
-                    if let Some(dc) = repair && dc.buffered_amount().await < 16*1024 {
-                        let _ = dc.send(&repair::encode(group)).await;
+                    next_burst = Instant::now() + Duration::from_millis(1);
+                    for group in burst.chunks(repair::BLOCK) {
+                        for packet in group {
+                            track.write_rtp_with_extensions(packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
+                        }
+                        if let Some(dc) = repair && dc.buffered_amount().await < 16*1024 {
+                            let _ = dc.send(&repair::encode(group)).await;
+                        }
                     }
                 }
             }
