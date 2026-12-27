@@ -20,7 +20,13 @@ NVENC 使用可变码率，简单画面减少填充，限制量化参数的下�
 
 ## 浏览器视频格式
 
-被控端读取主控提出的媒体能力，再创建对应的 RTP 视频轨道。双方支持 H.264 时优先使用 H.264，包括原生主控。只支持 VP8 等其他格式的浏览器连接 Linux 时，由 FFmpeg 的 libvpx 实时软件编码。此时不使用 NVENC 或 VA-API。Windows 被控端需要主控支持 WebRTC H.264。早到的 ICE 候选会保留到设置远端描述之后。
+被控端读取主控提出的媒体能力，再创建对应的 RTP 视频轨道。双方支持 H.264 时优先使用 H.264，包括原生主控。只支持 VP8 等其他格式的浏览器连接 Linux 常规版时，由 FFmpeg 的 libvpx 实时软件编码。此时不使用 NVENC 或 VA-API。Windows 和 Linux 轻量版被控端需要主控支持 WebRTC H.264。早到的 ICE 候选会保留到设置远端描述之后。
+
+## 无 FFmpeg 的硬件编码
+
+Windows 和 Linux 轻量版在开始共享时按需加载 NVIDIA 驱动。Windows 用 [LoadLibraryExW](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw) 限定系统目录。驱动、设备或会话初始化失败时使用 OpenH264。`--cpu` 跳过驱动加载。
+
+构建镜像校验 [nv-codec-headers 12.0.16.1](https://github.com/FFmpeg/nv-codec-headers/releases/tag/n12.0.16.1) 的头文件摘要，并用 `RAYDESK_NVENC_INCLUDE` 指定所在目录。自行构建时省略该变量可只编入软件编码。成品包不携带驱动。参考 [NVENC 编程指南](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/)，每个会话在首个 CUDA 设备上同步编码，关闭 B 帧和前瞻，取回压缩数据后复用输入缓冲区。静止刷帧复用上次写入的像素。
 
 ## 软件 H.264 并行度
 

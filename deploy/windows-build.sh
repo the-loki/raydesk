@@ -22,8 +22,8 @@ cargo build --locked --release --target x86_64-pc-windows-gnu -p raydesk-client 
 for binary in raydesk raydesk-host; do
     path="target/x86_64-pc-windows-gnu/release/$binary.exe"
     test -s "$path"
-    if x86_64-w64-mingw32-objdump -p "$path" | grep -Ei 'DLL Name: lib(stdc\+\+|gcc|winpthread)'; then
-        echo "Unexpected MinGW runtime dependency in $path" >&2
+    if x86_64-w64-mingw32-objdump -p "$path" | grep -Ei 'DLL Name: (lib(stdc\+\+|gcc|winpthread)|nvcuda|nvencodeapi)'; then
+        echo "Unexpected MinGW runtime or NVIDIA driver dependency in $path" >&2
         exit 1
     fi
 done

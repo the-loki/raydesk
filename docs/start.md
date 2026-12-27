@@ -35,7 +35,7 @@ raydesk-host pair --server https://desk.example.org --name Studio
 raydesk-host run
 ```
 
-默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk-host run --fps 60 --mbps 15 --inbox /path/to/inbox`。Linux 用 `--cpu` 强制软件编码。
+默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk-host run --fps 60 --mbps 15 --inbox /path/to/inbox`。使用 `--cpu` 强制软件编码。
 
 **无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关只对本次共享有效。命令行使用 `raydesk-host run --unattended`，按 Ctrl+C 停止。再次上线需重新启动程序。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本仅在 Linux 容器交叉构建，尚未做 Windows 运行测试。
 
@@ -59,7 +59,7 @@ raydesk-host unpair
 ## 环境与排查
 
 - Debian 安装包可用 `sudo apt install ./对应文件.deb` 安装。常规 Linux 解压包需发行版提供相同主版本的 FFmpeg、PipeWire 和桌面图形库。原生主控需要可用的图形驱动，Wayland 剪贴板建议安装 `wl-clipboard`。
-- 名称以 `-openh264.tar.gz` 结尾的 Linux 包可在无 FFmpeg 的 Debian 12、13 amd64 桌面使用。它内置软件 H.264，保留对 PipeWire 和图形库的依赖。连接时浏览器需支持 WebRTC H.264。需要 GPU 硬件编码或 VP8 的场景请用常规 Linux 版。
+- 名称以 `-openh264.tar.gz` 结尾的 Linux 包可在无 FFmpeg 的 Debian 12、13 amd64 桌面使用。它保留对 PipeWire 和图形库的依赖。该包和 Windows 版都可在被控端尝试 NVIDIA NVENC 硬件编码，初始化失败时使用内置的 OpenH264。连接时浏览器需支持 WebRTC H.264。需要 VA-API 或 VP8 的场景请用常规 Linux 版。
 - GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
 - 浏览器建议使用支持 WebRTC H.264 的 Chromium。Linux 被控端也能通过带 libvpx 编码器的 FFmpeg 为仅支持 VP8 等格式的浏览器提供画面。Firefox 可以用剪贴板面板中的文本框发送文字。
 - 若设备离线，检查服务器地址、机器配对和本地共享状态。若只能在同一网络连接，检查 TURN 端口和中继地址。系统不信任证书时请联系管理员核实证书链。

@@ -32,10 +32,12 @@ if "windows" in sys.argv:
         for app in ("raydesk.exe","raydesk-host.exe"):
             data=bundle.read(f"{name}/{app}")
             assert data[:2]==b"MZ"
+            assert b"NvEncodeAPICreateInstance" in data
             matches(data,Path("target/x86_64-pc-windows-gnu/release")/app)
         terms=bundle.read(f"{name}/THIRD-PARTY.txt")
         notices(terms)
         assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
+        assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
 else:
     portable="portable" in sys.argv
     debian=Path("/etc/debian_version").read_text().split(".")[0]
@@ -46,14 +48,18 @@ else:
         terms=bundle.extractfile(name+"/THIRD-PARTY.txt").read()
         notices(terms)
         assert (b"openh264-sys2" in terms) == portable
-        if portable:assert b"Copyright (c) 2013, Cisco Systems" in terms
+        if portable:
+            assert b"Copyright (c) 2013, Cisco Systems" in terms
+            assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
         for app in ["raydesk","raydesk-host","raydesk-server"]:
             entry=bundle.getmember(f"{name}/bin/{app}")
             assert entry.mode & 0o111
             matches(bundle.extractfile(entry).read(),bins/app)
             if portable:
                 links=sp.check_output(["ldd",bins/app],text=True)
-                assert not any(s in links for s in ["libavcodec","libswscale","not found"])
+                assert not any(s in links for s in ["libavcodec","libswscale","libcuda","libnvidia-encode","not found"])
+                if app!="raydesk-server":
+                    assert b"NvEncodeAPICreateInstance" in (bins/app).read_bytes()
     if portable:
         print("Package integrity and codec dependencies passed",name)
         sys.exit(0)

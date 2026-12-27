@@ -39,6 +39,11 @@ for suite do
                 bin=target/portable/release
                 measure native 60 30 --native --cpu --openh264
                 measure chromium 60 30 --headed --cpu --openh264 ;;
+            nvenc-portable)
+                bin=target/portable/release
+                measure native 60 30 --native
+                measure chromium 60 30 --headed
+                measure native120 120 30 --native ;;
             cpu|vaapi)
                 if [ "$suite" = cpu ]; then
                     adapter=

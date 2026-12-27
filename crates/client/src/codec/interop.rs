@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(ffmpeg)]
 #[test]
 fn portable_high_rate_slices_are_decodable_and_low_bandwidth_stays_single_slice() -> Result<()> {
     let source: Bytes = [16, 48, 212, 255].repeat(1920 * 1080).into();
@@ -179,6 +180,7 @@ fn openh264_bounds_screen_traffic_and_sends_the_last_picture_after_pressure() ->
     Ok(())
 }
 
+#[cfg(ffmpeg)]
 #[test]
 fn ffmpeg_and_openh264_exchange_pictures_and_refresh_without_lookahead() -> Result<()> {
     let (width, height) = (638, 478);

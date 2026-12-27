@@ -5,6 +5,8 @@ use bytes::Bytes;
 mod ffmpeg;
 #[cfg(ffmpeg)]
 use ffmpeg as platform;
+#[cfg(direct_nvenc)]
+mod nvenc;
 #[cfg(any(not(ffmpeg), test))]
 mod portable;
 #[cfg(not(ffmpeg))]
@@ -12,7 +14,7 @@ use portable as platform;
 
 pub use platform::Decoder;
 
-#[cfg(all(test, ffmpeg))]
+#[cfg(all(test, any(ffmpeg, direct_nvenc)))]
 mod interop;
 
 #[derive(PartialEq)]
@@ -226,13 +228,7 @@ impl Encoder {
     }
 
     pub(crate) fn bitrate(&mut self, target: u32) -> bool {
-        #[cfg(ffmpeg)]
-        return self.inner.bitrate(target);
-        #[cfg(not(ffmpeg))]
-        {
-            let _ = target;
-            false
-        }
+        self.inner.bitrate(target)
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {

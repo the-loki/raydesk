@@ -288,3 +288,44 @@ fn nvenc_keeps_only_the_latest_capture_for_idle_refresh() {
     drop(enc);
     assert!(buffers.iter_mut().all(|b| Arc::get_mut(b).is_some()));
 }
+
+#[cfg(not(ffmpeg))]
+#[test]
+#[ignore = "needs an NVIDIA H.264 encoder"]
+fn nvenc_displays_every_current_picture_and_refreshes_after_reopening() {
+    for (w, h, rate, acceleration) in [
+        (1920, 1080, 30_000_000, Acceleration::Nvidia),
+        (960, 540, 1_000_000, Acceleration::Auto),
+        (638, 478, 5_000_000, Acceleration::Auto),
+        (1920, 1080, 15_000_000, Acceleration::Nvidia),
+    ] {
+        let mut encoder = Encoder::new(w, h, 60, rate, acceleration).unwrap();
+        assert_eq!(encoder.backend, "NVENC");
+        assert!(encoder.refresh(true).is_err());
+        let mut decoder = Decoder::new().unwrap();
+        for i in 0..12 {
+            let image = sample(w, h, i % 2 == 0);
+            let packet = encoder.encode(&image, i == 0).unwrap();
+            let out = decoder.decode(&packet).unwrap().expect("delayed frame");
+            assert_eq!((out.width, out.height), (w, h));
+            let color = if i % 2 == 0 { 2 } else { 0 };
+            for pixel in [0, out.bgra.len() / 2, out.bgra.len() - 4] {
+                assert!(out.bgra[pixel + color] > 155 && out.bgra[pixel + 1] < 40);
+            }
+        }
+        let key = encoder.refresh(true).unwrap();
+        let idle = Decoder::new().unwrap().decode(&key).unwrap().unwrap();
+        assert!(idle.bgra[0] > 155 && idle.bgra[2] < 45);
+    }
+}
+
+#[cfg(not(ffmpeg))]
+#[test]
+#[ignore = "run without device passthrough"]
+fn portable_host_without_a_driver_falls_back_to_software() {
+    assert!(Encoder::new(640, 480, 60, 5_000_000, Acceleration::Nvidia).is_err());
+    let mut enc = Encoder::new(640, 480, 60, 5_000_000, Acceleration::Auto).unwrap();
+    assert_eq!(enc.backend, "OpenH264");
+    let data = enc.encode(&sample(640, 480, true), true).unwrap();
+    assert!(Decoder::new().unwrap().decode(&data).unwrap().unwrap().bgra[2] > 180);
+}

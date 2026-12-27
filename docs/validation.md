@@ -120,7 +120,7 @@ docker build -t raydesk-win-build -f deploy/windows.Dockerfile .
 RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 ```
 
-脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 构建使用 OpenH264 软件编解码，支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
+脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 被控端支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。可选用 NVENC 编码，软件编解码使用 OpenH264。导入表检查确保启动程序无需安装 NVIDIA 驱动。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
 
 ## OpenH264 构建
 
@@ -133,7 +133,15 @@ tests/packages.sh 13 --portable
 SAMPLES=160 REPEATS=3 tests/benchmarks.sh portable
 ```
 
-在 Debian 12 构建容器中使用 `--features raydesk-client/portable-h264`，将产物放到独立的 `target/portable`，保留默认构建。软件 H.264 版本使用与 Windows 版相同的 Rust 编解码模块。它不提供硬件编码与 VP8。上面的两次解压测试在不同 Debian 版本启动一个干净桌面，检查系统动态库列表中没有 FFmpeg 编解码库，再运行 GPUI、被控端和服务端。
+在 Debian 12 构建容器中使用 `--features raydesk-client/portable-h264`，将产物放到独立的 `target/portable`，保留默认构建。轻量版使用与 Windows 版相同的 H.264 模块。两者都不提供 VA-API 和 VP8。上面的两次解压测试在不同 Debian 版本启动一个干净桌面，检查系统动态库列表中没有 FFmpeg 编解码库，再运行 GPUI、被控端和服务端。
+
+以下附加测试需要 NVIDIA 显卡和驱动。测试直接加载驱动的版本，依次检查颜色、刷新、动态码率、分辨率切换和两种真实主控。无驱动环境的自动回退在 `tests/portable.sh` 中单独检查。
+
+```sh
+./dev gpu env CARGO_TARGET_DIR=target/portable cargo test --locked --release -p raydesk-client --features portable-h264 --test codec nvenc -- --ignored
+./dev gpu env CARGO_TARGET_DIR=target/portable cargo test --locked --release -p raydesk-client --features portable-h264 --lib nvenc -- --ignored --nocapture --test-threads=1
+SAMPLES=160 REPEATS=3 tests/benchmarks.sh nvenc-portable
+```
 
 默认 Linux 单元测试还会在 FFmpeg 和 OpenH264 之间双向传递 H.264 码流，检查显示顺序、颜色、帧边缘像素和静止画面重发。码率压力测试连续提交 180 张变化的彩色方块图，按 60 FPS 计算流量，再请求关键帧并检查最后一次变更。跳帧会降低实际帧率。在 Linux 上运行编解码模块不覆盖 Windows 的采集、输入或呈现。
 
@@ -174,7 +182,7 @@ RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render e
 
 ## 硬件编码与回退
 
-Linux 默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk-host run --cpu` 可以强制使用 x264。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
+Linux 常规版默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk-host run --cpu` 可以强制使用软件编码。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
 
 ```sh
 ./dev cargo build --locked --release --workspace --bins --example codec_bench

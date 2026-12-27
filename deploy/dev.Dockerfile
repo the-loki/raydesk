@@ -25,3 +25,6 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python3 -m venv --system-site-packages /opt/qa && \
     /opt/qa/bin/pip install --no-cache-dir playwright==1.56.0
 ENV PATH="/opt/qa/bin:${PATH}"
+ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
+COPY deploy/nvenc-header.sh /tmp/
+RUN sh /tmp/nvenc-header.sh

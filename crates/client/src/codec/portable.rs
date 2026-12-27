@@ -4,9 +4,13 @@ use openh264::{
     formats::{BgraSliceU8, YUVBuffer, YUVSource},
 };
 
-pub(super) struct Codec {
-    codec: encoder::Encoder,
-    yuv: YUVBuffer,
+pub(super) enum Codec {
+    OpenH264 {
+        codec: Box<encoder::Encoder>,
+        yuv: YUVBuffer,
+    },
+    #[cfg(direct_nvenc)]
+    Nvidia(nvenc::Session),
 }
 
 impl Codec {
@@ -22,6 +26,15 @@ impl Codec {
             BitRate, Complexity, EncoderConfig, FrameRate, IntraFramePeriod, Profile,
             RateControlMode, UsageType,
         };
+        #[cfg(direct_nvenc)]
+        if acceleration != Acceleration::Software {
+            match nvenc::Session::open(w, h, fps, bitrate) {
+                Ok(session) => return Ok((Self::Nvidia(session), "NVENC")),
+                Err(e) if acceleration == Acceleration::Nvidia => return Err(e),
+                Err(_) => {}
+            }
+        }
+        #[cfg(not(direct_nvenc))]
         ensure!(
             acceleration != Acceleration::Nvidia,
             "NVENC unavailable on this build"
@@ -55,8 +68,8 @@ impl Codec {
         };
         let codec = encoder::Encoder::with_api_config(OpenH264API::from_source(), config)?;
         Ok((
-            Self {
-                codec,
+            Self::OpenH264 {
+                codec: Box::new(codec),
                 yuv: YUVBuffer::new(w as usize, h as usize),
             },
             "OpenH264",
@@ -64,14 +77,27 @@ impl Codec {
     }
 
     pub(super) fn encode(&mut self, frame: Option<&Bytes>, keyframe: bool) -> Result<Bytes> {
+        let (codec, yuv) = match self {
+            Self::OpenH264 { codec, yuv } => (codec, yuv),
+            #[cfg(direct_nvenc)]
+            Self::Nvidia(session) => return session.encode(frame, keyframe),
+        };
         if let Some(frame) = frame {
-            self.yuv
-                .read_bgra8(BgraSliceU8::new(frame, self.yuv.dimensions()));
+            yuv.read_bgra8(BgraSliceU8::new(frame, yuv.dimensions()));
         }
         if keyframe {
-            self.codec.force_intra_frame()
+            codec.force_intra_frame()
         }
-        Ok(self.codec.encode(&self.yuv)?.to_vec().into())
+        Ok(codec.encode(yuv)?.to_vec().into())
+    }
+
+    #[cfg(not(ffmpeg))]
+    pub(super) fn bitrate(&mut self, _target: u32) -> bool {
+        match self {
+            Self::OpenH264 { .. } => false,
+            #[cfg(direct_nvenc)]
+            Self::Nvidia(session) => session.bitrate(_target),
+        }
     }
 }
 
