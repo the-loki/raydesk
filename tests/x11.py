@@ -84,6 +84,9 @@ def control(page, wid, note):
     assert page.evaluate("navigator.clipboard.readText()")==text
     page.get_by_role("button",name="关闭工具面板").click()
     page.screenshot(path=ART/f"{desktop}-editor.png")
+    if "--handoff" in sys.argv:
+        from handoff import upload
+        upload(page,work,note,wid,desktop)
     page.get_by_role("button",name="断开",exact=True).click()
     print(desktop,wm,editor[0],"click, typing, Unicode paste, save, copy and disconnect passed.")
 
@@ -99,6 +102,9 @@ def web(url):
         code=enroll(page,url)
         with host(work,url,code):
             control(page,wid,note)
+            if "--handoff" in sys.argv:
+                from handoff import resume
+                resume(url,work,note,desktop)
         browser.close()
 
 

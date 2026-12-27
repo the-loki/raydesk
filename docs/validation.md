@@ -381,7 +381,11 @@ for desktop in xfce mate; do
     RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh "$desktop" --native
 done
 RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --relay
+RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh xfce --handoff
+RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --relay --handoff
 ```
+
+加上 `--handoff` 后，Chromium 在编辑器里粘贴中文并保存，通过文件面板上传一份副本。断开后，GPUI 在另一块虚拟显示器使用新的本地配置登录同一账号，从原设备列表发起连接。测试要求下载的文件逐字节一致，并验证 GPUI 在同一远端文档末尾追加的内容已经写入磁盘。截图保存在 `target/qa/`。
 
 Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接到该桌面，用鼠标定位、键盘输入、粘贴中文并保存 Mousepad 或 Pluma 的文件。测试读取磁盘内容并验证取回的剪贴板，检查首帧后的连接路径。加 `--native` 则在该桌面运行 GPUI 主控，控制另一个独立 X11 显示器并检查断开快捷键。
 

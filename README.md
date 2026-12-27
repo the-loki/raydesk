@@ -4,7 +4,11 @@
 
 [连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [复现测试](docs/validation.md)
 
-![Linux 桌面应用的本机共享页面，已配对，帧率上限为 120 FPS，无人值守关闭](docs/images/sharing.webp)
+![GPUI 主控连接 Xfce，文件面板中显示之前由浏览器上传的操作说明](docs/images/xfce-handoff-native.webp)
+
+[浏览器里的同一台机器](docs/images/xfce-handoff-browser.webp) · [桌面端共享设置](docs/images/sharing.webp)
+
+上图来自[跨端测试](docs/validation.md)。浏览器先发送文件并保存远端文档。断开后，用全新配置的 GPUI 主控登录同一账号，选择已登记设备，取回文件并继续编辑。截图时文档已保存，画面静止后会自动降低更新频率。
 
 ## 开始使用
 
