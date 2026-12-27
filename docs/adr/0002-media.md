@@ -28,6 +28,14 @@ Windows 和 Linux 轻量版在开始共享时按需加载 NVIDIA 驱动。Window
 
 构建镜像校验 [nv-codec-headers 12.0.16.1](https://github.com/FFmpeg/nv-codec-headers/releases/tag/n12.0.16.1) 的头文件摘要，并用 `RAYDESK_NVENC_INCLUDE` 指定所在目录。自行构建时省略该变量可只编入软件编码。成品包不携带驱动。参考 [NVENC 编程指南](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/)，每个会话在首个 CUDA 设备上同步编码，关闭 B 帧和前瞻，取回压缩数据后复用输入缓冲区。静止刷帧复用上次写入的像素。
 
+## 原生主控解码
+
+主控与被控端分别检测本地硬件。原生主控可动态加载 NVIDIA 驱动，在首个 CUDA 设备上使用 [NVDEC](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvdec-video-decoder-api-prog-guide/index.html)。浏览器由自身的 WebRTC 实现选择解码器。
+
+接收端在 RTP 帧结束标记处重组完整 H.264 访问单元。向驱动提交时标记单帧结束，将额外显示延迟设为零，保证静止桌面最后一次变化也能立即显示。只接受尺寸受限、逐行、8 位的 4:2:0 画面。按显示矩形处理边缘填充，切换分辨率时更新解码面。视频内存中的 NV12 取回到主存，色度平面拆分后复用软件路径的缩放和色彩转换。即使直接写入共享显示缓冲区，也有设备到主存的传输成本。
+
+硬件启动失败时直接启用软件。会话中设备无法继续输出图片时，释放硬件会话并尝试用软件读取当前画面，缺少参考帧时请求关键帧。保留用户指定软件路径的选项，便于节省显存和比较不同驱动下的帧延迟。
+
 ## 软件 H.264 并行度
 
 Windows 和 Linux 轻量版使用 [OpenH264 的多切片编码](https://github.com/cisco/openh264/blob/v2.6.0/README.md)。小桌面和低码率优先节省内存，帧率或像素数增大时允许并行。按下表从上到下选择第一项匹配的上限，实际线程数还受系统可用并行度限制。

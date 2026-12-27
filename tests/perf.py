@@ -2,7 +2,7 @@
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
 from usage import CpuLoad, Usage, named
-from results import summary, capture_rates
+from results import summary, capture_rates, decoder_rates
 from pathlib import Path
 from contextlib import closing, nullcontext, contextmanager
 from fractions import Fraction
@@ -183,7 +183,8 @@ def native(url,work,transfer):
         env["VK_ICD_FILENAMES"]="/dev/null"
     with process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+58}x24","-nolisten","tcp"):
         wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-        with controller_desktop(work,env) as desktop,process(BIN/"raydesk",env=desktop) as controller:
+        log=work/"viewer.log"
+        with controller_desktop(work,env) as desktop,log.open("w") as stream,process(BIN/"raydesk",env=desktop,stderr=stream) as controller:
             def xdo(*args):
                 return sp.run(["xdotool",*map(str,args)],env=env,text=True,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.strip()
             def window():
@@ -224,6 +225,15 @@ def native(url,work,transfer):
             slow="--slow-display" in sys.argv
             with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
                 data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
+            trace=log.read_text(errors="replace")
+            data.update(decoder_rates(trace))
+            decoders=re.findall(r"^Video decoder (\S+)$",trace,re.M)
+            assert decoders,"Missing decoder for displayed frame"
+            data["decoder"]=" → ".join(decoders)
+            if os.getenv("RAYDESK_DECODER")=="nvdec":
+                assert decoders==["NVDEC"], "Expected hardware decoding"
+            if os.getenv("RAYDESK_DECODER")=="cpu":
+                assert "NVDEC" not in decoders, "Expected software decoding"
             if transfer:
                 transfer.verify(data)
             return data

@@ -23,7 +23,7 @@ measure() {
             RAYDESK_RESULT=$path FPS=$fps MBPS=$mbps SAMPLES=$samples RATE=$rate LOSS=$loss DELAY=$delay \
                 tests/netem.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
         *)
-            ./dev $adapter env "BIN=$bin" "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
+            ./dev $adapter env "BIN=$bin" "RAYDESK_DECODER=${RAYDESK_DECODER:-auto}" "RAYDESK_RESULT=$path" "FPS=$fps" "MBPS=$mbps" "SAMPLES=$samples" \
                 "VIDEO_SIZE=${VIDEO_SIZE:-1920x1080}" "SOURCE_HZ=${SOURCE_HZ:-$hz}" tests/perf.sh "$@" >"$path.log" 2>&1 || { tail -20 "$path.log"; exit 1; } ;;
     esac
 }
@@ -39,6 +39,15 @@ for suite do
                 bin=target/portable/release
                 measure native 60 30 --native --cpu --openh264
                 measure chromium 60 30 --headed --cpu --openh264 ;;
+            decoder)
+                modes="cpu nvdec"
+                if [ "$((i % 2))" -eq 0 ]; then modes="nvdec cpu"; fi
+                for mode in $modes; do
+                    RAYDESK_DECODER=$mode measure "native-$mode" 60 30 --native --stages
+                    RAYDESK_DECODER=$mode measure "native120-$mode" 120 30 --native --stages
+                    RAYDESK_DECODER=$mode SOURCE_HZ=60 VIDEO_SIZE=3840x2160 measure "native4k-$mode" 60 30 --native --stages
+                    RAYDESK_DECODER=$mode SOURCE_HZ=60 VIDEO_SIZE=3840x2160 bin=target/portable/release measure "portable4k-$mode" 60 30 --native --stages
+                done ;;
             nvenc-portable)
                 bin=target/portable/release
                 measure native 60 30 --native

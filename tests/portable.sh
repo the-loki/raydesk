@@ -5,7 +5,7 @@ export BIN=$CARGO_TARGET_DIR/release
 cargo build --locked --release --workspace --bins --example codec_bench --features raydesk-client/portable-h264
 for app in raydesk raydesk-host; do
     libs=$(ldd "$BIN/$app")
-    if printf '%s\n' "$libs" | grep -E 'not found|libavcodec|libavutil|libswscale|libcuda|libnvidia-encode'; then
+    if printf '%s\n' "$libs" | grep -E 'not found|libavcodec|libavutil|libswscale|libcuda|libnvidia-encode|libnvcuvid'; then
         echo "Unexpected external codec dependency in $app" >&2
         exit 1
     fi

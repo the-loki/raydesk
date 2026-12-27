@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
                route="direct", ssimY={"p50":.97}, visibleFps=[59.8,60.1], fps=[54.5,58.2],
                rt={"p50":6.5,"p95":12.25,"p99":17.1,"p100":27.01})
     data = {
-        "nvenc/native":{**row,"loadByRun":[
+        "nvenc/native":{**row,"decoder":"NVDEC","loadByRun":[
             dict(containerCores=1.13,otherCores=.32,pressurePct=3.4,fps=58.2,p95=8.6),
             dict(containerCores=1.17,otherCores=2.10,pressurePct=11.35,fps=54.5,p95=19.47)]},
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
@@ -46,6 +46,10 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             expect(page.locator("#detail")).to_contain_text("12.25")
             expect(page.locator("#detail")).to_contain_text("54.5")
             expect(page.locator("#detail")).to_contain_text("4 个逻辑 CPU")
+            expect(page.locator("#detail")).to_contain_text("NVDEC",timeout=1000)
+            page.get_by_label("按场景搜索").fill("nvdec")
+            expect(entries).to_have_count(1)
+            page.get_by_label("按场景搜索").fill("")
             rows=page.locator("#detail tbody tr")
             expect(rows).to_have_count(2,timeout=1000)
             expect(rows.nth(0)).to_contain_text("0.32")

@@ -74,6 +74,7 @@ fn main() -> Result<()> {
         enc.backend,
         size as f64 * 8. / 10_000_000.
     );
+    println!("decoder {}", dec.backend());
     for (stage, mut values) in [("encode", encode), ("decode", decode)] {
         values.sort_by(f64::total_cmp);
         println!(

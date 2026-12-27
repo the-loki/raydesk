@@ -1,4 +1,7 @@
 FROM rust:1-bookworm AS compiler
+ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
+COPY deploy/nvenc-header.sh /tmp/
+RUN sh /tmp/nvenc-header.sh
 FROM python:3.12-slim-trixie AS test
 ARG TEST_UID=1000
 ARG DEBIAN_FRONTEND=noninteractive
@@ -17,6 +20,8 @@ RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/d
     && /usr/bin/python3 -m venv --system-site-packages /opt/qa && /opt/qa/bin/pip install --no-cache-dir playwright==1.56.0
 COPY --from=compiler /usr/local/rustup /usr/local/rustup
 COPY --from=compiler /usr/local/cargo/bin /usr/local/cargo/bin
+ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
+COPY --from=compiler /opt/raydesk/nvcodec /opt/raydesk/nvcodec
 ENV PATH="/opt/qa/bin:/usr/local/cargo/bin:${PATH}" RUSTUP_HOME=/usr/local/rustup
 WORKDIR /src
 FROM test AS kde

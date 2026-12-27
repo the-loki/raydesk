@@ -60,6 +60,7 @@ raydesk-host unpair
 
 - Debian 安装包可用 `sudo apt install ./对应文件.deb` 安装。常规 Linux 解压包需发行版提供相同主版本的 FFmpeg、PipeWire 和桌面图形库。原生主控需要可用的图形驱动，Wayland 剪贴板建议安装 `wl-clipboard`。
 - 名称以 `-openh264.tar.gz` 结尾的 Linux 包可在无 FFmpeg 的 Debian 12、13 amd64 桌面使用。它保留对 PipeWire 和图形库的依赖。该包和 Windows 版都可在被控端尝试 NVIDIA NVENC 硬件编码，初始化失败时使用内置的 OpenH264。连接时浏览器需支持 WebRTC H.264。需要 VA-API 或 VP8 的场景请用常规 Linux 版。
+- 桌面主控可使用 NVIDIA NVDEC 解码，无法使用时回退到软件。若显卡正在处理其他任务，可在启动主控前设置环境变量 `RAYDESK_DECODER=cpu` 强制软件解码。此选项与被控端的 `--cpu` 编码选项相互独立。浏览器自行管理解码。
 - GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
 - 浏览器建议使用支持 WebRTC H.264 的 Chromium。Linux 被控端也能通过带 libvpx 编码器的 FFmpeg 为仅支持 VP8 等格式的浏览器提供画面。Firefox 可以用剪贴板面板中的文本框发送文字。
 - 若设备离线，检查服务器地址、机器配对和本地共享状态。若只能在同一网络连接，检查 TURN 端口和中继地址。系统不信任证书时请联系管理员核实证书链。

@@ -34,10 +34,14 @@ def notices(target, path, portable=False, package=None):
     sections = {}
     with path.open("w",encoding="utf-8") as out:
         print("Raydesk | Third-party dependencies and bundled notices",file=out)
-        if portable or "windows" in target:
-            header=Path(os.environ["RAYDESK_NVENC_INCLUDE"])/"nvEncodeAPI.h"
-            terms=header.read_text().split("*/",1)[0]+"*/"
-            sections[terms]=["NVIDIA NVENC API 12.0 / nvEncodeAPI.h"]
+        if package!="raydesk-server" and "RAYDESK_NVENC_INCLUDE" in os.environ:
+            headers=Path(os.environ["RAYDESK_NVENC_INCLUDE"])
+            names=["nvEncodeAPI.h"] if portable or "windows" in target else []
+            if (headers/"dynlink_nvcuvid.h").exists():
+                names.extend(["dynlink_cuda.h","dynlink_cuviddec.h","dynlink_nvcuvid.h"])
+            for name in names:
+                terms=(headers/name).read_text().split("*/",1)[0]+"*/"
+                sections.setdefault(terms,[]).append(f"nv-codec-headers 12.0 / {name}")
         for pkg in metadata["packages"]:
             if not pkg["source"] or (pkg["name"],"v"+pkg["version"]) not in included:
                 continue

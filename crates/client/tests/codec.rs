@@ -14,6 +14,56 @@ fn sample(width: u32, height: u32, red: bool) -> Captured {
 }
 
 #[test]
+#[ignore = "needs an NVIDIA H.264 decoder"]
+fn nvdec_preserves_cropped_edges_and_frame_order_when_the_stream_resizes() {
+    let mut decoder = Decoder::new().unwrap();
+    for (w, h) in [(3840, 2160), (1366, 768), (638, 478), (1920, 1080)] {
+        let mut enc = Encoder::new(w, h, 60, 30_000_000, Acceleration::Nvidia).unwrap();
+        for n in 0..6 {
+            let packet = enc.encode(&sample(w, h, n % 2 == 0), n == 0).unwrap();
+            let frame = decoder.decode(&packet).unwrap().expect("delayed frame");
+            assert_eq!(decoder.backend(), "NVDEC");
+            assert_eq!((frame.width, frame.height), (w, h));
+            let color = if n % 2 == 0 { 2 } else { 0 };
+            for offset in [0, frame.bgra.len() / 2, frame.bgra.len() - 4] {
+                let pixel = &frame.bgra[offset..][..4];
+                assert!(
+                    pixel[color] > 155 && pixel[1] < 40,
+                    "{w}x{h} #{n} {pixel:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "run without device passthrough"]
+fn viewer_without_a_driver_displays_the_first_frame_in_software() {
+    let mut decoder = Decoder::new().unwrap();
+    let mut enc = Encoder::new(320, 240, 60, 5_000_000, Acceleration::Software).unwrap();
+    let packet = enc.encode(&sample(320, 240, true), true).unwrap();
+    let frame = decoder.decode(&packet).unwrap().unwrap();
+    assert_ne!(decoder.backend(), "NVDEC");
+    assert!(frame.bgra[2] > 180);
+}
+
+#[test]
+#[ignore = "needs an NVIDIA H.264 decoder with automatic fallback"]
+fn nvdec_failure_recovers_at_the_next_software_keyframe() {
+    let mut decoder = Decoder::new().unwrap();
+    let mut enc = Encoder::new(640, 480, 60, 5_000_000, Acceleration::Software).unwrap();
+    let packet = enc.encode(&sample(640, 480, true), true).unwrap();
+    assert!(decoder.decode(&packet).unwrap().unwrap().bgra[2] > 180);
+    assert_eq!(decoder.backend(), "NVDEC");
+    // A delimiter by itself cannot return the promised complete frame.
+    assert!(decoder.decode(&[0, 0, 0, 1, 9, 16]).is_err());
+    assert_ne!(decoder.backend(), "NVDEC");
+    let refresh = enc.encode(&sample(640, 480, false), true).unwrap();
+    let recovered = decoder.decode(&refresh).unwrap().unwrap();
+    assert!(recovered.bgra[0] > 180 && recovered.bgra[2] < 40);
+}
+
+#[test]
 fn h264_displays_every_frame_without_lookahead_and_refreshes_on_demand() {
     let mut enc = Encoder::new(320, 240, 60, 4_000_000, Acceleration::Software).unwrap();
     let mut dec = Decoder::new().unwrap();

@@ -12,10 +12,17 @@ import zipfile
 version=tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 dist=Path("dist")
 prefix=f"raydesk-{version}"
+nvdec=(Path(os.getenv("RAYDESK_NVENC_INCLUDE","."))/"dynlink_nvcuvid.h").is_file()
 
 
 def matches(data, source):
     assert hashlib.sha256(data).digest()==hashlib.sha256(source.read_bytes()).digest(),source
+
+
+def decoder(data, terms):
+    if nvdec:
+        assert b"cuvidParseVideoData" in data and b"cuvidMapVideoFrame64" in data
+        assert all(header in terms for header in (b"dynlink_cuda.h",b"dynlink_cuviddec.h",b"dynlink_nvcuvid.h"))
 
 
 def notices(data):
@@ -36,6 +43,7 @@ if "windows" in sys.argv:
             matches(data,Path("target/x86_64-pc-windows-gnu/release")/app)
         terms=bundle.read(f"{name}/THIRD-PARTY.txt")
         notices(terms)
+        decoder(bundle.read(f"{name}/raydesk.exe"),terms)
         assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
         assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
 else:
@@ -47,6 +55,7 @@ else:
         assert all(m.name.startswith(name+"/") and m.isfile() for m in bundle)
         terms=bundle.extractfile(name+"/THIRD-PARTY.txt").read()
         notices(terms)
+        decoder(bundle.extractfile(name+"/bin/raydesk").read(),terms)
         assert (b"openh264-sys2" in terms) == portable
         if portable:
             assert b"Copyright (c) 2013, Cisco Systems" in terms
@@ -57,7 +66,7 @@ else:
             matches(bundle.extractfile(entry).read(),bins/app)
             if portable:
                 links=sp.check_output(["ldd",bins/app],text=True)
-                assert not any(s in links for s in ["libavcodec","libswscale","libcuda","libnvidia-encode","not found"])
+                assert not any(s in links for s in ["libavcodec","libswscale","libcuda","libnvidia-encode","libnvcuvid","not found"])
                 if app!="raydesk-server":
                     assert b"NvEncodeAPICreateInstance" in (bins/app).read_bytes()
     if portable:
@@ -75,12 +84,14 @@ else:
             assert not any(root.rglob("*.wants"))
             binary=root/"usr"/"bin"/app
             matches(binary.read_bytes(),bins/app)
-            assert "not found" not in sp.check_output(["ldd",binary],text=True)
+            links=sp.check_output(["ldd",binary],text=True)
+            assert all(name not in links for name in ("not found","libnvcuvid","libcuda.so"))
             terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
             assert (b"gpui 0." in terms) == (app=="raydesk")
             assert (b"webrtc 0." in terms) == (app!="raydesk-server")
             assert b"openh264-sys2" not in terms
             if app=="raydesk":
+                decoder(binary.read_bytes(),terms)
                 assert (root/"usr/share/applications/raydesk.desktop").exists()
                 assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()
             if app=="raydesk-host":

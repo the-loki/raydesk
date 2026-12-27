@@ -12,7 +12,13 @@ mod portable;
 #[cfg(not(ffmpeg))]
 use portable as platform;
 
-pub use platform::Decoder;
+#[cfg(nvdec)]
+mod nvdec;
+#[cfg(any(nvdec, not(ffmpeg), test))]
+mod yuv;
+
+mod decoder;
+pub use decoder::Decoder;
 
 #[cfg(all(test, any(ffmpeg, direct_nvenc)))]
 mod interop;

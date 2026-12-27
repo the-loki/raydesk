@@ -208,6 +208,22 @@ SAMPLES=160 REPEATS=3 tests/benchmarks.sh sway-viewer
 
 本次容器中的 GNOME 将 Ctrl+Alt+Esc 分配给了系统面板切换，故用 Ctrl+Shift+F12 断开。其他桌面使用 Ctrl+Alt+Esc。两种快捷键之外，均可使用工具栏的「断开」。
 
+## 原生主控硬件解码
+
+带有 NVIDIA 头文件的开发镜像会编入可选的 NVDEC 支持。只在运行时访问驱动，成品不依赖 CUDA 工具包。无驱动时常规版使用 FFmpeg，轻量版和 Windows 构建使用 OpenH264。设置 `RAYDESK_DECODER=cpu` 可单独关闭主控硬件解码。`RAYDESK_DECODER=nvdec` 用于验证硬件路径，禁止回退。
+
+```sh
+./dev cargo test --locked -p raydesk-client --test codec viewer_without -- --ignored
+./dev gpu cargo test --locked -p raydesk-client --test codec nvdec_ -- --ignored --test-threads=1
+./dev gpu env RAYDESK_DECODER=nvdec cargo test --locked -p raydesk-client --test codec -- --test-threads=1
+./dev gpu env CARGO_TARGET_DIR=target/portable cargo test --release --locked -p raydesk-client --features portable-h264 --test codec nvdec_ -- --ignored --test-threads=1
+SAMPLES=90 REPEATS=3 tests/benchmarks.sh decoder
+```
+
+最后一项要求预先构建常规和轻量两个版本的 release 程序。它固定 NVENC 编码，在同一主控上切换软件和硬件解码，隔轮调换测试顺序。检查 1080p60、1080p120 和 4K60，4K 源动画目标为 60 Hz。汇总拒绝混合不同解码路径的轮次。
+
+开启 `RAYDESK_RENDER_LOG=1` 时，原生主控只在收到完整图片后记录实际解码器。每隔约一秒汇总一次解码耗时、进入解码队列到开始处理的时长，以及尺寸匹配共享缓冲区时直接写入的帧数。报告的平均值使用所有完整统计段的帧总数加权计算，含连接后的预热阶段。浏览器的解码数据来自浏览器接口，具体可用字段由浏览器决定。
+
 ## 硬件编码与回退
 
 Linux 常规版默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk-host run --cpu` 可以强制使用软件编码。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
@@ -228,7 +244,7 @@ export RAYDESK_RENDER_NODE=/dev/dri/renderD129
 ./dev target/portable/release/examples/codec_bench cpu --4k --window
 ```
 
-编解码基准在预热 30 帧后记录 600 帧耗时，包含像素格式转换、设备传输和编码器输出等待。每帧都由软件解码并验证测试色块。该结果不含采集、传输与窗口呈现时间。构建环境需要驱动支持，`./dev render` 把选定的渲染节点交给容器，`./dev gpu` 使用 NVIDIA 容器运行时。
+编解码基准在预热 30 帧后记录 600 帧耗时，包含像素格式转换、设备传输和编码器输出等待。每帧都解码并验证测试色块，另行打印实际解码器。该结果不含采集、传输与窗口呈现时间。构建环境需要驱动支持，`./dev render` 把选定的渲染节点交给容器，`./dev gpu` 使用 NVIDIA 容器运行时。
 
 编解码基准默认使用 1920×1080，追加 `--4k` 切换为 3840×2160，或用 `--laptop` 测试 1366×768。用 `--half` 把输出宽高减半，或用 `--window` 缩放到桌面应用默认窗口中的 1040×585。最后四条命令需要先运行 OpenH264 构建。`MAX_ENCODE_MS` 和 `MAX_DECODE_MS` 可用于检查对应阶段的 P95 耗时。
 

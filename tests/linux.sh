@@ -3,6 +3,7 @@ set -eu
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo test --locked -p raydesk-client --test codec viewer_without_a_driver -- --ignored
 cargo build --workspace --locked
 PYTHONPATH=tests python tests/perf/check_quality.py
 PYTHONPATH=tests python tests/perf/check_usage.py

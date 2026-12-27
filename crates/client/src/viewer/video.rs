@@ -67,25 +67,56 @@ pub(super) async fn receive(
     events: mpsc::UnboundedSender<Event>,
     mut blocks: mpsc::Receiver<bytes::Bytes>,
 ) -> Result<()> {
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
+    let (tx, mut rx) = mpsc::channel::<(Vec<u8>, Instant)>(4);
     let (loss, mut lost) = mpsc::channel(1);
     let mut worker = tokio::task::spawn_blocking(move || {
         let mut decoder = Decoder::new()?;
-        while let Some(packet) = rx.blocking_recv() {
-            let decoded = {
-                let ((w, h), targets) = {
-                    let picture = frame.lock().unwrap();
-                    (picture.viewport, picture.targets.clone())
-                };
-                decoder.decode_to_display(
-                    &packet,
-                    w,
-                    h,
-                    targets.as_ref().map_or(&[], |t| t.as_slice()),
-                )
+        let log = std::env::var_os("RAYDESK_RENDER_LOG").is_some();
+        let mut reported = "";
+        let mut started = Instant::now();
+        let (mut count, mut direct, mut eligible) = (0, 0, 0);
+        let (mut decoding, mut queue) = (Duration::ZERO, Duration::ZERO);
+        while let Some((packet, queued)) = rx.blocking_recv() {
+            let at = Instant::now();
+            let ((w, h), targets) = {
+                let picture = frame.lock().unwrap();
+                (picture.viewport, picture.targets.clone())
             };
+            let decoded = decoder.decode_to_display(
+                &packet,
+                w,
+                h,
+                targets.as_ref().map_or(&[], |t| t.as_slice()),
+            );
             match decoded {
                 Ok(Some(image)) => {
+                    if log {
+                        count += 1;
+                        queue += at - queued;
+                        decoding += at.elapsed();
+                        if let Some(buffers) = &targets
+                            && buffers[0].byte_len() == image.bgra.len()
+                        {
+                            eligible += 1;
+                            if buffers.iter().any(|b| b.contains(&image.bgra)) {
+                                direct += 1;
+                            }
+                        }
+                        if started.elapsed() >= Duration::from_secs(1) {
+                            eprintln!(
+                                "decoded={count} decode_us={} queue_us={} direct={direct} eligible={eligible}",
+                                decoding.as_micros(),
+                                queue.as_micros()
+                            );
+                            started = Instant::now();
+                            (count, direct, eligible) = (0, 0, 0);
+                            (decoding, queue) = (Duration::ZERO, Duration::ZERO);
+                        }
+                    }
+                    if log && reported != decoder.backend() {
+                        reported = decoder.backend();
+                        eprintln!("Video decoder {reported}");
+                    }
                     if frame.lock().unwrap().latest.replace(image).is_none()
                         && events.send(Event::Frame).is_err()
                     {
@@ -130,7 +161,7 @@ pub(super) async fn receive(
         } else if h.marker {
             let finished = std::mem::take(&mut unit);
             if !wait_idr || finished.idr {
-                wait_idr = tx.try_send(finished.data).is_err();
+                wait_idr = tx.try_send((finished.data, Instant::now())).is_err();
             }
         }
         if wait_idr && h.marker && last_pli.elapsed() >= Duration::from_millis(250) {

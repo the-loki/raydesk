@@ -84,7 +84,7 @@ footer { padding:4px 0 36px; color:var(--muted); font-size:13px }
 <div class="layout">
 <article>
 <form>
-<input id="query" type="search" aria-label="按场景搜索" placeholder="搜索场景、编码器或桌面">
+<input id="query" type="search" aria-label="按场景搜索" placeholder="搜索场景、编解码器或桌面">
 <select id="client" aria-label="主控端">
 <option value="">全部主控</option><option value="gpui">GPUI</option><option value="chromium">Chromium</option><option value="firefox">Firefox</option>
 </select>
@@ -106,7 +106,7 @@ const suites = {
   'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
   network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
   pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包', 'pointer-outage':'鼠标移动与断网',
-  presets:'共享预设',
+  presets:'共享预设', decoder:'硬件与软件解码',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
   firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
 }
@@ -193,6 +193,7 @@ function show(id) {
     add(box,'small','容器用量和外部负载估算均以核计，范围限于所选 CPU。等待为容器内有任务等待 CPU 的时间占比。缺失项显示为横线。')
   }
   add(box,'h3','画面与传输')
+  if (v.decoder) metric('解码器',v.decoder)
   if (v.presentedWidth) metric('窗口图像',v.presentedWidth+'×'+v.presentedHeight)
   if (v.videoSizes) metric('编码尺寸',v.videoSizes.join(' / '))
   band('sourceFps','源动画帧率',' FPS')
@@ -201,6 +202,8 @@ function show(id) {
   if (v.visibleFps) add(box,'small','可见更新包含仅输入标记变化的帧。动画帧率只统计滚动标记发生变化的帧。')
   band('decodeFps','解码帧率',' FPS')
   band('decodeAvg','单帧平均解码',' ms')
+  band('decodeQueueAvg','解码前平均排队',' ms')
+  band('directPct','可直接写入时使用共享缓冲区的帧','%')
   band('jitterAvg','平均抖动缓冲时间',' ms')
   band('drop','浏览器丢帧数')
   band('lost','浏览器报告丢包数')
@@ -230,7 +233,7 @@ function filter() {
   const ids = keys.filter(id=>{
     const v = data[id]
     return v.controller.startsWith($('client').value) &&
-      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.desktop,v.width+'x'+v.height,
+      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.decoder,v.desktop,v.width+'x'+v.height,
         v.targetFps+'fps'].join(' ').toLowerCase().includes(term)
   })
   for (const id of ids) {

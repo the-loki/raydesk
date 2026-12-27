@@ -15,6 +15,17 @@ def capture_rates(trace):
     return {key:list(map(float,values)) for key,values in zip(RATES,zip(*lines))}
 
 
+def decoder_rates(trace):
+    lines=re.findall(r"^decoded=(\d+) decode_us=(\d+) queue_us=(\d+) direct=(\d+) eligible=(\d+)$",trace,re.M)
+    if not lines:
+        return {}
+    count,decode,queue,direct,eligible=(sum(map(int,values)) for values in zip(*lines))
+    rates=dict(decodeAvg=decode/count/1000,decodeQueueAvg=queue/count/1000)
+    if eligible:
+        rates["directPct"]=direct*100/eligible
+    return rates
+
+
 def summary(values, digits=2):
     if not values:
         return {}
@@ -26,7 +37,7 @@ def summary(values, digits=2):
 def combined(runs):
     first = runs[0]
     result = {"runs":len(runs), "samples":sum(r["samples"] for r in runs)}
-    for key in ("cpuSet","targetFps","targetMbps","sourceHz","workload","desktop","controller","encoder","width","height","presentedWidth",
+    for key in ("cpuSet","targetFps","targetMbps","sourceHz","workload","desktop","controller","encoder","decoder","width","height","presentedWidth",
                 "presentedHeight","transfer","transferBytes","netem"):
         if any(r.get(key) != first.get(key) for r in runs):
             raise ValueError(f"Non-comparable {key}")
@@ -46,7 +57,7 @@ def combined(runs):
             if key == "rt" and any(r["samples"] != len(r[key]) for r in runs):
                 raise ValueError("Incomplete sample count")
             result[key] = summary([x for r in runs for x in r[key]],4 if key=="ssimY" else 2)
-    for key in ("distinctFps","visibleFps","inputOnlyFrames","sourceFps","decodeFps","decodeAvg","jitterAvg","drop","lost","callbacksPerSec","transferSeconds",
+    for key in ("distinctFps","visibleFps","inputOnlyFrames","sourceFps","decodeFps","decodeAvg","decodeQueueAvg","directPct","jitterAvg","drop","lost","callbacksPerSec","transferSeconds",
                 "idleMbps","settledY","wireMbps","outageMs","interruptedMs","nack","keyframes","pli"):
         if all(r.get(key) is not None for r in runs):
             values = [r[key] for r in runs]

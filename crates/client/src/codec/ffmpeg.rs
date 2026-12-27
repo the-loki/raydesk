@@ -141,21 +141,6 @@ impl Decoder {
         Ok(Self(Codec(ptr)))
     }
 
-    pub fn decode(&mut self, packet: &[u8]) -> Result<Option<Frame>> {
-        self.decode_to_fit(packet, 0, 0)
-    }
-
-    pub fn decode_to_fit(
-        &mut self,
-        packet: &[u8],
-        max_w: u32,
-        max_h: u32,
-    ) -> Result<Option<Frame>> {
-        Ok(self
-            .decode_to_display(packet, max_w, max_h, &[])?
-            .map(Captured::into_owned))
-    }
-
     pub fn decode_to_display(
         &mut self,
         packet: &[u8],

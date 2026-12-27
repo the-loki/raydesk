@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(ffmpeg)");
     println!("cargo:rustc-check-cfg=cfg(direct_nvenc)");
+    println!("cargo:rustc-check-cfg=cfg(nvdec)");
     println!("cargo:rerun-if-env-changed=RAYDESK_NVENC_INCLUDE");
     let linux = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
     if linux {
@@ -14,7 +15,8 @@ fn main() {
             .file("src/platform/portal/pipewire.c")
             .compile("raydesk_pipewire");
     }
-    if linux && !cfg!(feature = "portable-h264") {
+    let ffmpeg = linux && !cfg!(feature = "portable-h264");
+    if ffmpeg {
         println!("cargo:rustc-cfg=ffmpeg");
         println!("cargo:rerun-if-changed=src/codec/av.c");
         cc::Build::new()
@@ -23,18 +25,26 @@ fn main() {
         for name in ["avcodec", "avutil", "swscale"] {
             println!("cargo:rustc-link-lib={name}");
         }
-    } else if let Some(path) = std::env::var_os("RAYDESK_NVENC_INCLUDE") {
+    }
+    if let Some(path) = std::env::var_os("RAYDESK_NVENC_INCLUDE") {
         let path = std::path::PathBuf::from(path);
-        println!("cargo:rustc-cfg=direct_nvenc");
-        println!(
-            "cargo:rerun-if-changed={}",
-            path.join("nvEncodeAPI.h").display()
-        );
-        println!("cargo:rerun-if-changed=src/codec/nvenc.c");
-        cc::Build::new()
-            .file("src/codec/nvenc.c")
-            .include(path)
-            .compile("raydesk_nvenc");
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rerun-if-changed=src/codec/nvidia.h");
+        let mut driver = cc::Build::new();
+        driver.include(&path);
+        if !ffmpeg {
+            println!("cargo:rustc-cfg=direct_nvenc");
+            println!("cargo:rerun-if-changed=src/codec/nvenc.c");
+            driver.file("src/codec/nvenc.c");
+        }
+        if path.join("dynlink_nvcuvid.h").exists() {
+            println!("cargo:rustc-cfg=nvdec");
+            println!("cargo:rerun-if-changed=src/codec/nvdec.c");
+            driver.file("src/codec/nvdec.c");
+        } else if ffmpeg {
+            return;
+        }
+        driver.compile("raydesk_nvidia");
         if linux {
             println!("cargo:rustc-link-lib=dl");
         }

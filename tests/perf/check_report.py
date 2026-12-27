@@ -1,5 +1,5 @@
 """Pool input samples, preserve the slow run and avoid averaging percentiles."""
-from results import combined, capture_rates
+from results import combined, capture_rates, decoder_rates
 
 rates = capture_rates("""
 H.264 x264 1920x1080 60fps
@@ -9,6 +9,15 @@ fps=60.1 capture=3.1ms encode=1.1ms video=2.3Mbit/s received=44.8 changed=39.0 o
 assert rates == {"encodedHz":[60.,60.1],"receivedHz":[45.,44.8],"changedHz":[38.5,39.],"overwrittenHz":[2.,2.2],
                  "captureAvgMs":[3.3,3.1],"encodeAvgMs":[1.2,1.1],"codecMbps":[2.2,2.3]}
 assert capture_rates("Waiting for a display") == {}
+
+render = decoder_rates('''
+Video decoder NVDEC
+decoded=30 decode_us=90000 queue_us=6000 direct=20 eligible=28
+decoded=70 decode_us=210000 queue_us=44000 direct=55 eligible=68
+''')
+assert render == dict(decodeAvg=3., decodeQueueAvg=.5, directPct=78.125)
+assert not decoder_rates("No frames yet")
+assert "directPct" not in decoder_rates("decoded=5 decode_us=200 queue_us=7 direct=0 eligible=0")
 
 def run(fps, delays, quality):
     return dict(distinctFps=fps, rt=delays, ssimY=quality, samples=len(delays),
@@ -45,12 +54,14 @@ assert display["inputOnlyFrames"] == [1,10]
 decoder = combined([{**a,"decodeAvg":2.5,"jitterAvg":3.1,"drop":0,"lost":1},
                     {**b,"decodeAvg":2.3,"jitterAvg":4.7,"drop":2,"lost":0}])
 assert decoder["jitterAvg"]==[3.1,4.7] and decoder["drop"]==[0,2] and decoder["lost"]==[0,1]
+assert combined([{**a, "decoder":"NVDEC"},{**b, "decoder":"NVDEC"}])["decoder"] == "NVDEC"
 drop = combined([{**a,"interruptedMs":577.2,"outageMs":504.1,"nack":5},
                  {**b,"interruptedMs":801.3,"outageMs":510.0,"nack":2}])
 assert drop["interruptedMs"]==[577.2,801.3]
 assert drop["outageMs"]==[504.1,510.0]
 assert drop["nack"]==[2,5]
 for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
+                       ("decoder","NVDEC","OpenH264"),
                        ("cpuSet",[4,5,6,7],[0,1,2,3,4,5,6,7]),
                        ("controller","gpui-x11","gpui-sway"),
                        ("workload","repaint","motion"), ("desktop","x11","sway")]:

@@ -1,23 +1,6 @@
 #include <nvEncodeAPI.h>
 #include <stdlib.h>
-#include <string.h>
-
-#ifdef _WIN32
-typedef HMODULE Module;
-#define library(name) LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)
-#define symbol GetProcAddress
-#define unload FreeLibrary
-#define ENCODER L"nvEncodeAPI64.dll"
-#define CUDA L"nvcuda.dll"
-#else
-#include <dlfcn.h>
-typedef void *Module;
-#define library(name) dlopen(name, RTLD_LOCAL | RTLD_NOW)
-#define symbol dlsym
-#define unload dlclose
-#define ENCODER "libnvidia-encode.so.1"
-#define CUDA "libcuda.so.1"
-#endif
+#include "nvidia.h"
 
 typedef struct {
     Module cuda, nvenc;
@@ -53,11 +36,6 @@ static int load_driver(NvEncoder *e) {
     int (NVENCAPI *create)(void **, unsigned, int);
     int (NVENCAPI *pop)(void **);
     NVENCSTATUS (NVENCAPI *instance)(NV_ENCODE_API_FUNCTION_LIST *);
-#define LOAD(target, module, name) do { \
-    void *ptr = (void *)symbol(module, name); \
-    if (!ptr) return -1; \
-    memcpy(&target, &ptr, sizeof(target)); \
-} while (0)
     LOAD(init, e->cuda, "cuInit");
     LOAD(device, e->cuda, "cuDeviceGet");
     LOAD(create, e->cuda, "cuCtxCreate_v2");
