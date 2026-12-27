@@ -63,7 +63,12 @@ assert drop["nack"]==[2,5]
 pause=combined([{**a,"pausedInputs":4,"pausedMaxMs":247.5},
                 {**b,"pausedInputs":5,"pausedMaxMs":211.3}])
 assert pause["pausedInputs"]==[4,5] and pause["pausedMaxMs"]==[211.3,247.5]
+clock=combined([{**a,"browserDisplay":"Xorg 120 Hz","animationHz":119.8,"receivedFps":114,"decodeFps":111},
+                {**b,"browserDisplay":"Xorg 120 Hz","animationHz":119.2,"receivedFps":115,"decodeFps":113}])
+assert clock["browserDisplay"]=="Xorg 120 Hz" and clock["animationHz"]==[119.2,119.8]
+assert clock["receivedFps"]==[114,115] and clock["decodeFps"]==[111,113]
 for key,left,right in [("encoder","NVENC","x264"), ("sourceHz",120,60),
+                       ("browserDisplay","Xorg 120 Hz","Xvfb"),
                        ("decoder","NVDEC","OpenH264"),
                        ("cpuSet",[4,5,6,7],[0,1,2,3,4,5,6,7]),
                        ("controller","gpui-x11","gpui-sway"),

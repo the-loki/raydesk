@@ -106,13 +106,32 @@ class BackgroundFile:
         print(f"{self.mode}: verified {self.mib} MiB in {elapsed:.2f}s with {len(during)} overlapping keys")
 
 
+def media_counters(page):
+    return page.evaluate("""async () => {
+        const all = await window.measured.getStats()
+        const video = [...all.values()].find(s=>s.type==='inbound-rtp' && s.kind==='video')
+        return [video.timestamp, video.framesReceived, video.framesDecoded]
+    }""")
+
+
 def browser(url,transfer):
     headed="--headed" in sys.argv
     env=dict(os.environ)
     if headed: env["DISPLAY"]=":92"
-    server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+190}x24","-nolisten","tcp") if headed else nullcontext()
+    high="--xorg120" in sys.argv
+    measure_display=high or "--refresh" in sys.argv
+    if measure_display:assert headed and not FIREFOX and not IDLE
+    if high:
+        assert SIZE=="1920x1080"
+        server=process("/usr/lib/xorg/Xorg",":92","-config","virtual-120.conf","-noreset","-nolisten","tcp",
+                       env={"XDG_DATA_HOME":"/tmp/virtual-xorg"})
+    else:
+        server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+190}x24","-nolisten","tcp") if headed else nullcontext()
     with server, sync_playwright() as pw:
         if headed:wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
+        if high:
+            modes=sp.check_output(["xrandr","--current"],env=env,text=True)
+            assert re.search(r"1920x1270.*\b120\.00\*",modes), "Expected active 120 Hz Xorg mode"
         if FIREFOX:
             driver=pw.firefox.launch(headless=not headed,env=env)
         else:
@@ -141,8 +160,18 @@ def browser(url,transfer):
             assert rect["width"]==WIDTH and rect["height"]>=HEIGHT, "expected a 1:1 viewport"
             sp.run(["xdotool","windowfocus",wid],env=env,check=True)
             download=page.expect_download(timeout=90000) if transfer and transfer.download else nullcontext()
+            if measure_display:
+                animation_hz=page.evaluate("""async () => {
+                    const start=await new Promise(requestAnimationFrame)
+                    let t
+                    for (let i=0;i<100;i++) t=await new Promise(requestAnimationFrame)
+                    return 100000/(t-start)
+                }""")
             with download as event:
-                data=observe("firefox" if FIREFOX else "chromium",begin=lambda:transfer.web(page) if transfer else None)
+                data=observe("firefox" if FIREFOX else "chromium",begin=lambda:transfer.web(page) if transfer else None,
+                             measured_page=page if measure_display else None)
+            if measure_display:
+                data.update(browserDisplay="Xorg 120 Hz" if high else "Xvfb",animationHz=animation_hz)
             if transfer:
                 if event:
                     assert event.value.suggested_filename==transfer.source.name
@@ -289,7 +318,7 @@ def finish_usage(usage):
     return {role:measurement.report() for role,measurement in usage.items()}
 
 
-def observe(name,pid=None,begin=None):
+def observe(name,pid=None,begin=None,measured_page=None):
     from Xlib import X, XK, display
     from Xlib.ext import xtest
     from PIL import ImageGrab
@@ -325,6 +354,7 @@ def observe(name,pid=None,begin=None):
         wait_for(lambda:sample()[0][2]>190 and sample()[0][1]<75,5)
         marker,stamp,press=sample()
         assert press == 0 and marker[2] > 190
+        if measured_page:before=media_counters(measured_page)
         usage=start_usage()
         initial_bytes=transmitted_bytes()
         last=time.monotonic()
@@ -385,6 +415,12 @@ def observe(name,pid=None,begin=None):
         elapsed=now-start
         wire=(transmitted_bytes()-initial_bytes)*8e-6/elapsed
         usage=finish_usage(usage)
+        video={}
+        if measured_page:
+            timestamp,received,decoded=media_counters(measured_page)
+            span=(timestamp-before[0])/1000
+            assert span>0 and received>before[1] and decoded>before[2]
+            video.update(receivedFps=(received-before[1])/span,decodeFps=(decoded-before[2])/span)
         memory=rss(pid) if pid else None
         from quality import score
         reference=reference_image() if PORTAL else None
@@ -417,7 +453,7 @@ def observe(name,pid=None,begin=None):
             "startedAt":start,"presentedWidth":WIDTH//divisor,"presentedHeight":HEIGHT//divisor,
             "elapsed":elapsed,"distinctFps":len(intervals)/elapsed,"intervals":intervals,"rt":delays,
             "visibleFps":(len(intervals)+input_only)/elapsed,"inputOnlyFrames":input_only,
-            "controllerRSS_MiB":memory,"wireMbps":wire,**settled}
+            "controllerRSS_MiB":memory,"wireMbps":wire,**video,**settled}
     finally:
         ImageGrab.grab(xdisplay=":92").save(ART/f"{name}-motion.png")
         if remote:remote.close()
@@ -532,6 +568,7 @@ def main():
                 if PANELS:tag+="-panels"
                 if SETTLE:tag+="-settle"
                 if REPAINT:tag+="-repaint"
+                if "browserDisplay" in data:tag+="-xorg120" if "--xorg120" in sys.argv else "-xvfb"
                 if POINTER:tag+="-pointer"
                 if SCALED:tag+="-scaled"
                 if WINDOW:tag+="-window"

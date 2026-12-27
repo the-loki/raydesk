@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
                           "rt":{**row["rt"],"p95":29.6}},
         "pointer/native":{**row,"workload":"pointer"},
+        "refresh/xorg120":{**row,"controller":"chromium-window","browserDisplay":"Xorg 120 Hz",
+            "targetFps":120,"animationHz":[119.5,120.1],"receivedFps":[116,117],"decodeFps":[112,113]},
         "data-outage/native-upload":{**row,"netem":{"outage":"data-1200ms"},
             "outageMs":[1202,1207],"interruptedMs":[200,230],"pausedInputs":[4,5],"pausedMaxMs":[245,257]},
         "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
@@ -39,7 +41,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
             page.goto(report.as_uri())
             entries=page.locator("#rows button")
-            expect(entries).to_have_count(6)
+            expect(entries).to_have_count(7)
             page.get_by_label("主控端").select_option("gpui")
             expect(entries).to_have_count(4)
             entries.filter(has_text="data-outage/native-upload").click()
@@ -63,8 +65,15 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             expect(rows.nth(1)).to_contain_text("19.47")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_label("主控端").select_option("chromium")
-            expect(entries).to_have_count(1)
+            expect(entries).to_have_count(2)
+            entries.filter(has_text="relay/chromium").click()
             expect(page.locator("#detail")).to_contain_text("29.6")
+            page.get_by_label("按场景搜索").fill("Xorg")
+            expect(entries).to_have_count(1)
+            expect(page.locator("#detail")).to_contain_text("Xorg 120 Hz")
+            expect(page.locator("#detail")).to_contain_text("119.5–120.1 Hz")
+            expect(page.locator("#detail")).to_contain_text("116–117 FPS")
+            expect(page.locator("#detail")).to_contain_text("112–113 FPS")
             page.get_by_label("按场景搜索").fill("no-match")
             expect(entries).to_have_count(0)
             expect(page.locator("#detail")).not_to_contain_text("29.6")

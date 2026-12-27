@@ -52,6 +52,22 @@ export DOCKER_BUILDKIT=0
 
 `SAMPLES=120 REPEATS=3 tests/benchmarks.sh presets` 在 X11 上用 NVIDIA 编码，分别对 GPUI 和 Chromium 窗口测量 30 FPS 与 5 Mbit/s、60 FPS 与 15 Mbit/s、120 FPS 与 30 Mbit/s 这三档。每轮均使用全尺寸 1080p 画面。浏览器的窗口呈现还受显示刷新率限制。命令行被控端传入与应用一致的帧率和码率参数，实际输出会随内容和网络反馈改变。
 
+### Chromium 的虚拟显示刷新率
+
+```sh
+docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} \
+    -f deploy/high-hz.Dockerfile -t raydesk-high-hz .
+RAYDESK_IMAGE=raydesk-high-hz SAMPLES=120 REPEATS=3 tests/benchmarks.sh refresh
+```
+
+先构建默认的 `raydesk-test` 开发镜像和发布版程序。若开发镜像另有名称，添加 `--build-arg BASE=镜像名`。这个可选镜像增加 Xorg、虚拟显示驱动和 xrandr。测试容器中没有宿主机的桌面套接字。被控桌面始终是独立的 1920×1080 Xvfb，源动画目标为 240 Hz，编码上限为 120 FPS、30 Mbit/s。
+
+两组都在真实 Chromium 窗口中播放相同的画面，浏览器参数相同。第一组使用 Xvfb，第二组使用 [Xorg 自定义显示模式](https://xorg.freedesktop.org/archive/current/doc/man/man5/xorg.conf.5.xhtml)和虚拟驱动。Xorg 的 1920×1270 显示区域为浏览器边框和工具栏留出高度，视频保持 1920×1080。测试检查 xrandr 当前选中的 120 Hz 模式，不关闭浏览器帧率限制。
+
+- `animationHz` 在播放开始后，以 100 个浏览器动画帧回调间隔计算，反映当时的回调频率。
+- `receivedFps` 和 `decodeFps` 用输入采样前后两次 WebRTC 接收统计的帧数差除以统计时间差。
+- `distinctFps` 仍然只数实际窗口像素中出现的不同动画帧。虚拟显示测试不包含物理屏幕扫描。
+
 ## 画质对照
 
 `--headed` 和 `--native` 窗口模式在完成延迟采样后额外截取八对画面，用顶端格雷码恢复原始时刻，把已知的匀速滚动偏移还原到相同位置。以 FFmpeg 的 SSIM 滤镜比较转换为灰度的 1920×920 区域，排除顶端测试标记和窗口装饰，报告 `ssimY` 的原始数值及分位数。控制器上的光标等可见内容也会影响结果。该数值仅描述本组滚动图案的亮度保真度，不代表色度、所有应用或整段会话的平均画质。可用 `MIN_SSIM_Y` 检查中位数。

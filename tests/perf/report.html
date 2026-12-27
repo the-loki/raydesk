@@ -106,7 +106,7 @@ const suites = {
   'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
   network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
   'data-outage':'数据通道中断', pointer:'鼠标移动', 'pointer-network':'鼠标移动与丢包', 'pointer-outage':'鼠标移动与断网',
-  presets:'共享预设', decoder:'硬件与软件解码',
+  presets:'共享预设', decoder:'硬件与软件解码', refresh:'浏览器刷新率',
   idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
   firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
 }
@@ -196,6 +196,9 @@ function show(id) {
   if (v.decoder) metric('解码器',v.decoder)
   if (v.presentedWidth) metric('窗口图像',v.presentedWidth+'×'+v.presentedHeight)
   if (v.videoSizes) metric('编码尺寸',v.videoSizes.join(' / '))
+  if (v.browserDisplay) metric('浏览器显示环境',v.browserDisplay)
+  band('animationHz','动画回调频率',' Hz')
+  band('receivedFps','接收帧率',' FPS')
   band('sourceFps','源动画帧率',' FPS')
   band('fps','动画帧率',' FPS')
   band('visibleFps','可见更新帧率',' FPS')
@@ -240,7 +243,7 @@ function filter() {
   const ids = keys.filter(id=>{
     const v = data[id]
     return v.controller.startsWith($('client').value) &&
-      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.decoder,v.desktop,v.width+'x'+v.height,
+      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.decoder,v.desktop,v.browserDisplay,v.width+'x'+v.height,
         v.targetFps+'fps'].join(' ').toLowerCase().includes(term)
   })
   for (const id of ids) {

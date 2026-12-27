@@ -73,6 +73,9 @@ for suite do
                     measure "native${preset%/*}" "${preset%/*}" "${preset#*/}" --native
                     measure "chromium${preset%/*}" "${preset%/*}" "${preset#*/}" --headed
                 done ;;
+            refresh)
+                measure xvfb 120 30 --headed --stages --refresh
+                measure xorg120 120 30 --headed --stages --xorg120 ;;
             panels)
                 measure native 60 30 --native --panels --stages
                 measure chromium 60 30 --headed --panels --stages
