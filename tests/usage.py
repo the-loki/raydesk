@@ -18,6 +18,54 @@ def ticks(pid):
     return int(fields[11]) + int(fields[12])
 
 
+class CpuLoad:
+    """Read counters only at the ends of a timed run, without sampling other processes."""
+
+    def __init__(self, cores=None, stats=Path("/proc/stat"), group=None, now=time.monotonic):
+        self.cpus = {f"cpu{n}" for n in (cores or os.sched_getaffinity(0))}
+        self.stats = stats
+        self.group = group
+        if group is None and self.read(Path("/proc/self/cgroup")).strip() == "0::/":
+            self.group = Path("/sys/fs/cgroup")
+        self.initial = self.counters()
+        self.start = now()
+
+    @staticmethod
+    def read(path):
+        try:
+            return path.read_text()
+        except OSError:
+            return ""
+
+    def counters(self):
+        counts = {}
+        busy = {}
+        for line in self.read(self.stats).splitlines():
+            row = line.split()
+            if row and row[0] in self.cpus and len(row) >= 9:
+                # user (including guest), nice, system, IRQ, softirq and steal
+                busy[row[0]] = sum(int(row[i]) for i in (1,2,3,6,7,8))
+        if busy.keys() == self.cpus:
+            counts["busyCores"] = sum(busy.values()) / os.sysconf("SC_CLK_TCK")
+        if self.group:
+            for line in self.read(self.group/"cpu.stat").splitlines():
+                if line.startswith("usage_usec "):
+                    counts["containerCores"] = int(line.split()[1]) / 1e6
+            for line in self.read(self.group/"cpu.pressure").splitlines():
+                if line.startswith("some ") and "total=" in line:
+                    counts["pressurePct"] = int(line.split("total=")[1]) / 1e4
+        return counts
+
+    def report(self, now=time.monotonic):
+        elapsed = now() - self.start
+        delta = {key:round((value-self.initial[key])/elapsed,3)
+                 for key,value in self.counters().items()
+                 if key in self.initial and value >= self.initial[key] and elapsed > 0}
+        if "busyCores" in delta and "containerCores" in delta:
+            delta["otherCores"] = max(0,round(delta["busyCores"]-delta["containerCores"],3))
+        return delta
+
+
 class Usage:
     def __init__(self, pids):
         self.pids = {}

@@ -15,7 +15,9 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
                route="direct", ssimY={"p50":.97}, visibleFps=[59.8,60.1], fps=[54.5,58.2],
                rt={"p50":6.5,"p95":12.25,"p99":17.1,"p100":27.01})
     data = {
-        "nvenc/native":row,
+        "nvenc/native":{**row,"loadByRun":[
+            dict(containerCores=1.13,otherCores=.32,pressurePct=3.4,fps=58.2,p95=8.6),
+            dict(containerCores=1.17,otherCores=2.10,pressurePct=11.35,fps=54.5,p95=19.47)]},
         "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
                           "rt":{**row["rt"],"p95":29.6}},
         "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
@@ -41,6 +43,12 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
             expect(page.locator("#detail")).to_contain_text("12.25")
             expect(page.locator("#detail")).to_contain_text("54.5")
             expect(page.locator("#detail")).to_contain_text("4 个逻辑 CPU")
+            rows=page.locator("#detail tbody tr")
+            expect(rows).to_have_count(2,timeout=1000)
+            expect(rows.nth(0)).to_contain_text("0.32")
+            expect(rows.nth(1)).to_contain_text("11.35")
+            expect(rows.nth(1)).to_contain_text("19.47")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_label("主控端").select_option("chromium")
             expect(entries).to_have_count(1)
             expect(page.locator("#detail")).to_contain_text("29.6")

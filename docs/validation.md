@@ -285,7 +285,13 @@ done
 
 在窗口测试后加 `--stages`，观察器会额外在被控桌面读取一行像素，用按键序号记录从主控按键到被控应用重绘的时间 `toHost` 和从重绘到主控窗口可见的时间 `toViewer`。两次读取引入额外开销，分位数不能直接相加。全程由同一观察器使用单调时钟计时。
 
-`usage` 覆盖应用进程，不含 X 服务器或合成器。Chromium 合并隔离容器中测试期间持续存在的浏览器进程。每个 CPU 核满载计作 1，内存记录结束时的 RSS 和按比例分摊共享页面后的 PSS，未计入独立显存。动态桌面在按键采样期间统计，静态桌面从 3.5 秒后统计。无法读取内存分摊数据时 PSS 留空。
+`usage.host` 和 `usage.controller` 覆盖应用进程，不含 X 服务器或合成器。浏览器统计合并隔离容器中测试期间持续存在的浏览器进程。每个 CPU 核满载计作 1，内存记录结束时的 RSS 和按比例分摊共享页面后的 PSS，未计入独立显存。动态桌面在按键采样期间统计，静态桌面从 3.5 秒后统计。无法读取内存分摊数据时 PSS 留空。
+
+机器上还在跑其他工作时，可在报告中对照每轮的 CPU 负载、帧率和 P95。测试只在计时起止点读累计计数，原始值位于 `usage.system`，汇总位于 `loadByRun`。计数不可用时留空。比较负载时需保持机器、CPU 集合、编解码、场景与目标帧率一致。
+
+- `busyCores` 由 [Linux 每个 CPU 的计数](https://man7.org/linux/man-pages/man5/proc_stat.5.html)计算，仅包含允许使用的 CPU。按忙碌时间计，排除空闲和 I/O 等待。
+- `containerCores` 由 [cgroup v2 的 CPU 时间](https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu-interface-files)计算，覆盖整个测试容器，包括两端、服务、虚拟桌面和测量程序。`otherCores` 取这两项之差估算同组 CPU 上的外部负载。采样精度、系统中断和同时多线程都会影响解读。
+- `pressurePct` 取容器 [CPU 压力统计](https://docs.kernel.org/accounting/psi.html) 中 `some total` 的增量除以本轮时长，以百分比表示。容器自身的任务也会竞争 CPU。这个数值不能直接从输入延迟中扣除。
 
 ```sh
 ./dev gpu env SAMPLES=160 FPS=120 tests/perf.sh --native --scaled --stages

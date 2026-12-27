@@ -1,7 +1,7 @@
 """Measure the whole session. All displays and files live in the container."""
 from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
 from native import register
-from usage import Usage, named
+from usage import CpuLoad, Usage, named
 from results import summary, capture_rates
 from pathlib import Path
 from contextlib import closing, nullcontext, contextmanager
@@ -148,7 +148,9 @@ def browser(url,transfer):
                 transfer.verify(data)
         else:
             if OUTAGE:page.expose_function("interruptLink",interrupt_link)
+            meters=start_usage()
             data=page.evaluate(Path("tests/perf/browser.js").read_text(),COUNT)
+            data["usage"]=finish_usage(meters)
         page.screenshot(path=ART/"motion.png")
         driver.close()
         return data
@@ -267,7 +269,7 @@ def idle_quality(top):
 
 
 def start_usage():
-    return {"host":Usage(named("raydesk-host")),
+    return {"system":CpuLoad(), "host":Usage(named("raydesk-host")),
             "controller":Usage(named("raydesk" if "--native" in sys.argv else "firefox" if FIREFOX else "chromium"))}
 
 

@@ -57,6 +57,17 @@ def combined(runs):
             for role in ("host","controller"):
                 values = [r["usage"][role][metric] for r in runs]
                 result[metric][role] = None if None in values else round(median(values),3)
+        if any(r["usage"].get("system") for r in runs):
+            result["loadByRun"] = []
+            for r in runs:
+                row = dict(r["usage"].get("system",{}))
+                if r.get("rt"):
+                    latency = summary(r["rt"])
+                    row.update({key:latency[key] for key in ("p50","p95","p99")})
+                rate = r.get("distinctFps",r.get("decodeFps"))
+                if rate is not None:
+                    row["fps"] = round(rate,2)
+                result["loadByRun"].append(row)
     return result
 
 

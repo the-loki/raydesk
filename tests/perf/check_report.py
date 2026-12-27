@@ -28,6 +28,15 @@ assert summary["resizedRuns"] == 1
 assert summary["rt"]["p95"] == 90
 assert summary["ssimY"]["p50"] == .97
 assert summary["pssMiB"] == {"host":100,"controller":200}
+assert "loadByRun" not in summary
+load = combined([{**a,"usage":{**a["usage"],"system":{"otherCores":.2,"pressurePct":2.4}}},
+                 {**b,"usage":{**b["usage"],"system":{"otherCores":1.8,"pressurePct":15.}}}])
+assert [r["otherCores"] for r in load["loadByRun"]] == [.2,1.8]
+assert [r["p95"] for r in load["loadByRun"]] == [5,90]
+assert [r["fps"] for r in load["loadByRun"]] == [55,59]
+assert [r["pressurePct"] for r in load["loadByRun"]] == [2.4,15.]
+idle = combined([dict(samples=20, usage={**a["usage"], "system":{"busyCores":.3}})])
+assert idle["loadByRun"] == [{"busyCores":.3}]
 display = combined([{**a, "inputOnlyFrames":10, "visibleFps":60.0},
                     {**b, "inputOnlyFrames":1, "visibleFps":59.5}])
 assert display["fps"] == [55,59]

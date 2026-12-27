@@ -52,6 +52,12 @@ h3 { margin:23px 0 12px; font-size:15px }
 .datum.hot b,.datum.hot { color:#1949c9; font-weight:700 }
 .legend { grid-template-columns:1fr 1.3fr; border-top:1px solid #edf1f7; padding:8px 0; color:var(--muted); font-size:13px }
 .legend b { font-weight:550; text-align:right; color:#142442; overflow-wrap:anywhere }
+table { width:100%; border-collapse:collapse; text-align:right; font-size:13px; font-variant-numeric:tabular-nums }
+th,td { padding:7px 1px; border-bottom:1px solid #edf1f7 }
+th { font-weight:500; color:var(--muted) }
+td:last-child { font-weight:650; color:#1949c9 }
+th:first-child,td:first-child { text-align:left }
+@media(max-width:520px) { table { font-size:11px } }
 footer { padding:4px 0 36px; color:var(--muted); font-size:13px }
 @media(max-width:930px) {
   .layout { grid-template-columns:1fr; gap:14px; margin-top:20px }
@@ -167,6 +173,22 @@ function show(id) {
       metric('重绘到主控 P95',fmt(v.toViewer.p95)+' ms')
       add(box,'small','各段分别统计，分位数不可直接相加。')
     }
+  }
+  if (v.loadByRun) {
+    add(box,'h3','每轮 CPU 负载与反馈')
+    const table = add(box,'table')
+    const head = add(add(table,'thead'),'tr')
+    const fields = [['containerCores','容器'],['otherCores','外部'],['pressurePct','等待 %']]
+    if (v.rt) fields.push(['fps','FPS'],['p95','P95 ms'])
+    add(head,'th','轮次')
+    for (const [,label] of fields) add(head,'th',label)
+    const body = add(table,'tbody')
+    v.loadByRun.forEach((row,i) => {
+      const tr = add(body,'tr')
+      add(tr,'td',i+1)
+      for (const [key] of fields) add(tr,'td',fmt(row[key]))
+    })
+    add(box,'small','容器用量和外部负载估算均以核计，范围限于所选 CPU。等待为容器内有任务等待 CPU 的时间占比。缺失项显示为横线。')
   }
   add(box,'h3','画面与传输')
   if (v.presentedWidth) metric('窗口图像',v.presentedWidth+'×'+v.presentedHeight)
