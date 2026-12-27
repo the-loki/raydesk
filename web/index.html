@@ -37,7 +37,10 @@
         <button id="org-tab" aria-pressed="false">组织管理</button>
       </nav>
       <footer><div class="identity"><span id="avatar"></span><b id="account"></b></div>
-        <button id="logout" class="link">退出登录</button>
+        <div class="account-actions">
+          <button id="change-password" class="link">修改密码</button>
+          <button id="logout" class="link">退出登录</button>
+        </div>
       </footer>
     </aside>
     <section class="workspace" id="fleet">
@@ -108,6 +111,12 @@
       <h2 id="edit-title"></h2>
       <p id="edit-note"></p>
       <label id="edit-field"><span id="edit-label"></span><input id="edit-value" maxlength="64" autocomplete="off"></label>
+      <fieldset id="password-fields" disabled hidden>
+        <input id="edit-user" autocomplete="username" hidden>
+        <label>当前密码<input id="current-password" type="password" required maxlength="256" autocomplete="current-password"></label>
+        <label>新密码<input id="new-password" type="password" required minlength="12" maxlength="256" placeholder="至少 12 个字符" autocomplete="new-password"></label>
+        <label>确认新密码<input id="confirm-password" type="password" required maxlength="256" autocomplete="new-password"></label>
+      </fieldset>
       <p id="edit-error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" id="edit-cancel">取消</button>

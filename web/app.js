@@ -17,7 +17,7 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
     if (response.status === 204) return
     const result = await response.json().catch(() => ({}))
     if (!response.ok) {
-        throw new Error(response.status === 401 ? '用户名或密码不正确' : result.error || '请求失败，请重试')
+        throw new Error(response.status === 401 && path === 'login' ? '用户名或密码不正确' : result.error || '请求失败，请重试')
     }
     return result
 }
@@ -188,7 +188,7 @@ function showMembers(org) {
     }))
 }
 
-function edit({title, label, submit, value, note, apply, danger}) {
+function edit({title, label, submit, value, note, apply, danger, password}) {
     const dialog = $('edit')
     const input = $('edit-value')
     $('edit-title').textContent = title
@@ -196,6 +196,8 @@ function edit({title, label, submit, value, note, apply, danger}) {
     $('edit-note').hidden = !note
     $('edit-error').textContent = ''
     $('edit-field').hidden = !label
+    $('password-fields').hidden = $('password-fields').disabled = !password
+    if (password) $('edit-user').value = profile.name
     $('edit-label').textContent = label || ''
     input.required = !!label
     input.value = value || ''
@@ -220,17 +222,30 @@ function edit({title, label, submit, value, note, apply, danger}) {
     if (label) {
         input.focus()
         input.select()
-    } else $('edit-cancel').focus()
+    } else if (password) $('current-password').focus()
+    else $('edit-cancel').focus()
 }
 
 $('edit-cancel').onclick = () => $('edit').close()
 $('edit').onclose = () => {
-    $('edit-value').value = ''
+    $('edit-form').reset()
     $('edit-form').onsubmit = null
 }
 $('org').onchange = () => show(team)
 $('devices-tab').onclick = () => show(false)
 $('org-tab').onclick = () => show(true)
+$('change-password').onclick = () => edit({
+    title:'修改密码', password:true, submit:'保存并退出',
+    note:'保存后，此账号的所有主控将退出登录，正在使用的连接会断开。已配对的设备会保留。',
+    async apply() {
+        const currentPassword = $('current-password').value
+        const newPassword = $('new-password').value
+        if (newPassword !== $('confirm-password').value) throw new Error('两次输入的新密码不一致')
+        await api('password', {currentPassword, newPassword})
+        $('username').value = profile.name
+        notice('密码已修改，请重新登录')
+    },
+})
 $('create-org').onclick = () => edit({
     title:'创建组织', label:'组织名称', submit:'创建',
     apply:name => api('orgs', {name}),

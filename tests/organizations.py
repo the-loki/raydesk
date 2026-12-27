@@ -36,6 +36,50 @@ def code(page, label):
     return text
 
 
+def change_password(browser, url, active):
+    page=browser.new_page(viewport={"width":360,"height":740})
+    page.set_default_timeout(5000)
+    page.goto(url)
+
+    def login(password):
+        page.get_by_label("用户名",exact=True).fill("alice")
+        page.get_by_label("密码",exact=True).fill(password)
+        button(page,"登录").click()
+        expect(button(page,"修改密码")).to_be_visible()
+
+    old="test-passphrase-long"
+    new="  a new password for alice "
+    login(old)
+    button(page,"修改密码").click()
+    form=page.get_by_role("dialog")
+    page.screenshot(path=ART/"mobile-account.png")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    current=form.get_by_label("当前密码",exact=True)
+    current.fill(old)
+    page.keyboard.press("Escape")
+    button(page,"修改密码").click()
+    expect(current).to_have_value("")
+    current.fill("wrong password")
+    form.get_by_label("新密码",exact=True).fill(new)
+    confirm=form.get_by_label("确认新密码",exact=True)
+    confirm.fill(old)
+    button(form,"保存并退出").click()
+    expect(form.get_by_role("alert")).to_have_text("两次输入的新密码不一致")
+    confirm.fill(new)
+    button(form,"保存并退出").click()
+    expect(form.get_by_role("alert")).to_have_text("当前密码不正确")
+    expect(active.locator("#session")).to_be_visible()
+    current.fill(old)
+    button(form,"保存并退出").click()
+    expect(button(page,"登录")).to_be_visible()
+    expect(button(active,"登录")).to_be_visible(timeout=6000)
+    login(new)
+    page.locator("#org").select_option(label="设计组")
+    expect(page.get_by_role("heading",name="绘图工作站")).to_be_visible()
+    print("Password change disconnected another active browser and retained the device.")
+    return page
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         work=Path(tmp)
@@ -78,6 +122,9 @@ def main():
                     expect(member.locator("#session")).not_to_be_visible(timeout=4000)
                     expect(member.get_by_role("heading",name="绘图工作站")).not_to_be_visible()
                     button(owner,"我的设备").click()
+                    button(owner,"连接").click()
+                    pixel(owner,2)
+                    owner=change_password(browser,url,owner)
                     button(owner,"忘记 绘图工作站").click()
                     button(owner.get_by_role("dialog"),"忘记设备").click()
                     expect(owner.locator("#empty")).to_be_visible()

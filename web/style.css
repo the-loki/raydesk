@@ -51,7 +51,8 @@ footer { margin-top: auto; border-top: 1px solid var(--line); padding: 22px 4px 
 .identity { display: flex; gap: 10px; align-items: center; min-width: 0 }
 .identity b { overflow: hidden; text-overflow: ellipsis }
 #avatar { flex: none; display: grid; place-items: center; height: 34px; width: 34px; border-radius: 50%; background: #daf2f3; color: #075e68; font-size: 17px; font-weight: bold }
-footer button { flex: none }
+.account-actions { display:grid; gap:6px; flex:none }
+#password-fields { padding:0; border:0; margin:0; min-width:0 }
 .workspace { padding: 48px clamp(25px,5vw,100px); min-width: 0 }
 header { display: flex; justify-content: space-between; align-items: center; gap: 16px }
 header h1 { font-size: 26px }
