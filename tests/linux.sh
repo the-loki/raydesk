@@ -23,7 +23,7 @@ export XDG_RUNTIME_DIR=$(mktemp -d)
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/sharing.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/management.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py --fullscreen
-CYCLES=3 MAX_CONNECT_MS=1500 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/reconnect.py --native --relay
+CYCLES=3 MAX_CONNECT_MS=1500 MAX_SERVER_DELTA_MIB=8 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/reconnect.py --native --relay
 for mode in --direct --relay; do
     xvfb-run -a -s '-screen 0 800x600x24' python -u tests/browser.py "$mode"
     if [ "$mode" = --direct ]; then

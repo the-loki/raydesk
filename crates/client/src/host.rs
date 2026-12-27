@@ -74,7 +74,7 @@ pub async fn serve_once(
     // By the time we re-register, both the capture worker and the previous
     // media connection have had a chance to release their large buffers.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    tokio::task::spawn_blocking(|| unsafe { libc::malloc_trim(0) }).await?;
+    tokio::task::spawn_blocking(raydesk_shared::release_idle_memory).await?;
     events
         .send(HostEvent::Ready)
         .ok()

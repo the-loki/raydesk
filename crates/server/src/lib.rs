@@ -206,6 +206,20 @@ fn matches_password(password: &str, hash: &str) -> Result<bool> {
         .is_ok())
 }
 
+async fn password_task(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    work: impl FnOnce() -> Result<String> + Send + 'static,
+) -> Result<String> {
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let result = work();
+        raydesk_shared::release_idle_memory();
+        result
+    })
+    .await
+    .map_err(|_| INTERNAL)?
+}
+
 async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
     if app.config.signup_key.is_some() && app.config.signup_key != input.signup_key {
         return Err(Error(StatusCode::FORBIDDEN, "请向服务管理员索取注册码"));
@@ -222,13 +236,7 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
         ));
     }
     validate_password(&input.password)?;
-    let permit = app.capacity(name)?;
-    let hash = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        hash_password(&input.password)
-    })
-    .await
-    .map_err(|_| INTERNAL)??;
+    let hash = password_task(app.capacity(name)?, move || hash_password(&input.password)).await?;
     let mut db = app.db.lock().map_err(|_| INTERNAL)?;
     let tx = db.transaction()?;
     if tx.execute(
@@ -318,15 +326,13 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
         )
         .optional()?
         .ok_or(AUTH)?;
-    let checked = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    let checked = password_task(permit, move || {
         if !matches_password(&input.password, &hash)? {
             return Err(AUTH);
         }
         Ok(hash)
     })
-    .await
-    .map_err(|_| INTERNAL)??;
+    .await?;
     let db = app.db.lock().map_err(|_| INTERNAL)?;
     // A concurrent password change can complete while verification runs.
     if !db.query_row(
@@ -366,16 +372,13 @@ async fn change_password(
     if input.current_password == input.new_password {
         return Err(Error(StatusCode::BAD_REQUEST, "新密码应与当前密码不同"));
     }
-    let permit = app.capacity(&name)?;
-    let replacement = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    let replacement = password_task(app.capacity(&name)?, move || {
         if !matches_password(&input.current_password, &hash)? {
             return Err(Error(StatusCode::FORBIDDEN, "当前密码不正确"));
         }
         hash_password(&input.new_password)
     })
-    .await
-    .map_err(|_| INTERNAL)??;
+    .await?;
     let mut db = app.db.lock().map_err(|_| INTERNAL)?;
     let tx = db.transaction()?;
     if account(&tx, &headers)? != id {

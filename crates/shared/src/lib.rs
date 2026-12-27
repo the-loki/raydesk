@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+/// Called on a blocking worker once a short-lived, large allocation is gone.
+pub fn release_idle_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: glibc trims only unused allocator pages and takes no pointers.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Profile {
     pub id: i64,

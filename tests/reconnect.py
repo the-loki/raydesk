@@ -20,6 +20,10 @@ def sample(pids):
         root = Path(f"/proc/{pid}")
         result[role]["handles"] = len(list((root/"fd").iterdir()))
         result[role]["threads"] = len(list((root/"task").iterdir()))
+        if result[role]["pssMiB"] is not None:
+            for line in (root/"smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss_Anon:"):
+                    result[role]["anonymousMiB"] = round(int(line.split()[1])/1024,1)
     return result
 
 
@@ -55,6 +59,8 @@ def verify(report):
     before=report["serverBefore"]
     after=report["serverAfter"]
     assert after["handles"]<=before["handles"]+1, (before,after)
+    if limit:=os.getenv("MAX_SERVER_DELTA_MIB"):
+        assert after["pssMiB"]-before["pssMiB"]<=float(limit),(before,after)
     if os.getenv("MAX_CONNECT_MS"):
         delay=median(s["connectMs"] for s in report["sessions"])
         assert delay<=float(os.environ["MAX_CONNECT_MS"]), f"Slow connection setup: {delay} ms"
