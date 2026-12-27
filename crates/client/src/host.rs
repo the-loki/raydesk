@@ -323,11 +323,15 @@ async fn stream(
                     repair_channel = feedback.repair.try_recv().ok();
                 }
                 let repair = repair_channel.as_ref().filter(|_| Instant::now() < repair_until);
-                // Large pictures can overflow the UDP buffer of the native viewer.
-                // Leave browser delivery and the first batch of each picture unpaced.
+                // Large bursts can overflow a native viewer or TURN server's UDP buffer.
+                // Only check the active ICE path for multi-batch browser frames.
+                const BATCH: usize = 2 * repair::BLOCK;
+                let picture = packets.packetize(&sample.data, 0)?;
+                let pace = picture.len() > BATCH && (repair_channel.is_some()
+                    || peer::uses_relay(sender.transport().ice_transport()).await.unwrap_or(true));
                 let mut next_burst = Instant::now();
-                for burst in packets.packetize(&sample.data, 0)?.chunks(2 * repair::BLOCK) {
-                    if repair_channel.is_some() && Instant::now() < next_burst {
+                for burst in picture.chunks(BATCH) {
+                    if pace && Instant::now() < next_burst {
                         tokio::time::sleep_until(next_burst.into()).await;
                     }
                     next_burst = Instant::now() + Duration::from_millis(1);

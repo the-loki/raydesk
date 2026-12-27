@@ -3,7 +3,12 @@ mod video;
 
 use crate::input_wire;
 use crate::{
-    api::User, codec::Captured, peer::Peer, platform::Input, signal::Signal, transfer::wire::Wire,
+    api::User,
+    codec::Captured,
+    peer::{self, Peer},
+    platform::Input,
+    signal::Signal,
+    transfer::wire::Wire,
 };
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -17,7 +22,6 @@ use tokio::time::{Instant, timeout};
 use tokio_util::task::AbortOnDropHandle;
 use webrtc::{
     data_channel::{RTCDataChannel, data_channel_init::RTCDataChannelInit},
-    ice_transport::ice_candidate_type::RTCIceCandidateType,
     rtp_transceiver::{
         RTCRtpTransceiverInit, rtp_codec::RTPCodecType,
         rtp_transceiver_direction::RTCRtpTransceiverDirection,
@@ -238,14 +242,9 @@ impl Session {
                 tokio::try_join!(ready.0, ready.1, ready.2)
             })
             .await??;
-            let pair = pc
-                .sctp()
-                .transport()
-                .ice_transport()
-                .get_selected_candidate_pair()
+            let relay = peer::uses_relay(pc.sctp().transport().ice_transport())
                 .await
                 .context("没有可用的连接路径")?;
-            let relay = [pair.local.typ, pair.remote.typ].contains(&RTCIceCandidateType::Relay);
             let _ = self.events.send(Event::Ready { relay });
             let mut files = AbortOnDropHandle::new(tokio::spawn(wire.client(
                 inbox,

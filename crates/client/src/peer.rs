@@ -10,7 +10,10 @@ use webrtc::{
         media_engine::{MIME_TYPE_H264, MediaEngine},
         setting_engine::SettingEngine,
     },
-    ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
+    ice_transport::{
+        RTCIceTransport, ice_candidate::RTCIceCandidateInit,
+        ice_candidate_type::RTCIceCandidateType, ice_server::RTCIceServer,
+    },
     interceptor::{
         nack::responder::Responder,
         registry::Registry,
@@ -43,6 +46,11 @@ pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
         clock_rate: 90000,
         ..Default::default()
     }
+}
+
+pub(crate) async fn uses_relay(transport: &RTCIceTransport) -> Option<bool> {
+    let pair = transport.get_selected_candidate_pair().await?;
+    Some([pair.local.typ, pair.remote.typ].contains(&RTCIceCandidateType::Relay))
 }
 
 pub(crate) struct Remote {
