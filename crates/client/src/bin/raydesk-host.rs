@@ -4,9 +4,8 @@ use raydesk_client::{
     api::{Machine, Server, machine_path},
     host::{self, HostEvent, HostOptions},
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
     sync::mpsc,
     time::{Duration, sleep},
 };
@@ -51,6 +50,23 @@ enum Action {
         #[arg(long)]
         cpu: bool,
     },
+}
+
+// A blocking terminal read must not keep the async runtime alive on Ctrl+C.
+fn answers(unattended: bool) -> mpsc::Receiver<(Instant, bool)> {
+    let (tx, rx) = mpsc::channel(8);
+    if !unattended {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines() {
+                let Ok(line) = line else { break };
+                if tx.is_closed() {
+                    break;
+                }
+                let _ = tx.try_send((Instant::now(), line.trim() == "yes"));
+            }
+        });
+    }
+    rx
 }
 
 #[tokio::main(worker_threads = 3)]
@@ -109,38 +125,48 @@ async fn main() -> Result<()> {
                     "每次连接均需确认"
                 }
             );
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            let mut lines = BufReader::new(tokio::io::stdin()).lines();
-            loop {
-                let session = host::serve_once(&machine, options.clone(), tx.clone());
-                tokio::pin!(session);
-                let mut pending = None;
-                let result = loop {
-                    tokio::select! {
-                        result=&mut session=>break result,
-                        Some(event)=rx.recv()=>match event {
-                            HostEvent::Ready=>eprintln!("已上线，等待连接"),
-                            HostEvent::Request{user,reply}=>{
-                                eprintln!("「{user}」请求控制桌面、交换剪贴板和文件。输入 yes 允许本次连接，其他输入拒绝。");
-                                pending=Some(reply)
-                            }
-                            HostEvent::Active(user)=>eprintln!("正在与「{user}」共享桌面"),
-                        },
-                        line=lines.next_line(),if pending.is_some()=>{
-                            let _=pending.take().unwrap().send(line?.is_some_and(|s|s.trim()=="yes"));
-                        }
-                        _=tokio::signal::ctrl_c()=>return Ok(()),
-                    }
-                };
-                if let Err(err) = result {
-                    eprintln!("连接结束，{err:#}");
-                    sleep(Duration::from_secs(3)).await;
-                } else {
-                    eprintln!("已断开");
-                    sleep(Duration::from_millis(250)).await;
-                }
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => result?,
+                _ = share(&machine, options) => {},
             }
         }
     }
     Ok(())
+}
+
+async fn share(machine: &Machine, options: HostOptions) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut lines = answers(options.unattended);
+    loop {
+        let session = host::serve_once(machine, options.clone(), tx.clone());
+        tokio::pin!(session);
+        let mut pending = None;
+        let result = loop {
+            tokio::select! {
+                result=&mut session=>break result,
+                Some(event)=rx.recv()=>match event {
+                    HostEvent::Ready=>eprintln!("已上线，等待连接"),
+                    HostEvent::Request{user,reply}=>{
+                        pending=Some((Instant::now(),reply));
+                        eprintln!("「{user}」请求控制桌面、交换剪贴板和文件。输入 yes 允许本次连接，其他输入拒绝。");
+                    }
+                    HostEvent::Active(user)=>eprintln!("正在与「{user}」共享桌面"),
+                },
+                line=lines.recv(),if pending.is_some()=>{
+                    if line.is_some_and(|(time,_)| time < pending.as_ref().unwrap().0) {
+                        continue;
+                    }
+                    let (_,reply)=pending.take().unwrap();
+                    let _=reply.send(line.is_some_and(|(_,allow)|allow));
+                }
+            }
+        };
+        if let Err(err) = result {
+            eprintln!("连接结束，{err:#}");
+            sleep(Duration::from_secs(3)).await;
+        } else {
+            eprintln!("已断开");
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
 }
