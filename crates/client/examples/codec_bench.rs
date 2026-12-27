@@ -10,32 +10,39 @@ fn main() -> Result<()> {
         Some("cpu") => Acceleration::Software,
         _ => Acceleration::Auto,
     };
-    let scale = if std::env::args().any(|arg| arg == "--half") {
+    let factor = if std::env::args().any(|arg| arg == "--4k") {
         2
     } else {
         1
     };
-    let (width, height) = (1920 / scale, 1080 / scale);
-    let mut enc = Encoder::new(1920, 1080, 60, 30_000_000, backend)?;
+    let (w, h) = (1920 * factor, 1080 * factor);
+    let (width, height) = if std::env::args().any(|arg| arg == "--window") {
+        (1040, 585)
+    } else if std::env::args().any(|arg| arg == "--half") {
+        (w / 2, h / 2)
+    } else {
+        (w, h)
+    };
+    let mut enc = Encoder::new(w, h, 60, 30_000_000, backend)?;
     let mut dec = Decoder::new()?;
-    let mut pixels = vec![255; 1920 * 1080 * 4];
+    let mut pixels = vec![255; (w * h * 4) as usize];
     let mut encode = Vec::new();
     let mut decode = Vec::new();
     for (n, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (n % 1920, n / 1920);
+        let (x, y) = (n % w as usize, n / w as usize);
         pixel[..3].copy_from_slice(&[(x / 8) as u8, (y / 5) as u8, ((x ^ y) / 9) as u8]);
     }
     let mut size = 0;
     for i in 0..630 {
         pixels.rotate_left(32 * 4);
-        let col = (i * 12) % 1440;
-        for y in 320..640 {
-            let offset = (y * 1920 + col) * 4;
+        let col = (i * 12) % (w - 480);
+        for y in 320 * factor..640 * factor {
+            let offset = ((y * w + col) * 4) as usize;
             pixels[offset..offset + 480 * 4].fill(if i % 2 == 0 { 0 } else { 255 });
         }
         let frame = Captured {
-            width: 1920,
-            height: 1080,
+            width: w,
+            height: h,
             bgra: pixels.clone().into(),
         };
         let a = Instant::now();
@@ -46,7 +53,7 @@ fn main() -> Result<()> {
             .expect("frame delayed");
         let c = Instant::now();
         ensure!(out.width == width && out.height == height);
-        let center = out.bgra[(480 * width as usize + col + 240) / scale as usize * 4];
+        let center = out.bgra[((height / 2 * width + (col + 240) * width / w) * 4) as usize];
         ensure!(
             if i % 2 == 0 {
                 center < 16
@@ -62,7 +69,7 @@ fn main() -> Result<()> {
         }
     }
     println!(
-        "{} 1920x1080 to {width}x{height} 60 Hz 600 frames {:.2} Mbit/s",
+        "{} {w}x{h} to {width}x{height} 60 Hz 600 frames {:.2} Mbit/s",
         enc.backend,
         size as f64 * 8. / 10_000_000.
     );

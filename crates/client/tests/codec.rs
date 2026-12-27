@@ -1,4 +1,4 @@
-use raydesk_client::codec::{Acceleration, Captured, Decoder, Encoder};
+use raydesk_client::codec::{Acceleration, Captured, Decoder, Encoder, Frame};
 
 fn sample(width: u32, height: u32, red: bool) -> Captured {
     let rgb = if red {
@@ -74,8 +74,66 @@ fn decoding_for_a_window_tracks_its_size_without_enlarging_the_source() {
     }
 }
 
+// Independent area reference over the decoded pixels, including color loss in the codec.
+fn area_pixel(source: &Frame, scaled: &Frame, x: u32, y: u32) -> [u8; 4] {
+    let x0 = f64::from(x) * f64::from(source.width) / f64::from(scaled.width);
+    let x1 = f64::from(x + 1) * f64::from(source.width) / f64::from(scaled.width);
+    let y0 = f64::from(y) * f64::from(source.height) / f64::from(scaled.height);
+    let y1 = f64::from(y + 1) * f64::from(source.height) / f64::from(scaled.height);
+    let mut sum = [0.; 4];
+    for j in y0.floor() as u32..y1.ceil() as u32 {
+        for i in x0.floor() as u32..x1.ceil() as u32 {
+            let w = x1.min(f64::from(i + 1)) - x0.max(f64::from(i));
+            let h = y1.min(f64::from(j + 1)) - y0.max(f64::from(j));
+            let offset = ((j * source.width + i) * 4) as usize;
+            for (value, sample) in sum.iter_mut().zip(&source.bgra[offset..offset + 4]) {
+                *value += w * h * f64::from(*sample);
+            }
+        }
+    }
+    sum.map(|v| (v / ((x1 - x0) * (y1 - y0))).round() as u8)
+}
+
 #[test]
-fn half_size_output_averages_lines_and_preserves_chroma_on_padded_rows() {
+fn a_window_with_fractional_scaling_preserves_fine_rows() {
+    let (width, height) = (638, 478);
+    let mut encoder = Encoder::new(width, height, 60, 15_000_000, Acceleration::Software).unwrap();
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        let level = if y % 2 == 0 { 48 } else { 208 };
+        pixels.extend([level, level, level, 255].repeat(width as usize));
+    }
+    let data = encoder
+        .encode(
+            &Captured {
+                width,
+                height,
+                bgra: pixels.into(),
+            },
+            true,
+        )
+        .unwrap();
+    let original = Decoder::new().unwrap().decode(&data).unwrap().unwrap();
+    for limit in [347, 205, 81] {
+        let scaled = Decoder::new()
+            .unwrap()
+            .decode_to_fit(&data, limit, limit)
+            .unwrap()
+            .unwrap();
+        assert_eq!(scaled.width, limit);
+        for y in 0..scaled.height {
+            let expected = area_pixel(&original, &scaled, 0, y)[0];
+            let actual = scaled.bgra[(y * limit * 4) as usize];
+            assert!(
+                expected.abs_diff(actual) <= 6,
+                "width {limit} row {y}: expected {expected}, got {actual}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scaled_output_averages_lines_and_preserves_chroma_on_padded_rows() {
     let (width, height) = (638, 478);
     let mut enc = Encoder::new(width, height, 60, 15_000_000, Acceleration::Software).unwrap();
     let mut pixels = Vec::new();
@@ -112,6 +170,26 @@ fn half_size_output_averages_lines_and_preserves_chroma_on_padded_rows() {
                 color.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 10),
                 "{color:?}"
             );
+        }
+    }
+    let source = Decoder::new().unwrap().decode(&data).unwrap().unwrap();
+    for width in [205, 347, 601] {
+        let frame = Decoder::new()
+            .unwrap()
+            .decode_to_fit(&data, width, height)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.width, width);
+        for y in 0..frame.height {
+            for x in [0, width - 1] {
+                let expected = area_pixel(&source, &frame, x, y);
+                let start = ((y * width + x) * 4) as usize;
+                let actual = &frame.bgra[start..start + 4];
+                assert!(
+                    actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 6),
+                    "{width} at {x},{y}: expected {expected:?}, got {actual:?}"
+                );
+            }
         }
     }
 }
