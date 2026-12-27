@@ -152,7 +152,9 @@ for suite do
                 done ;;
             repaint)
                 measure native 60 15 --native --repaint --stages
-                measure chromium 60 15 --headed --repaint --stages ;;
+                measure chromium 60 15 --headed --repaint --stages
+                VIDEO_SIZE=3840x2160 SOURCE_HZ=60 measure native4k 60 30 --native --repaint --stages
+                VIDEO_SIZE=3840x2160 SOURCE_HZ=60 measure chromium4k 60 30 --headed --repaint --stages ;;
             idle)
                 measure native 60 15 --idle --long --native
                 measure chromium 60 15 --idle --long --headed ;;
