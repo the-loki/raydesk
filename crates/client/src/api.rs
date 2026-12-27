@@ -162,14 +162,21 @@ impl Server {
 
 impl User {
     pub async fn profile(&self) -> Result<Profile> {
+        self.current_profile().await?.context("请重新登录")
+    }
+
+    pub async fn current_profile(&self) -> Result<Option<Profile>> {
         let res = self
             .server
             .client
-            .get(format!("{}/api/me", self.server.origin))
+            .get(format!("{}/api/session", self.server.origin))
             .header(header::COOKIE, &self.cookie)
             .send()
             .await?;
-        Ok(checked(res).await?.json().await?)
+        if res.status() == 204 {
+            return Ok(None);
+        }
+        Ok(Some(checked(res).await?.json().await?))
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Value> {

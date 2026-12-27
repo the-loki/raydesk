@@ -11,6 +11,12 @@
 
 性能目标参考 [Parsec 的延迟指南](https://support.parsec.app/hc/en-us/articles/32381352822804-Troubleshooting-Lag-Latency-and-Quality-Issues) 和[帧间隔测试条件](https://parsec.app/blog/steam-in-home-streaming-latency-test-versus-parsec-7884144b29f1)。首轮以 1920×1080、60 fps、最高 30 Mbit/s 为参照，单帧编码和解码分别争取低于 15 ms。记录分位数，单独报告输入到远端图像返回的时间。分项过线不能替代同条件实机对照。
 
+## 登录与本地确认
+
+`tests/organizations.py` 在独立 Chromium 用户配置中实际注册、邀请和移除成员，切换控制者，再从手机尺寸的视口改密。原连接必须断开，已配对的机器应在重新登录后保留。`tests/management.py` 覆盖 GPUI 的改密、重新登录和另一台主控改密时的退出。被控程序在会话结束后重新登记，信令服务在机器短暂离线时最多等待 1 秒，遇到占用立即返回。
+
+`tests/consent.py` 检查终端逐次确认、丢弃提前输入的答复，以及等待确认或离线重试时用 Ctrl+C 停止。终端读取使用独立线程，避免[标准输入的阻塞读取拖住运行时退出](https://docs.rs/tokio/latest/tokio/io/fn.stdin.html)。
+
 ## 复测 1080p 动态桌面
 
 先在容器执行 `./dev cargo build --release --locked --workspace`，再单独运行下列命令。结果保存在 `target/qa/`，包含每次观测的原始毫秒数、分位数和截图。默认采样 100 次，使用 `env SAMPLES=300` 放在 `tests/perf.sh` 前可延长采样。不同实验请依次运行，避免相互争抢资源。

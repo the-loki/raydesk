@@ -1,5 +1,7 @@
 """Drive organization and remembered-machine management in the native UI."""
 import subprocess as sp
+import os
+from PIL import ImageGrab
 import tempfile
 import time
 from browser import BIN, process, server, sync_playwright, wait_for
@@ -92,3 +94,28 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         wait_for(lambda: len(orgs()) == 3, 5)
         assert next(o for o in orgs() if o["id"]==2)["role"]=="member"
         print("Native join passed.")
+
+        def signed_out():
+            rgb=ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((79,210))
+            return rgb[0]<50 and rgb[1]<60 and rgb[2]>70
+
+        time.sleep(.4)
+        click(132,668)
+        screenshot("change-password")
+        new=" new passphrase for alice "
+        xdo("type", "test-passphrase-long")
+        xdo("key", "Tab")
+        xdo("type", new)
+        xdo("key", "Tab")
+        xdo("type", new)
+        xdo("key", "Return")
+        wait_for(lambda: owner.get("/api/me").status == 401, 4)
+        wait_for(signed_out, 3)
+        xdo("type", new)
+        xdo("key", "Return")
+        wait_for(lambda: not signed_out(), 4)
+        assert owner.post("/api/login",data={"name":"alice","password":new}).ok
+        assert len(orgs()) == 3
+        assert owner.post("/api/password",data={"currentPassword":new,"newPassword":"replaced passphrase"}).ok
+        wait_for(signed_out, 6)
+        print("Native password change, re-login and logout from another controller passed.")

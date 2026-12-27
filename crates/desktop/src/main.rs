@@ -129,7 +129,7 @@ impl Desk {
             cx.notify()
         })
         .detach();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(w, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let Ok(account) = this.update(cx, |s, _| {
@@ -147,11 +147,16 @@ impl Desk {
                     break;
                 };
                 if let Some((user, revision)) = account
-                    && let Ok(Ok(data)) = tokio::spawn(async move { user.profile().await }).await
+                    && let Ok(Ok(data)) =
+                        tokio::spawn(async move { user.current_profile().await }).await
                 {
-                    let _ = this.update(cx, |s, cx| {
+                    let _ = this.update_in(cx, |s, w, cx| {
                         if s.revision == revision {
-                            s.update_profile(data, None);
+                            if let Some(data) = data {
+                                s.update_profile(data, None);
+                            } else if !s.busy && s.sharing.is_none() && s.remote.is_none() {
+                                s.signed_out("登录已失效，请重新登录", w, cx);
+                            }
                             cx.notify()
                         }
                     });
@@ -226,13 +231,33 @@ impl Desk {
                 let _ = user.logout().await;
             });
         }
-        self.status.clear();
+        self.signed_out("", w, cx);
+    }
+
+    fn signed_out(&mut self, message: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.account = None;
+        self.status = message.into();
         self.org = 0;
         self.management = false;
         self.dialog = None;
         self.revision += 1;
         self.registering = false;
-        self.user.read(cx).focus_handle().focus(w, cx);
+        let focus = if message.is_empty() {
+            &self.user
+        } else {
+            &self.password
+        };
+        focus.read(cx).focus_handle().focus(w, cx);
+    }
+
+    fn tab(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let here = fields
+            .iter()
+            .position(|f| f.read(cx).active(w))
+            .unwrap_or(0);
+        let next = (here + if reverse { fields.len() - 1 } else { 1 }) % fields.len();
+        fields[next].read(cx).focus_handle().focus(w, cx);
+        w.prevent_default();
     }
 
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
@@ -271,19 +296,7 @@ impl Desk {
                 if self.registering {
                     fields.push(&self.signup)
                 }
-                let here = fields
-                    .iter()
-                    .position(|f| f.read(cx).active(w))
-                    .unwrap_or(0);
-                let next = (here
-                    + if k.modifiers.shift {
-                        fields.len() - 1
-                    } else {
-                        1
-                    })
-                    % fields.len();
-                fields[next].read(cx).focus_handle().focus(w, cx);
-                w.prevent_default();
+                Self::tab(&fields, k.modifiers.shift, w, cx);
             }
             (None, "enter") => self.auth(w, cx),
             (Some((_, p)), "enter") if !e.is_held && !self.management => {

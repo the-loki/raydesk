@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone)]
 enum Action {
+    Password,
     Create,
     Join,
     Invite(i64),
@@ -15,7 +16,7 @@ enum Action {
 
 pub(super) struct Dialog {
     action: Action,
-    input: Option<Entity<Field>>,
+    fields: Vec<Entity<Field>>,
     code: Option<String>,
 }
 
@@ -35,13 +36,16 @@ impl Desk {
     }
 
     fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
-        let input = match &action {
-            Action::Create => Some(Field::new("组织名称", String::new(), false, cx)),
-            Action::Join => Some(Field::new("一次性邀请码", String::new(), true, cx)),
-            Action::Rename(device) => Some(Field::new("设备名称", device.name.clone(), false, cx)),
-            _ => None,
+        let fields = match &action {
+            Action::Password => ["当前密码", "新密码，至少 12 个字符", "确认新密码"]
+                .map(|label| Field::new(label, String::new(), true, cx))
+                .into(),
+            Action::Create => vec![Field::new("组织名称", String::new(), false, cx)],
+            Action::Join => vec![Field::new("一次性邀请码", String::new(), true, cx)],
+            Action::Rename(device) => vec![Field::new("设备名称", device.name.clone(), false, cx)],
+            _ => Vec::new(),
         };
-        if let Some(input) = &input {
+        if let Some(input) = fields.first() {
             input.read(cx).focus_handle().focus(w, cx);
         } else {
             self.focus.focus(w, cx)
@@ -51,7 +55,7 @@ impl Desk {
         let issue = matches!(action, Action::Invite(_) | Action::Pair(_));
         self.dialog = Some(Dialog {
             action,
-            input,
+            fields,
             code: None,
         });
         if issue {
@@ -79,7 +83,15 @@ impl Desk {
         match k.key.as_str() {
             "escape" => self.dismiss(w, cx),
             "c" if k.modifiers.control => self.copy_code(w, cx),
-            "enter" if self.dialog.as_ref().is_some_and(|d| d.input.is_some()) => {
+            "tab" => {
+                if let Some(dialog) = &self.dialog
+                    && !dialog.fields.is_empty()
+                {
+                    let fields: Vec<_> = dialog.fields.iter().collect();
+                    Self::tab(&fields, k.modifiers.shift, w, cx);
+                }
+            }
+            "enter" if self.dialog.as_ref().is_some_and(|d| !d.fields.is_empty()) => {
                 self.submit(w, cx)
             }
             _ => return,
@@ -94,15 +106,30 @@ impl Desk {
         if self.busy {
             return;
         }
-        let value = dialog
-            .input
-            .as_ref()
-            .map(|f| f.read(cx).value.trim().to_owned())
+        let password = matches!(dialog.action, Action::Password);
+        let mut value = dialog
+            .fields
+            .first()
+            .map(|f| f.read(cx).value.as_str())
             .unwrap_or_default();
-        if dialog.input.is_some() && value.is_empty() {
+        if !password {
+            value = value.trim();
+        }
+        if !dialog.fields.is_empty() && value.is_empty() {
             self.status = "请填写完整信息".into();
             return;
         }
+        let new_password = if password {
+            let new = &dialog.fields[1].read(cx).value;
+            if new != &dialog.fields[2].read(cx).value {
+                self.status = "两次输入的新密码不一致".into();
+                return;
+            }
+            Some(new.clone())
+        } else {
+            None
+        };
+        let value = value.to_owned();
         self.busy = true;
         self.status.clear();
         self.focus.focus(w, cx);
@@ -110,6 +137,13 @@ impl Desk {
         let user = user.clone();
         let task = tokio::spawn(async move {
             let response = match action {
+                Action::Password => {
+                    user.post(
+                        "/api/password",
+                        json!({"currentPassword":value,"newPassword":new_password}),
+                    )
+                    .await?
+                }
                 Action::Create => user.post("/api/orgs", json!({"name":value})).await?,
                 Action::Join => user.post("/api/join", json!({"code":value})).await?,
                 Action::Rename(device) => {
@@ -138,7 +172,7 @@ impl Desk {
                 }
             };
             // A successful mutation must not be retried if only the refresh failed.
-            let profile = if response["code"].is_string() {
+            let profile = if password || response["code"].is_string() {
                 None
             } else {
                 user.profile().await.ok()
@@ -150,6 +184,7 @@ impl Desk {
             let _ = this.update_in(cx, |s, w, cx| {
                 s.busy = false;
                 match result {
+                    Ok(_) if password => s.signed_out("密码已修改，请重新登录", w, cx),
                     Ok((response, profile)) => {
                         if let (Some(dialog), Some(code)) =
                             (&mut s.dialog, response["code"].as_str())
@@ -166,7 +201,7 @@ impl Desk {
                     }
                     Err(e) => {
                         s.status = e.to_string();
-                        if let Some(input) = s.dialog.as_ref().and_then(|d| d.input.as_ref()) {
+                        if let Some(input) = s.dialog.as_ref().and_then(|d| d.fields.first()) {
                             input.read(cx).focus_handle().focus(w, cx)
                         }
                     }
@@ -219,8 +254,19 @@ impl Desk {
             .child(
                 row()
                     .justify_between()
-                    .child(label(p.name.clone()).truncate())
-                    .child(button("logout", "退出", false, cx, Self::logout).bg(white())),
+                    .child(label(p.name.clone()).min_w_0().flex_1().truncate())
+                    .child(
+                        button("password", "修改密码", false, cx, |s, w, cx| {
+                            s.edit(Action::Password, w, cx)
+                        })
+                        .bg(white())
+                        .px_1(),
+                    )
+                    .child(
+                        button("logout", "退出", false, cx, Self::logout)
+                            .bg(white())
+                            .px_1(),
+                    ),
             );
         let mut content = col().flex_1().min_w_0().h_full().p_8().gap_5();
         if let Some(org) = p.orgs.get(self.org) {
@@ -429,6 +475,12 @@ impl Desk {
 impl Dialog {
     pub(super) fn render(&self, status: &str, busy: bool, cx: &Context<Desk>) -> Div {
         let (title, hint, confirm) = match &self.action {
+            Action::Password => (
+                "修改密码",
+                "保存后，此账号的所有主控将退出登录，正在使用的连接会断开。已配对的设备会保留。"
+                    .into(),
+                "保存并退出",
+            ),
             Action::Create => (
                 "创建组织",
                 "为一组成员和设备创建独立的工作空间。".into(),
@@ -471,7 +523,7 @@ impl Dialog {
             .border_color(rgb(LINE))
             .child(heading(title))
             .child(label(hint));
-        if let Some(input) = &self.input {
+        for input in &self.fields {
             card = card.child(input.clone());
         }
         if let Some(code) = &self.code {
