@@ -338,6 +338,20 @@ tests/packages.sh 13
 
 打包器从当前锁文件对应的目标依赖图提取组件名称、版本、上游地址和本地附带的授权文本。安装包测试解包后比对文件摘要和依赖。独立环境使用精简的 Debian 系镜像，安装 X11 测试依赖和本地产物，检查桌面文件与服务单元。运行时只挂载测试脚本和输出目录，调用 `/usr/bin` 中的程序。测试网络无公网出口，保留 ICE 需要的非回环接口。
 
+### 离线安装页和完整压缩包
+
+所有平台、轻量版、服务镜像包和实测结果都准备好后，可以额外生成完整压缩包。将已检查的原始记录单独整理为 `dist/raydesk-版本-tests.zip`，隐藏含凭据的截图、环境和日志。下面的示例只收入汇总数据。
+
+```sh
+version=$(./dev python deploy/package.py version)
+./dev python tests/report.py target/qa/benchmarks/combined.json "dist/raydesk-$version-report.html"
+test -f "dist/raydesk-$version-tests.zip" || ./dev python -m zipfile -c "dist/raydesk-$version-tests.zip" target/qa/benchmarks/combined.json
+./dev python deploy/assemble.py
+./dev python tests/delivery.py dist
+```
+
+打开 `dist/index.html` 可以按系统选择安装包。完整压缩包以 `-all.zip` 结尾，只装入预先列明的文件。旁边的 `.sha256` 用于核对整个包，包内的 `SHA256SUMS` 用于核对各文件。校验和可以发现字节差异，不能代替可信分发。测试会在断网的 Chromium 中打开安装页并核对下载项与归档内容。
+
 ## X11 桌面实测
 
 ```sh

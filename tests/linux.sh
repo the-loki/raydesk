@@ -8,6 +8,7 @@ PYTHONPATH=tests python tests/perf/check_quality.py
 PYTHONPATH=tests python tests/perf/check_usage.py
 PYTHONPATH=tests python tests/perf/check_report.py
 python tests/perf/check_report_ui.py
+python tests/delivery.py
 tests/init.sh
 xvfb-run -a cargo test -p raydesk --locked direct_frame_remains_read_only -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
