@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Raydesk · 远程桌面性能实测</title>
+<style>
+* { box-sizing:border-box }
+:root { color:#142442; background:#f5f8fc; font:14px/1.6 system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums; --line:#dce4f0; --muted:#546986; --blue:#2452d6 }
+body,h1,h2,p { margin:0 }
+header,article,aside { background:white; border:1px solid var(--line) }
+header { border-width:0 0 1px }
+main,.brand { width:min(1180px,92%); margin:auto }
+.brand { height:68px; display:flex; align-items:center; gap:10px; font-size:20px; font-weight:700 }
+.brand svg { width:32px }
+.brand span { margin-left:auto; color:var(--muted); font-weight:500; font-size:13px }
+h1 { font-size:clamp(25px,3vw,34px); letter-spacing:-.04em; margin:32px 0 6px }
+p,small { color:var(--muted) }
+small { display:block; font-size:12px; overflow-wrap:anywhere }
+main>p { max-width:850px }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.08fr); align-items:start; gap:20px; margin:26px 0 20px }
+article,aside { border-radius:18px; overflow:hidden }
+form, .head, #rows button, .datum, .legend { display:grid; align-items:center; gap:10px }
+form { grid-template-columns:minmax(0,1fr) auto auto; padding:18px }
+button,input,select { font:inherit; color:inherit; background:white; border:0; min-width:0 }
+button,select { cursor:pointer }
+input,select { border:1px solid #cbd6e7; border-radius:9px; padding:8px 10px; height:40px }
+:focus-visible { outline:2px solid var(--blue); outline-offset:-2px }
+button[type=reset] { color:var(--blue); padding:0 }
+.head,#rows button { grid-template-columns:minmax(0,1fr) 102px 86px; text-align:right; width:100%; padding:14px 18px }
+.head { background:#f5f8fc; padding-block:9px; color:var(--muted); font-size:12px }
+.head span:first-child,#rows button span { text-align:left }
+#rows { max-height:min(68vh,780px); min-height:125px; overflow-y:auto; scrollbar-width:thin }
+#rows button { border-top:1px solid #e9eef6; font-size:13px }
+#rows button:hover { background:#f7faff }
+#rows button[aria-pressed=true] { background:#eaf1ff; box-shadow:inset 3px 0 var(--blue); color:#153fa8 }
+#rows b { font-size:14px }
+#rows small { margin-top:3px }
+#rows i { font-style:normal }
+#rows p { padding:22px }
+#detail { padding:23px 26px }
+h2 { font-size:21px; line-height:1.4; overflow-wrap:anywhere }
+h3 { margin:23px 0 12px; font-size:15px }
+#detail>small { margin:3px 0 15px }
+#detail>p { font-size:13px }
+.bars { margin-top:14px }
+.datum { grid-template-columns:38px minmax(0,1fr) 90px; margin:8px 0; color:var(--muted); font-size:13px }
+.datum i { background:#edf2f9; border-radius:4px; height:11px }
+.datum i span { display:block; height:100%; background:#98b5f9; border-radius:inherit }
+.datum b { font-weight:600; text-align:right; color:#203558 }
+.datum.hot i span { background:var(--blue) }
+.datum.hot b,.datum.hot { color:#1949c9; font-weight:700 }
+.legend { grid-template-columns:1fr 1.3fr; border-top:1px solid #edf1f7; padding:8px 0; color:var(--muted); font-size:13px }
+.legend b { font-weight:550; text-align:right; color:#142442; overflow-wrap:anywhere }
+footer { padding:4px 0 36px; color:var(--muted); font-size:13px }
+@media(max-width:930px) {
+  .layout { grid-template-columns:1fr; gap:14px; margin-top:20px }
+  #rows { max-height:32vh }
+  .brand { height:56px; font-size:17px }
+  .brand svg { width:27px }
+  .brand span { font-size:12px }
+  h1 { margin-top:17px }
+  form { padding:12px; gap:7px }
+  input,select { padding-inline:5px }
+  button[type=reset],select { font-size:12px }
+  #detail { padding:17px }
+  .head,#rows button { grid-template-columns:minmax(0,1fr) 82px 67px; gap:5px; padding:10px }
+  #rows button,#rows b { font-size:12px }
+  #rows small { font-size:11px }
+  .head { font-size:11px }
+  h2 { font-size:18px }
+}
+</style>
+<header><div class="brand"><!--logo-->Raydesk <span>Linux 容器测试 · <span id="total"></span></span></div></header>
+<main>
+<h1>远程桌面性能实测</h1>
+<p>选择测试场景，查看按键生效后画面返回的时间、实际帧率和资源用量。窗口测试以虚拟显示器上的像素变化为终点，浏览器回调测试单列。</p>
+<div class="layout">
+<article>
+<form>
+<input id="query" type="search" aria-label="按场景搜索" placeholder="搜索场景、编码器或桌面">
+<select id="client" aria-label="主控端">
+<option value="">全部主控</option><option value="gpui">GPUI</option><option value="chromium">Chromium</option><option value="firefox">Firefox</option>
+</select>
+<button type="reset">重置筛选</button>
+</form>
+<div class="head"><span id="matches"></span><span>动画 FPS</span><span>P95 毫秒</span></div>
+<div id="rows"></div>
+</article>
+<aside id="detail" aria-live="polite"></aside>
+</div>
+<footer>帧率显示各轮的范围。延迟分位数由所有轮次的原始样本合并计算，P95 表示约 95% 的样本用时不超过该值。测试未计入物理键盘、屏幕扫描和公网链路，不能据此推断与 Parsec 实机同条件的表现。</footer>
+</main>
+<script id="data" type="application/json"><!--measurements--></script>
+<script>
+const $ = id => document.getElementById(id)
+const data = JSON.parse($('data').textContent)
+const suites = {
+  nvenc:'硬件直连', cpu:'CPU 编码', portable:'OpenH264', vaapi:'VA-API',
+  'nvenc-portable':'轻量版硬件直连', relay:'TURN 中继', transfer:'并发文件', large:'高分辨率',
+  network:'模拟丢包', limited:'受限带宽', outage:'短时断网', recovery:'画质恢复',
+  idle:'静止画面', repaint:'独立重绘', panels:'分区滚动', window:'窗口缩放', stages:'分段计时',
+  firefox:'VP8 兼容', sway:'Sway 被控', 'sway-viewer':'Sway 主控', gnome:'GNOME 被控', kde:'Plasma 被控'
+}
+const priority = ['nvenc/native','nvenc/chromium','nvenc/native120','cpu/native','cpu/chromium']
+const rank = key => priority.includes(key) ? priority.indexOf(key) : priority.length
+const keys = Object.keys(data).sort((a,b) => rank(a)-rank(b))
+let selected = keys[0]
+$('total').textContent = keys.length+' 个场景'
+
+function add(parent,tag,text,style) {
+  const el = document.createElement(tag)
+  if (text != null) el.textContent = text
+  if (style) el.className = style
+  parent.append(el)
+  return el
+}
+const client = id => id.startsWith('gpui') ? (id.endsWith('sway')?'GPUI (Sway)':'GPUI (X11)') :
+    (id.startsWith('firefox')?'Firefox':'Chromium') + (id.endsWith('callback')?' 回调':' 窗口')
+const suite = id => suites[id.split('/')[0]] || id.split('/')[0]
+const route = name => ['中继','relay'].includes(name)?'中继':['直连','direct'].includes(name)?'直连':''
+const fmt = (n,d=2) => Number.isFinite(n) ? String(Number(n.toFixed(d))) : '—'
+function range(array,d=2) {
+  if (!array) return '—'
+  const [lo,hi] = array.map(n=>fmt(n,d))
+  return lo===hi ? lo : lo+'–'+hi
+}
+function show(id) {
+  selected = id
+  for (const row of $('rows').children) row.setAttribute('aria-pressed',String(row.dataset.id===id))
+  const box = $('detail')
+  box.replaceChildren()
+  if (!id) return add(box,'p','没有符合条件的数据。请更换主控或缩短搜索词。')
+  const v = data[id]
+  const callback = v.controller.endsWith('callback')
+  const net = v.netem || {}
+  function metric(label,value) {
+    const line = add(box,'div',null,'legend')
+    add(line,'span',label)
+    add(line,'b',value)
+  }
+  const band = (key,label,unit='',digits=2) => {
+    if (v[key]) metric(label,range(v[key],digits)+unit)
+  }
+  add(box,'h2',suite(id)+' · '+client(v.controller))
+  add(box,'small',id+'  /  '+v.runs+' 轮  /  '+v.samples+(v.workload==='idle'?' 个画质样本':' 次输入'))
+  const host = {x11:'X11',gnome:'GNOME',kde:'Plasma',sway:'Sway'}[v.desktop] || v.desktop
+  const screen = [host,v.width+'×'+v.height, v.sourceHz+' Hz', v.encoder, v.targetFps+' FPS 上限',
+                  v.targetMbps+' Mbit/s', route(v.route)]
+  add(box,'p',screen.filter(Boolean).join(' · '))
+  if (net.DELAY) add(box,'p','模拟单向延迟 '+net.DELAY+' · 丢包 '+net.LOSS+' · 限速 '+net.RATE)
+  if (v.rt) {
+    add(box,'h3',callback?'按键事件到视频帧回调':'按键到窗口像素变化')
+    const bars = add(box,'div',null,'bars')
+    for (const p of ['p50','p95','p99','p100']) {
+      if (!Number.isFinite(v.rt[p])) continue
+      const line = add(bars,'div',null,p==='p95'?'datum hot':'datum')
+      add(line,'span',p==='p100'?'最高':p.toUpperCase())
+      const bar = add(add(line,'i'),'span')
+      bar.style.width=100*v.rt[p]/Math.max(.01,...Object.values(v.rt))+'%'
+      add(line,'b',fmt(v.rt[p])+' ms')
+    }
+    if (callback) add(box,'small','视频帧回调不包含窗口呈现，与实测窗口分开比较。')
+    if (v.toHost && v.toViewer) {
+      metric('输入到远端重绘 P95',fmt(v.toHost.p95)+' ms')
+      metric('重绘到主控 P95',fmt(v.toViewer.p95)+' ms')
+      add(box,'small','各段分别统计，分位数不可直接相加。')
+    }
+  }
+  add(box,'h3','画面与传输')
+  if (v.presentedWidth) metric('窗口图像',v.presentedWidth+'×'+v.presentedHeight)
+  if (v.videoSizes) metric('编码尺寸',v.videoSizes.join(' / '))
+  band('sourceFps','源动画帧率',' FPS')
+  band('fps','动画帧率',' FPS')
+  band('visibleFps','可见更新帧率',' FPS')
+  if (v.visibleFps) add(box,'small','可见更新包含仅按键标记变化的帧。动画帧率只统计滚动标记发生变化的帧。')
+  band('decodeFps','解码帧率',' FPS')
+  band('decodeAvg','单帧平均解码',' ms')
+  band('jitterAvg','平均抖动缓冲时间',' ms')
+  band('drop','浏览器丢帧数')
+  band('lost','浏览器报告丢包数')
+  if (v.ssimY) metric('亮度 SSIM 中位数',fmt(v.ssimY.p50,4))
+  band('settledY','静止后亮度 SSIM','',4)
+  band('wireMbps','容器总发送流量',' Mbit/s')
+  if (v.wireMbps && v.route==='relay') add(box,'small','容器总流量包括中继转发。')
+  band('idleMbps','空闲带宽',' Mbit/s',4)
+  band('outageMs','模拟断网',' ms')
+  band('interruptedMs','断网时按键反馈',' ms')
+  if (v.transferSeconds) {
+    metric(v.transfer==='download'?'下载':'上传',fmt(v.transferBytes/1048576)+' MiB')
+    band('transferSeconds','传输用时',' 秒')
+    if (v.transferRt) metric('传输期间反馈 P95',fmt(v.transferRt.p95)+' ms')
+  }
+  if (v.cpuCores) {
+    add(box,'h3','资源占用中位数')
+    for (const [role,name] of [['host','被控端'],['controller','主控端']]) {
+      metric(name,fmt(v.cpuCores[role],3)+' 核 · '+fmt(v.pssMiB?.[role],1)+' MiB')
+    }
+    add(box,'small','CPU 以满载核心数计。PSS 按比例分摊共享内存，不含独立显存。')
+  }
+}
+function filter() {
+  const term = $('query').value.trim().toLowerCase()
+  const fragment = document.createDocumentFragment()
+  const ids = keys.filter(id=>{
+    const v = data[id]
+    return v.controller.startsWith($('client').value) &&
+      [id,client(v.controller),suite(id),route(v.route),v.encoder,v.desktop,v.width+'x'+v.height,
+        v.targetFps+'fps'].join(' ').toLowerCase().includes(term)
+  })
+  for (const id of ids) {
+    const v = data[id]
+    const row = add(fragment,'button')
+    row.dataset.id=id
+    row.onclick=()=>show(id)
+    const title=add(row,'span')
+    add(title,'b',suite(id)+' · '+client(v.controller))
+    add(title,'small',id)
+    add(row,'i',range(v.fps,1))
+    add(row,'b',fmt(v.rt?.p95))
+  }
+  if (!ids.length) add(fragment,'p','未找到场景')
+  $('matches').textContent='场景（'+ids.length+'）'
+  $('rows').replaceChildren(fragment)
+  $('rows').scrollTop=0
+  show(ids.includes(selected)?selected:ids[0])
+}
+$('client').onchange=filter
+$('query').oninput=filter
+document.querySelector('form').onsubmit=e=>e.preventDefault()
+document.querySelector('form').onreset=()=>setTimeout(filter)
+filter()
+</script>
+</html>

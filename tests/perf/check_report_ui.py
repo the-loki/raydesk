@@ -1,0 +1,57 @@
+"""Check the standalone report, including a phone viewport and non-window measurements."""
+from pathlib import Path
+import json
+import subprocess
+import sys
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+
+with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
+    root = Path(directory)
+    row = dict(runs=2, samples=20, targetFps=60, targetMbps=30, sourceHz=120, width=1920, height=1080,
+               desktop="x11", controller="gpui-x11", workload="motion", encoder="NVENC", netem={},
+               route="direct", ssimY={"p50":.97}, visibleFps=[59.8,60.1], fps=[54.5,58.2],
+               rt={"p50":6.5,"p95":12.25,"p99":17.1,"p100":27.01})
+    data = {
+        "nvenc/native":row,
+        "relay/chromium":{**row,"route":"中继","controller":"chromium-window",
+                          "rt":{**row["rt"],"p95":29.6}},
+        "firefox/callback":{**row,"controller":"firefox-callback","encoder":"libvpx",
+                            "decodeFps":[57,59],"fps":None,"visibleFps":None},
+        "idle/native":{**row,"rt":None,"fps":None,"visibleFps":None,"workload":"idle",
+                       "idleMbps":[.045,.05],"encoder":"</script><img src=bad>"},
+    }
+    source,report=root/"combined.json",root/"report.html"
+    source.write_text(json.dumps(data))
+    subprocess.run([sys.executable,"tests/report.py",source,report],check=True)
+    with pw.chromium.launch(executable_path="/usr/bin/chromium") as browser:
+        for w,h in [(1380,880),(360,780)]:
+            page=browser.new_page(viewport={"width":w,"height":h},offline=True)
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.on("request",lambda req:errors.append(req.url) if req.url.startswith("http") else None)
+            page.goto(report.as_uri())
+            entries=page.locator("#rows button")
+            expect(entries).to_have_count(4)
+            page.get_by_label("主控端").select_option("gpui")
+            expect(entries).to_have_count(2)
+            entries.filter(has_text="nvenc/native").click()
+            expect(page.locator("#detail")).to_contain_text("12.25")
+            expect(page.locator("#detail")).to_contain_text("54.5")
+            page.get_by_label("主控端").select_option("chromium")
+            expect(entries).to_have_count(1)
+            expect(page.locator("#detail")).to_contain_text("29.6")
+            page.get_by_label("按场景搜索").fill("no-match")
+            expect(entries).to_have_count(0)
+            expect(page.locator("#detail")).not_to_contain_text("29.6")
+            page.get_by_role("button",name="重置筛选").click()
+            entries.filter(has_text="firefox/callback").click()
+            expect(page.locator("#detail")).to_contain_text("回调")
+            entries.filter(has_text="idle/native").click()
+            expect(page.locator("#detail")).to_contain_text("0.045")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("img[src='bad']").count()==0 and not errors, errors
+            page.close()
+print("Offline report passed on desktop and phone layouts.")

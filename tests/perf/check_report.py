@@ -33,6 +33,9 @@ display = combined([{**a, "inputOnlyFrames":10, "visibleFps":60.0},
 assert display["fps"] == [55,59]
 assert display["visibleFps"] == [59.5,60]
 assert display["inputOnlyFrames"] == [1,10]
+decoder = combined([{**a,"decodeAvg":2.5,"jitterAvg":3.1,"drop":0,"lost":1},
+                    {**b,"decodeAvg":2.3,"jitterAvg":4.7,"drop":2,"lost":0}])
+assert decoder["jitterAvg"]==[3.1,4.7] and decoder["drop"]==[0,2] and decoder["lost"]==[0,1]
 drop = combined([{**a,"interruptedMs":577.2,"outageMs":504.1,"nack":5},
                  {**b,"interruptedMs":801.3,"outageMs":510.0,"nack":2}])
 assert drop["interruptedMs"]==[577.2,801.3]

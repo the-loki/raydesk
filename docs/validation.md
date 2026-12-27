@@ -373,6 +373,13 @@ REPEATS=1 tests/benchmarks.sh idle
 
 `nvenc`、`relay`、`stages`、`network`、`limited`、`transfer` 和 `idle` 使用 NVIDIA 容器运行时。网络组分别使用上文的 60 和 12 Mbit/s 条件，并发文件组使用 20 Mbit/s 条件。默认输出目录为 `target/qa/benchmarks`。汇总工具按场景核对编码器、尺寸、路径、带宽等条件，将多轮输入样本合并后排序，取最接近 `(样本数-1)×分位` 的下标，恰好居中时向上取整。帧率报告各轮最小值和最大值。资源用量取各轮中位数。独立帧率实验和分段实验不混合计算。
 
+完成测量后，可以在容器内生成离线交互报告。打开输出的 HTML，按主控端筛选或搜索编码器、桌面及测试场景。生成的单个文件包含汇总结果和本地脚本，不需要服务器。
+
+```sh
+./dev python tests/results.py target/qa/benchmarks
+./dev python tests/report.py target/qa/benchmarks/combined.json target/qa/report.html
+```
+
 ## 主控显示服务器阻塞
 
 ```sh
