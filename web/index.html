@@ -3,127 +3,621 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Raydesk · 远程桌面</title>
+  <title>Raydesk · 远程桌面主控端</title>
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <main id="entry" hidden>
-    <aside class="brand">
-      <div class="wordmark"><img src="/logo.svg" alt="">Raydesk</div>
-      <img class="illustration" src="/desks.svg" alt="">
-      <div class="brand-copy"><strong>你的远程桌面</strong><p>连接已授权的设备，在浏览器中继续工作。</p></div>
-    </aside>
-    <section class="form-wrap">
+  <svg hidden aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="13" height="10" rx="2"></rect>
+      <path d="M8 18h13V9a2 2 0 0 0-2-2h-3"></path>
+      <path d="M11 14l4-4m0 0h-3m3 0v3"></path>
+    </symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24">
+      <rect x="2.5" y="3.5" width="19" height="13" rx="2"></rect>
+      <path d="M8 20.5h8M12 16.5v4"></path>
+    </symbol>
+    <symbol id="i-org" viewBox="0 0 24 24">
+      <path d="M12 3L3 7.5 12 12l9-4.5L12 3z"></path>
+      <path d="M3 12.5l9 4.5 9-4.5"></path>
+      <path d="M3 17l9 4.5 9-4.5"></path>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.5"></circle>
+      <path d="M3 19.5c0-3 2.7-5.5 6-5.5s6 2.5 6 5.5"></path>
+      <path d="M16 5a3.2 3.2 0 0 1 0 6.2M21 19.5c0-2.5-1.9-4.6-4.5-5.2"></path>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="M20 20l-3.8-3.8"></path>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"></path>
+    </symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24">
+      <path d="M13 2L4.5 13.5H12L11 22l8.5-11.5H12L13 2z"></path>
+    </symbol>
+    <symbol id="i-relay" viewBox="0 0 24 24">
+      <circle cx="6" cy="12" r="2.5"></circle>
+      <circle cx="18" cy="6" r="2.5"></circle>
+      <circle cx="18" cy="18" r="2.5"></circle>
+      <path d="M8.3 10.9l7.4-3.8M8.3 13.1l7.4 3.8"></path>
+    </symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24">
+      <path d="M4.5 16.5a8 8 0 1 1 15 0"></path>
+      <path d="M12 12l3.5-3.5"></path>
+      <circle cx="12" cy="12" r="1.4"></circle>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="M12 2.8l7.5 3.2v5.6c0 5-3.2 8.6-7.5 10.2-4.3-1.6-7.5-5.2-7.5-10.2V6L12 2.8z"></path>
+      <path d="M9 12.2l2 2 4.2-4.4"></path>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <circle cx="8" cy="15" r="4"></circle>
+      <path d="M11 12l8.5-8.5M16 6l2.5 2.5M18.5 3.5L21 6"></path>
+    </symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24">
+      <path d="M9 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"></path>
+      <path d="M16 17l5-5-5-5M21 12H9"></path>
+    </symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24">
+      <circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"></circle>
+      <circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"></circle>
+    </symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24">
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2"></rect>
+      <path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 13h.01M17.5 13h.01M8.5 15.5h7"></path>
+    </symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24">
+      <rect x="5" y="4.5" width="14" height="16.5" rx="2"></rect>
+      <path d="M9 4.5V3.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"></path>
+      <path d="M8.5 11h7M8.5 15h4.5"></path>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M3 6.5A2 2 0 0 1 5 4.5h4.2l2.2 2.3H19a2 2 0 0 1 2 2v9.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.5z"></path>
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 24 24">
+      <path d="M7 3.5h6.8L18.5 8v12.5H7a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 7 3.5z"></path>
+      <path d="M13.5 3.5V8H18"></path>
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+      <path d="M12 15V4m0 0L8 8m4-4l4 4"></path>
+      <path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"></path>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 4v11m0 0l-4-4m4 4l4-4"></path>
+      <path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"></path>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M20 11A8 8 0 0 0 6.3 5.3L4 7.5M4 4v3.5h3.5"></path>
+      <path d="M4 13a8 8 0 0 0 13.7 5.7L20 16.5M20 20v-3.5h-3.5"></path>
+    </symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24">
+      <path d="M8 3.5H4.5v3.5M16 3.5h3.5v3.5M8 20.5H4.5V17M16 20.5h3.5V17"></path>
+    </symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24">
+      <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"></path>
+    </symbol>
+    <symbol id="i-power" viewBox="0 0 24 24">
+      <path d="M12 3v8"></path>
+      <path d="M6.8 6.4a8 8 0 1 0 10.4 0"></path>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6L6 18"></path>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24">
+      <path d="M6 9l6 6 6-6"></path>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"></rect>
+      <path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"></path>
+    </symbol>
+  </svg>
+
+  <!-- Studio Auth Surface -->
+  <main id="entry" class="auth-screen" hidden>
+    <section class="auth-card" aria-labelledby="auth-title">
+      <div class="auth-header">
+        <div class="brand-mark">
+          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-logo"></use></svg>
+        </div>
+        <div>
+          <h1 id="auth-title">登录 Raydesk</h1>
+          <p id="auth-subtitle">连接并操作已授权组织内的被控机</p>
+        </div>
+      </div>
+
       <form id="auth">
-        <div class="wordmark compact"><img src="/logo.svg" alt="">Raydesk</div>
-        <h1 id="auth-title">登录 Raydesk</h1>
-        <p id="auth-subtitle">使用你的账号访问已配对的设备</p>
-        <label>用户名<input id="username" required autocomplete="username" autocapitalize="none" maxlength="32" placeholder="输入用户名"></label>
-        <label>密码<input id="password" required type="password" autocomplete="current-password" maxlength="256" placeholder="输入密码"></label>
-        <label id="signup-label" hidden>注册码<input id="signup" type="password" autocomplete="off" placeholder="服务管理员未设置时可留空"></label>
-        <button class="primary wide" id="submit">登录</button>
-        <p class="switch"><span id="switch-note">还没有账号？</span><button class="link" type="button" id="switch-auth">注册账号</button></p>
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="username">用户名</label>
+            <span class="field-hint">支持跨组织账号</span>
+          </div>
+          <input id="username" class="input" required autocomplete="username" autocapitalize="none" maxlength="32" placeholder="输入用户名">
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="password">密码</label>
+            <span id="password-hint" class="field-hint">输入账号密码</span>
+          </div>
+          <input id="password" class="input" required type="password" autocomplete="current-password" maxlength="256" placeholder="输入密码">
+        </div>
+
+        <div class="field-group" id="signup-label" hidden>
+          <div class="field-label-row">
+            <label for="signup">注册码</label>
+            <span class="field-hint">由服务管理员提供</span>
+          </div>
+          <input id="signup" class="input mono" type="password" autocomplete="off" placeholder="若服务端未启用注册限制可留空">
+        </div>
+
+        <p id="auth-error" class="form-alert" role="alert" hidden></p>
+
+        <button type="submit" class="btn btn-primary btn-lg auth-submit" id="submit">登录</button>
+
+        <div class="auth-switch-row">
+          <span id="switch-note">还没有账号？</span>
+          <button class="btn-link" type="button" id="switch-auth">注册账号</button>
+        </div>
       </form>
+
+      <div class="auth-footer-note">
+        <span><kbd>Tab</kbd> 切换 · <kbd>Enter</kbd> 提交</span>
+        <span class="mono">WebRTC DTLS-SRTP</span>
+      </div>
     </section>
   </main>
-  <main id="desk" hidden>
-    <aside class="sidebar">
-      <div class="wordmark"><img src="/logo.svg" alt="">Raydesk</div>
-      <label>当前组织<select id="org"></select></label>
-      <nav aria-label="工作空间">
-        <button id="devices-tab" class="selected" aria-pressed="true">我的设备</button>
-        <button id="org-tab" aria-pressed="false">组织管理</button>
+
+  <!-- Precision Control Hub -->
+  <main id="desk" class="hub-shell" hidden>
+    <aside class="rail" aria-label="组织与主控导航">
+      <div class="rail-top-row">
+        <div class="rail-brand-left">
+          <div class="brand-mark brand-mark-sm">
+            <svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>
+          </div>
+          <span>Raydesk</span>
+        </div>
+        <span class="badge badge-accent mono rail-hz-badge">主控端</span>
+      </div>
+
+      <button type="button" id="open-palette" class="cmd-trigger" aria-label="打开命令面板">
+        <span class="cmd-trigger-left">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search"></use></svg>
+          <span class="cmd-trigger-text">搜索被控机或命令...</span>
+        </span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="rail-org-group">
+        <div class="rail-section-label">
+          <label for="org">当前组织</label>
+          <span id="org-count-badge" class="mono">0</span>
+        </div>
+        <div class="select-wrap">
+          <select id="org" class="org-select"></select>
+          <svg class="icon icon-sm select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </div>
+        <div id="org-list" class="org-list" role="navigation" aria-label="快速切换组织"></div>
+      </div>
+
+      <nav class="nav-group" aria-label="工作空间">
+        <button type="button" id="devices-tab" class="nav-btn selected" aria-pressed="true">
+          <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+          <span>我的设备</span>
+        </button>
+        <button type="button" id="org-tab" class="nav-btn" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>
+          <span>组织管理</span>
+        </button>
       </nav>
-      <footer><div class="identity"><span id="avatar"></span><b id="account"></b></div>
+
+      <div class="rail-spacer"></div>
+
+      <footer class="rail-account">
+        <div class="account-user">
+          <span id="avatar" class="avatar"></span>
+          <div class="account-meta">
+            <b id="account" class="account-name"></b>
+            <span id="account-role" class="account-role"></span>
+          </div>
+        </div>
         <div class="account-actions">
-          <button id="change-password" class="link">修改密码</button>
-          <button id="logout" class="link">退出登录</button>
+          <button type="button" id="change-password" class="icon-btn" title="修改密码" aria-label="修改密码">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-key"></use></svg>
+          </button>
+          <button type="button" id="logout" class="icon-btn" title="退出登录" aria-label="退出登录">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-logout"></use></svg>
+          </button>
         </div>
       </footer>
     </aside>
-    <section class="workspace" id="fleet">
-      <header><h1>我的设备</h1><button id="pair" class="primary">添加设备</button></header>
-      <div id="empty" hidden>
-        <img src="/desks.svg" alt=""><h2 id="empty-title"></h2>
-        <p id="empty-note"></p>
-      </div>
-      <div id="devices"></div>
-    </section>
-    <section class="workspace" id="team" hidden>
-      <header><div><p class="eyebrow">当前组织</p><h1 id="team-title"></h1></div>
-        <button id="invite" class="primary">邀请成员</button>
+
+    <!-- Workspace A: 我的设备 -->
+    <section class="hub-main" id="fleet">
+      <header class="hub-header">
+        <div class="hub-title-group">
+          <div class="hub-title-row">
+            <h1>我的设备</h1>
+            <span id="fleet-org-badge" class="badge badge-accent"></span>
+          </div>
+          <p class="hub-subtitle">已登记的被控机离线后仍保留在组织列表中；同一台被控机同一时刻仅接受一个活动控制会话。</p>
+        </div>
+        <div class="hub-actions">
+          <button type="button" id="pair" class="btn btn-primary">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>添加设备</span>
+          </button>
+        </div>
       </header>
-      <section class="members">
-        <h2 id="member-title">组织成员</h2>
-        <ul id="people"></ul>
-        <p id="membership"></p>
-      </section>
-      <div class="team-actions">
-        <button id="create-org">创建组织</button>
-        <button id="join-org">加入组织</button>
+
+      <div class="hub-body">
+        <div id="fleet-stats" class="kpi-strip" aria-label="被控机状态统计">
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">在线 · 空闲</div>
+              <div id="stat-online" class="kpi-value mono">0</div>
+            </div>
+            <span class="badge badge-online"><span class="dot dot-online"></span>可连接</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">控制会话占用中</div>
+              <div id="stat-busy" class="kpi-value mono">0</div>
+            </div>
+            <span class="badge badge-warning"><span class="dot dot-warning"></span>单会话保护</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">离线</div>
+              <div id="stat-offline" class="kpi-value mono">0</div>
+            </div>
+            <span class="badge badge-offline"><span class="dot dot-offline"></span>保留登记</span>
+          </div>
+        </div>
+
+        <div id="empty" class="empty-state" hidden>
+          <img src="/desks.svg" alt="">
+          <h2 id="empty-title"></h2>
+          <p id="empty-note"></p>
+        </div>
+
+        <div id="devices" class="device-list" role="list"></div>
       </div>
+
+      <footer class="hub-footer">
+        <div class="shortcut-hints">
+          <span><kbd>↑</kbd><kbd>↓</kbd> 选择被控机</span>
+          <span><kbd>Enter</kbd> 发起控制会话</span>
+          <span><kbd>Ctrl K</kbd> 跨组织命令面板</span>
+        </div>
+        <span class="mono">信令实时鉴权 · 撤权 ≤ 1s 生效</span>
+      </footer>
+    </section>
+
+    <!-- Workspace B: 组织管理 -->
+    <section class="hub-main" id="team" hidden>
+      <header class="hub-header">
+        <div class="hub-title-group">
+          <div class="hub-title-row">
+            <h1 id="team-title"></h1>
+            <span id="team-role-badge" class="badge badge-accent"></span>
+          </div>
+          <p class="hub-subtitle">管理共同访问本组织被控机的成员账号；移除成员或忘记设备将在约 1 秒内终止其活动控制会话。</p>
+        </div>
+        <div class="hub-actions">
+          <button type="button" id="create-org" class="btn btn-secondary">创建组织</button>
+          <button type="button" id="join-org" class="btn btn-secondary">加入组织</button>
+          <button type="button" id="invite" class="btn btn-primary">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>邀请成员</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="hub-body">
+        <section id="members-card" class="org-table-card">
+          <div class="org-table-header">
+            <h2 id="member-title">组织成员</h2>
+            <span class="mono text-xs-muted">实时会话授权同步</span>
+          </div>
+          <ul id="people" class="member-list"></ul>
+        </section>
+
+        <section id="membership-card" class="policy-callout">
+          <svg class="icon icon-lg text-blue" aria-hidden="true"><use href="#i-shield"></use></svg>
+          <div>
+            <strong id="membership-heading">组织访问权限说明</strong>
+            <p id="membership"></p>
+          </div>
+        </section>
+      </div>
+
+      <footer class="hub-footer">
+        <div class="shortcut-hints">
+          <span>隔离不同信任范围时请创建独立组织</span>
+        </div>
+        <span class="mono">一次性配对码与邀请码均为 SHA-256 摘要存储</span>
+      </footer>
     </section>
   </main>
-  <main id="session" hidden>
-    <button id="reveal" aria-label="显示工具栏" title="显示工具栏"></button>
-    <div class="toolbar">
-      <img src="/logo.svg" alt="Raydesk"><b id="device-title"></b><span id="route"></span><span id="quality"></span>
-      <button id="clipboard">剪贴板</button><button id="files">文件</button><button id="fullscreen">全屏</button><button id="end">断开</button>
-    </div>
-    <section id="stage"><video id="screen" autoplay muted playsinline tabindex="0" aria-label="远程桌面"></video>
-      <p id="waiting" role="status"></p>
-      <aside id="tools" hidden>
-        <button id="tools-close" class="dismiss" aria-label="关闭工具面板">×</button>
-        <section id="file-tools">
-          <h2>文件传输</h2>
-          <p>将文件拖到画面中，或从本机选择文件。</p>
-          <label class="file-pick">发送文件<input type="file" multiple id="upload"></label>
-          <header><b>远端收件箱</b><button id="reload-files" class="link">刷新</button></header>
-          <ul id="inbox"></ul><p id="inbox-empty">还没有收到文件</p>
-        </section>
-        <section id="clip-tools" hidden>
-          <h2>剪贴板</h2>
-          <p>交换文本和图片。将文件粘贴到画面即可发送，取回的文件会下载到本机。部分浏览器仅粘贴第一个文件，多文件请用「文件」面板。</p>
-          <div class="clip-actions">
-            <button id="send-clip" class="primary">发送到远端</button>
-            <button id="pull-clip">取回到本机</button>
+
+  <!-- Active Remote Control Session (100% Zero-Chrome Canvas + 4-Quad Magnetic HUD) -->
+  <main id="session" data-dock="top-center" hidden>
+    <button type="button" id="reveal" aria-label="显示工具栏" title="显示工具栏"></button>
+
+    <header id="session-hud" class="toolbar" data-dock="top-center" data-hud-state="expanded">
+      <button type="button" id="hud-grip" class="hud-grip" title="拖动或点击切换四向磁吸停靠位置" aria-label="切换悬浮胶囊停靠位置">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#i-grip"></use></svg>
+      </button>
+
+      <div class="hud-host">
+        <span class="dot dot-online"></span>
+        <b id="device-title"></b>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <button type="button" id="telemetry-btn" class="hud-telemetry-chip mono" aria-expanded="false" aria-controls="diagnostics-popover">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#i-bolt"></use></svg>
+        <span id="route"></span>
+        <span id="quality"></span>
+      </button>
+
+      <div class="hud-divider"></div>
+
+      <div class="hud-tools-row">
+        <button type="button" id="keys-btn" class="hud-pill-btn" aria-label="按键" aria-expanded="false" aria-controls="keys-popover">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-keyboard"></use></svg>
+          <span class="hud-label">按键</span>
+        </button>
+        <button type="button" id="clipboard" class="hud-pill-btn" aria-label="剪贴板">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+          <span class="hud-label">剪贴板</span>
+        </button>
+        <button type="button" id="files" class="hud-pill-btn" aria-label="文件">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-folder"></use></svg>
+          <span class="hud-label">文件</span>
+        </button>
+        <button type="button" id="fullscreen" class="hud-pill-btn" aria-label="全屏">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-maximize"></use></svg>
+          <span id="fullscreen-label" class="hud-label">全屏</span>
+        </button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <button type="button" id="end" class="hud-disconnect-btn" aria-label="断开">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#i-power"></use></svg>
+        <span>断开</span>
+      </button>
+    </header>
+
+    <!-- Anchored Live Telemetry Popover -->
+    <section id="diagnostics-popover" class="hud-popover diagnostics-popover" aria-label="链路与媒体实时遥测" hidden>
+      <div class="diag-header">
+        <span>链路与媒体实时遥测</span>
+        <span id="diag-route-badge" class="badge badge-online mono">正在连接</span>
+      </div>
+      <div class="diag-grid mono">
+        <div class="diag-cell">
+          <div class="diag-label">往返延迟 (RTT)</div>
+          <div id="diag-rtt" class="diag-val">–</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">实时帧率</div>
+          <div id="diag-fps" class="diag-val">–</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">远端画面分辨率</div>
+          <div id="diag-res" class="diag-val">–</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">单帧解码耗时</div>
+          <div id="diag-decode" class="diag-val">–</div>
+        </div>
+        <div class="diag-cell diag-cell-wide">
+          <div class="diag-label">实时视频接收码率</div>
+          <div id="diag-bitrate" class="diag-val">–</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Anchored Special Keys Popover -->
+    <section id="keys-popover" class="hud-popover keys-popover" aria-label="发送特殊组合键" hidden>
+      <div class="diag-header">
+        <span>发送远端组合键</span>
+        <span class="mono text-xs-muted">控制通道直注</span>
+      </div>
+      <div class="keys-list">
+        <button type="button" class="key-combo-btn" data-combo="ControlLeft,AltLeft,Delete">
+          <span>Ctrl + Alt + Del</span>
+          <kbd>安全注意键</kbd>
+        </button>
+        <button type="button" class="key-combo-btn" data-combo="MetaLeft">
+          <span>Win / Super</span>
+          <kbd>系统菜单</kbd>
+        </button>
+        <button type="button" class="key-combo-btn" data-combo="AltLeft,Tab">
+          <span>Alt + Tab</span>
+          <kbd>切换远端窗口</kbd>
+        </button>
+        <button type="button" class="key-combo-btn" data-combo="PrintScreen">
+          <span>PrintScreen</span>
+          <kbd>远端截屏</kbd>
+        </button>
+      </div>
+    </section>
+
+    <section id="stage">
+      <video id="screen" autoplay muted playsinline tabindex="0" aria-label="远程桌面"></video>
+
+      <div id="waiting-wrap" class="waiting-wrap">
+        <p id="waiting" role="status"></p>
+      </div>
+
+      <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+        <div class="drop-overlay-box">
+          <svg class="icon icon-xl text-blue" aria-hidden="true"><use href="#i-upload"></use></svg>
+          <strong>松开鼠标，发送文件至远端「收件箱」</strong>
+          <span>传输期间键鼠控制保持实时响应</span>
+        </div>
+      </div>
+
+      <aside id="tools" class="floating-drawer" aria-label="文件与剪贴板工具面板" hidden>
+        <div class="drawer-header">
+          <div class="drawer-tabs" role="tablist" aria-label="会话工具切换">
+            <button type="button" id="tab-files" role="tab" aria-selected="true">文件与收件箱</button>
+            <button type="button" id="tab-clip" role="tab" aria-selected="false">剪贴板同步</button>
           </div>
-          <label>手动传递文本<textarea id="clip-text" rows="5" placeholder="也可在这里粘贴文本"></textarea></label>
-          <button id="send-text" class="link">发送文本</button>
-        </section>
-        <p id="file-status" role="status"></p><progress id="progress" hidden></progress>
+          <button type="button" id="tools-close" class="icon-btn" aria-label="关闭工具面板">
+            <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+          </button>
+        </div>
+
+        <div class="drawer-body">
+          <section id="file-tools" class="drawer-section">
+            <div class="dropzone-box">
+              <svg class="icon icon-lg text-blue" aria-hidden="true"><use href="#i-upload"></use></svg>
+              <p>将文件拖到远端画面中，或从本机选择文件送达远端<strong>收件箱</strong>（最高 8 GiB）。</p>
+              <label class="btn btn-primary btn-sm file-pick">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>发送文件<input type="file" multiple id="upload">
+              </label>
+            </div>
+
+            <div class="inbox-header">
+              <b>远端收件箱</b>
+              <button type="button" id="reload-files" class="btn btn-ghost btn-sm">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                <span>刷新</span>
+              </button>
+            </div>
+            <ul id="inbox" class="inbox-list"></ul>
+            <p id="inbox-empty" class="inbox-empty">还没有收到文件</p>
+          </section>
+
+          <section id="clip-tools" class="drawer-section" hidden>
+            <div class="clip-banner">
+              <svg class="icon text-blue" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+              <p>聚焦画面按 <kbd>Ctrl+V</kbd> 可直接同步并粘贴文本、图片或文件；取回的文件会下载到本机。</p>
+            </div>
+            <div class="clip-actions">
+              <button type="button" id="send-clip" class="btn btn-primary">发送到远端</button>
+              <button type="button" id="pull-clip" class="btn btn-secondary">取回到本机</button>
+            </div>
+            <div class="field-group">
+              <label for="clip-text">手动传递文本</label>
+              <textarea id="clip-text" class="input textarea" rows="4" placeholder="无剪贴板权限或跨浏览器时在此粘贴文本"></textarea>
+            </div>
+            <button type="button" id="send-text" class="btn btn-secondary btn-sm">发送文本</button>
+          </section>
+
+          <div class="transfer-status-box">
+            <p id="file-status" role="status"></p>
+            <progress id="progress" hidden></progress>
+          </div>
+        </div>
       </aside>
     </section>
   </main>
-  <dialog id="pairing">
-    <button class="dismiss" aria-label="关闭">×</button>
-    <h2 id="code-title"></h2>
-    <p id="code-note"></p>
-    <label><span id="code-label"></span><input readonly id="pair-code" spellcheck="false" autocomplete="off"></label>
-    <p>仅可使用一次，10 分钟内有效。请通过可信渠道传递。</p>
-    <button id="copy-code" class="primary wide">复制配对码</button>
+
+  <!-- Ctrl/Cmd+K Floating Command Palette -->
+  <dialog id="palette" class="palette-dialog" aria-label="全局快速命令面板">
+    <div class="palette-card">
+      <div class="palette-search">
+        <svg class="icon icon-lg text-muted-icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <input id="palette-input" type="text" placeholder="搜索跨组织被控机或快捷命令..." aria-label="搜索被控机或命令" autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <div id="palette-list" class="palette-body" role="listbox" aria-label="命令与被控机结果"></div>
+      <div class="palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 移动选择 · <kbd>Enter</kbd> 执行</span>
+        <button type="button" id="palette-close" class="btn btn-ghost btn-sm">关闭</button>
+      </div>
+    </div>
   </dialog>
-  <dialog id="edit" aria-labelledby="edit-title">
-    <button class="dismiss" aria-label="关闭">×</button>
+
+  <!-- Guided One-Time Pairing Code / Invite Code Modal -->
+  <dialog id="pairing" class="glass-dialog" aria-labelledby="code-title">
+    <div class="modal-top">
+      <div>
+        <h2 id="code-title"></h2>
+        <p id="code-note"></p>
+      </div>
+      <button type="button" class="icon-btn dismiss" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+    </div>
+
+    <div class="pairing-org-bar">
+      <span>目标组织：<strong id="code-org"></strong></span>
+      <span class="badge badge-warning mono">10 分钟内有效</span>
+    </div>
+
+    <div class="pairing-code-box">
+      <label for="pair-code" id="code-label" class="pairing-code-label"></label>
+      <input readonly id="pair-code" class="pairing-code-input mono" spellcheck="false" autocomplete="off">
+      <p class="pairing-hint">一次性凭证，单次消费即刻失效，请通过可信渠道传递。</p>
+    </div>
+
+    <button type="button" id="copy-code" class="btn btn-primary btn-lg w-full">复制配对码</button>
+
+    <div id="cli-hint" class="cli-snippet">
+      <div class="cli-snippet-label">命令行登记（运行后按提示输入上方配对码，避免留在命令历史）：</div>
+      <code id="cli-command" class="mono"></code>
+    </div>
+  </dialog>
+
+  <!-- Parameterized Edit & Destructive Confirmation Modal -->
+  <dialog id="edit" class="glass-dialog" aria-labelledby="edit-title">
     <form id="edit-form">
-      <h2 id="edit-title"></h2>
-      <p id="edit-note"></p>
-      <label id="edit-field"><span id="edit-label"></span><input id="edit-value" maxlength="64" autocomplete="off"></label>
-      <fieldset id="password-fields" disabled hidden>
+      <div class="modal-top">
+        <div>
+          <h2 id="edit-title"></h2>
+          <p id="edit-note"></p>
+        </div>
+        <button type="button" class="icon-btn dismiss" aria-label="关闭">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+
+      <div id="edit-field" class="field-group">
+        <label for="edit-value" id="edit-label"></label>
+        <input id="edit-value" class="input" maxlength="64" autocomplete="off">
+      </div>
+
+      <fieldset id="password-fields" class="password-fieldset" disabled hidden>
         <input id="edit-user" autocomplete="username" hidden>
-        <label>当前密码<input id="current-password" type="password" required maxlength="256" autocomplete="current-password"></label>
-        <label>新密码<input id="new-password" type="password" required minlength="12" maxlength="256" placeholder="至少 12 个字符" autocomplete="new-password"></label>
-        <label>确认新密码<input id="confirm-password" type="password" required maxlength="256" autocomplete="new-password"></label>
+        <div class="field-group">
+          <label for="current-password">当前密码</label>
+          <input id="current-password" class="input" type="password" required maxlength="256" autocomplete="current-password">
+        </div>
+        <div class="field-group">
+          <label for="new-password">新密码</label>
+          <input id="new-password" class="input" type="password" required minlength="12" maxlength="256" placeholder="至少 12 个字符" autocomplete="new-password">
+        </div>
+        <div class="field-group">
+          <label for="confirm-password">确认新密码</label>
+          <input id="confirm-password" class="input" type="password" required maxlength="256" autocomplete="new-password">
+        </div>
       </fieldset>
-      <p id="edit-error" role="alert"></p>
+
+      <p id="edit-error" class="form-alert" role="alert"></p>
+
       <div class="dialog-actions">
-        <button type="button" id="edit-cancel">取消</button>
-        <button type="submit" id="edit-go" class="primary"></button>
+        <button type="button" id="edit-cancel" class="btn btn-secondary">取消</button>
+        <button type="submit" id="edit-go" class="btn btn-primary"></button>
       </div>
     </form>
   </dialog>
-  <div id="toast" role="status" hidden></div>
+
+  <div id="toast" class="toast-pill" role="status" hidden></div>
 </body>
 </html>
