@@ -290,10 +290,13 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
             db.prepare_cached("SELECT id,name FROM devices WHERE org=? ORDER BY id")?;
         org.devices = devices
             .query_map([org.id], |r| {
+                let id = r.get(0)?;
+                let busy = app.hosts.lock().unwrap().get(&id).map(Option::is_none);
                 Ok(Device {
-                    id: r.get(0)?,
+                    id,
                     name: r.get(1)?,
-                    online: app.hosts.lock().unwrap().contains_key(&r.get::<_, i64>(0)?),
+                    online: busy.is_some(),
+                    busy: busy == Some(true),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

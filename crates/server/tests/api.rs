@@ -284,7 +284,7 @@ async fn paired_device_is_remembered_without_disclosing_its_token() {
     let profile = s.me(&alice).await;
     assert_eq!(
         profile["orgs"][0]["devices"][0],
-        json!({"id":device["id"],"name":"Workstation","online":false})
+        json!({"id":device["id"],"name":"Workstation","online":false,"busy":false})
     );
     assert_eq!(profile["orgs"][0]["members"][0]["name"], "alice");
     assert!(!profile.to_string().contains(secret));
@@ -604,4 +604,53 @@ async fn a_machine_can_revoke_only_its_own_pairing_without_a_controller_login() 
     let remaining = devices["orgs"][0]["devices"].as_array().unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0]["id"], other["id"]);
+}
+
+#[tokio::test]
+async fn device_reports_busy_only_while_occupied_by_a_control_session() {
+    let legacy: raydesk_shared::Device =
+        serde_json::from_str(r#"{"id":7,"name":"Desk","online":true}"#).unwrap();
+    assert!(legacy.online && !legacy.busy);
+
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let device = s.pair(&alice, 1).await;
+    let key = format!("Bearer {}", device["token"].as_str().unwrap());
+    let state = || async {
+        let entry = &s.me(&alice).await["orgs"][0]["devices"][0];
+        (entry["online"].as_bool(), entry["busy"].as_bool())
+    };
+
+    assert_eq!(state().await, (Some(false), Some(false)));
+
+    let mut host = s.socket("/api/host", &key).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    assert_eq!(state().await, (Some(true), Some(false)));
+
+    let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(
+        receive(&mut host).await,
+        json!({"type":"request","user":"alice"})
+    );
+    assert_eq!(state().await, (Some(true), Some(true)));
+
+    send(&mut host, json!({"type":"accept"})).await;
+    assert_eq!(receive(&mut viewer).await["type"], "start");
+    assert_eq!(receive(&mut host).await["type"], "start");
+    assert_eq!(state().await, (Some(true), Some(true)));
+
+    viewer.close(None).await.unwrap();
+    assert_eq!(receive(&mut host).await, Value::Null);
+    drop(host);
+    for _ in 0..20 {
+        if state().await == (Some(false), Some(false)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(state().await, (Some(false), Some(false)));
+
+    let mut host = s.socket("/api/host", &key).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    assert_eq!(state().await, (Some(true), Some(false)));
 }

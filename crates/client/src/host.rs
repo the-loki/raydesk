@@ -53,6 +53,7 @@ impl Default for HostOptions {
     }
 }
 
+#[derive(Debug)]
 pub enum HostEvent {
     Ready,
     Request {
@@ -60,6 +61,11 @@ pub enum HostEvent {
         reply: oneshot::Sender<bool>,
     },
     Active(String),
+    FileReceived {
+        name: String,
+        bytes: u64,
+        path: PathBuf,
+    },
 }
 
 pub async fn serve_once(
@@ -210,9 +216,10 @@ pub async fn serve_once(
             Ok::<(), anyhow::Error>(())
         });
         let inbox = options.inbox.clone();
+        let host_events = events.clone();
         let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
-            wire.serve(inbox, desktop.clipboard).await
+            wire.serve(inbox, desktop.clipboard, host_events).await
         }));
         let stream = stream(
             desktop.capture,

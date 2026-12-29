@@ -52,9 +52,24 @@ pub struct FileInfo {
 
 #[derive(Debug)]
 pub enum Event {
-    Ready { relay: bool },
+    Ready {
+        relay: bool,
+    },
     Frame,
-    Progress(u8),
+    Stats {
+        decoder: &'static str,
+        width: u32,
+        height: u32,
+        fps: u32,
+        decode_ms: f32,
+        bitrate_kbps: u32,
+    },
+    Progress {
+        name: String,
+        transferred: u64,
+        total: u64,
+        upload: bool,
+    },
     Complete(String),
     ClipboardReady(u64),
     Items(Vec<FileInfo>),

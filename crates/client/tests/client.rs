@@ -217,7 +217,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                     assert_eq!((pos.root_x, pos.root_y), (799, 0));
                     break;
                 }
-                Event::Progress(_) => {}
+                Event::Progress { .. } | Event::Stats { .. } => {}
                 event => panic!("unexpected {event:?}"),
             }
             if connected

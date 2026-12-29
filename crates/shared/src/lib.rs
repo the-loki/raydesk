@@ -30,6 +30,8 @@ pub struct Device {
     pub id: i64,
     pub name: String,
     pub online: bool,
+    #[serde(default)]
+    pub busy: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

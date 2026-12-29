@@ -157,6 +157,7 @@ async fn share(machine: &Machine, options: HostOptions) {
                         eprintln!("「{user}」请求控制桌面、交换剪贴板和文件。输入 yes 允许本次连接，其他输入拒绝。");
                     }
                     HostEvent::Active(user)=>eprintln!("正在与「{user}」共享桌面"),
+                    HostEvent::FileReceived{name,..}=>eprintln!("已接收文件 {name}"),
                 },
                 line=lines.recv(),if pending.is_some()=>{
                     if line.is_some_and(|(time,_)| time < pending.as_ref().unwrap().0) {

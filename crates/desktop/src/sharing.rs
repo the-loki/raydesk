@@ -179,6 +179,9 @@ impl Desk {
                                 HostEvent::Active(user) => {
                                     host.status = format!("正在与「{user}」共享桌面");
                                 }
+                                HostEvent::FileReceived { name, .. } => {
+                                    host.status = format!("已收到文件 {name}");
+                                }
                             }
                             cx.notify()
                         })

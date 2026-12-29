@@ -121,6 +121,9 @@ impl Desk {
                                     frames = 0;
                                 }
                             }
+                            Event::Stats { fps, .. } => {
+                                r.fps = fps;
+                            }
                             Event::Closed(message) => {
                                 s.disconnect(w, cx);
                                 s.status = message
@@ -134,7 +137,12 @@ impl Desk {
                                     };
                                 r.notice(message);
                             }
-                            Event::Progress(n) => r.notice(format!("传输中  {n}%")),
+                            Event::Progress {
+                                transferred, total, ..
+                            } => {
+                                let n = u128::from(transferred) * 100 / u128::from(total.max(1));
+                                r.notice(format!("传输中  {n}%"));
+                            }
                             Event::Complete(msg) => {
                                 r.notice(msg);
                                 if r.panel {
