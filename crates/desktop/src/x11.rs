@@ -1,4 +1,4 @@
-use super::remote::Rectangle;
+use super::{Presenter, SurfacePlacement, SurfaceRect, x11_rect};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::Window;
@@ -16,21 +16,21 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-pub struct Output {
-    display: RustConnection,
-    window: xproto::Window,
-    allow_shared: bool,
-    surface: Option<Presenter>,
-}
-
-struct Presenter {
-    rect: Rectangle,
+struct ActivePresenter {
+    rect: SurfaceRect,
     latest: watch::Sender<Bytes>,
     targets: Vec<DisplayBuffer>,
 }
 
+pub(crate) struct Output {
+    display: RustConnection,
+    window: xproto::Window,
+    allow_shared: bool,
+    surface: Option<ActivePresenter>,
+}
+
 impl Output {
-    pub fn new(w: &Window) -> Option<Self> {
+    pub(crate) fn new(w: &Window) -> Option<Self> {
         let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
             return None;
         };
@@ -42,7 +42,7 @@ impl Output {
         })
     }
 
-    fn active(&mut self, bounds: Option<Rectangle>) -> Option<&Presenter> {
+    fn active(&mut self, bounds: Option<SurfaceRect>) -> Option<&ActivePresenter> {
         if self
             .surface
             .as_ref()
@@ -54,7 +54,7 @@ impl Output {
     }
 }
 
-impl super::remote::Output for Output {
+impl Presenter for Output {
     fn targets(&self) -> Option<[DisplayBuffer; 2]> {
         let surface = self.surface.as_ref()?;
         let targets = &surface.targets;
@@ -68,7 +68,8 @@ impl super::remote::Output for Output {
         Some([available.next()?.clone(), available.next()?.clone()])
     }
 
-    fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
+    fn frame(&mut self, placement: Option<SurfacePlacement>, image: &Bytes) -> bool {
+        let bounds = placement.and_then(x11_rect);
         if let Some(current) = self.active(bounds) {
             if current.latest.send(image.clone()).is_ok() {
                 return true;
@@ -96,7 +97,8 @@ impl super::remote::Output for Output {
     }
 
     // Publish the first picture with the GPUI frame that installs its input handlers.
-    fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool {
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&Bytes>) -> bool {
+        let bounds = placement.and_then(x11_rect);
         if self.active(bounds).is_some() {
             return true;
         }
@@ -114,7 +116,7 @@ impl super::remote::Output for Output {
 }
 
 impl Output {
-    fn start(&mut self, rect: Rectangle, image: &Bytes) -> Result<()> {
+    fn start(&mut self, rect: SurfaceRect, image: &Bytes) -> Result<()> {
         let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
         let mut surface = Surface::new(self.window, rect, prefer_pixmap)?;
         let mode = match &surface.destination {
@@ -135,7 +137,7 @@ impl Output {
                 }
             }
         });
-        self.surface = Some(Presenter {
+        self.surface = Some(ActivePresenter {
             rect,
             latest,
             targets,
@@ -149,7 +151,7 @@ impl Output {
 // A dedicated connection owns the child window and all its server-side resources.
 struct Surface {
     conn: RustConnection,
-    rect: Rectangle,
+    rect: SurfaceRect,
     child: xproto::Window,
     back: Buffer,
     spare: Option<Buffer>,
@@ -174,7 +176,7 @@ impl Buffer {
     fn new(
         conn: &RustConnection,
         parent: xproto::Window,
-        rect: Rectangle,
+        rect: SurfaceRect,
         depth: u8,
         shared: bool,
     ) -> Result<Self> {
@@ -206,7 +208,7 @@ impl Buffer {
 }
 
 impl Surface {
-    fn new(parent: xproto::Window, rect: Rectangle, prefer_pixmap: bool) -> Result<Self> {
+    fn new(parent: xproto::Window, rect: SurfaceRect, prefer_pixmap: bool) -> Result<Self> {
         let (conn, _) = x11rb::connect(None)?;
         let depth = conn.get_geometry(parent)?.reply()?.depth;
         ensure!(
@@ -410,7 +412,7 @@ fn doubling_preserves_corners_and_interpolates_both_axes() {
 fn direct_frame_can_replace_a_queued_4k_picture_before_the_screen_is_released() -> Result<()> {
     let (conn, index) = x11rb::connect(None)?;
     let root = conn.setup().roots[index].root;
-    let rect = Rectangle {
+    let rect = SurfaceRect {
         width: 3840,
         height: 2160,
         ..Default::default()
@@ -450,7 +452,7 @@ fn direct_frame_remains_read_only_until_the_replacement_is_visible() -> Result<(
     let root = conn.setup().roots[index].root;
     let mut surface = Surface::new(
         root,
-        Rectangle {
+        SurfaceRect {
             width: 96,
             height: 64,
             ..Default::default()
@@ -492,12 +494,12 @@ fn redraw_latest_pixels_after_swapping_backgrounds() -> Result<()> {
     use std::time::Instant;
     let (conn, index) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[index];
-    let rect = Rectangle {
+    let rect = SurfaceRect {
         width: screen.width_in_pixels,
         height: screen.height_in_pixels / 2,
         ..Default::default()
     };
-    let lower = Rectangle {
+    let lower = SurfaceRect {
         y: rect.height as i16,
         ..rect
     };

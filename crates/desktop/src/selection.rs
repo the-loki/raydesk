@@ -1,18 +1,14 @@
+use super::wayland::DisplayContext;
 use anyhow::Result;
-use gpui::{Platform, Window};
-use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+use gpui::Platform;
 use raydesk_client::{transfer::Clipboard, viewer::Transfer};
 use std::{os::fd::AsFd, rc::Rc};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle,
-    backend::Backend,
-    delegate_noop, event_created_child,
-    globals::{GlobalList, GlobalListContents, registry_queue_init},
+    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, event_created_child,
     protocol::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::WlDataDeviceManager,
         wl_data_offer::{self, WlDataOffer},
-        wl_registry::{self, WlRegistry},
         wl_seat::WlSeat,
     },
 };
@@ -26,50 +22,38 @@ struct Offers {
 
 // Install the data device before the compositor gives the window focus. The
 // current offer contains formats only. Its contents are requested on user input.
-pub struct Selection {
+pub(crate) struct Selection {
     offers: Offers,
     device: WlDataDevice,
     seat: WlSeat,
     queue: EventQueue<Offers>,
-    globals: GlobalList,
     conn: Connection,
     _platform: Rc<dyn Platform>,
 }
 
 impl Selection {
-    pub fn new(w: &Window, platform: Rc<dyn Platform>) -> Result<Option<Self>> {
-        let RawDisplayHandle::Wayland(handle) = w.display_handle()?.as_raw() else {
-            return Ok(None);
-        };
-        // The fixed GPUI platform owns the display. Keep it alive until all
-        // guest objects and the event queue have been destroyed on the UI thread.
-        let backend = unsafe { Backend::from_foreign_display(handle.display.as_ptr().cast()) };
-        let conn = Connection::from_backend(backend);
-        let (globals, queue) = registry_queue_init::<Offers>(&conn)?;
+    pub(crate) fn new(ctx: &DisplayContext) -> Result<Self> {
+        let queue = ctx.conn.new_event_queue::<Offers>();
         let q = queue.handle();
-        let manager: WlDataDeviceManager = globals.bind(&q, 3..=3, ())?;
-        let seat: WlSeat = globals.bind(&q, 5..=5, ())?;
+        let manager: WlDataDeviceManager = ctx.globals.bind(&q, 3..=3, ())?;
+        let seat: WlSeat = ctx.globals.bind(&q, 5..=5, ())?;
         let device = manager.get_data_device(&seat, &q, ());
-        conn.flush()?;
-        Ok(Some(Self {
+        ctx.conn.flush()?;
+        Ok(Self {
             offers: Offers::default(),
             device,
             seat,
             queue,
-            globals,
-            conn,
-            _platform: platform,
-        }))
+            conn: ctx.conn.clone(),
+            _platform: ctx.platform.clone(),
+        })
     }
-    pub fn video(&self, w: &Window) -> Option<Box<dyn super::remote::Output>> {
-        super::wayland::Output::new(w, &self.conn, &self.globals, self._platform.clone())
-            .ok()
-            .map(|output| Box::new(output) as _)
-    }
-    pub fn dispatch(&mut self) {
+
+    pub(crate) fn dispatch(&mut self) {
         let _ = self.queue.dispatch_pending(&mut self.offers);
     }
-    pub fn read(&mut self, paste: Option<u64>) -> Option<Transfer> {
+
+    pub(crate) fn read(&mut self, paste: Option<u64>) -> Option<Transfer> {
         self.queue.roundtrip(&mut self.offers).ok()?;
         let current = self.offers.current.as_ref()?;
         let (kind, mime) = Clipboard::format(|mime| {
@@ -105,17 +89,7 @@ impl Drop for Selection {
 
 delegate_noop!(Offers: ignore WlSeat);
 delegate_noop!(Offers: ignore WlDataDeviceManager);
-impl Dispatch<WlRegistry, GlobalListContents> for Offers {
-    fn event(
-        _: &mut Self,
-        _: &WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+
 impl Dispatch<WlDataDevice, ()> for Offers {
     fn event(
         this: &mut Self,
@@ -147,6 +121,7 @@ impl Dispatch<WlDataDevice, ()> for Offers {
         wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer,()),
     ]);
 }
+
 impl Dispatch<WlDataOffer, ()> for Offers {
     fn event(
         this: &mut Self,

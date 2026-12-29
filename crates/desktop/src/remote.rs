@@ -1,45 +1,111 @@
 use super::*;
+use crate::surface::{CanvasArea, NativeSurface, SurfacePlacement};
 use raydesk_client::{
-    host::HostOptions,
+    api::default_inbox_dir,
     platform::Input,
     viewer::{self, Event, FileInfo, Transfer},
 };
 use raydesk_shared::Device;
-use std::{sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 
-#[cfg(target_os = "linux")]
-use {bytes::Bytes, raydesk_client::codec::DisplayBuffer};
-
 pub(crate) const BAR_HEIGHT: f32 = 26.0;
+const STATUS_TTL: Duration = Duration::from_secs(4);
 
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(crate) struct Rectangle {
-    pub x: i16,
-    pub y: i16,
-    pub width: u16,
-    pub height: u16,
-    pub source: (u32, u32),
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) trait Output {
-    fn compositor_scales(&self) -> bool {
-        false
-    }
-    fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool;
-    fn targets(&self) -> Option<[DisplayBuffer; 2]>;
-    fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool;
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Popover {
     Telemetry,
     Keys,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SessionOverlay {
+    #[default]
+    None,
+    Files,
+    Telemetry,
+    Keys,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeyModifiers {
+    pub control: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub platform: bool,
+}
+
+impl From<Modifiers> for KeyModifiers {
+    fn from(m: Modifiers) -> Self {
+        Self {
+            control: m.control,
+            shift: m.shift,
+            alt: m.alt,
+            platform: m.platform,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PointerButton {
+    Left,
+    Middle,
+    Right,
+}
+
+impl PointerButton {
+    fn from_gpui(button: MouseButton) -> Option<Self> {
+        match button {
+            MouseButton::Left => Some(Self::Left),
+            MouseButton::Middle => Some(Self::Middle),
+            MouseButton::Right => Some(Self::Right),
+            _ => None,
+        }
+    }
+
+    fn wire_code(self) -> u8 {
+        match self {
+            Self::Left => 0,
+            Self::Middle => 1,
+            Self::Right => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Viewport {
+    pub width: f32,
+    pub height: f32,
+    pub scale_factor: f32,
+    pub fullscreen: bool,
+    pub window_active: bool,
+}
+
+impl Viewport {
+    fn from_window(w: &Window) -> Self {
+        let size = w.viewport_size();
+        Self {
+            width: f32::from(size.width),
+            height: f32::from(size.height),
+            scale_factor: w.scale_factor(),
+            fullscreen: w.is_fullscreen(),
+            window_active: w.is_window_active(),
+        }
+    }
+
+    fn video_region(self) -> (f32, f32, f32) {
+        let width = self.width.max(1.0);
+        let top = if self.fullscreen { 0.0 } else { BAR_HEIGHT };
+        let height = (self.height - top).max(1.0);
+        (width, height, top)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct TransferProgress {
     pub name: String,
     pub transferred: u64,
@@ -47,17 +113,56 @@ pub(crate) struct TransferProgress {
     pub upload: bool,
 }
 
-pub(crate) struct Remote {
-    _session: Task<()>,
+pub(crate) fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let b = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if b < MIB {
+        format!("{:.1} KiB", b / KIB)
+    } else if b < GIB {
+        format!("{:.1} MiB", b / MIB)
+    } else {
+        format!("{:.2} GiB", b / GIB)
+    }
+}
+
+pub(crate) fn format_mbps(bitrate_kbps: u32) -> String {
+    format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
+}
+
+pub(crate) fn format_telemetry(
+    ready: bool,
+    relay: bool,
+    width: u32,
+    height: u32,
+    fps: u32,
+    decoder: &str,
+) -> String {
+    if !ready {
+        return "连接中…".into();
+    }
+    let route = if relay { "中继" } else { "直连" };
+    let mut out = if width > 0 && height > 0 {
+        format!("{route} · {width}×{height} · {fps} FPS")
+    } else {
+        format!("{route} · {fps} FPS")
+    };
+    if !decoder.is_empty() {
+        out.push_str(" · ");
+        out.push_str(decoder);
+    }
+    out
+}
+
+pub(crate) struct SessionCore {
     name: String,
-    input: mpsc::Sender<Input>,
-    files: mpsc::Sender<Transfer>,
-    image: Option<Arc<RenderImage>>,
-    pixels: Option<bytes::Bytes>,
     dimensions: (u32, u32),
-    modifiers: Modifiers,
+    modifiers: KeyModifiers,
     seq: u32,
-    scroll: Point<f32>,
+    scroll: (f32, f32),
     paste_id: u64,
     remote_copy: bool,
     held: u8,
@@ -69,55 +174,490 @@ pub(crate) struct Remote {
     bitrate_kbps: u32,
     progress: Option<TransferProgress>,
     status: Option<(String, Instant)>,
-    pub(crate) panel: bool,
-    pub(crate) popover: Option<Popover>,
-    pub(crate) drag_active: bool,
-    overlay: bool,
+    overlay: SessionOverlay,
+    drag_active: bool,
+    fullscreen_capsule: bool,
     items: Vec<FileInfo>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn allows_direct_surface(
-    dimensions: (u32, u32),
-    overlay: bool,
-    panel: bool,
-    has_popover: bool,
-    drag_active: bool,
-    fullscreen: bool,
-    has_message: bool,
-) -> bool {
-    if dimensions.0 == 0 {
-        return false;
+impl SessionCore {
+    pub(crate) fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            dimensions: (0, 0),
+            modifiers: KeyModifiers::default(),
+            seq: 0,
+            scroll: (0.0, 0.0),
+            paste_id: 0,
+            remote_copy: false,
+            held: 0,
+            ready: false,
+            relay: false,
+            fps: 0,
+            decoder: "",
+            decode_ms: 0.0,
+            bitrate_kbps: 0,
+            progress: None,
+            status: None,
+            overlay: SessionOverlay::None,
+            drag_active: false,
+            fullscreen_capsule: false,
+            items: Vec::new(),
+        }
     }
-    let has_canvas_overlay =
-        overlay || panel || has_popover || drag_active || (fullscreen && has_message);
-    !has_canvas_overlay
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    pub(crate) fn has_picture(&self) -> bool {
+        self.ready && self.dimensions.0 > 0 && self.dimensions.1 > 0
+    }
+
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
+        self.dimensions
+    }
+
+    pub(crate) fn overlay(&self) -> SessionOverlay {
+        self.overlay
+    }
+
+    pub(crate) fn is_drag_active(&self) -> bool {
+        self.drag_active
+    }
+
+    pub(crate) fn on_ready(&mut self, relay: bool) {
+        self.ready = true;
+        self.relay = relay;
+        self.status = None;
+    }
+
+    pub(crate) fn on_frame(&mut self, width: u32, height: u32) -> bool {
+        let first = self.dimensions.0 == 0 && width > 0 && height > 0;
+        self.dimensions = (width, height);
+        first
+    }
+
+    pub(crate) fn on_stats(
+        &mut self,
+        decoder: &'static str,
+        width: u32,
+        height: u32,
+        fps: u32,
+        decode_ms: f32,
+        bitrate_kbps: u32,
+    ) {
+        self.decoder = decoder;
+        if width > 0 && height > 0 && self.dimensions.0 == 0 {
+            self.dimensions = (width, height);
+        }
+        self.fps = fps;
+        self.decode_ms = decode_ms;
+        self.bitrate_kbps = bitrate_kbps;
+    }
+
+    pub(crate) fn set_measured_fps(&mut self, fps: u32) {
+        self.fps = fps;
+    }
+
+    pub(crate) fn notice(&mut self, text: impl Into<String>, now: Instant) {
+        self.status = Some((text.into(), now + STATUS_TTL));
+    }
+
+    pub(crate) fn status_message(&self, now: Instant) -> Option<&str> {
+        let (text, expires_at) = self.status.as_ref()?;
+        (now < *expires_at).then_some(text.as_str())
+    }
+
+    pub(crate) fn next_wake_at(&self, now: Instant) -> Option<Instant> {
+        let (_, expires_at) = self.status.as_ref()?;
+        (now < *expires_at).then_some(*expires_at)
+    }
+
+    pub(crate) fn tick(&mut self, now: Instant) -> bool {
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|(_, expires_at)| now >= *expires_at)
+        {
+            self.status = None;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn on_transfer_progress(
+        &mut self,
+        name: String,
+        transferred: u64,
+        total: u64,
+        upload: bool,
+        now: Instant,
+    ) {
+        let pct = u128::from(transferred) * 100 / u128::from(total.max(1));
+        let verb = if upload { "上传" } else { "下载" };
+        self.progress = Some(TransferProgress {
+            name,
+            transferred,
+            total,
+            upload,
+        });
+        self.notice(format!("{verb} {pct}%"), now);
+    }
+
+    pub(crate) fn on_transfer_complete(&mut self, msg: String, now: Instant) -> bool {
+        self.progress = None;
+        self.notice(msg, now);
+        self.overlay == SessionOverlay::Files
+    }
+
+    pub(crate) fn on_inbox_items(&mut self, items: Vec<FileInfo>, now: Instant) {
+        self.items = items;
+        if self.status_message(now) == Some("处理中…") {
+            self.status = None;
+        }
+    }
+
+    pub(crate) fn on_transfer_error(&mut self, err: String, now: Instant) {
+        self.progress = None;
+        self.notice(err, now);
+    }
+
+    pub(crate) fn sync_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen_capsule &= fullscreen;
+    }
+
+    pub(crate) fn fullscreen_capsule_visible(&self, fullscreen: bool) -> bool {
+        fullscreen && self.fullscreen_capsule
+    }
+
+    pub(crate) fn update_fullscreen_hover(&mut self, pos: (f32, f32), viewport: Viewport) -> bool {
+        if !viewport.fullscreen {
+            let changed = self.fullscreen_capsule;
+            self.fullscreen_capsule = false;
+            return changed;
+        }
+        let near_top = pos.1 <= 3.0 && (pos.0 - viewport.width * 0.5).abs() < 180.0;
+        let visible = (near_top && self.held == 0) || (self.fullscreen_capsule && pos.1 < 48.0);
+        if self.fullscreen_capsule != visible {
+            self.fullscreen_capsule = visible;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn toggle_files(&mut self) -> bool {
+        if self.overlay == SessionOverlay::Files {
+            self.overlay = SessionOverlay::None;
+            false
+        } else {
+            self.overlay = SessionOverlay::Files;
+            true
+        }
+    }
+
+    pub(crate) fn close_files(&mut self) {
+        if self.overlay == SessionOverlay::Files {
+            self.overlay = SessionOverlay::None;
+        }
+    }
+
+    pub(crate) fn toggle_popover(&mut self, target: Popover) {
+        let desired = match target {
+            Popover::Telemetry => SessionOverlay::Telemetry,
+            Popover::Keys => SessionOverlay::Keys,
+        };
+        self.overlay = if self.overlay == desired {
+            SessionOverlay::None
+        } else {
+            desired
+        };
+    }
+
+    pub(crate) fn close_popover(&mut self) -> bool {
+        if matches!(
+            self.overlay,
+            SessionOverlay::Telemetry | SessionOverlay::Keys
+        ) {
+            self.overlay = SessionOverlay::None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn dismiss_overlay(&mut self) -> bool {
+        if self.overlay != SessionOverlay::None {
+            self.overlay = SessionOverlay::None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn on_file_drag_hover(&mut self) -> bool {
+        if !self.drag_active {
+            self.drag_active = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn on_file_drag_leave(&mut self) -> bool {
+        if self.drag_active {
+            self.drag_active = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn on_file_drop(&mut self, paths: &[PathBuf]) -> Vec<Transfer> {
+        self.drag_active = false;
+        paths.iter().cloned().map(Transfer::Upload).collect()
+    }
+
+    pub(crate) fn video_viewport_pixels(viewport: Viewport) -> (u32, u32) {
+        let (width, height, _) = viewport.video_region();
+        let pixels = |v: f32| (v * viewport.scale_factor).round() as u32;
+        (pixels(width), pixels(height))
+    }
+
+    pub(crate) fn canvas_area(&self, viewport: Viewport) -> CanvasArea {
+        let (width, height, top) = viewport.video_region();
+        let (x, y) = self.dimensions;
+        let ratio = (width / x.max(1) as f32).min(height / y.max(1) as f32);
+        let (a, b) = (x as f32 * ratio, y as f32 * ratio);
+        CanvasArea {
+            x: (width - a) * 0.5,
+            y: top + (height - b) * 0.5,
+            width: a,
+            height: b,
+        }
+    }
+
+    pub(crate) fn direct_surface_placement(
+        &self,
+        viewport: Viewport,
+        now: Instant,
+    ) -> Option<SurfacePlacement> {
+        if !self.has_picture() {
+            return None;
+        }
+        let occluded = self.fullscreen_capsule_visible(viewport.fullscreen)
+            || self.overlay != SessionOverlay::None
+            || self.drag_active
+            || (viewport.fullscreen && self.status_message(now).is_some());
+        if occluded {
+            return None;
+        }
+        Some(SurfacePlacement {
+            area: self.canvas_area(viewport),
+            scale_factor: viewport.scale_factor,
+            source: self.dimensions,
+        })
+    }
+
+    pub(crate) fn map_coords(
+        &mut self,
+        pos: (f32, f32),
+        viewport: Viewport,
+    ) -> Option<(u16, u16, u32)> {
+        if self.dimensions.0 == 0 || self.dimensions.1 == 0 {
+            return None;
+        }
+        let area = self.canvas_area(viewport);
+        let coord =
+            |v: f32, max: f32| ((v / max.max(1.0)).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        let x = coord(pos.0 - area.x, area.width);
+        let y = coord(pos.1 - area.y, area.height);
+        self.seq = self.seq.wrapping_add(1);
+        Some((x, y, self.seq))
+    }
+
+    pub(crate) fn pointer_move(&mut self, pos: (f32, f32), viewport: Viewport) -> Option<Input> {
+        let (x, y, seq) = self.map_coords(pos, viewport)?;
+        self.ready.then_some(Input::Move { x, y, seq })
+    }
+
+    pub(crate) fn pointer_button(
+        &mut self,
+        pos: (f32, f32),
+        button: PointerButton,
+        down: bool,
+        viewport: Viewport,
+    ) -> Option<Input> {
+        let (x, y, seq) = self.map_coords(pos, viewport)?;
+        let code = button.wire_code();
+        let bit = 1 << code;
+        if down {
+            self.paste_id = self.paste_id.wrapping_add(1);
+            self.held |= bit;
+        } else if self.held & bit == 0 {
+            return None;
+        } else {
+            self.held &= !bit;
+        }
+        self.ready.then_some(Input::Button {
+            x,
+            y,
+            button: code,
+            down,
+            seq,
+        })
+    }
+
+    pub(crate) fn pointer_wheel(
+        &mut self,
+        pos: (f32, f32),
+        delta: (f32, f32),
+        viewport: Viewport,
+    ) -> Option<Input> {
+        let dx = wheel_steps(&mut self.scroll.0, delta.0);
+        let dy = wheel_steps(&mut self.scroll.1, delta.1);
+        if dx == 0 && dy == 0 {
+            return None;
+        }
+        let (x, y, seq) = self.map_coords(pos, viewport)?;
+        self.ready.then_some(Input::WheelAt { x, y, seq, dx, dy })
+    }
+
+    pub(crate) fn reset_inputs(&mut self) -> Option<Input> {
+        self.scroll = (0.0, 0.0);
+        self.paste_id = self.paste_id.wrapping_add(1);
+        self.remote_copy = false;
+        self.held = 0;
+        self.modifiers = KeyModifiers::default();
+        self.ready.then_some(Input::Reset)
+    }
+
+    pub(crate) fn sync_modifiers(&mut self, next: KeyModifiers) -> Vec<Input> {
+        let old = self.modifiers;
+        self.modifiers = next;
+        if !self.ready {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (key, a, b) in [
+            ("ControlLeft", old.control, next.control),
+            ("ShiftLeft", old.shift, next.shift),
+            ("AltLeft", old.alt, next.alt),
+            ("MetaLeft", old.platform, next.platform),
+        ] {
+            if a != b {
+                out.push(Input::Key {
+                    code: key.to_owned(),
+                    down: b,
+                });
+            }
+        }
+        out
+    }
+
+    pub(crate) fn is_local_paste(&self, key: &str, mods: KeyModifiers) -> bool {
+        !self.remote_copy && mods.control && !mods.shift && !mods.alt && key == "v"
+    }
+
+    pub(crate) fn key_event(&mut self, key: &str, mods: KeyModifiers, down: bool) -> Vec<Input> {
+        if self.is_local_paste(key, mods) {
+            return Vec::new();
+        }
+        if down {
+            self.paste_id = self.paste_id.wrapping_add(1);
+            if mods.control && !mods.shift && !mods.alt && matches!(key, "c" | "x") {
+                self.remote_copy = true;
+            }
+        }
+        let mut out = self.sync_modifiers(mods);
+        if self.ready
+            && let Some(code) = key_code(key)
+        {
+            out.push(Input::Key { code, down });
+        }
+        out
+    }
+
+    pub(crate) fn begin_clipboard_push(
+        &mut self,
+        paste: bool,
+    ) -> Option<(Option<u64>, Vec<Input>)> {
+        if !self.ready {
+            return None;
+        }
+        if paste {
+            let reset = self.reset_inputs().into_iter().collect();
+            Some((Some(self.paste_id), reset))
+        } else {
+            Some((None, Vec::new()))
+        }
+    }
+
+    pub(crate) fn should_synthesize_paste(&self, id: u64, window_active: bool) -> bool {
+        self.paste_id == id && window_active
+    }
+
+    pub(crate) fn complete_synthetic_paste(&mut self) -> [Input; 5] {
+        self.modifiers = KeyModifiers::default();
+        let key = |code: &str, down| Input::Key {
+            code: code.to_owned(),
+            down,
+        };
+        [
+            Input::Reset,
+            key("ControlLeft", true),
+            key("KeyV", true),
+            key("KeyV", false),
+            key("ControlLeft", false),
+        ]
+    }
+
+    pub(crate) fn complete_combo(&mut self, label_name: &str, now: Instant) {
+        self.modifiers = KeyModifiers::default();
+        self.overlay = SessionOverlay::None;
+        self.notice(format!("已发送 {label_name}"), now);
+    }
+
+    pub(crate) fn telemetry_summary(&self) -> String {
+        format_telemetry(
+            self.ready,
+            self.relay,
+            self.dimensions.0,
+            self.dimensions.1,
+            self.fps,
+            self.decoder,
+        )
+    }
+}
+
+pub(crate) struct Remote {
+    _session: Task<()>,
+    wake_timer: Option<Task<()>>,
+    scheduled_wake: Option<Instant>,
+    pub(crate) core: SessionCore,
+    input: mpsc::Sender<Input>,
+    files: mpsc::Sender<Transfer>,
+    image: Option<Arc<RenderImage>>,
+    pixels: Option<bytes::Bytes>,
 }
 
 impl Desk {
     pub fn connect(&mut self, device: Device, w: &mut Window, cx: &mut Context<Self>) {
-        let Some((user, _)) = &self.account else {
+        let Some(user) = self.hub.client().cloned() else {
             return;
         };
         if self.remote.is_some() {
             return;
         }
-        self.dialog = None;
-        self.palette = None;
-        self.org_menu = false;
-        #[cfg(target_os = "linux")]
-        if self.video.is_none() {
-            self.video = self
-                .selection
-                .as_ref()
-                .and_then(|s| s.video(w))
-                .or_else(|| x11::Output::new(w).map(|o| Box::new(o) as _));
-        }
-        let mut view = viewer::connect(user.clone(), device.id, HostOptions::default().inbox);
+        self.hub.close_overlay();
+        self.dialog_fields.clear();
+        self.palette_query = None;
+        self.surface.ensure_attached(w);
+        let mut view = viewer::connect(user, device.id, default_inbox_dir());
         Remote::size_video(&view, w);
         let input = view.input.clone();
         let files = view.files.clone();
-        self.status.clear();
+        self.hub.clear_status();
         self.focus.focus(w, cx);
         let task = cx.spawn_in(w, async move |this, cx| {
             let mut start = Instant::now();
@@ -126,40 +666,34 @@ impl Desk {
                 if this
                     .update_in(cx, |s, w, cx| {
                         let Some(r) = &mut s.remote else { return };
+                        let now = Instant::now();
                         match event {
                             Event::Ready { relay } => {
-                                r.ready = true;
-                                r.relay = relay;
-                                r.status = None;
+                                r.core.on_ready(relay);
                             }
                             Event::Frame => {
                                 let Some(f) = view.take_frame() else { return };
-                                if r.dimensions.0 == 0 {
+                                if r.core.on_frame(f.width, f.height) {
                                     log::info!("First video surface {}x{}", f.width, f.height);
                                 }
-                                r.dimensions = (f.width, f.height);
                                 Remote::size_video(&view, w);
-                                #[cfg(target_os = "linux")]
-                                let presented = {
-                                    s.video.as_mut().is_some_and(|o| {
-                                        let bounds = r.native_rect(w, o.compositor_scales());
-                                        let shown = o.frame(bounds, &f.bgra);
-                                        view.set_targets(o.targets());
-                                        shown
-                                    })
-                                };
+                                let placement = r
+                                    .core
+                                    .direct_surface_placement(Viewport::from_window(w), now);
+                                let presented = s.surface.present_frame(placement, &f.bgra, &view);
                                 r.pixels = Some(f.bgra);
                                 if let Some(old) = r.image.take() {
                                     cx.drop_image(old, Some(w))
                                 }
                                 frames += 1;
-                                #[cfg(target_os = "linux")]
                                 if presented && start.elapsed() < Duration::from_secs(1) {
                                     return;
                                 }
                                 if start.elapsed() >= Duration::from_secs(1) {
-                                    r.fps = (frames as f64 / start.elapsed().as_secs_f64()).round()
+                                    let fps = (frames as f64 / start.elapsed().as_secs_f64())
+                                        .round()
                                         as u32;
+                                    r.core.set_measured_fps(fps);
                                     start = Instant::now();
                                     frames = 0;
                                 }
@@ -172,26 +706,31 @@ impl Desk {
                                 decode_ms,
                                 bitrate_kbps,
                             } => {
-                                r.decoder = decoder;
-                                if width > 0 && height > 0 && r.dimensions.0 == 0 {
-                                    r.dimensions = (width, height);
-                                }
-                                r.fps = fps;
-                                r.decode_ms = decode_ms;
-                                r.bitrate_kbps = bitrate_kbps;
+                                r.core.on_stats(
+                                    decoder,
+                                    width,
+                                    height,
+                                    fps,
+                                    decode_ms,
+                                    bitrate_kbps,
+                                );
                             }
                             Event::Closed(message) => {
                                 s.disconnect(w, cx);
-                                s.status = message
+                                s.hub.set_status(message);
+                                return;
                             }
                             Event::ClipboardReady(id) => {
                                 let message =
-                                    if r.paste_id == id && w.is_window_active() && r.paste() {
-                                        "已发送剪贴板".into()
+                                    if r.core.should_synthesize_paste(id, w.is_window_active())
+                                        && r.synthesize_paste()
+                                    {
+                                        "已发送剪贴板"
                                     } else {
-                                        "已更新远端剪贴板".into()
+                                        "已更新远端剪贴板"
                                     };
-                                r.notice(message);
+                                r.core.notice(message, now);
+                                r.schedule_wake(now, cx);
                             }
                             Event::Progress {
                                 name,
@@ -199,32 +738,23 @@ impl Desk {
                                 total,
                                 upload,
                             } => {
-                                let pct = u128::from(transferred) * 100 / u128::from(total.max(1));
-                                let verb = if upload { "上传" } else { "下载" };
-                                r.progress = Some(TransferProgress {
-                                    name,
-                                    transferred,
-                                    total,
-                                    upload,
-                                });
-                                r.notice(format!("{verb} {pct}%"));
+                                r.core
+                                    .on_transfer_progress(name, transferred, total, upload, now);
+                                r.schedule_wake(now, cx);
                             }
                             Event::Complete(msg) => {
-                                r.progress = None;
-                                r.notice(msg);
-                                if r.panel {
+                                if r.core.on_transfer_complete(msg, now) {
                                     let _ = r.files.try_send(Transfer::List);
                                 }
+                                r.schedule_wake(now, cx);
                             }
                             Event::Items(items) => {
-                                r.items = items;
-                                if r.message() == Some("处理中…") {
-                                    r.status = None
-                                }
+                                r.core.on_inbox_items(items, now);
+                                r.schedule_wake(now, cx);
                             }
                             Event::Error(e) => {
-                                r.progress = None;
-                                r.notice(e);
+                                r.core.on_transfer_error(e, now);
+                                r.schedule_wake(now, cx);
                             }
                         }
                         cx.notify();
@@ -240,62 +770,40 @@ impl Desk {
         });
         self.remote = Some(Remote {
             _session: task,
-            name: device.name,
+            wake_timer: None,
+            scheduled_wake: None,
+            core: SessionCore::new(device.name),
             input,
             files,
             image: None,
             pixels: None,
-            dimensions: (0, 0),
-            modifiers: Modifiers::default(),
-            seq: 0,
-            scroll: point(0., 0.),
-            paste_id: 0,
-            remote_copy: false,
-            held: 0,
-            ready: false,
-            relay: false,
-            fps: 0,
-            decoder: "",
-            decode_ms: 0.,
-            bitrate_kbps: 0,
-            progress: None,
-            status: None,
-            panel: false,
-            popover: None,
-            drag_active: false,
-            overlay: false,
-            items: vec![],
         });
     }
 
-    pub fn push_clipboard(&mut self, paste: bool) {
+    pub fn push_clipboard(&mut self, paste: bool, cx: &mut Context<Self>) {
         let Some(r) = &mut self.remote else { return };
-        if !r.ready {
+        let Some((id, resets)) = r.core.begin_clipboard_push(paste) else {
+            return;
+        };
+        for ev in resets {
+            r.send(ev);
+        }
+        let now = Instant::now();
+        if let Some(op) = self.clipboard.read_selection(id) {
+            r.request(op, now, cx);
             return;
         }
-        let id = paste.then(|| {
-            r.reset();
-            r.paste_id
-        });
-        #[cfg(target_os = "linux")]
-        if let Some(op) = self.selection.as_mut().and_then(|s| s.read(id)) {
-            r.request(op);
-            return;
-        }
-        r.request(id.map_or(Transfer::Push, Transfer::Paste));
+        r.request(id.map_or(Transfer::Push, Transfer::Paste), now, cx);
     }
 
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut r) = self.remote.take() {
-            #[cfg(target_os = "linux")]
-            if let Some(o) = &mut self.video {
-                o.render(None, None);
-            }
+            self.surface.hide();
             r.reset();
             if let Some(old) = r.image.take() {
                 cx.drop_image(old, Some(w))
             }
-            self.status.clear();
+            self.hub.clear_status();
             self.focus.focus(w, cx);
             cx.notify();
         }
@@ -322,7 +830,9 @@ impl Desk {
             _ => {
                 let _ = this.update(cx, |s, cx| {
                     if let Some(r) = &mut s.remote {
-                        r.notice("无法打开文件选择器".into());
+                        let now = Instant::now();
+                        r.core.notice("无法打开文件选择器", now);
+                        r.schedule_wake(now, cx);
                         cx.notify()
                     }
                 });
@@ -334,45 +844,60 @@ impl Desk {
 
 impl Remote {
     fn send(&self, event: Input) {
-        if self.ready && (!matches!(event, Input::Move { .. }) || self.input.capacity() > 32) {
+        if self.core.is_ready()
+            && (!matches!(event, Input::Move { .. }) || self.input.capacity() > 32)
+        {
             let _ = self.input.try_send(event);
         }
     }
 
+    pub(crate) fn schedule_wake(&mut self, now: Instant, cx: &mut Context<Desk>) {
+        let Some(deadline) = self.core.next_wake_at(now) else {
+            self.scheduled_wake = None;
+            self.wake_timer = None;
+            return;
+        };
+        if self.scheduled_wake == Some(deadline) {
+            return;
+        }
+        self.scheduled_wake = Some(deadline);
+        let delay = deadline.saturating_duration_since(now);
+        self.wake_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |s, cx| {
+                if let Some(r) = &mut s.remote {
+                    let now = Instant::now();
+                    if r.core.tick(now) {
+                        cx.notify();
+                    }
+                    r.scheduled_wake = None;
+                    r.schedule_wake(now, cx);
+                }
+            });
+        }));
+    }
+
     pub fn reset(&mut self) {
-        self.scroll = point(0., 0.);
-        self.paste_id = self.paste_id.wrapping_add(1);
-        self.remote_copy = false;
-        self.held = 0;
-        self.modifiers = Modifiers::default();
-        self.send(Input::Reset);
+        if let Some(ev) = self.core.reset_inputs() {
+            self.send(ev);
+        }
     }
 
     pub fn modifiers(&mut self, next: Modifiers) {
-        let old = self.modifiers;
-        for (key, a, b) in [
-            ("ControlLeft", old.control, next.control),
-            ("ShiftLeft", old.shift, next.shift),
-            ("AltLeft", old.alt, next.alt),
-            ("MetaLeft", old.platform, next.platform),
-        ] {
-            if a != b {
-                self.send(Input::Key {
-                    code: key.to_owned(),
-                    down: b,
-                })
-            }
+        for ev in self.core.sync_modifiers(next.into()) {
+            self.send(ev);
         }
-        self.modifiers = next;
     }
 
-    fn send_combo(&mut self, codes: &[&str], label_name: &str) {
-        if !self.ready {
+    fn send_combo(&mut self, codes: &[&str], label_name: &str, cx: &mut Context<Desk>) {
+        if !self.core.is_ready() {
             return;
         }
+        let now = Instant::now();
         let needed = 1 + codes.len() * 2;
         let Ok(mut slots) = self.input.try_reserve_many(needed) else {
-            self.notice("队列繁忙".into());
+            self.core.notice("队列繁忙", now);
+            self.schedule_wake(now, cx);
             return;
         };
         if let Some(slot) = slots.next() {
@@ -395,159 +920,60 @@ impl Remote {
             }
         }
         drop(slots);
-        self.modifiers = Modifiers::default();
-        self.popover = None;
-        self.notice(format!("已发送 {label_name}"));
+        self.core.complete_combo(label_name, now);
+        self.schedule_wake(now, cx);
     }
 
-    fn paste(&mut self) -> bool {
+    fn synthesize_paste(&mut self) -> bool {
         // Reserve the whole shortcut so backpressure can never leave Ctrl pressed.
         let Ok(slots) = self.input.try_reserve_many(5) else {
             return false;
         };
-        let key = |code: &str, down| Input::Key {
-            code: code.to_owned(),
-            down,
-        };
-        for (slot, event) in slots.zip([
-            Input::Reset,
-            key("ControlLeft", true),
-            key("KeyV", true),
-            key("KeyV", false),
-            key("ControlLeft", false),
-        ]) {
+        for (slot, event) in slots.zip(self.core.complete_synthetic_paste()) {
             slot.send(event);
         }
-        self.modifiers = Modifiers::default();
         true
     }
 
     pub fn local_paste(&self, k: &Keystroke) -> bool {
-        !self.remote_copy
-            && k.modifiers.control
-            && !k.modifiers.shift
-            && !k.modifiers.alt
-            && k.key == "v"
+        self.core.is_local_paste(&k.key, k.modifiers.into())
+    }
+
+    pub fn dismiss_overlay(&mut self) -> bool {
+        self.core.dismiss_overlay()
     }
 
     pub fn key(&mut self, k: &Keystroke, down: bool) {
-        if self.local_paste(k) {
-            return;
-        }
-        if down {
-            self.paste_id = self.paste_id.wrapping_add(1);
-            if k.modifiers.control
-                && !k.modifiers.shift
-                && !k.modifiers.alt
-                && matches!(k.key.as_str(), "c" | "x")
-            {
-                self.remote_copy = true;
-            }
-        }
-        self.modifiers(k.modifiers);
-        if let Some(code) = key_code(&k.key) {
-            self.send(Input::Key { code, down })
+        for ev in self.core.key_event(&k.key, k.modifiers.into(), down) {
+            self.send(ev);
         }
     }
 
     fn size_video(view: &viewer::Viewer, w: &Window) {
-        let (width, height, _) = Self::viewport(w);
-        let pixels = |v: f32| (v * w.scale_factor()).round() as u32;
-        view.set_viewport(pixels(width), pixels(height));
+        let (pw, ph) = SessionCore::video_viewport_pixels(Viewport::from_window(w));
+        view.set_viewport(pw, ph);
     }
 
-    fn viewport(w: &Window) -> (f32, f32, f32) {
-        let window = w.viewport_size();
-        let width = f32::from(window.width).max(1.);
-        let top = if w.is_fullscreen() { 0. } else { BAR_HEIGHT };
-        let h = (f32::from(window.height) - top).max(1.);
-        (width, h, top)
-    }
-
-    fn area(&self, w: &Window) -> Bounds<Pixels> {
-        let (width, h, top) = Self::viewport(w);
-        let (x, y) = self.dimensions;
-        let ratio = (width / x.max(1) as f32).min(h / y.max(1) as f32);
-        let (a, b) = (x as f32 * ratio, y as f32 * ratio);
-        Bounds::new(
-            point(px((width - a) * 0.5), px(top + (h - b) * 0.5)),
-            size(px(a), px(b)),
-        )
-    }
-
-    fn coords(&mut self, p: Point<Pixels>, w: &Window) -> Option<(u16, u16, u32)> {
-        if self.dimensions.0 == 0 {
-            return None;
-        }
-        let area = self.area(w);
-        let coord = |v: Pixels, max: Pixels| {
-            ((f32::from(v) / f32::from(max)).clamp(0., 1.) * 65535.).round() as u16
-        };
-        let x = coord(p.x - area.left(), area.size.width);
-        let y = coord(p.y - area.top(), area.size.height);
-        self.seq = self.seq.wrapping_add(1);
-        Some((x, y, self.seq))
-    }
-
-    fn point(&mut self, p: Point<Pixels>, button: Option<(MouseButton, bool)>, w: &Window) {
-        let Some((x, y, seq)) = self.coords(p, w) else {
-            return;
-        };
-        if let Some((button, down)) = button {
-            let button = match button {
-                MouseButton::Left => 0,
-                MouseButton::Middle => 1,
-                MouseButton::Right => 2,
-                _ => return,
-            };
-            let bit = 1 << button;
-            if down {
-                self.paste_id = self.paste_id.wrapping_add(1);
-                self.held |= bit;
-            } else if self.held & bit == 0 {
-                return;
-            } else {
-                self.held &= !bit
-            }
-            self.send(Input::Button {
-                x,
-                y,
-                button,
-                down,
-                seq,
-            });
-        } else {
-            self.send(Input::Move { x, y, seq })
-        }
-    }
-
-    fn notice(&mut self, text: String) {
-        self.status = Some((text, Instant::now()));
-    }
-
-    fn message(&self) -> Option<&str> {
-        let (text, since) = self.status.as_ref()?;
-        (since.elapsed() < Duration::from_secs(4)).then_some(text)
-    }
-
-    fn request(&mut self, op: Transfer) {
-        if !self.ready {
+    fn request(&mut self, op: Transfer, now: Instant, cx: &mut Context<Desk>) {
+        if !self.core.is_ready() {
             return;
         }
-        self.notice(if self.files.try_send(op).is_ok() {
-            "处理中…".into()
+        let msg = if self.files.try_send(op).is_ok() {
+            "处理中…"
         } else {
-            "传输队列已满".into()
-        });
+            "传输队列已满"
+        };
+        self.core.notice(msg, now);
+        self.schedule_wake(now, cx);
     }
 
     fn floating_drawer(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let inbox_dir = HostOptions::default().inbox;
+        let inbox_dir = default_inbox_dir();
         let reveal_dir = inbox_dir.clone();
         let top_px = if full { 38.0 } else { 32.0 };
         let hover_close = pal.bg_surface_2_hover;
         let mut list = col().id("inbox").flex_1().gap(px(5.)).overflow_y_scroll();
-        for (i, file) in self.items.iter().enumerate() {
+        for (i, file) in self.core.items.iter().enumerate() {
             let name = file.name.clone();
             let short = format_bytes(file.size);
             list = list.child(
@@ -591,9 +1017,9 @@ impl Remote {
                             None,
                             BtnKind::Secondary,
                             cx,
-                            move |s, _, _| {
+                            move |s, _, cx| {
                                 if let Some(r) = &mut s.remote {
-                                    r.request(Transfer::Download(name.clone()))
+                                    r.request(Transfer::Download(name.clone()), Instant::now(), cx);
                                 }
                             },
                         )
@@ -655,7 +1081,7 @@ impl Remote {
                                     .child(icon("icon/refresh.svg", 11.5, pal.text_secondary))
                                     .on_click(cx.listener(|s, _, _, cx| {
                                         if let Some(r) = &mut s.remote {
-                                            r.request(Transfer::List);
+                                            r.request(Transfer::List, Instant::now(), cx);
                                         }
                                         cx.notify();
                                     })),
@@ -675,7 +1101,7 @@ impl Remote {
                                     .child(icon("icon/close.svg", 11.5, pal.text_secondary))
                                     .on_click(cx.listener(|s, _, _, cx| {
                                         if let Some(r) = &mut s.remote {
-                                            r.panel = false;
+                                            r.core.close_files();
                                         }
                                         cx.notify();
                                     })),
@@ -695,7 +1121,7 @@ impl Remote {
                 .h(px(24.)),
             )
             .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
-            .when(self.items.is_empty(), |el| {
+            .when(self.core.items.is_empty(), |el| {
                 el.child(
                     div()
                         .py(px(10.))
@@ -705,7 +1131,7 @@ impl Remote {
                 )
             })
             .child(list)
-            .when_some(self.progress.as_ref(), |el, prog| {
+            .when_some(self.core.progress.as_ref(), |el, prog| {
                 let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0., 1.);
                 el.child(
                     col()
@@ -793,6 +1219,7 @@ impl Remote {
     fn telemetry_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
         let top_px = if full { 38.0 } else { 30.0 };
         let hover_close = pal.bg_surface_2_hover;
+        let (w, h) = self.core.dimensions();
         let metric_row = |k: &'static str, v: String| {
             row()
                 .justify_between()
@@ -856,7 +1283,7 @@ impl Remote {
                             .child(icon("icon/close.svg", 11., pal.text_secondary))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if let Some(r) = &mut s.remote {
-                                    r.popover = None;
+                                    r.core.close_popover();
                                 }
                                 cx.notify();
                             })),
@@ -865,27 +1292,27 @@ impl Remote {
             .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
             .child(metric_row(
                 "传输路径",
-                if self.relay {
+                if self.core.relay {
                     "TURN 中继".into()
                 } else {
                     "ICE 直连".into()
                 },
             ))
-            .child(metric_row(
-                "分辨率",
-                format!("{}×{}", self.dimensions.0, self.dimensions.1),
-            ))
-            .child(metric_row("实时帧率", format!("{} FPS", self.fps)))
+            .child(metric_row("分辨率", format!("{w}×{h}")))
+            .child(metric_row("实时帧率", format!("{} FPS", self.core.fps)))
             .child(metric_row(
                 "解码后端",
-                if self.decoder.is_empty() {
+                if self.core.decoder.is_empty() {
                     "—".into()
                 } else {
-                    self.decoder.into()
+                    self.core.decoder.into()
                 },
             ))
-            .child(metric_row("解码耗时", format!("{:.2} ms", self.decode_ms)))
-            .child(metric_row("媒体码率", format_mbps(self.bitrate_kbps)))
+            .child(metric_row(
+                "解码耗时",
+                format!("{:.2} ms", self.core.decode_ms),
+            ))
+            .child(metric_row("媒体码率", format_mbps(self.core.bitrate_kbps)))
     }
 
     fn keys_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
@@ -940,7 +1367,7 @@ impl Remote {
                     .child(icon("icon/keyboard.svg", 11.5, pal.text_muted))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(r) = &mut s.remote {
-                            r.send_combo(seq, title);
+                            r.send_combo(seq, title, cx);
                         }
                         cx.notify();
                     })),
@@ -949,49 +1376,8 @@ impl Remote {
         card
     }
 
-    #[cfg(target_os = "linux")]
-    fn native_rect(&self, w: &Window, compositor_scales: bool) -> Option<Rectangle> {
-        if !allows_direct_surface(
-            self.dimensions,
-            self.overlay,
-            self.panel,
-            self.popover.is_some(),
-            self.drag_active,
-            w.is_fullscreen(),
-            self.message().is_some(),
-        ) {
-            return None;
-        }
-        let area = self.area(w);
-        let scale = if compositor_scales {
-            1.
-        } else {
-            w.scale_factor()
-        };
-        let pixels = |p: Pixels| (f32::from(p) * scale).round();
-        let width = pixels(area.size.width) as u32;
-        let height = pixels(area.size.height) as u32;
-        let (src_w, src_h) = self.dimensions;
-        if width == 0 || height == 0 {
-            return None;
-        }
-        if !compositor_scales
-            && (width, height) != self.dimensions
-            && ((width, height) != (2 * src_w, 2 * src_h)
-                || raydesk_client::codec::frame_len(width, height).is_err())
-        {
-            return None;
-        }
-        Some(Rectangle {
-            x: pixels(area.left()) as i16,
-            y: pixels(area.top()) as i16,
-            width: width.try_into().ok()?,
-            height: height.try_into().ok()?,
-            source: self.dimensions,
-        })
-    }
-
     fn hud_controls(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Div {
+        let overlay = self.core.overlay();
         let hud_btn =
             |id: &'static str,
              text: &'static str,
@@ -1069,14 +1455,10 @@ impl Remote {
                 "按键",
                 "icon/keyboard.svg",
                 50.,
-                self.popover == Some(Popover::Keys),
+                overlay == SessionOverlay::Keys,
                 |s, _, _| {
                     if let Some(r) = &mut s.remote {
-                        r.popover = if r.popover == Some(Popover::Keys) {
-                            None
-                        } else {
-                            Some(Popover::Keys)
-                        };
+                        r.core.toggle_popover(Popover::Keys);
                     }
                 },
             ))
@@ -1087,7 +1469,7 @@ impl Remote {
                 "icon/upload.svg",
                 72.,
                 false,
-                |s, _, _| s.push_clipboard(false),
+                |s, _, cx| s.push_clipboard(false, cx),
             ))
             .child(hud_btn(
                 "pull",
@@ -1096,9 +1478,9 @@ impl Remote {
                 "icon/download.svg",
                 72.,
                 false,
-                |s, _, _| {
+                |s, _, cx| {
                     if let Some(r) = &mut s.remote {
-                        r.request(Transfer::Pull)
+                        r.request(Transfer::Pull, Instant::now(), cx);
                     }
                 },
             ))
@@ -1108,13 +1490,12 @@ impl Remote {
                 "文件",
                 "icon/folder.svg",
                 50.,
-                self.panel,
-                |s, _, _| {
-                    if let Some(r) = &mut s.remote {
-                        r.panel = !r.panel;
-                        if r.panel {
-                            r.request(Transfer::List)
-                        }
+                overlay == SessionOverlay::Files,
+                |s, _, cx| {
+                    if let Some(r) = &mut s.remote
+                        && r.core.toggle_files()
+                    {
+                        r.request(Transfer::List, Instant::now(), cx);
                     }
                 },
             ))
@@ -1160,22 +1541,15 @@ impl Remote {
     }
 
     fn hud_status_left(&self, message: Option<&str>, pal: &Palette, cx: &Context<Desk>) -> Div {
-        let telemetry = format_telemetry(
-            self.ready,
-            self.relay,
-            self.dimensions.0,
-            self.dimensions.1,
-            self.fps,
-            self.decoder,
-        );
-        let dot_color = if !self.ready {
+        let telemetry = self.core.telemetry_summary();
+        let dot_color = if !self.core.is_ready() {
             pal.text_muted
-        } else if self.relay {
+        } else if self.core.relay {
             pal.status_warn_fg
         } else {
             pal.status_online_fg
         };
-        let diag_open = self.popover == Some(Popover::Telemetry);
+        let diag_open = self.core.overlay() == SessionOverlay::Telemetry;
         let chip_hover = pal.bg_surface_2_hover;
 
         row()
@@ -1191,7 +1565,7 @@ impl Remote {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(pal.text_primary))
                     .truncate()
-                    .child(self.name.clone()),
+                    .child(self.core.name.clone()),
             )
             .child(
                 div()
@@ -1219,11 +1593,7 @@ impl Remote {
                     .hover(move |s| s.bg(rgb(chip_hover)))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(r) = &mut s.remote {
-                            r.popover = if r.popover == Some(Popover::Telemetry) {
-                                None
-                            } else {
-                                Some(Popover::Telemetry)
-                            };
+                            r.core.toggle_popover(Popover::Telemetry);
                         }
                         cx.notify();
                     }))
@@ -1256,36 +1626,54 @@ impl Remote {
             })
     }
 
-    pub fn render(
+    fn handle_pointer_button(
         &mut self,
+        pos: Point<Pixels>,
+        button: MouseButton,
+        down: bool,
         w: &Window,
-        cx: &Context<Desk>,
-        #[cfg(target_os = "linux")] video: &mut Option<Box<dyn Output>>,
-    ) -> Div {
+        cx: &mut Context<Desk>,
+    ) {
+        if down && self.core.close_popover() {
+            cx.notify();
+        }
+        let Some(btn) = PointerButton::from_gpui(button) else {
+            return;
+        };
+        if let Some(ev) = self.core.pointer_button(
+            (f32::from(pos.x), f32::from(pos.y)),
+            btn,
+            down,
+            Viewport::from_window(w),
+        ) {
+            self.send(ev);
+        }
+    }
+
+    pub fn render(&mut self, w: &Window, cx: &Context<Desk>, surface: &mut NativeSurface) -> Div {
         let pal = palette(cx);
-        let full = w.is_fullscreen();
-        self.overlay &= full;
-        let picture = self.ready && self.dimensions.0 > 0;
-        #[cfg(target_os = "linux")]
-        let direct = picture
-            && video.as_mut().is_some_and(|o| {
-                let bounds = self.native_rect(w, o.compositor_scales());
-                o.render(bounds, self.pixels.as_ref())
-            });
-        #[cfg(not(target_os = "linux"))]
-        let direct = false;
+        let now = Instant::now();
+        let viewport = Viewport::from_window(w);
+        let full = viewport.fullscreen;
+        self.core.sync_fullscreen(full);
+        if self.core.is_drag_active() && !cx.has_active_drag() {
+            self.core.on_file_drag_leave();
+        }
+        let picture = self.core.has_picture();
+        let placement = self.core.direct_surface_placement(viewport, now);
+        let direct = picture && surface.sync_render(placement, self.pixels.as_ref());
         if picture
             && !direct
             && self.image.is_none()
             && let Some(bytes) = &self.pixels
         {
-            let (width, height) = self.dimensions;
+            let (width, height) = self.core.dimensions();
             if let Some(pix) = image::RgbaImage::from_raw(width, height, bytes.to_vec()) {
                 self.image = Some(Arc::new(RenderImage::new(vec![image::Frame::new(pix)])));
             }
         }
 
-        let message = self.message().map(str::to_owned);
+        let message = self.core.status_message(now).map(str::to_owned);
         let stealth_bar = row()
             .w_full()
             .flex_none()
@@ -1300,7 +1688,7 @@ impl Remote {
             .child(self.hud_status_left(message.as_deref(), &pal, cx))
             .child(self.hud_controls(full, &pal, cx));
 
-        let area = self.area(w);
+        let area = self.core.canvas_area(viewport);
         let accent_border = pal.accent_primary;
         let canvas_el = div()
             .size_full()
@@ -1316,23 +1704,19 @@ impl Remote {
             .when(picture, |el| {
                 el.child(
                     div()
-                        .w(area.size.width)
-                        .h(area.size.height)
+                        .w(px(area.width))
+                        .h(px(area.height))
                         .when_some(self.image.clone(), |el, pic| {
                             el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
                         })
                         .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
                             if let Some(r) = &mut s.remote {
-                                if r.popover.is_some() {
-                                    r.popover = None;
-                                    cx.notify();
-                                }
-                                r.point(e.position, Some((e.button, true)), w)
+                                r.handle_pointer_button(e.position, e.button, true, w, cx);
                             }
                         }))
-                        .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, _| {
+                        .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, cx| {
                             if let Some(r) = &mut s.remote {
-                                r.point(e.position, Some((e.button, false)), w)
+                                r.handle_pointer_button(e.position, e.button, false, w, cx);
                             }
                         }))
                         .map(|mut el| {
@@ -1341,36 +1725,53 @@ impl Remote {
                             {
                                 el = el.on_mouse_up_out(
                                     button,
-                                    cx.listener(|s, e: &MouseUpEvent, w, _| {
+                                    cx.listener(|s, e: &MouseUpEvent, w, cx| {
                                         if let Some(r) = &mut s.remote {
-                                            r.point(e.position, Some((e.button, false)), w)
+                                            r.handle_pointer_button(
+                                                e.position, e.button, false, w, cx,
+                                            );
                                         }
                                     }),
                                 );
                             }
                             el
                         })
-                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, _| {
+                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                            if cx.has_active_drag() {
+                                if let Some(r) = &mut s.remote
+                                    && r.core.on_file_drag_hover()
+                                {
+                                    cx.notify();
+                                }
+                                return;
+                            }
                             if let Some(r) = &mut s.remote {
-                                r.drag_active = false;
-                                r.point(e.position, None, w)
+                                if r.core.on_file_drag_leave() {
+                                    cx.notify();
+                                }
+                                if let Some(ev) = r.core.pointer_move(
+                                    (f32::from(e.position.x), f32::from(e.position.y)),
+                                    Viewport::from_window(w),
+                                ) {
+                                    r.send(ev);
+                                }
                             }
                         }))
                         .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {
                             let Some(r) = &mut s.remote else { return };
                             // GPUI reports three lines per wheel detent on Linux.
                             let delta = match e.delta {
-                                ScrollDelta::Lines(p) => point(p.x / 3., p.y / 3.),
+                                ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
                                 ScrollDelta::Pixels(p) => {
-                                    point(f32::from(p.x) / 60., f32::from(p.y) / 60.)
+                                    (f32::from(p.x) / 60.0, f32::from(p.y) / 60.0)
                                 }
                             };
-                            let dx = wheel_steps(&mut r.scroll.x, delta.x);
-                            let dy = wheel_steps(&mut r.scroll.y, delta.y);
-                            if (dx != 0 || dy != 0)
-                                && let Some((x, y, seq)) = r.coords(e.position, w)
-                            {
-                                r.send(Input::WheelAt { x, y, seq, dx, dy });
+                            if let Some(ev) = r.core.pointer_wheel(
+                                (f32::from(e.position.x), f32::from(e.position.y)),
+                                delta,
+                                Viewport::from_window(w),
+                            ) {
+                                r.send(ev);
                             }
                         })),
                 )
@@ -1392,7 +1793,7 @@ impl Remote {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(pal.text_primary))
-                                .child(if self.ready {
+                                .child(if self.core.is_ready() {
                                     "等待远端首帧…"
                                 } else {
                                     "等待被控机授权…"
@@ -1413,11 +1814,11 @@ impl Remote {
             })
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if let Some(r) = &mut s.remote {
-                    r.drag_active = false;
-                    for file in &paths.0 {
-                        r.request(Transfer::Upload(file.clone()))
+                    let now = Instant::now();
+                    for op in r.core.on_file_drop(&paths.0) {
+                        r.request(op, now, cx);
                     }
-                    cx.notify()
+                    cx.notify();
                 }
             }));
 
@@ -1425,18 +1826,28 @@ impl Remote {
             .size_full()
             .relative()
             .bg(rgb(pal.bg_canvas))
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                if w.is_fullscreen()
-                    && let Some(r) = &mut s.remote
+            .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
+                if let Some(r) = &mut s.remote
+                    && r.core.on_file_drag_hover()
                 {
-                    let near_top = e.position.y <= px(3.)
-                        && (e.position.x - w.viewport_size().width * 0.5).abs() < px(180.);
-                    let visible =
-                        (near_top && r.held == 0) || (r.overlay && e.position.y < px(48.));
-                    if r.overlay != visible {
-                        r.overlay = visible;
-                        cx.notify();
-                    }
+                    cx.notify();
+                }
+            }))
+            .on_file_drop_exit(cx.listener(|s, _, _, cx| {
+                if let Some(r) = &mut s.remote
+                    && r.core.on_file_drag_leave()
+                {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if let Some(r) = &mut s.remote
+                    && r.core.update_fullscreen_hover(
+                        (f32::from(e.position.x), f32::from(e.position.y)),
+                        Viewport::from_window(w),
+                    )
+                {
+                    cx.notify();
                 }
             }));
 
@@ -1446,7 +1857,8 @@ impl Remote {
 
         view = view.child(div().flex().flex_1().min_h_0().child(canvas_el));
 
-        if full && self.overlay {
+        let capsule_open = self.core.fullscreen_capsule_visible(full);
+        if capsule_open {
             let capsule = div()
                 .id("fullscreen-capsule-wrap")
                 .absolute()
@@ -1475,19 +1887,21 @@ impl Remote {
             view = view.child(deferred(capsule).with_priority(60));
         }
 
-        if let Some(pop) = self.popover {
-            let pop_el = match pop {
-                Popover::Telemetry => self.telemetry_popover(full, &pal, cx),
-                Popover::Keys => self.keys_popover(full, &pal, cx),
-            };
-            view = view.child(deferred(pop_el).with_priority(55));
+        match self.core.overlay() {
+            SessionOverlay::Telemetry => {
+                view =
+                    view.child(deferred(self.telemetry_popover(full, &pal, cx)).with_priority(55));
+            }
+            SessionOverlay::Keys => {
+                view = view.child(deferred(self.keys_popover(full, &pal, cx)).with_priority(55));
+            }
+            SessionOverlay::Files => {
+                view = view.child(deferred(self.floating_drawer(full, &pal, cx)).with_priority(50));
+            }
+            SessionOverlay::None => {}
         }
 
-        if self.panel {
-            view = view.child(deferred(self.floating_drawer(full, &pal, cx)).with_priority(50));
-        }
-
-        view.when_some(message.filter(|_| full && !self.overlay), |el, text| {
+        view.when_some(message.filter(|_| full && !capsule_open), |el, text| {
             el.child(
                 deferred(
                     div()
@@ -1574,7 +1988,218 @@ fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{BAR_HEIGHT, allows_direct_surface, key_code, wheel_steps};
+    use super::{
+        BAR_HEIGHT, KeyModifiers, PointerButton, Popover, SessionCore, SessionOverlay, Viewport,
+        format_bytes, format_mbps, format_telemetry, key_code, wheel_steps,
+    };
+    use crate::surface::CanvasArea;
+    use raydesk_client::{platform::Input, viewer::Transfer};
+    use std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    fn windowed_viewport() -> Viewport {
+        Viewport {
+            width: 800.0,
+            height: 626.0,
+            scale_factor: 1.0,
+            fullscreen: false,
+            window_active: true,
+        }
+    }
+
+    fn fullscreen_viewport() -> Viewport {
+        Viewport {
+            width: 1920.0,
+            height: 1080.0,
+            scale_factor: 1.0,
+            fullscreen: true,
+            window_active: true,
+        }
+    }
+
+    #[test]
+    fn external_file_drag_yields_direct_surface_and_restores_on_leave_or_drop() {
+        let now = Instant::now();
+        let vp = windowed_viewport();
+        let mut core = SessionCore::new("Studio Linux");
+        assert!(core.direct_surface_placement(vp, now).is_none());
+
+        core.on_ready(false);
+        assert!(core.on_frame(800, 600));
+        assert!(!core.on_frame(800, 600));
+        assert!(core.direct_surface_placement(vp, now).is_some());
+
+        assert!(core.on_file_drag_hover());
+        assert!(!core.on_file_drag_hover());
+        assert!(core.direct_surface_placement(vp, now).is_none());
+
+        assert!(core.on_file_drag_leave());
+        assert!(core.direct_surface_placement(vp, now).is_some());
+
+        assert!(core.on_file_drag_hover());
+        assert!(core.direct_surface_placement(vp, now).is_none());
+        let expected = PathBuf::from("/tmp/report.pdf");
+        let uploads = core.on_file_drop(std::slice::from_ref(&expected));
+        assert!(matches!(uploads.as_slice(), [Transfer::Upload(p)] if p == &expected));
+        assert!(core.direct_surface_placement(vp, now).is_some());
+    }
+
+    #[test]
+    fn fullscreen_status_banner_schedules_four_second_wakeup_and_restores_direct_surface() {
+        let t0 = Instant::now();
+        let full = fullscreen_viewport();
+        let win = windowed_viewport();
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        core.on_frame(1920, 1080);
+
+        core.notice("已发送剪贴板", t0);
+        let deadline = t0 + Duration::from_secs(4);
+        assert_eq!(core.next_wake_at(t0), Some(deadline));
+        assert_eq!(core.status_message(t0), Some("已发送剪贴板"));
+
+        // Windowed mode renders status inside the 26px top bar without occluding the direct surface.
+        assert!(core.direct_surface_placement(win, t0).is_some());
+        // Fullscreen mode renders a floating status toast over the canvas, so direct surface yields.
+        assert!(core.direct_surface_placement(full, t0).is_none());
+        assert!(
+            core.direct_surface_placement(full, t0 + Duration::from_millis(3999))
+                .is_none()
+        );
+
+        // When the 4s wakeup timer fires on a static screen, status expires and direct surface restores.
+        assert!(core.tick(deadline));
+        assert_eq!(core.next_wake_at(deadline), None);
+        assert_eq!(core.status_message(deadline), None);
+        assert!(core.direct_surface_placement(full, deadline).is_some());
+    }
+
+    #[test]
+    fn fullscreen_capsule_hysteresis_and_mutually_exclusive_overlays_arbitrate_direct_surface() {
+        let t0 = Instant::now();
+        let full = fullscreen_viewport();
+        let win = windowed_viewport();
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        core.on_frame(1920, 1080);
+
+        // Hover near top-center (y <= 3, within 180px of center 960) reveals fullscreen capsule.
+        assert!(core.update_fullscreen_hover((960.0, 2.0), full));
+        assert!(core.fullscreen_capsule_visible(true));
+        assert!(core.direct_surface_placement(full, t0).is_none());
+
+        // Moving inside the 48px retention band (even away from horizontal center) keeps capsule open.
+        assert!(!core.update_fullscreen_hover((420.0, 36.0), full));
+        assert!(core.fullscreen_capsule_visible(true));
+
+        // Moving below 48px hides the capsule and restores direct surface.
+        assert!(core.update_fullscreen_hover((420.0, 52.0), full));
+        assert!(!core.fullscreen_capsule_visible(true));
+        assert!(core.direct_surface_placement(full, t0).is_some());
+
+        // Opening telemetry popover yields direct surface; opening files drawer closes telemetry popover.
+        core.toggle_popover(Popover::Telemetry);
+        assert_eq!(core.overlay(), SessionOverlay::Telemetry);
+        assert!(core.direct_surface_placement(win, t0).is_none());
+
+        assert!(core.toggle_files());
+        assert_eq!(core.overlay(), SessionOverlay::Files);
+        assert!(core.direct_surface_placement(win, t0).is_none());
+
+        // Opening keys popover closes files drawer; Escape dismisses the active overlay.
+        core.toggle_popover(Popover::Keys);
+        assert_eq!(core.overlay(), SessionOverlay::Keys);
+        assert!(core.dismiss_overlay());
+        assert_eq!(core.overlay(), SessionOverlay::None);
+        assert!(core.direct_surface_placement(win, t0).is_some());
+    }
+
+    #[test]
+    fn letterbox_canvas_clamps_pointer_coordinates_and_tracks_held_buttons() {
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        core.on_frame(800, 400);
+
+        // Window 800x626 -> 26px bar leaves 800x600 viewport -> 800x400 centered at y = 26 + 100 = 126.
+        let vp = windowed_viewport();
+        assert_eq!(
+            core.canvas_area(vp),
+            CanvasArea {
+                x: 0.0,
+                y: 126.0,
+                width: 800.0,
+                height: 400.0,
+            }
+        );
+
+        assert!(matches!(
+            core.pointer_move((-25.0, 40.0), vp),
+            Some(Input::Move { x: 0, y: 0, seq: 1 })
+        ));
+        assert!(matches!(
+            core.pointer_move((400.0, 326.0), vp),
+            Some(Input::Move {
+                x: 32768,
+                y: 32768,
+                seq: 2
+            })
+        ));
+        assert!(matches!(
+            core.pointer_move((950.0, 620.0), vp),
+            Some(Input::Move {
+                x: 65535,
+                y: 65535,
+                seq: 3
+            })
+        ));
+
+        assert!(
+            core.pointer_button((400.0, 326.0), PointerButton::Left, false, vp)
+                .is_none()
+        );
+        assert!(matches!(
+            core.pointer_button((400.0, 326.0), PointerButton::Left, true, vp),
+            Some(Input::Button {
+                button: 0,
+                down: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            core.pointer_button((400.0, 326.0), PointerButton::Left, false, vp),
+            Some(Input::Button {
+                button: 0,
+                down: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn smart_paste_distinguishes_remote_copy_and_cancels_delayed_paste_on_focus_loss() {
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        let ctrl = KeyModifiers {
+            control: true,
+            ..Default::default()
+        };
+
+        assert!(core.is_local_paste("v", ctrl));
+        let (Some(paste_token), _) = core.begin_clipboard_push(true).unwrap() else {
+            panic!("expected paste token");
+        };
+        assert!(core.should_synthesize_paste(paste_token, true));
+
+        assert!(matches!(core.reset_inputs(), Some(Input::Reset)));
+        assert!(!core.should_synthesize_paste(paste_token, true));
+
+        let _ = core.key_event("c", ctrl, true);
+        assert!(!core.is_local_paste("v", ctrl));
+        let _ = core.reset_inputs();
+        assert!(core.is_local_paste("v", ctrl));
+    }
 
     #[test]
     fn session_bar_height_uses_featherweight_twenty_six_pixel_strip() {
@@ -1595,79 +2220,21 @@ mod tests {
     }
 
     #[test]
-    fn direct_video_surface_yields_to_canvas_overlays_and_restores_when_clear() {
-        assert!(!allows_direct_surface(
-            (0, 0),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false
-        ));
-        assert!(allows_direct_surface(
-            (1920, 1080),
-            false,
-            false,
-            false,
-            false,
-            false,
-            false
-        ));
-        assert!(allows_direct_surface(
-            (1920, 1080),
-            false,
-            false,
-            false,
-            false,
-            false,
-            true
-        ));
-        assert!(!allows_direct_surface(
-            (1920, 1080),
-            true,
-            false,
-            false,
-            false,
-            true,
-            false
-        ));
-        assert!(!allows_direct_surface(
-            (1920, 1080),
-            false,
-            true,
-            false,
-            false,
-            false,
-            false
-        ));
-        assert!(!allows_direct_surface(
-            (1920, 1080),
-            false,
-            false,
-            true,
-            false,
-            false,
-            false
-        ));
-        assert!(!allows_direct_surface(
-            (1920, 1080),
-            false,
-            false,
-            false,
-            true,
-            false,
-            false
-        ));
-        assert!(!allows_direct_surface(
-            (1920, 1080),
-            false,
-            false,
-            false,
-            false,
-            true,
-            true
-        ));
+    fn telemetry_and_byte_formatting_render_tabular_units() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KiB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GiB");
+        assert_eq!(format_mbps(14_800), "14.8 Mbps");
+        assert_eq!(format_telemetry(false, false, 0, 0, 0, ""), "连接中…");
+        assert_eq!(
+            format_telemetry(true, false, 1920, 1080, 120, "NVDEC"),
+            "直连 · 1920×1080 · 120 FPS · NVDEC"
+        );
+        assert_eq!(
+            format_telemetry(true, true, 1280, 720, 60, ""),
+            "中继 · 1280×720 · 60 FPS"
+        );
     }
 
     #[test]

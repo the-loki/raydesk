@@ -206,89 +206,6 @@ pub fn palette(cx: &App) -> Palette {
     Palette::for_mode(theme_mode(cx))
 }
 
-pub fn device_status_for(pal: &Palette, online: bool, busy: bool) -> (&'static str, u32, u32, u32) {
-    if !online {
-        (
-            "离线",
-            pal.status_offline_fg,
-            pal.status_offline_bg,
-            pal.status_offline_border,
-        )
-    } else if busy {
-        (
-            "占用中",
-            pal.status_warn_fg,
-            pal.status_warn_bg,
-            pal.status_warn_border,
-        )
-    } else {
-        (
-            "在线 · 空闲",
-            pal.status_online_fg,
-            pal.status_online_bg,
-            pal.status_online_border,
-        )
-    }
-}
-
-pub fn format_bytes(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-    let b = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if b < MIB {
-        format!("{:.1} KiB", b / KIB)
-    } else if b < GIB {
-        format!("{:.1} MiB", b / MIB)
-    } else {
-        format!("{:.2} GiB", b / GIB)
-    }
-}
-
-pub fn format_mbps(bitrate_kbps: u32) -> String {
-    format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
-}
-
-pub fn format_telemetry(
-    ready: bool,
-    relay: bool,
-    width: u32,
-    height: u32,
-    fps: u32,
-    decoder: &str,
-) -> String {
-    if !ready {
-        return "连接中…".into();
-    }
-    let route = if relay { "中继" } else { "直连" };
-    let mut out = if width > 0 && height > 0 {
-        format!("{route} · {width}×{height} · {fps} FPS")
-    } else {
-        format!("{route} · {fps} FPS")
-    };
-    if !decoder.is_empty() {
-        out.push_str(" · ");
-        out.push_str(decoder);
-    }
-    out
-}
-
-pub fn fuzzy_match(query: &str, candidate: &str) -> bool {
-    let q = query.trim();
-    if q.is_empty() {
-        return true;
-    }
-    let mut chars = candidate.chars().flat_map(char::to_lowercase);
-    for target in q.chars().flat_map(char::to_lowercase) {
-        if !chars.any(|c| c == target) {
-            return false;
-        }
-    }
-    true
-}
-
 pub fn hud_shadow_for(mode: ThemeMode) -> Vec<BoxShadow> {
     match mode {
         ThemeMode::Light => vec![
@@ -374,8 +291,7 @@ mod tests {
     use super::{
         CONSENT_HEIGHT, CONSENT_WIDTH, LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH,
         LAUNCHER_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH, Palette, RAIL_WIDTH,
-        STATUS_DANGER, ThemeMode, device_status_for, format_bytes, format_mbps, format_telemetry,
-        fuzzy_match, svg_asset,
+        STATUS_DANGER, ThemeMode, svg_asset,
     };
 
     #[test]
@@ -411,66 +327,6 @@ mod tests {
             (276.0, 36.0, 58.0)
         );
         assert_eq!((CONSENT_WIDTH, CONSENT_HEIGHT), (308.0, 172.0));
-    }
-
-    #[test]
-    fn device_status_distinguishes_idle_busy_and_offline_machines_in_both_themes() {
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            let pal = Palette::for_mode(mode);
-            assert_eq!(
-                device_status_for(&pal, true, false),
-                (
-                    "在线 · 空闲",
-                    pal.status_online_fg,
-                    pal.status_online_bg,
-                    pal.status_online_border
-                )
-            );
-            assert_eq!(
-                device_status_for(&pal, true, true),
-                (
-                    "占用中",
-                    pal.status_warn_fg,
-                    pal.status_warn_bg,
-                    pal.status_warn_border
-                )
-            );
-            assert_eq!(
-                device_status_for(&pal, false, false),
-                (
-                    "离线",
-                    pal.status_offline_fg,
-                    pal.status_offline_bg,
-                    pal.status_offline_border
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn telemetry_and_byte_formatting_render_tabular_units() {
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(1536), "1.5 KiB");
-        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
-        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GiB");
-        assert_eq!(format_mbps(14_800), "14.8 Mbps");
-        assert_eq!(format_telemetry(false, false, 0, 0, 0, ""), "连接中…");
-        assert_eq!(
-            format_telemetry(true, false, 1920, 1080, 120, "NVDEC"),
-            "直连 · 1920×1080 · 120 FPS · NVDEC"
-        );
-        assert_eq!(
-            format_telemetry(true, true, 1280, 720, 60, ""),
-            "中继 · 1280×720 · 60 FPS"
-        );
-    }
-
-    #[test]
-    fn fuzzy_match_supports_case_insensitive_subsequence_queries() {
-        assert!(fuzzy_match("", "Studio Linux"));
-        assert!(fuzzy_match("stlnx", "Studio Linux"));
-        assert!(fuzzy_match("渲染", "4K 渲染工作站"));
-        assert!(!fuzzy_match("mac", "Studio Linux"));
     }
 
     #[test]

@@ -1,20 +1,21 @@
-use super::remote::Rectangle;
+use super::{Presenter, SurfacePlacement, SurfaceRect, wayland_rect};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::{Platform, Window};
 use memmap2::MmapMut;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use raydesk_client::codec::{DisplayBuffer, frame_len};
 use std::{os::fd::AsFd, rc::Rc, sync::Mutex};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
-    backend::ObjectId,
+    backend::{Backend, ObjectId},
     delegate_noop,
-    globals::GlobalList,
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::{self, WlBuffer},
         wl_compositor::WlCompositor,
         wl_region::WlRegion,
+        wl_registry::{self, WlRegistry},
         wl_shm::{Format, WlShm},
         wl_shm_pool::WlShmPool,
         wl_subcompositor::WlSubcompositor,
@@ -22,12 +23,51 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
-
 use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 
-pub struct Output {
+struct RegistryState;
+
+impl Dispatch<WlRegistry, GlobalListContents> for RegistryState {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+// Keep the shared Wayland display registry independent of clipboard data-device
+// bindings so zero-copy video presentation works even when selection setup fails.
+pub(crate) struct DisplayContext {
+    pub(crate) conn: Connection,
+    pub(crate) globals: GlobalList,
+    _registry_queue: EventQueue<RegistryState>,
+    pub(crate) platform: Rc<dyn Platform>,
+}
+
+impl DisplayContext {
+    pub(crate) fn connect(w: &Window, platform: Rc<dyn Platform>) -> Option<Rc<Self>> {
+        let RawDisplayHandle::Wayland(handle) = w.display_handle().ok()?.as_raw() else {
+            return None;
+        };
+        let backend = unsafe { Backend::from_foreign_display(handle.display.as_ptr().cast()) };
+        let conn = Connection::from_backend(backend);
+        let (globals, queue) = registry_queue_init::<RegistryState>(&conn).ok()?;
+        Some(Rc::new(Self {
+            conn,
+            globals,
+            _registry_queue: queue,
+            platform,
+        }))
+    }
+}
+
+pub(crate) struct Output {
     viewport: WpViewport,
     surface: WlSurface,
     child: WlSubsurface,
@@ -39,7 +79,7 @@ pub struct Output {
 }
 
 struct Video {
-    rect: Rectangle,
+    rect: SurfaceRect,
     slots: [Slot; 3],
     direct: bool,
 }
@@ -50,7 +90,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(shm: &WlShm, q: &QueueHandle<Events>, rect: Rectangle) -> Result<Self> {
+    fn new(shm: &WlShm, q: &QueueHandle<Events>, rect: SurfaceRect) -> Result<Self> {
         let (w, h) = (rect.source.0 as i32, rect.source.1 as i32);
         let bytes = frame_len(w as u32, h as u32)? + DisplayBuffer::PADDING;
         let file = raydesk_client::platform::video_memory(bytes)?;
@@ -103,12 +143,7 @@ delegate_noop!(Events: ignore WlShm);
 delegate_noop!(Events: ignore WlShmPool);
 
 impl Output {
-    pub fn new(
-        w: &Window,
-        conn: &Connection,
-        globals: &GlobalList,
-        platform: Rc<dyn Platform>,
-    ) -> Result<Self> {
+    pub(crate) fn new(w: &Window, ctx: &DisplayContext) -> Result<Self> {
         ensure!(
             std::env::var("RAYDESK_WAYLAND_SHM").as_deref() != Ok("0"),
             "shared presentation disabled"
@@ -120,13 +155,13 @@ impl Output {
         // The platform keeps the display alive for the lifetime of our own proxies.
         let id =
             unsafe { ObjectId::from_ptr(WlSurface::interface(), handle.surface.as_ptr().cast())? };
-        let parent = WlSurface::from_id(conn, id)?;
-        let queue = conn.new_event_queue();
+        let parent = WlSurface::from_id(&ctx.conn, id)?;
+        let queue = ctx.conn.new_event_queue();
         let q = queue.handle();
-        let scaling: WpViewporter = globals.bind(&q, 1..=1, ())?;
-        let shm: WlShm = globals.bind(&q, 1..=1, ())?;
-        let compositor: WlCompositor = globals.bind(&q, 3..=4, ())?;
-        let subs: WlSubcompositor = globals.bind(&q, 1..=1, ())?;
+        let scaling: WpViewporter = ctx.globals.bind(&q, 1..=1, ())?;
+        let shm: WlShm = ctx.globals.bind(&q, 1..=1, ())?;
+        let compositor: WlCompositor = ctx.globals.bind(&q, 3..=4, ())?;
+        let subs: WlSubcompositor = ctx.globals.bind(&q, 1..=1, ())?;
         let surface = compositor.create_surface(&q, ());
         let child = subs.get_subsurface(&surface, &parent, &q, ());
         subs.destroy();
@@ -143,12 +178,12 @@ impl Output {
             shm,
             queue,
             active: None,
-            conn: conn.clone(),
-            _platform: platform,
+            conn: ctx.conn.clone(),
+            _platform: ctx.platform.clone(),
         })
     }
 
-    fn position(&self, rect: Rectangle) {
+    fn position(&self, rect: SurfaceRect) {
         self.viewport
             .set_destination(i32::from(rect.width), i32::from(rect.height));
         self.child
@@ -208,17 +243,14 @@ impl Output {
     }
 }
 
-impl super::remote::Output for Output {
-    fn compositor_scales(&self) -> bool {
-        true
-    }
-
+impl Presenter for Output {
     fn targets(&self) -> Option<[DisplayBuffer; 2]> {
         let slots = &self.active.as_ref()?.slots;
         Some([slots[0].pixels.clone(), slots[1].pixels.clone()])
     }
 
-    fn frame(&mut self, bounds: Option<Rectangle>, image: &Bytes) -> bool {
+    fn frame(&mut self, placement: Option<SurfacePlacement>, image: &Bytes) -> bool {
+        let bounds = placement.and_then(wayland_rect);
         if let Some(active) = &self.active
             && let Some(rect) = bounds
             && active.rect.source == rect.source
@@ -233,7 +265,8 @@ impl super::remote::Output for Output {
         false
     }
 
-    fn render(&mut self, bounds: Option<Rectangle>, image: Option<&Bytes>) -> bool {
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&Bytes>) -> bool {
+        let bounds = placement.and_then(wayland_rect);
         let Some((rect, image)) = bounds.zip(image) else {
             self.hide();
             return false;

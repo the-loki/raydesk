@@ -1,0 +1,394 @@
+#[cfg(target_os = "linux")]
+#[path = "selection.rs"]
+mod selection;
+#[cfg(target_os = "linux")]
+#[path = "wayland.rs"]
+mod wayland;
+#[cfg(target_os = "linux")]
+#[path = "x11.rs"]
+mod x11;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CanvasArea {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SurfacePlacement {
+    pub area: CanvasArea,
+    pub scale_factor: f32,
+    pub source: (u32, u32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SurfaceRect {
+    pub x: i16,
+    pub y: i16,
+    pub width: u16,
+    pub height: u16,
+    pub source: (u32, u32),
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn wayland_rect(placement: SurfacePlacement) -> Option<SurfaceRect> {
+    if placement.source.0 == 0 || placement.source.1 == 0 {
+        return None;
+    }
+    let width = placement.area.width.round();
+    let height = placement.area.height.round();
+    if width < 1.0 || height < 1.0 {
+        return None;
+    }
+    let x = placement.area.x.round();
+    let y = placement.area.y.round();
+    if !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&x)
+        || !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&y)
+    {
+        return None;
+    }
+    Some(SurfaceRect {
+        x: x as i16,
+        y: y as i16,
+        width: u16::try_from(width as u32).ok()?,
+        height: u16::try_from(height as u32).ok()?,
+        source: placement.source,
+    })
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn x11_rect(placement: SurfacePlacement) -> Option<SurfaceRect> {
+    let (src_w, src_h) = placement.source;
+    if src_w == 0 || src_h == 0 || placement.scale_factor <= 0.0 {
+        return None;
+    }
+    let px = |v: f32| (v * placement.scale_factor).round();
+    let w_f = px(placement.area.width);
+    let h_f = px(placement.area.height);
+    if w_f < 1.0 || h_f < 1.0 {
+        return None;
+    }
+    let width = w_f as u32;
+    let height = h_f as u32;
+    if (width, height) != (src_w, src_h)
+        && ((width, height) != (2 * src_w, 2 * src_h)
+            || raydesk_client::codec::frame_len(width, height).is_err())
+    {
+        return None;
+    }
+    let x = px(placement.area.x);
+    let y = px(placement.area.y);
+    if !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&x)
+        || !(f32::from(i16::MIN)..=f32::from(i16::MAX)).contains(&y)
+    {
+        return None;
+    }
+    Some(SurfaceRect {
+        x: x as i16,
+        y: y as i16,
+        width: u16::try_from(width).ok()?,
+        height: u16::try_from(height).ok()?,
+        source: placement.source,
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) trait Presenter {
+    fn frame(&mut self, placement: Option<SurfacePlacement>, image: &bytes::Bytes) -> bool;
+    fn targets(&self) -> Option<[raydesk_client::codec::DisplayBuffer; 2]>;
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&bytes::Bytes>)
+    -> bool;
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{Presenter, SurfacePlacement, selection, wayland, x11};
+    use bytes::Bytes;
+    use gpui::{Platform, Window};
+    use raydesk_client::viewer::{Transfer, Viewer};
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    pub(crate) struct NativeClipboard {
+        selection: Option<selection::Selection>,
+    }
+
+    impl NativeClipboard {
+        pub(crate) fn poll(&mut self) {
+            if let Some(selection) = &mut self.selection {
+                selection.dispatch();
+            }
+        }
+
+        pub(crate) fn read_selection(&mut self, paste: Option<u64>) -> Option<Transfer> {
+            self.selection.as_mut().and_then(|s| s.read(paste))
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct NativeSurface {
+        wayland: Option<Rc<wayland::DisplayContext>>,
+        presenter: Option<Box<dyn Presenter>>,
+    }
+
+    impl NativeSurface {
+        pub(crate) fn ensure_attached(&mut self, w: &Window) {
+            if self.presenter.is_none() {
+                self.presenter = self
+                    .wayland
+                    .as_deref()
+                    .and_then(|ctx| wayland::Output::new(w, ctx).ok().map(|o| Box::new(o) as _))
+                    .or_else(|| x11::Output::new(w).map(|o| Box::new(o) as _));
+            }
+        }
+
+        pub(crate) fn present_frame(
+            &mut self,
+            placement: Option<SurfacePlacement>,
+            pixels: &Bytes,
+            view: &Viewer,
+        ) -> bool {
+            self.presenter.as_mut().is_some_and(|p| {
+                let shown = p.frame(placement, pixels);
+                view.set_targets(p.targets());
+                shown
+            })
+        }
+
+        pub(crate) fn sync_render(
+            &mut self,
+            placement: Option<SurfacePlacement>,
+            pixels: Option<&Bytes>,
+        ) -> bool {
+            self.presenter
+                .as_mut()
+                .is_some_and(|p| p.render(placement, pixels))
+        }
+
+        pub(crate) fn hide(&mut self) {
+            if let Some(p) = &mut self.presenter {
+                p.render(None, None);
+            }
+        }
+    }
+
+    pub(crate) fn connect_platform(
+        w: &Window,
+        platform: Rc<dyn Platform>,
+    ) -> (NativeSurface, NativeClipboard) {
+        let wayland = wayland::DisplayContext::connect(w, platform);
+        let selection = wayland
+            .as_deref()
+            .and_then(|ctx| selection::Selection::new(ctx).ok());
+        (
+            NativeSurface {
+                wayland,
+                presenter: None,
+            },
+            NativeClipboard { selection },
+        )
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod imp {
+    use super::SurfacePlacement;
+    use bytes::Bytes;
+    use gpui::{Platform, Window};
+    use raydesk_client::viewer::{Transfer, Viewer};
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    pub(crate) struct NativeClipboard;
+
+    impl NativeClipboard {
+        pub(crate) fn poll(&mut self) {}
+
+        pub(crate) fn read_selection(&mut self, _paste: Option<u64>) -> Option<Transfer> {
+            None
+        }
+    }
+
+    #[derive(Default)]
+    pub(crate) struct NativeSurface;
+
+    impl NativeSurface {
+        pub(crate) fn ensure_attached(&mut self, _w: &Window) {}
+
+        pub(crate) fn present_frame(
+            &mut self,
+            _placement: Option<SurfacePlacement>,
+            _pixels: &Bytes,
+            _view: &Viewer,
+        ) -> bool {
+            false
+        }
+
+        pub(crate) fn sync_render(
+            &mut self,
+            _placement: Option<SurfacePlacement>,
+            _pixels: Option<&Bytes>,
+        ) -> bool {
+            false
+        }
+
+        pub(crate) fn hide(&mut self) {}
+    }
+
+    pub(crate) fn connect_platform(
+        _w: &Window,
+        _platform: Rc<dyn Platform>,
+    ) -> (NativeSurface, NativeClipboard) {
+        (NativeSurface, NativeClipboard)
+    }
+}
+
+pub(crate) use imp::{NativeClipboard, NativeSurface, connect_platform};
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CanvasArea, NativeClipboard, NativeSurface, SurfacePlacement, SurfaceRect, wayland_rect,
+        x11_rect,
+    };
+
+    #[test]
+    fn x11_surface_accepts_unscaled_odd_width_and_integer_doubled_geometry_only() {
+        let unscaled = SurfacePlacement {
+            area: CanvasArea {
+                x: 0.0,
+                y: 26.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            scale_factor: 1.0,
+            source: (800, 600),
+        };
+        assert_eq!(
+            x11_rect(unscaled),
+            Some(SurfaceRect {
+                x: 0,
+                y: 26,
+                width: 800,
+                height: 600,
+                source: (800, 600),
+            })
+        );
+
+        let odd_downscaled = SurfacePlacement {
+            area: CanvasArea {
+                x: 5.5,
+                y: 26.0,
+                width: 789.0,
+                height: 592.0,
+            },
+            scale_factor: 1.0,
+            source: (789, 592),
+        };
+        assert_eq!(
+            x11_rect(odd_downscaled),
+            Some(SurfaceRect {
+                x: 6,
+                y: 26,
+                width: 789,
+                height: 592,
+                source: (789, 592),
+            })
+        );
+
+        let doubled_hidpi = SurfacePlacement {
+            area: CanvasArea {
+                x: 0.0,
+                y: 13.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            scale_factor: 2.0,
+            source: (800, 600),
+        };
+        assert_eq!(
+            x11_rect(doubled_hidpi),
+            Some(SurfaceRect {
+                x: 0,
+                y: 26,
+                width: 1600,
+                height: 1200,
+                source: (800, 600),
+            })
+        );
+
+        let fractional = SurfacePlacement {
+            area: CanvasArea {
+                x: 62.5,
+                y: 26.0,
+                width: 915.0,
+                height: 686.0,
+            },
+            scale_factor: 1.0,
+            source: (800, 600),
+        };
+        assert_eq!(x11_rect(fractional), None);
+
+        let empty = SurfacePlacement {
+            area: CanvasArea {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 600.0,
+            },
+            scale_factor: 1.0,
+            source: (800, 600),
+        };
+        assert_eq!(x11_rect(empty), None);
+    }
+
+    #[test]
+    fn wayland_surface_uses_logical_subsurface_coordinates_for_arbitrary_viewport_scaling() {
+        let fractional_hidpi = SurfacePlacement {
+            area: CanvasArea {
+                x: 62.4,
+                y: 26.0,
+                width: 914.7,
+                height: 686.0,
+            },
+            scale_factor: 2.0,
+            source: (800, 600),
+        };
+        assert_eq!(
+            wayland_rect(fractional_hidpi),
+            Some(SurfaceRect {
+                x: 62,
+                y: 26,
+                width: 915,
+                height: 686,
+                source: (800, 600),
+            })
+        );
+
+        let uninitialized_source = SurfacePlacement {
+            area: CanvasArea {
+                x: 0.0,
+                y: 26.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            scale_factor: 1.0,
+            source: (0, 0),
+        };
+        assert_eq!(wayland_rect(uninitialized_source), None);
+    }
+
+    #[test]
+    fn detached_surface_and_clipboard_degrade_safely_when_unattached() {
+        let mut clipboard = NativeClipboard::default();
+        clipboard.poll();
+        assert!(clipboard.read_selection(None).is_none());
+        assert!(clipboard.read_selection(Some(7)).is_none());
+
+        let mut surface = NativeSurface::default();
+        assert!(!surface.sync_render(None, None));
+        surface.hide();
+    }
+}

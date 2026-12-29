@@ -3,20 +3,15 @@
 mod field;
 mod management;
 mod remote;
-#[cfg(target_os = "linux")]
-mod selection;
 mod sharing;
+mod surface;
 mod theme;
-#[cfg(target_os = "linux")]
-mod wayland;
-#[cfg(target_os = "linux")]
-mod x11;
 
 use field::Field;
 use gpui::{prelude::*, *};
-use raydesk_client::api::{Server, User};
-use raydesk_shared::Profile;
-use remote::Remote;
+use management::{DesktopHub, HubTab, Overlay};
+use raydesk_client::api::Server;
+use remote::{Remote, format_bytes};
 use std::{borrow::Cow, time::Duration};
 use theme::*;
 
@@ -196,27 +191,18 @@ pub(crate) struct Desk {
     pub(crate) user: Entity<Field>,
     pub(crate) password: Entity<Field>,
     pub(crate) signup: Entity<Field>,
-    pub(crate) registering: bool,
-    pub(crate) busy: bool,
-    pub(crate) status: String,
-    pub(crate) account: Option<(User, Profile)>,
-    pub(crate) org: usize,
-    pub(crate) org_menu: bool,
-    pub(crate) management: bool,
-    pub(crate) dialog: Option<management::Dialog>,
-    pub(crate) palette: Option<management::CommandPalette>,
-    pub(crate) revision: u64,
+    pub(crate) dialog_fields: Vec<Entity<Field>>,
+    pub(crate) palette_query: Option<Entity<Field>>,
+    pub(crate) hub: DesktopHub,
     pub(crate) remote: Option<Remote>,
-    #[cfg(target_os = "linux")]
-    pub(crate) video: Option<Box<dyn remote::Output>>,
-    #[cfg(target_os = "linux")]
-    pub(crate) selection: Option<selection::Selection>,
+    pub(crate) surface: surface::NativeSurface,
+    pub(crate) clipboard: surface::NativeClipboard,
     pub(crate) sharing: sharing::Sharing,
     pub(crate) view_sharing: bool,
 }
 
 impl Desk {
-    fn new(w: &mut Window, cx: &mut Context<Self>, _platform: std::rc::Rc<dyn Platform>) -> Self {
+    fn new(w: &mut Window, cx: &mut Context<Self>, platform: std::rc::Rc<dyn Platform>) -> Self {
         cx.observe_global::<ThemeState>(|_, cx| cx.notify())
             .detach();
         let endpoint =
@@ -235,48 +221,31 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
-                let Ok(account) = this.update(cx, |s, _| {
-                    #[cfg(target_os = "linux")]
-                    if let Some(selection) = &mut s.selection {
-                        selection.dispatch();
-                    }
-                    if s.busy
-                        || s.remote.is_some()
-                        || s.dialog.is_some()
-                        || s.palette.is_some()
-                        || s.org_menu
-                    {
-                        return None;
-                    }
-                    s.account
-                        .as_ref()
-                        .map(|(user, _)| (user.clone(), s.revision))
+                let Ok(poll_target) = this.update(cx, |s, _| {
+                    s.clipboard.poll();
+                    s.hub.begin_profile_poll(s.remote.is_some())
                 }) else {
                     break;
                 };
-                if let Some((user, revision)) = account
+                if let Some((user, revision)) = poll_target
                     && let Ok(Ok(data)) =
-                        tokio::spawn(async move { user.current_profile().await }).await
+                        tokio::spawn(DesktopHub::fetch_current_profile(user)).await
                 {
                     let _ = this.update_in(cx, |s, w, cx| {
-                        if s.revision == revision {
-                            if let Some(data) = data {
-                                s.update_profile(data, None);
-                            } else if !s.busy
-                                && !s.view_sharing
-                                && !s.sharing.is_active()
-                                && s.remote.is_none()
-                            {
-                                s.signed_out("登录已失效，请重新登录", w, cx);
-                            }
-                            cx.notify()
+                        let hold = s.view_sharing || s.sharing.is_active() || s.remote.is_some();
+                        if s.hub.apply_polled_profile(revision, data, hold) {
+                            s.dialog_fields.clear();
+                            s.palette_query = None;
+                            s.password.read(cx).focus_handle().focus(w, cx);
                         }
+                        cx.notify();
                     });
                 }
             }
         })
         .detach();
         let sharing = sharing::Sharing::new(cx);
+        let (surface, clipboard) = surface::connect_platform(w, platform);
         Self {
             main_window: w.window_handle(),
             focus: cx.focus_handle(),
@@ -300,36 +269,28 @@ impl Desk {
                 cx,
             ),
             signup: Field::new_styled("注册码", "选填", String::new(), true, true, false, cx),
-            registering: false,
-            busy: false,
-            status: String::new(),
-            account: None,
-            org: 0,
-            org_menu: false,
-            management: false,
-            dialog: None,
-            palette: None,
-            revision: 0,
+            dialog_fields: Vec::new(),
+            palette_query: None,
+            hub: DesktopHub::new(),
             remote: None,
-            #[cfg(target_os = "linux")]
-            video: None,
-            #[cfg(target_os = "linux")]
-            selection: selection::Selection::new(w, _platform).ok().flatten(),
+            surface,
+            clipboard,
             sharing,
             view_sharing: false,
         }
     }
 
     fn auth(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if !self.hub.begin_auth() {
             return;
         }
         let url = self.server.read(cx).value.trim().to_owned();
         let name = self.user.read(cx).value.trim().to_owned();
         let password = self.password.read(cx).value.clone();
-        let key = self.registering.then(|| self.signup.read(cx).value.clone());
-        self.busy = true;
-        self.status.clear();
+        let key = self
+            .hub
+            .is_registering()
+            .then(|| self.signup.read(cx).value.clone());
         self.focus.focus(w, cx);
         let task = tokio::spawn(async move {
             let user = Server::new(&url)?
@@ -341,17 +302,16 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
             let _ = this.update_in(cx, |s, w, cx| {
-                s.busy = false;
                 match result {
-                    Ok(pair) => {
-                        s.account = Some(pair);
+                    Ok((user, profile)) => {
+                        s.hub.sign_in(user, profile);
                         s.password.update(cx, |f, cx| f.clear(cx));
                         s.signup.update(cx, |f, cx| f.clear(cx));
                         s.focus.focus(w, cx);
                     }
                     Err(e) => {
-                        s.status = e.to_string();
-                        s.password.read(cx).focus_handle().focus(w, cx)
+                        s.hub.fail_auth(e.to_string());
+                        s.password.read(cx).focus_handle().focus(w, cx);
                     }
                 }
                 cx.notify()
@@ -361,24 +321,16 @@ impl Desk {
     }
 
     pub(crate) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some((user, _)) = self.account.take() {
-            tokio::spawn(async move {
-                let _ = user.logout().await;
-            });
+        if let Some(user) = self.hub.take_client_for_logout() {
+            tokio::spawn(DesktopHub::revoke_session(user));
         }
         self.signed_out("", w, cx);
     }
 
     pub(crate) fn signed_out(&mut self, message: &str, w: &mut Window, cx: &mut Context<Self>) {
-        self.account = None;
-        self.status = message.into();
-        self.org = 0;
-        self.org_menu = false;
-        self.management = false;
-        self.dialog = None;
-        self.palette = None;
-        self.revision += 1;
-        self.registering = false;
+        self.hub.sign_out(message);
+        self.dialog_fields.clear();
+        self.palette_query = None;
         let focus = if message.is_empty() {
             &self.user
         } else {
@@ -410,13 +362,11 @@ impl Desk {
                     || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
             {
                 self.disconnect(w, cx);
-            } else if k.key == "escape" && (remote.popover.is_some() || remote.panel) {
-                remote.popover = None;
-                remote.panel = false;
+            } else if k.key == "escape" && remote.dismiss_overlay() {
                 cx.notify();
             } else if remote.local_paste(k) {
                 if !e.is_held {
-                    self.push_clipboard(true);
+                    self.push_clipboard(true, cx);
                     cx.notify()
                 }
             } else {
@@ -430,50 +380,50 @@ impl Desk {
             }
             return;
         }
-        if self.palette.is_some() {
-            if !e.is_held {
-                self.palette_key(k, w, cx);
+        match self.hub.overlay() {
+            Overlay::Palette(_) => {
+                if !e.is_held {
+                    self.palette_key(k, w, cx);
+                }
+                return;
             }
-            return;
-        }
-        if self.dialog.is_some() {
-            if !e.is_held {
-                self.dialog_key(k, w, cx)
+            Overlay::Dialog(_) => {
+                if !e.is_held {
+                    self.dialog_key(k, w, cx);
+                }
+                return;
             }
-            return;
+            Overlay::OrgMenu => {
+                if !e.is_held && k.key == "escape" {
+                    self.hub.close_overlay();
+                    cx.notify();
+                    return;
+                }
+            }
+            Overlay::None => {}
         }
-        if self.org_menu && !e.is_held && k.key == "escape" {
-            self.org_menu = false;
-            cx.notify();
-            return;
-        }
-        if self.account.is_some()
+        if self.hub.is_authenticated()
             && !e.is_held
             && (k.modifiers.control || k.modifiers.platform)
             && k.key == "k"
         {
-            self.org_menu = false;
             self.open_palette(w, cx);
             w.prevent_default();
             cx.notify();
             return;
         }
-        match (&self.account, k.key.as_str()) {
-            (None, "tab") => {
+        match (self.hub.is_authenticated(), k.key.as_str()) {
+            (false, "tab") => {
                 let mut fields = vec![&self.server, &self.user, &self.password];
-                if self.registering {
-                    fields.push(&self.signup)
+                if self.hub.is_registering() {
+                    fields.push(&self.signup);
                 }
                 Self::tab(&fields, k.modifiers.shift, w, cx);
             }
-            (None, "enter") => self.auth(w, cx),
-            (Some((_, p)), "enter") if !e.is_held && !self.management => {
-                if let Some(device) = p
-                    .orgs
-                    .get(self.org)
-                    .and_then(|o| management::first_available_device(&o.devices))
-                {
-                    self.connect(device, w, cx)
+            (false, "enter") => self.auth(w, cx),
+            (true, "enter") if !e.is_held && self.hub.tab() == HubTab::Devices => {
+                if let Some(device) = self.hub.request_quick_connect() {
+                    self.connect(device, w, cx);
                 }
             }
             _ => return,
@@ -483,7 +433,9 @@ impl Desk {
 
     fn login(&self, cx: &Context<Self>) -> Div {
         let pal = palette(cx);
-        let sign = self.registering;
+        let sign = self.hub.is_registering();
+        let busy = self.hub.is_busy();
+        let status = self.hub.status();
         let sharing_live = self.sharing.is_active();
         let top_bar = row()
             .w_full()
@@ -540,7 +492,7 @@ impl Desk {
             .child(self.user.clone())
             .child(self.password.clone())
             .when(sign, |el| el.child(self.signup.clone()))
-            .when(!self.status.is_empty(), |el| {
+            .when(!status.is_empty(), |el| {
                 el.child(
                     div()
                         .id("auth-alert")
@@ -553,13 +505,13 @@ impl Desk {
                         .border_color(rgb(pal.danger_ghost_border))
                         .text_size(px(11.5))
                         .text_color(rgb(pal.danger_ghost_fg))
-                        .child(self.status.clone()),
+                        .child(status.to_owned()),
                 )
             })
             .child(
                 studio_button(
                     "auth",
-                    if self.busy {
+                    if busy {
                         "连接中…"
                     } else if sign {
                         "创建账号"
@@ -583,12 +535,7 @@ impl Desk {
                     None,
                     BtnKind::Ghost,
                     cx,
-                    |s, _, _| {
-                        if !s.busy {
-                            s.registering = !s.registering;
-                            s.status.clear()
-                        }
-                    },
+                    |s, _, _| s.hub.toggle_registering(),
                 )
                 .w_full()
                 .h(px(26.)),
@@ -609,45 +556,27 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
-        let in_hub = self.remote.is_none() && !self.view_sharing && self.account.is_some();
+        let in_hub = self.remote.is_none() && !self.view_sharing && self.hub.is_authenticated();
         let body = if let Some(remote) = &mut self.remote {
-            remote.render(
-                w,
-                cx,
-                #[cfg(target_os = "linux")]
-                &mut self.video,
-            )
+            remote.render(w, cx, &mut self.surface)
         } else if self.view_sharing {
-            self.sharing.render(&self.server, self.busy, cx)
-        } else if let Some((_, p)) = &self.account {
-            self.devices(p, cx)
+            self.sharing.render(&self.server, self.hub.is_busy(), cx)
+        } else if let Some(p) = self.hub.profile().cloned() {
+            self.devices(&p, cx)
         } else {
             self.login(cx)
         }
         .into_any_element();
 
-        let org_popover = if in_hub && self.org_menu {
-            Some(deferred(self.render_org_menu(cx)).with_priority(95))
-        } else {
-            None
-        };
-
-        let modal_overlay = if in_hub {
-            self.dialog.as_ref().map(|dialog| {
-                let org_name = self
-                    .account
-                    .as_ref()
-                    .and_then(|(_, p)| p.orgs.get(self.org))
-                    .map(|o| o.name.as_str())
-                    .unwrap_or("当前组织");
-                deferred(dialog.render(&self.status, self.busy, org_name, cx)).with_priority(100)
-            })
-        } else {
-            None
-        };
-
-        let palette_overlay = if in_hub && self.palette.is_some() {
-            Some(deferred(self.render_palette(cx)).with_priority(110))
+        let overlay_el = if in_hub {
+            match self.hub.overlay().clone() {
+                Overlay::None => None,
+                Overlay::OrgMenu => Some(deferred(self.render_org_menu(cx)).with_priority(95)),
+                Overlay::Dialog(dialog) => {
+                    Some(deferred(self.render_dialog(&dialog, cx)).with_priority(100))
+                }
+                Overlay::Palette(_) => Some(deferred(self.render_palette(cx)).with_priority(110)),
+            }
         } else {
             None
         };
@@ -672,9 +601,7 @@ impl Render for Desk {
                 }
             }))
             .child(body)
-            .children(org_popover)
-            .children(modal_overlay)
-            .children(palette_overlay)
+            .children(overlay_el)
     }
 }
 
