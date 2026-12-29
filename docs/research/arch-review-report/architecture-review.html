@@ -1,0 +1,1597 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture review for raydesk</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "neutral",
+        securityLevel: "loose",
+        fontFamily: '"Inter", "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif',
+        flowchart: { curve: "basis", htmlLabels: true, padding: 10, nodeSpacing: 26, rankSpacing: 30 },
+        sequence: { actorMargin: 28, messageMargin: 22, boxMargin: 6, useMaxWidth: true }
+      });
+    </script>
+    <style>
+      body {
+        font-family: "Inter", "Noto Sans CJK SC", "Source Han Sans SC", ui-sans-serif, system-ui, sans-serif;
+      }
+      .editorial-serif {
+        font-family: "Noto Serif CJK SC", "Source Han Serif SC", Georgia, Cambria, "Times New Roman", serif;
+      }
+      .seam {
+        stroke-dasharray: 5 4;
+      }
+      .seam-border {
+        border-style: dashed;
+      }
+      .leak {
+        stroke: #dc2626;
+      }
+      .deep {
+        background: linear-gradient(135deg, #0f172a, #1e293b);
+      }
+      .diagram-box {
+        min-height: 304px;
+      }
+      pre.mermaid {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+        background: transparent;
+      }
+      pre.mermaid svg {
+        max-height: 256px;
+        width: auto;
+        max-width: 100%;
+      }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 font-sans antialiased selection:bg-slate-900 selection:text-stone-50">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- Header: repo name, date, compact legend — straight into candidates -->
+      <header class="border-b border-stone-300 pb-7 flex flex-col gap-5">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <div class="flex items-baseline gap-4">
+            <h1 class="editorial-serif text-3xl font-bold tracking-tight text-slate-950">raydesk</h1>
+            <span class="text-xs uppercase tracking-widest text-slate-500 font-semibold">Architecture Deepening Review</span>
+          </div>
+          <div class="flex items-center gap-3 text-xs font-mono text-slate-500">
+            <span>2026-12-29</span>
+            <span class="text-stone-300">/</span>
+            <span>15 Candidates (10 Strong · 4 Worth exploring · 1 Speculative)</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white px-4 py-2.5 text-xs text-slate-700 shadow-sm">
+          <div class="flex flex-wrap items-center gap-6">
+            <span class="inline-flex items-center gap-2">
+              <span class="inline-block h-3.5 w-6 rounded-sm border border-slate-500 bg-white"></span>
+              <span>solid box = <strong class="font-semibold text-slate-900">module</strong></span>
+            </span>
+            <span class="inline-flex items-center gap-2">
+              <span class="inline-block w-7 border-t-2 border-dashed border-slate-600"></span>
+              <span>dashed line = <strong class="font-semibold text-slate-900">seam</strong></span>
+            </span>
+            <span class="inline-flex items-center gap-2">
+              <svg class="h-3.5 w-7" viewBox="0 0 28 12" fill="none">
+                <line x1="1" y1="6" x2="22" y2="6" class="leak" stroke-width="2" />
+                <polygon points="21,2 27,6 21,10" fill="#dc2626" />
+              </svg>
+              <span>red arrow = <strong class="font-semibold text-red-700">leakage</strong></span>
+            </span>
+            <span class="inline-flex items-center gap-2">
+              <span class="deep inline-block h-4 w-7 rounded-sm border-2 border-slate-950 shadow-sm"></span>
+              <span>thick dark box = <strong class="font-semibold text-slate-900">deep module</strong></span>
+            </span>
+          </div>
+          <span class="font-mono text-[11px] text-slate-500">Keep untouched (already deep): client::codec · client::repair</span>
+        </div>
+      </header>
+
+      <section id="candidates" class="space-y-10">
+        <!-- ================================================================
+             CANDIDATE 01: Signaling Handshake & HostRegistry (SVG Boxes & Arrows)
+             ================================================================ -->
+        <article id="candidate-01" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">01</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化控制会话信令握手与服务端被控机注册表</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/shared/src/lib.rs</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/signal.rs:13-267</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/lib.rs:265-276</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/orgs.rs:195-203</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/signal.rs:1-74</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/peer.rs:56-255</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/host.rs:76-179</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/viewer/mod.rs:167-232</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Shallow Value Pass-Through</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">5-way protocol leak</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 230" fill="none">
+                <defs>
+                  <marker id="arr-red-01" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+                  </marker>
+                </defs>
+                <rect x="12" y="14" width="112" height="40" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="68" y="31" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">CLIENT::HOST</text>
+                <text x="68" y="45" text-anchor="middle" font-size="9" fill="#64748b">raw ready/accept str</text>
+
+                <rect x="12" y="70" width="112" height="40" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="68" y="87" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">CLIENT::VIEWER</text>
+                <text x="68" y="101" text-anchor="middle" font-size="9" fill="#64748b">raw cookie/start str</text>
+
+                <rect x="156" y="14" width="108" height="40" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="210" y="31" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">CLIENT::SIGNAL</text>
+                <text x="210" y="45" text-anchor="middle" font-size="9" fill="#dc2626">mpsc&lt;Value&gt; pipe</text>
+
+                <rect x="156" y="70" width="108" height="40" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="210" y="87" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">CLIENT::PEER</text>
+                <text x="210" y="101" text-anchor="middle" font-size="9" fill="#dc2626">mutates SDP Value</text>
+
+                <rect x="294" y="28" width="114" height="68" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="351" y="50" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">SERVER::SIGNAL</text>
+                <text x="351" y="65" text-anchor="middle" font-size="9" fill="#64748b">Axum WS + JSON</text>
+                <text x="351" y="79" text-anchor="middle" font-size="9" fill="#64748b">60s / 15s / 256 cap</text>
+
+                <rect x="134" y="156" width="274" height="56" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5" />
+                <text x="271" y="177" text-anchor="middle" font-size="9" font-weight="700" fill="#991b1b">RAW HOSTS: HashMap&lt;i64, Option&lt;Sender&gt;&gt;</text>
+                <text x="271" y="194" text-anchor="middle" font-size="8.5" fill="#dc2626">Option::is_none = busy · no eviction on orgs::forget</text>
+
+                <rect x="12" y="156" width="96" height="56" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="60" y="178" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">SERVER::ME</text>
+                <text x="60" y="194" text-anchor="middle" font-size="9" fill="#64748b">holds DB mutex</text>
+
+                <line x1="124" y1="34" x2="152" y2="34" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <line x1="124" y1="90" x2="152" y2="50" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <line x1="124" y1="92" x2="152" y2="92" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <line x1="264" y1="38" x2="290" y2="48" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <line x1="351" y1="96" x2="351" y2="152" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <line x1="108" y1="184" x2="130" y2="184" class="leak" stroke-width="1.8" marker-end="url(#arr-red-01)" />
+                <text x="126" y="145" font-size="9" fill="#dc2626" font-weight="600">nested lock per SQLite row</text>
+              </svg>
+            </div>
+
+            <!-- After -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Typed Signal Seam &amp; Deep Registry</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">2 adapters · 1 contract</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 230" fill="none">
+                <defs>
+                  <marker id="arr-slate-01" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#0f172a" />
+                  </marker>
+                </defs>
+                <rect x="70" y="10" width="280" height="42" rx="5" fill="#0f172a" stroke="#020617" stroke-width="2" />
+                <text x="210" y="28" text-anchor="middle" font-size="10" font-weight="700" fill="#f8fafc" letter-spacing="0.06em">RAYDESK_SHARED::SIGNAL</text>
+                <text x="210" y="42" text-anchor="middle" font-size="9" fill="#cbd5e1">SignalMessage · IceServer · SessionCapabilities</text>
+
+                <rect x="14" y="78" width="184" height="82" rx="6" fill="#0f172a" stroke="#020617" stroke-width="2.5" />
+                <text x="106" y="100" text-anchor="middle" font-size="10" font-weight="700" fill="#34d399" letter-spacing="0.06em">SESSION_HANDSHAKE</text>
+                <text x="106" y="117" text-anchor="middle" font-size="9" fill="#e2e8f0">role interface (host / viewer)</text>
+                <text x="106" y="132" text-anchor="middle" font-size="9" fill="#94a3b8">early ICE queue · auth headers</text>
+                <text x="106" y="147" text-anchor="middle" font-size="9" fill="#94a3b8">typed SDP capability codecs</text>
+
+                <rect x="222" y="78" width="184" height="82" rx="6" fill="#0f172a" stroke="#020617" stroke-width="2.5" />
+                <text x="314" y="100" text-anchor="middle" font-size="10" font-weight="700" fill="#34d399" letter-spacing="0.06em">HOST_REGISTRY &amp; RELAY</text>
+                <text x="314" y="117" text-anchor="middle" font-size="9" fill="#e2e8f0">register · claim · evict_now</text>
+                <text x="314" y="132" text-anchor="middle" font-size="9" fill="#94a3b8">single-lock batch snapshot</text>
+                <text x="314" y="147" text-anchor="middle" font-size="9" fill="#94a3b8">256-msg cap · 60s / 15s guards</text>
+
+                <line x1="150" y1="52" x2="115" y2="74" stroke="#0f172a" stroke-width="1.8" marker-end="url(#arr-slate-01)" />
+                <line x1="270" y1="52" x2="305" y2="74" stroke="#0f172a" stroke-width="1.8" marker-end="url(#arr-slate-01)" />
+
+                <line x1="14" y1="176" x2="406" y2="176" stroke="#475569" stroke-width="1.6" class="seam" />
+                <text x="210" y="171" text-anchor="middle" font-size="8.5" font-weight="700" fill="#475569" letter-spacing="0.08em">TRANSPORT SEAM</text>
+
+                <rect x="14" y="188" width="184" height="30" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" />
+                <text x="106" y="207" text-anchor="middle" font-size="9" font-weight="600" fill="#0f172a">WebSocket Adapter (Prod)</text>
+
+                <rect x="222" y="188" width="184" height="30" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.3" />
+                <text x="314" y="207" text-anchor="middle" font-size="9" font-weight="600" fill="#065f46">In-Memory Duplex Adapter (Test)</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><strong>控制会话</strong>信令报文以裸 <code class="font-mono text-xs">Value</code> 散落 5 个 <strong>shallow</strong> <strong>module</strong>，且服务端 <code class="font-mono text-xs">Hosts</code> 跨 <strong>seam</strong> 泄漏 <code class="font-mono text-xs">Option&lt;Option&lt;Sender&gt;&gt;</code> 并在持库锁时逐行加锁。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">在 <code class="font-mono text-xs">raydesk_shared</code> 定义强类型信令契约，合并客户端角色化握手 <strong>deep module</strong>，并将服务端在线<strong>被控机</strong>表封装为支持即时驱逐的 <code class="font-mono text-xs">HostRegistry</code>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：信令字段与单会话互斥收敛一处</li>
+                <li><strong>Leverage</strong>：一处能力契约驱动<strong>被控机</strong>与双<strong>主控端</strong></li>
+                <li>双 <strong>adapter</strong> <strong>seam</strong> 毫秒级测完超时与风暴熔断</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 02: GPUI SessionCore & Zero-Copy Arbitration (Mass Diagram)
+             ================================================================ -->
+        <article id="candidate-02" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">02</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化 GPUI 主控端控制会话内核与零拷贝画布仲裁</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:48-92</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:335-547</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:947-990</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:1272-1669</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before: Mass Diagram showing wide/tall shallow interface + unexercised state bug -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Mass Diagram (Shallow Split)</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">drag_active === false bug</span>
+              </div>
+              <div class="grid grid-cols-2 gap-3 my-2 items-end h-56">
+                <div class="flex flex-col h-full justify-end">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1">allows_direct_surface</div>
+                  <div class="rounded-t-md border-2 border-red-500 bg-red-50 p-2.5 h-28 flex flex-col justify-between">
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-red-800">Wide Interface (7 bools)</span>
+                    <span class="font-mono text-[10px] text-red-700 leading-tight">dimensions, overlay, panel, popover, drag_active, fullscreen, has_msg</span>
+                  </div>
+                  <div class="rounded-b-md border-x-2 border-b-2 border-slate-400 bg-white p-2 h-14 flex items-center justify-center">
+                    <span class="text-[10px] uppercase tracking-wider text-slate-600">Thin Implementation (8L)</span>
+                  </div>
+                </div>
+
+                <div class="flex flex-col h-full justify-end">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1">Remote (&amp;Window closures)</div>
+                  <div class="rounded-t-md border-2 border-red-500 bg-red-50 p-2.5 h-32 flex flex-col justify-between">
+                    <span class="text-[10px] uppercase tracking-wider font-bold text-red-800">Coupled UI Surface</span>
+                    <span class="font-mono text-[10px] text-red-700 leading-tight">27 fields + GPUI &amp;Window · drag_active never set true · no 4s expiry wake</span>
+                  </div>
+                  <div class="rounded-b-md border-x-2 border-b-2 border-slate-400 bg-white p-2 h-16 flex items-center justify-center text-center">
+                    <span class="text-[10px] text-slate-600">paste_id · 0..65535 coords untestable in-memory</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- After: Mass Diagram showing narrow interface + tall deep implementation -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Mass Diagram (Deep SessionCore)</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">narrow value interface</span>
+              </div>
+              <div class="flex flex-col justify-end my-2 px-3">
+                <div class="rounded-t-md border-2 border-emerald-600 bg-emerald-50 px-3 py-2 flex items-center justify-between gap-2">
+                  <span class="text-[10px] uppercase tracking-wider font-bold text-emerald-900 shrink-0">Small Interface</span>
+                  <span class="font-mono text-[10px] text-emerald-800 text-right">handle(Viewport, UiEvent, Instant) → Effects</span>
+                </div>
+                <div class="deep rounded-b-lg border-x-2 border-b-2 border-slate-950 p-3.5 space-y-2.5 text-slate-100 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-bold text-emerald-300">SESSION_CORE · Deep Implementation</span>
+                    <span class="font-mono text-[10px] text-slate-400">0 GPUI deps</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-200 font-mono">
+                    <div class="rounded bg-slate-800/90 px-2.5 py-1.5 border border-slate-700">Zero-copy rect &amp; drag yield</div>
+                    <div class="rounded bg-slate-800/90 px-2.5 py-1.5 border border-slate-700">4s HUD notice wake_at timer</div>
+                    <div class="rounded bg-slate-800/90 px-2.5 py-1.5 border border-slate-700">paste_id &amp; remote_copy guard</div>
+                    <div class="rounded bg-slate-800/90 px-2.5 py-1.5 border border-slate-700">Letterbox 0..65535 &amp; wheel</div>
+                  </div>
+                  <div class="text-[10px] text-slate-400 leading-snug">GPUI Remote shrinks to thin Window event forwarding &amp; texture projection</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">提取 7 布尔参数纯函数导致无 <strong>locality</strong>：<code class="font-mono text-xs">drag_active</code> 在全仓从未置真且全屏 4 秒提示过期不唤醒零拷贝画布，智能粘贴与坐标映射绑死 <code class="font-mono text-xs">&amp;Window</code>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将<strong>控制会话</strong>几何映射、智能粘贴守卫、拖拽退让与到期唤醒收敛为脱离 GPUI 的 <code class="font-mono text-xs">SessionCore</code> <strong>deep module</strong>，删除裸露的 7 参数函数。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：修复外部文件拖拽不退让与提示过期悬停</li>
+                <li><strong>Leverage</strong>：单一值类型 <strong>interface</strong> 替代双 Xvfb 慢测</li>
+                <li>删除浅布尔表测试，直接测试完整状态序列</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 03: Web Workbench Filter & Inspector Convergence (SVG Boxes)
+             ================================================================ -->
+        <article id="candidate-03" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">03</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化浏览器主控端三栏工作台与筛选收敛内核</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/app.js:76-92</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/app.js:158-198</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/app.js:337-595</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/app.js:759-999</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · DOM .hidden as Split State</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">connects hidden machine</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 225" fill="none">
+                <defs>
+                  <marker id="arr-red-03" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+                  </marker>
+                </defs>
+                <rect x="14" y="18" width="166" height="46" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="97" y="38" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">APPLY_DEVICE_FILTERS()</text>
+                <text x="97" y="53" text-anchor="middle" font-size="9" fill="#64748b">mutates card.hidden only</text>
+
+                <rect x="236" y="18" width="170" height="46" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.5" />
+                <text x="321" y="38" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">80+ DOM NODES ($('#id'))</text>
+                <text x="321" y="53" text-anchor="middle" font-size="9" fill="#64748b">hidden cards remain in array</text>
+
+                <rect x="116" y="92" width="194" height="46" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5" />
+                <text x="213" y="112" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">UNFILTERED ORG.DEVICES[]</text>
+                <text x="213" y="126" text-anchor="middle" font-size="9" fill="#dc2626">7 mutable module globals</text>
+
+                <rect x="14" y="164" width="184" height="46" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="106" y="184" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">RENDER_INSPECTOR()</text>
+                <text x="106" y="198" text-anchor="middle" font-size="9" fill="#dc2626">inspects filtered-out machine</text>
+
+                <rect x="222" y="164" width="184" height="46" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="314" y="184" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">ARROW ↑↓ / ENTER KEY</text>
+                <text x="314" y="198" text-anchor="middle" font-size="9" fill="#dc2626">launches hidden 控制会话!</text>
+
+                <line x1="180" y1="41" x2="232" y2="41" class="leak" stroke-width="1.8" marker-end="url(#arr-red-03)" />
+                <line x1="170" y1="138" x2="115" y2="161" class="leak" stroke-width="1.8" marker-end="url(#arr-red-03)" />
+                <line x1="256" y1="138" x2="305" y2="161" class="leak" stroke-width="1.8" marker-end="url(#arr-red-03)" />
+              </svg>
+            </div>
+
+            <!-- After -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · DOM-Free Workbench Deep Module</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">single visible projection</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 225" fill="none">
+                <defs>
+                  <marker id="arr-slate-03" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#0f172a" />
+                  </marker>
+                </defs>
+                <rect x="44" y="12" width="332" height="36" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+                <text x="210" y="28" text-anchor="middle" font-size="10" font-weight="700" fill="#0f172a">WEB/APP.JS · THIN DOM PROJECTION</text>
+                <text x="210" y="41" text-anchor="middle" font-size="9" fill="#64748b">setFilter · moveSelection(±1) · quickConnectTarget · palette</text>
+
+                <line x1="175" y1="48" x2="175" y2="68" stroke="#0f172a" stroke-width="1.8" marker-end="url(#arr-slate-03)" />
+                <line x1="245" y1="70" x2="245" y2="50" stroke="#0f172a" stroke-width="1.8" marker-end="url(#arr-slate-03)" />
+
+                <rect x="34" y="72" width="352" height="86" rx="6" fill="#0f172a" stroke="#020617" stroke-width="2.5" />
+                <text x="210" y="94" text-anchor="middle" font-size="10.5" font-weight="700" fill="#34d399" letter-spacing="0.06em">WEB/WORKBENCH.JS · DEEP MODULE</text>
+                <text x="210" y="112" text-anchor="middle" font-size="9.5" fill="#e2e8f0">Active 组织 · Filter &amp; Query · Converged selectedDeviceId</text>
+                <text x="210" y="128" text-anchor="middle" font-size="9" fill="#94a3b8">Inspector, ↑↓ &amp; Enter operate strictly on visible 被控机 list</text>
+                <text x="210" y="144" text-anchor="middle" font-size="9" fill="#94a3b8">Ctrl+K Command Palette cursor + cross-组织 switch items</text>
+
+                <line x1="26" y1="174" x2="394" y2="174" stroke="#475569" stroke-width="1.6" class="seam" />
+                <text x="210" y="169" text-anchor="middle" font-size="8.5" font-weight="700" fill="#475569" letter-spacing="0.08em">REQUEST SEAM</text>
+
+                <rect x="34" y="186" width="166" height="28" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" />
+                <text x="117" y="204" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0f172a">Browser fetch Adapter</text>
+
+                <rect x="220" y="186" width="166" height="28" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.3" />
+                <text x="303" y="204" text-anchor="middle" font-size="9.5" font-weight="600" fill="#065f46">In-Memory Fake Adapter</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><code class="font-mono text-xs">web/app.js</code> 用裸 DOM <code class="font-mono text-xs">card.hidden</code> 充当筛选状态，导致筛选<strong>被控机</strong>后检查器、<code class="font-mono text-xs">↑↓</code> 导航与 <code class="font-mono text-xs">Enter</code> 直连仍命中已隐藏的机器。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">提取无 DOM 依赖的 <code class="font-mono text-xs">Workbench</code> <strong>deep module</strong> 统一持有筛选、有效选中收敛、检查器投影与命令面板状态，并注入双请求 <strong>adapter</strong>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：根除筛选视图下误连隐藏<strong>被控机</strong>缺陷</li>
+                <li><strong>Leverage</strong>：脱离 Chromium 毫秒级测试全部工作台交互</li>
+                <li>命令面板补齐跨<strong>组织</strong>切换与游标收敛</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 04: Bidirectional Input Wire & Controls (Mermaid Flowchart)
+             ================================================================ -->
+        <article id="candidate-04" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">04</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">统一双向控制会话输入可靠性与本机按键生命周期</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/viewer/mod.rs:253-355</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/input_wire.rs:1-109</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/input_wire/feedback.rs:1-208</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/host.rs:142-303</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/platform/mod.rs:97-225</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · 5-File Split Protocol</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">0 sender tests</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  VM["viewer/mod.rs (105L inline retry)"] -. "duplicate timers" .-> HR["host.rs (raw refresh + ack)"]
+  VM --> FB["feedback.rs (SRTCP RDSK)"]
+  FB -. "RTCP" .-> HR
+  HR --> IW["input_wire.rs (Sequence only)"]
+  IW -. "wire Input + dup seq" .-> PL["platform/mod.rs (Controls)"]
+  classDef leak stroke:#dc2626,stroke-width:2px,fill:#fef2f2,color:#991b1b;
+  class VM,HR,PL leak;
+              </pre>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Unified Bidirectional input_wire</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">paired in-process tests</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  VP["viewer + host (thin event pumps)"] --> IW["input_wire Deep Module (Sender + Receiver + SRTCP)"]
+  IW --> CT["platform::Controls (held keys + Drop release)"]
+  CT -. "Inject Seam" .-> AD["4 OS Adapters + Test Recording Adapter"]
+  classDef deep fill:#0f172a,stroke:#020617,stroke-width:2.5px,color:#f8fafc;
+  classDef seam fill:#ecfdf5,stroke:#059669,stroke-dasharray: 4 4,color:#065f46;
+  class IW,CT deep;
+  class AD seam;
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">同一套双通道与 SRTCP 输入重传协议拆散在 5 个文件，<strong>主控端</strong>发送状态机锁死在异步循环内且 <code class="font-mono text-xs">Controls</code> 断连自动松键缺少 <strong>in-process</strong> 接口测试。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将序号、拖拽屏障、滚轮降级、重传调度与 SRTCP 恢复统一收归纯 <code class="font-mono text-xs">Instant</code> 驱动的双向 <code class="font-mono text-xs">input_wire</code> <strong>deep module</strong>，并通过 <code class="font-mono text-xs">Inject</code> 测试 <strong>adapter</strong> 覆盖 <code class="font-mono text-xs">Controls</code>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：消除重复回绕比较与裸字节匹配</li>
+                <li><strong>Leverage</strong>：<code class="font-mono text-xs">viewer</code> 与 <code class="font-mono text-xs">host</code> 退化为薄事件泵</li>
+                <li>发送端与接收端可在内存直接对拍乱序丢包</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 05: Typed Account & Org Domain Client (Cross-Section Bands)
+             ================================================================ -->
+        <article id="candidate-05" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">05</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化账号与组织领域管理客户端及共享契约</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/shared/src/lib.rs:13-49</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/api.rs:173-218</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/lib.rs:175-376</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/orgs.rs:18-203</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/management.rs:793-855</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before: Cross-section horizontal pass-through bands -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Cross-Section (Pass-Through Bands)</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">fails deletion test</span>
+              </div>
+              <div class="space-y-2 my-2">
+                <div class="h-12 rounded border border-red-300 border-l-4 border-l-red-600 bg-white px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-bold text-slate-900">desktop::management</span>
+                  <span class="font-mono text-[10px] text-red-700">8 URL templates + json! + Value["code"]</span>
+                </div>
+                <div class="h-12 rounded border border-red-300 border-l-4 border-l-red-600 bg-red-50/60 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-bold text-red-900">client::User::post / delete</span>
+                  <span class="font-mono text-[10px] text-red-700">shallow pass-through (path, Value)</span>
+                </div>
+                <div class="h-12 rounded border border-slate-300 border-l-4 border-l-slate-400 bg-white px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-bold text-slate-700">raydesk_shared</span>
+                  <span class="font-mono text-[10px] text-slate-500">role: String ("owner" literals everywhere)</span>
+                </div>
+                <div class="h-12 rounded border border-red-300 border-l-4 border-l-red-600 bg-white px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-bold text-slate-900">server::{lib, orgs}</span>
+                  <span class="font-mono text-[10px] text-red-700">private structs + untyped Json&lt;Value&gt;</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- After: Consolidated deep domain cross-section -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Cross-Section (Consolidated Domain Seam)</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">end-to-end typed</span>
+              </div>
+              <div class="space-y-2.5 my-2">
+                <div class="h-11 rounded border border-slate-300 border-l-4 border-l-slate-800 bg-stone-50 px-3 flex items-center justify-between">
+                  <span class="text-xs uppercase tracking-wider font-bold text-slate-900">desktop::management</span>
+                  <span class="font-mono text-[10px] text-slate-600">zero URLs · zero serde_json::Value</span>
+                </div>
+                <div class="border-t-2 border-dashed border-slate-500 relative my-1">
+                  <span class="bg-white px-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500 absolute -top-2 left-3">Domain Management Seam</span>
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-slate-100 space-y-2 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-bold text-emerald-300">CLIENT::USER + RAYDESK_SHARED</span>
+                    <span class="font-mono text-[10px] text-slate-400">HTTP &amp; In-Memory Adapters</span>
+                  </div>
+                  <div class="font-mono text-[11px] text-slate-200 leading-relaxed">
+                    create_org · issue_invite · join_org · remove_member · issue_pairing · rename_device · forget_device · change_password
+                  </div>
+                  <div class="flex flex-wrap gap-1.5 font-mono text-[10px] text-emerald-200">
+                    <span class="rounded bg-slate-800 px-2 py-0.5">Role::{Owner, Member}</span>
+                    <span class="rounded bg-slate-800 px-2 py-0.5">IssuedCode</span>
+                    <span class="rounded bg-slate-800 px-2 py-0.5">shared name/password rules</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><code class="font-mono text-xs">User::post</code> 与 <code class="font-mono text-xs">delete</code> 仅做薄透传（未通过删除测试），迫使桌面界面手写 8 条 HTTP 路径、无类型 JSON 下标与 <code class="font-mono text-xs">"owner"</code> 字符串比较。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">在 <code class="font-mono text-xs">raydesk_shared</code> 建立 <code class="font-mono text-xs">Role</code>、<strong>配对码</strong>票据与校验规则，删除裸 <code class="font-mono text-xs">post/delete</code> 并把 <code class="font-mono text-xs">User</code> 深化为强类型<strong>账号</strong>与<strong>组织</strong>领域 <strong>interface</strong>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：路由模板与输入校验集中在共享契约</li>
+                <li><strong>Leverage</strong>：编译器端到端阻止服务端与客户端字段漂移</li>
+                <li>直接通过 <code class="font-mono text-xs">User</code> <strong>interface</strong> 测完完整管理生命周期</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 06: RTP Reorder + FEC + H.264 VideoAssembler (Mermaid Sequence)
+             ================================================================ -->
+        <article id="candidate-06" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">06</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">合并主控端 RTP 视频重排、异或恢复与 H.264 组帧模块</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/viewer/reorder.rs:1-115</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/viewer/video.rs:14-63,189-256</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/repair.rs:39-97</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Interleaved WebRTC Side Effects</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">2 seq trackers · 0 tests</span>
+              </div>
+              <pre class="mermaid">
+sequenceDiagram
+  participant V as video::receive
+  participant R as Reorder::read
+  participant T as TrackRemote
+  participant P as PeerConnection
+  V->>R: read(&Track, &PC)
+  R->>T: await read_rtp()
+  R->>P: await write_rtcp(NACK)
+  R-->>V: RTP Packet
+  V->>V: re-check seq + AccessUnit
+  V->>P: await write_rtcp(PLI)
+              </pre>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Pure In-Process VideoAssembler</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">returns value decisions</span>
+              </div>
+              <pre class="mermaid">
+sequenceDiagram
+  participant IO as video::receive (thin pump)
+  participant VA as VideoAssembler (Deep)
+  IO->>VA: step(RtpOrRepair, Instant)
+  Note over VA: 55ms/512 reorder + FEC<br/>RFC 6184 + 250ms PLI gate
+  VA-->>IO: Output { frame, nack, pli, deadline }
+  IO->>IO: send RTCP & push frame to Decoder
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><code class="font-mono text-xs">Reorder</code> 与 <code class="font-mono text-xs">AccessUnit</code> 各自追踪序号并直接读写实时 <code class="font-mono text-xs">TrackRemote</code> / <code class="font-mono text-xs">RTCPeerConnection</code>，导致 55ms 窗口、512 包跳变与分片重组零接口测试。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将重排、异或恢复、RFC 6184 解包与 NACK/PLI 节流合并为纯值返回的 <code class="font-mono text-xs">VideoAssembler</code> <strong>in-process</strong> <strong>deep module</strong>，<code class="font-mono text-xs">video::receive</code> 仅做薄异步调度。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：重排与 H.264 组帧收敛进单一状态机</li>
+                <li><strong>Leverage</strong>：彻底脱离 WebRTC 连接对象与异步锁</li>
+                <li>纯内存覆盖序号回绕、FEC 救帧与畸形分片防御</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 07: GPUI DesktopHub Overlay & Connect Rules (Call-Graph Collapse)
+             ================================================================ -->
+        <article id="candidate-07" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">07</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化 GPUI 桌面工作台互斥浮层与连接判定模块</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/main.rs:184-209,355-439</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/management.rs:5-235,656-862,1376-1384</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before: Call-graph sprawl -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Call-Graph Sprawl Across 21 Fields</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">3 conflicting rules</span>
+              </div>
+              <div class="rounded-lg border-2 border-red-400 bg-white p-3 space-y-2.5 my-1">
+                <div class="flex items-center justify-between border-b border-red-100 pb-1.5">
+                  <span class="text-xs uppercase tracking-wider font-bold text-red-900">Desk (21 pub(crate) fields)</span>
+                  <span class="font-mono text-[10px] text-red-600">mutated across 4 files</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                  <div class="rounded border border-slate-300 bg-stone-50 p-2">
+                    <div class="font-bold text-slate-800">Boolean Flag Soup</div>
+                    <div class="text-slate-600 mt-0.5">dialog · palette · org_menu · management · view_sharing</div>
+                  </div>
+                  <div class="rounded border border-red-300 bg-red-50 p-2">
+                    <div class="font-bold text-red-800">Palette Cursor Drift</div>
+                    <div class="text-red-700 mt-0.5">query edit never resets selected index</div>
+                  </div>
+                </div>
+                <div class="rounded border border-red-300 bg-red-50/70 p-2 text-[10px] font-mono text-red-800 space-y-0.5">
+                  <div class="font-bold uppercase tracking-wider text-[9px]">Offline 被控机 Connect Contradiction:</div>
+                  <div>1. Enter key → allows sole offline 被控机</div>
+                  <div>2. Device row → allows Retry on any offline 被控机</div>
+                  <div>3. CommandPalette → rejects offline ("该被控机离线")</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- After: Collapsed Deep Module -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Collapsed DesktopHub Deep Module</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">algebraic Overlay</span>
+              </div>
+              <div class="space-y-2.5 my-1">
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-slate-100 space-y-2.5 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-bold text-emerald-300">DESKTOP_HUB · Deep Module</span>
+                    <span class="font-mono text-[10px] text-slate-400">narrow action interface</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                    <div class="rounded bg-slate-800/75 border border-slate-700/80 p-2 text-slate-300">
+                      <div class="text-slate-100 font-semibold">Overlay Enum (internal)</div>
+                      <div class="opacity-75 mt-0.5">None | OrgMenu | Dialog | Palette</div>
+                    </div>
+                    <div class="rounded bg-slate-800/75 border border-slate-700/80 p-2 text-slate-300">
+                      <div class="text-slate-100 font-semibold">Unified Connect Rule</div>
+                      <div class="opacity-75 mt-0.5">1 policy for Enter, Row &amp; Palette</div>
+                    </div>
+                    <div class="rounded bg-slate-800/75 border border-slate-700/80 p-2 text-slate-300">
+                      <div class="text-slate-100 font-semibold">Palette State (internal)</div>
+                      <div class="opacity-75 mt-0.5">set_query resets cursor to 0</div>
+                    </div>
+                    <div class="rounded bg-slate-800/75 border border-slate-700/80 p-2 text-slate-300">
+                      <div class="text-slate-100 font-semibold">Draft Validation</div>
+                      <div class="opacity-75 mt-0.5">trim &amp; password match rules</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="border-t-2 border-dashed border-slate-500 pt-2 flex items-center justify-between font-mono text-[10px]">
+                  <span class="rounded bg-stone-100 px-2.5 py-1 text-slate-800 border border-slate-300">Prod: client::User HTTP Adapter</span>
+                  <span class="rounded bg-emerald-50 px-2.5 py-1 text-emerald-800 border border-emerald-400">Test: In-Memory Account Adapter</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><code class="font-mono text-xs">Desk</code> 跨 4 文件裸露 21 个可变字段，导致命令面板过滤游标漂移，且三处入口对离线<strong>被控机</strong>能否发起<strong>控制会话</strong>存在矛盾规则。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">提取无 GPUI 依赖的 <code class="font-mono text-xs">DesktopHub</code> <strong>deep module</strong>，以单一互斥 <code class="font-mono text-xs">Overlay</code> 枚举、统一连接规则和可注入管理 <strong>seam</strong> 收拢工作台状态迁移。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：浮层互斥与连接口径只在一处定义</li>
+                <li><strong>Leverage</strong>：无需 Xvfb 即可测完<strong>组织</strong>切换与签发<strong>配对码</strong></li>
+                <li>消除跨模式切换手工清零一串布尔标志的遗漏风险</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 08: GPUI HostSharingCore & Anti-Focus-Steal (Multi-Window SVG)
+             ================================================================ -->
+        <article id="candidate-08" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">08</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">收敛 GPUI 被控机共享生命周期与防抢焦授权状态机</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/sharing.rs:9-124</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/sharing.rs:243-689</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/sharing.rs:691-997</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/sharing.rs:1216-1278</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · 3 Windows Mutating Raw Fields</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">mouse skips 1s cooldown</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 225" fill="none">
+                <defs>
+                  <marker id="arr-red-08" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+                  </marker>
+                </defs>
+                <rect x="12" y="14" width="124" height="58" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="74" y="34" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">MAIN SHARING VIEW</text>
+                <text x="74" y="48" text-anchor="middle" font-size="8.5" fill="#dc2626">dup consent card</text>
+                <text x="74" y="61" text-anchor="middle" font-size="8.5" fill="#dc2626">4-step Esc rule</text>
+
+                <rect x="148" y="14" width="124" height="58" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="210" y="34" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">PILL (276×36/58)</text>
+                <text x="210" y="48" text-anchor="middle" font-size="8.5" fill="#dc2626">self-resizes 10s file</text>
+                <text x="210" y="61" text-anchor="middle" font-size="8.5" fill="#dc2626">Esc stops sharing</text>
+
+                <rect x="284" y="14" width="124" height="58" rx="4" fill="#ffffff" stroke="#dc2626" stroke-width="1.5" />
+                <text x="346" y="34" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">CONSENT (308×172)</text>
+                <text x="346" y="48" text-anchor="middle" font-size="8.5" fill="#dc2626">1s key guard only;</text>
+                <text x="346" y="61" text-anchor="middle" font-size="8.5" fill="#dc2626">click bypasses 1s!</text>
+
+                <rect x="58" y="128" width="304" height="78" rx="5" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6" />
+                <text x="210" y="151" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">RAW DESK.SHARING FIELDS + 2 ASYNC TASKS</text>
+                <text x="210" y="169" text-anchor="middle" font-size="9" fill="#dc2626">60s auto-reject · 350ms/5s backoff · 无人值守 reset</text>
+                <text x="210" y="185" text-anchor="middle" font-size="9" fill="#dc2626">buried in GPUI coroutines with 0 state-machine tests</text>
+
+                <line x1="74" y1="72" x2="130" y2="124" class="leak" stroke-width="1.8" marker-end="url(#arr-red-08)" />
+                <line x1="210" y1="72" x2="210" y2="124" class="leak" stroke-width="1.8" marker-end="url(#arr-red-08)" />
+                <line x1="346" y1="72" x2="290" y2="124" class="leak" stroke-width="1.8" marker-end="url(#arr-red-08)" />
+              </svg>
+            </div>
+
+            <!-- After -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Declarative HostSharingCore</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">Instant-driven invariants</span>
+              </div>
+              <svg class="w-full h-60 my-1" viewBox="0 0 420 225" fill="none">
+                <defs>
+                  <marker id="arr-slate-08" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#0f172a" />
+                  </marker>
+                </defs>
+                <rect x="44" y="12" width="332" height="88" rx="6" fill="#0f172a" stroke="#020617" stroke-width="2.5" />
+                <text x="210" y="34" text-anchor="middle" font-size="10.5" font-weight="700" fill="#34d399" letter-spacing="0.06em">HOST_SHARING_CORE · DEEP MODULE</text>
+                <text x="210" y="52" text-anchor="middle" font-size="9.5" fill="#e2e8f0">step(HostEvent | UserDecision | Tick, Instant)</text>
+                <text x="210" y="69" text-anchor="middle" font-size="9" fill="#94a3b8">Unified 1000ms cooldown (key &amp; click) · 60s timeout reject</text>
+                <text x="210" y="84" text-anchor="middle" font-size="9" fill="#94a3b8">Stop forces 无人值守 = false · 10s 收件箱 expand · 350ms/5s retry</text>
+
+                <line x1="210" y1="100" x2="210" y2="128" stroke="#0f172a" stroke-width="1.8" marker-end="url(#arr-slate-08)" />
+                <text x="285" y="118" text-anchor="middle" font-size="8.5" font-weight="700" fill="#059669">AuxWindowSpec projection</text>
+
+                <rect x="24" y="132" width="372" height="32" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.3" />
+                <text x="210" y="152" text-anchor="middle" font-size="8.8" font-weight="700" fill="#065f46">IDEMPOTENT GPUI WINDOW SYNCER + SHARED CONSENT VIEW</text>
+
+                <rect x="24" y="180" width="116" height="30" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.2" />
+                <text x="82" y="199" text-anchor="middle" font-size="9" font-weight="600" fill="#0f172a">Main View</text>
+
+                <rect x="152" y="180" width="116" height="30" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.2" />
+                <text x="210" y="199" text-anchor="middle" font-size="9" font-weight="600" fill="#0f172a">Pill Window</text>
+
+                <rect x="280" y="180" width="116" height="30" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.2" />
+                <text x="338" y="199" text-anchor="middle" font-size="9" font-weight="600" fill="#0f172a">Consent Card</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><strong>被控机</strong>授权与共享状态分裂在主窗、胶囊窗和授权窗中，重复实现授权卡片且 1000ms 防抢焦冷却与停止共享复位<strong>无人值守</strong>深埋在异步协程内。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将配对、防抢焦冷却、60s 倒计时、10s <strong>收件箱</strong>通知与<strong>无人值守</strong>复位深化为 <code class="font-mono text-xs">HostSharingCore</code> <strong>deep module</strong>，向外输出幂等浮窗目标状态。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：三窗口共用唯一冷却、超时与 <code class="font-mono text-xs">Esc</code> 规则</li>
+                <li><strong>Leverage</strong>：推进虚拟 <code class="font-mono text-xs">Instant</code> 即可验证全部安全不变量</li>
+                <li>消除主窗与浮窗重复编写的授权卡片视图</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 09: Web Input Retransmission & Inbox Flow Control (Mass + Seam)
+             ================================================================ -->
+        <article id="candidate-09" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">09</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">解耦浏览器主控端输入重传引擎与收件箱流控协议</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/session.js:6-539</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/transfer.js:1-413</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/browser.py:140-158,251-368</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Before -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Monolithic DOM Closures</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">prototype monkey-patching</span>
+              </div>
+              <div class="space-y-3 my-2">
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="rounded border-2 border-red-400 bg-white p-2.5 space-y-1.5">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-red-900">connect() · 539L closure</div>
+                    <div class="text-[10px] font-mono text-slate-600">HUD dock + getStats + 0..65535 coords + 40/90ms retry + refresh probe</div>
+                  </div>
+                  <div class="rounded border-2 border-red-400 bg-white p-2.5 space-y-1.5">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-red-900">transfers() · 413L closure</div>
+                    <div class="text-[10px] font-mono text-slate-600">Drawer DOM + 16KiB chunks + 3-window sync/written + MiB-only pretty()</div>
+                  </div>
+                </div>
+                <div class="rounded-md border-2 border-red-600 bg-red-50 p-3 text-xs font-mono text-red-800">
+                  <div class="font-bold uppercase tracking-wider text-[10px] text-red-900">Leakage into tests/browser.py:</div>
+                  <div class="mt-1 text-[10px] leading-snug">Tests overwrite <code class="font-bold">RTCDataChannel.prototype.send</code> inside live Chromium to test packet drop, reorder &amp; sync backpressure.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- After -->
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Narrow Protocol Engines + Channel Seam</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">virtual-clock testable</span>
+              </div>
+              <div class="space-y-2.5 my-2">
+                <div class="rounded border border-slate-300 bg-stone-50 px-3 py-1.5 text-center font-mono text-[10px] text-slate-700">
+                  session.js / transfer.js · Thin HUD &amp; Drawer DOM Shell
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="deep rounded-lg border-2 border-slate-950 p-2.5 text-slate-100 space-y-1">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-emerald-300">web/input_channel.js</div>
+                    <div class="font-mono text-[10px] text-slate-300 leading-snug">Slot 0 coalesce · orderedMotion · wheelAt · 40/90/900ms retry · 12x refresh probe</div>
+                  </div>
+                  <div class="deep rounded-lg border-2 border-slate-950 p-2.5 text-slate-100 space-y-1">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-emerald-300">web/transfer_protocol.js</div>
+                    <div class="font-mono text-[10px] text-slate-300 leading-snug">16KiB slice · 3-window sync backpressure · 1MiB flush · pasteId abort · GiB format</div>
+                  </div>
+                </div>
+                <div class="border-t-2 border-dashed border-slate-500 pt-2 grid grid-cols-2 gap-2 font-mono text-[10px]">
+                  <div class="rounded border border-slate-300 bg-stone-50 px-2 py-1 text-center text-slate-800">RTCDataChannel + FileStream</div>
+                  <div class="rounded border border-emerald-400 bg-emerald-50 px-2 py-1 text-center text-emerald-800">Fake Channel + Virtual Clock</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">输入副本重传与<strong>收件箱</strong> 3 窗口 <code class="font-mono text-xs">sync</code> 流控状态机被锁在巨型 DOM 闭包内，迫使测试在真实浏览器中篡改 <code class="font-mono text-xs">RTCDataChannel.prototype.send</code>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">保持零打包原生 ES Module 结构，拆出通过窄通道与时钟 <strong>seam</strong> 驱动的 <code class="font-mono text-xs">input_channel.js</code> 与 <code class="font-mono text-xs">transfer_protocol.js</code> 两个 <strong>deep module</strong>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：实时传输不变量与 HUD 抽屉 DOM 彻底解耦</li>
+                <li><strong>Leverage</strong>：虚拟时钟数毫秒穷尽丢包、乱序与背压分支</li>
+                <li>补齐 <code class="font-mono text-xs">GiB</code> 字节格式化，与桌面<strong>主控端</strong>对齐</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 10: E2E Test Harness & GPUI Semantic Driver (Mermaid Graph)
+             ================================================================ -->
+        <article id="candidate-10" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">10</span>
+                <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/25">Strong</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">深化端到端测试环境夹具与 GPUI 唯一几何语义驱动模块</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/browser.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/native.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/native_wayland.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/management.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/sharing.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/gpui_ux.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/handoff.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/reconnect.py</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">tests/perf.py</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Scattered Pixel Magic Numbers</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">8 files hardcode coords</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  S1["management + sharing (722,31 / 727,16)"] -. "cross-import" .-> B1["browser.py (test + utils)"]
+  S2["gpui_ux + perf (dup Sway + 630,13)"] -. "pixel leak" .-> N1["native.py (test + BAR=26)"]
+  S3["handoff + reconnect + wayland"] -. "1422,13 / RGB-116" .-> N1
+  classDef leak stroke:#dc2626,stroke-width:2px,fill:#fef2f2,color:#991b1b;
+  class S1,S2,S3,B1,N1 leak;
+              </pre>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Deep Harness &amp; Semantic GPUI Driver</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">1 geometry source</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  SU["8+ Clean Acceptance Suites (browser / native / gpui_ux / perf ...)"] --> HR["tests/harness.py (Server · TURN · Xvfb/Sway · 配对码 enrollment)"]
+  SU --> GD["tests/gpui_driver.py (Semantic actions + single geometry math)"]
+  classDef deep fill:#0f172a,stroke:#020617,stroke-width:2.5px,color:#f8fafc;
+  class HR,GD deep;
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">8 个 Python 测试各自硬编码 GPUI 顶栏高度与按钮像素坐标，且 16 个脚本交叉导入顶层测试文件 <code class="font-mono text-xs">browser.py</code> / <code class="font-mono text-xs">native.py</code> 并重复搭建 Sway 与<strong>账号</strong>登记。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">建立 <code class="font-mono text-xs">tests/harness.py</code> 环境编排 <strong>deep module</strong> 与 <code class="font-mono text-xs">tests/gpui_driver.py</code> 语义动作驱动 <strong>deep module</strong>，将全部窗口几何与相对坐标换算收敛至唯一入口。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：调整顶栏或侧栏尺寸只需修改一处常量</li>
+                <li><strong>Leverage</strong>：新验收脚本直接调用领域动作而非算像素</li>
+                <li>顶层测试脚本恢复单一验收职责</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 11: Host Adaptive Video Rate & Refine Schedule (Call-Graph Collapse)
+             ================================================================ -->
+        <article id="candidate-11" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">11</span>
+                <span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/25">Worth exploring</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">收敛被控机自适应采集调度、半分辨率缩放与静止精化模块</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/rate.rs:1-224</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/host.rs:248-569</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Adaptive Policy Split in Half</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">12 locals in host.rs</span>
+              </div>
+              <div class="space-y-2.5 my-1">
+                <div class="rounded border border-slate-300 bg-white p-2.5 font-mono text-[10px]">
+                  <div class="font-bold text-slate-800 uppercase tracking-wider">rate.rs (Half #1)</div>
+                  <div class="text-slate-600 mt-0.5">Rate · VideoBudget · PictureScale</div>
+                </div>
+                <div class="rounded border-2 border-red-400 bg-red-50/60 p-2.5 font-mono text-[10px] space-y-1">
+                  <div class="font-bold text-red-900 uppercase tracking-wider">host.rs::produce &amp; stream (Half #2 + blocking I/O)</div>
+                  <div class="text-red-800 leading-snug">probe_until (2s grace) · moving bitrate gate · &gt;=540px half-scale · previous full frame · refine text frames · input half-frame borrow · 250ms refresh · 5s repair window · 32-pkt 1ms batch</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Unified AdaptiveSchedule Deep Module</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">Instant-driven policy</span>
+              </div>
+              <div class="space-y-2.5 my-1">
+                <div class="deep rounded-lg border-2 border-slate-950 p-3.5 text-slate-100 space-y-2 shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs uppercase tracking-wider font-bold text-emerald-300">CLIENT::RATE · Deep Module</span>
+                    <span class="font-mono text-[10px] text-slate-400">pure value schedule</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 font-mono text-[10px] text-slate-300">
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">Rate + 2s probe guard</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">540px half-scale &amp; restore</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">Static text refine counter</div>
+                    <div class="rounded bg-slate-800/80 px-2 py-1 border border-slate-700">32-pkt 1ms &amp; 5s FEC pace</div>
+                  </div>
+                </div>
+                <div class="rounded border border-slate-300 bg-stone-50 p-2.5 font-mono text-[10px] text-slate-700 text-center">
+                  host.rs thin media loop: Capture → Encoder → RTP Track
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><strong>被控机</strong>自适应画面规则一半在 <code class="font-mono text-xs">rate.rs</code>，另一半（2s 探测保护、540px 降档、静止精化与 32 包分批节奏）与阻塞休眠混写在 320 行 <code class="font-mono text-xs">host.rs</code> 循环中。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将全部码率、分辨率切换、静止精化、输入唤醒借帧与分批发送策略收归纯 <code class="font-mono text-xs">Instant</code> 驱动的 <code class="font-mono text-xs">rate</code> <strong>deep module</strong>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：所有自适应视频阈值收敛于单一模块</li>
+                <li><strong>Leverage</strong>：<code class="font-mono text-xs">host.rs</code> 专注硬件采集与编码器生命周期</li>
+                <li>无休眠验证 2 秒探测保护期与静止清晰度恢复</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 12: Break host <-> transfer <-> viewer Cycle (Mermaid DAG)
+             ================================================================ -->
+        <article id="candidate-12" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">12</span>
+                <span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/25">Worth exploring</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">ports &amp; adapters</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">解除 host ↔ transfer ↔ viewer 循环依赖并内聚收件箱模块</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/transfer/mod.rs:1-250</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/client/src/transfer/wire.rs:1-640</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Cyclic Imports &amp; Scattered Inbox</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">full WebRTC per test</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  H["client::host (HostEvent)"] <--> W["transfer::wire (inline read_dir + Arc RTCDataChannel)"]
+  V["client::viewer (Event / FileInfo)"] <--> W
+  W --> M["transfer::mod (Incoming / Outgoing only)"]
+  classDef leak stroke:#dc2626,stroke-width:2px,fill:#fef2f2,color:#991b1b;
+  class H,W,V leak;
+              </pre>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Acyclic DAG &amp; Self-Contained Inbox</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">2 channel adapters</span>
+              </div>
+              <pre class="mermaid">
+flowchart TB
+  H2["client::host"] --> TR["client::transfer Deep Module (Inbox list/open/write + own Events)"]
+  V2["client::viewer"] --> TR
+  TR -. "Wire Seam" .-> AD["RTCDataChannel Adapter | In-Memory Queue Adapter"]
+  classDef deep fill:#0f172a,stroke:#020617,stroke-width:2.5px,color:#f8fafc;
+  classDef seam fill:#ecfdf5,stroke:#059669,stroke-dasharray: 4 4,color:#065f46;
+  class TR deep;
+  class AD seam;
+              </pre>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug"><code class="font-mono text-xs">transfer::wire</code> 反向依赖 <code class="font-mono text-xs">host</code> 与 <code class="font-mono text-xs">viewer</code> 并在网络分支内联枚举<strong>收件箱</strong>目录，且硬绑 <code class="font-mono text-xs">RTCDataChannel</code> 迫使协议测试拉起完整 WebRTC 连接。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">将<strong>收件箱</strong>分页枚举收回 <code class="font-mono text-xs">transfer/mod.rs</code>，由 <code class="font-mono text-xs">transfer</code> 定义自有事件切断循环依赖，并在内部设立双 <strong>adapter</strong> 消息通道 <strong>seam</strong>。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：<strong>收件箱</strong>防链接与同名避让规则完全内聚</li>
+                <li><strong>Leverage</strong>：消除三模块循环依赖，形成单向有向无环图</li>
+                <li>内存通道毫秒级覆盖多文件剪贴板中断与流控异常</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 13: Server Controllable Clock Seam (SVG Seam & Adapters)
+             ================================================================ -->
+        <article id="candidate-13" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">13</span>
+                <span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/25">Worth exploring</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">为服务端账号会话、配对码过期与登录限流引入可控时钟 Seam</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/lib.rs:128-173,456-475</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/orgs.rs:59-94</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/src/signal.rs:101,250</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/server/tests/api.rs</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Hardcoded SystemTime::now()</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">0 expiry tests</span>
+              </div>
+              <svg class="w-full h-56 my-1" viewBox="0 0 420 210" fill="none">
+                <defs>
+                  <marker id="arr-red-13" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                    <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+                  </marker>
+                </defs>
+                <rect x="115" y="16" width="190" height="44" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6" />
+                <text x="210" y="35" text-anchor="middle" font-size="10" font-weight="700" fill="#991b1b">GLOBAL FN NOW()</text>
+                <text x="210" y="50" text-anchor="middle" font-size="9" fill="#dc2626">SystemTime::now() ambient call</text>
+
+                <rect x="14" y="120" width="122" height="68" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.4" />
+                <text x="75" y="143" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">账号 &amp; LIMIT</text>
+                <text x="75" y="159" text-anchor="middle" font-size="8.5" fill="#64748b">24h session TTL</text>
+                <text x="75" y="173" text-anchor="middle" font-size="8.5" fill="#64748b">8 tries / 60s window</text>
+
+                <rect x="149" y="120" width="122" height="68" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.4" />
+                <text x="210" y="143" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">配对码 &amp; INVITE</text>
+                <text x="210" y="159" text-anchor="middle" font-size="8.5" fill="#64748b">10m (600s) TTL</text>
+                <text x="210" y="173" text-anchor="middle" font-size="8.5" fill="#64748b">untested expiry</text>
+
+                <rect x="284" y="120" width="122" height="68" rx="4" fill="#ffffff" stroke="#64748b" stroke-width="1.4" />
+                <text x="345" y="143" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">控制会话 AUTH</text>
+                <text x="345" y="159" text-anchor="middle" font-size="8.5" fill="#64748b">1s live re-check</text>
+                <text x="345" y="173" text-anchor="middle" font-size="8.5" fill="#64748b">3600s TURN creds</text>
+
+                <line x1="160" y1="60" x2="85" y2="116" class="leak" stroke-width="1.8" marker-end="url(#arr-red-13)" />
+                <line x1="210" y1="60" x2="210" y2="116" class="leak" stroke-width="1.8" marker-end="url(#arr-red-13)" />
+                <line x1="260" y1="60" x2="335" y2="116" class="leak" stroke-width="1.8" marker-end="url(#arr-red-13)" />
+              </svg>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Narrow Clock Seam + SQLite :memory:</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">2 clock adapters</span>
+              </div>
+              <svg class="w-full h-56 my-1" viewBox="0 0 420 210" fill="none">
+                <rect x="28" y="14" width="168" height="34" rx="4" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" />
+                <text x="112" y="35" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0f172a">SystemClock Adapter (Prod)</text>
+
+                <rect x="224" y="14" width="168" height="34" rx="4" fill="#ecfdf5" stroke="#059669" stroke-width="1.3" />
+                <text x="308" y="35" text-anchor="middle" font-size="9.5" font-weight="600" fill="#065f46">ManualClock Adapter (Test)</text>
+
+                <line x1="24" y1="64" x2="396" y2="64" stroke="#475569" stroke-width="1.6" class="seam" />
+                <text x="210" y="59" text-anchor="middle" font-size="8.5" font-weight="700" fill="#475569" letter-spacing="0.08em">CONFIG CLOCK SEAM</text>
+
+                <rect x="28" y="80" width="364" height="112" rx="6" fill="#0f172a" stroke="#020617" stroke-width="2.5" />
+                <text x="210" y="104" text-anchor="middle" font-size="10.5" font-weight="700" fill="#34d399" letter-spacing="0.06em">RAYDESK_SERVER::ROUTER(CONFIG)</text>
+                <text x="210" y="124" text-anchor="middle" font-size="9.5" fill="#e2e8f0">600s 配对码 · 86400s 账号 session · 60s rate limit · live revoke</text>
+                <rect x="64" y="142" width="292" height="34" rx="4" fill="#1e293b" stroke="#475569" stroke-width="1.2" />
+                <text x="210" y="163" text-anchor="middle" font-size="9" font-weight="600" fill="#cbd5e1">Bundled SQLite (:memory: local stand-in — 0 fake DB seam)</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">全局 <code class="font-mono text-xs">SystemTime::now()</code> 硬编码在<strong>配对码</strong> 10 分钟有效期、<strong>账号</strong> 24 小时会话与 60 秒登录限流中，导致时间失效与会话到期断连无法测试。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">保留捆绑 SQLite <code class="font-mono text-xs">:memory:</code> 真实持久化替身，仅在 <code class="font-mono text-xs">Config</code> 上注入窄 <code class="font-mono text-xs">Clock</code> <strong>seam</strong>（系统时钟与测试手动时钟双 <strong>adapter</strong>）。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：不引入单 <strong>adapter</strong> 假存储抽象</li>
+                <li><strong>Leverage</strong>：约 20 行改动解锁全部时效安全验证</li>
+                <li>直接验证会话过期瞬间立即终止活动<strong>控制会话</strong></li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 14: Linux Zero-Copy Video & Wayland Clipboard Seam (Cross-Section)
+             ================================================================ -->
+        <article id="candidate-14" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">14</span>
+                <span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/25">Worth exploring</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">local-substitutable</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">解耦 Linux 零拷贝视频呈现与 Wayland 剪贴板管道 Seam</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/selection.rs:38-66</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/wayland.rs:106-271</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/x11.rs:53-116,325-363</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:11-34,947-990</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/main.rs:203-229</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Cross-Section (Cfg &amp; Scale Leakage)</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">17x #[cfg(linux)]</span>
+              </div>
+              <div class="space-y-2.5 my-2">
+                <div class="rounded border border-red-300 border-l-4 border-l-red-600 bg-white p-2.5">
+                  <div class="text-xs uppercase tracking-wider font-bold text-red-900">main.rs + remote.rs (17 #[cfg] branches)</div>
+                  <div class="font-mono text-[10px] text-red-700 mt-0.5">native_rect checks X11 1x/2x rule &amp; 3s profile loop polls clipboard</div>
+                </div>
+                <div class="rounded border border-red-300 border-l-4 border-l-red-600 bg-red-50/70 p-2.5">
+                  <div class="text-xs uppercase tracking-wider font-bold text-red-900">selection::Selection (Inverted Owner)</div>
+                  <div class="font-mono text-[10px] text-red-700 mt-0.5">WlDataDeviceManager v3 failure silently kills Selection::video()!</div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="rounded border border-slate-300 bg-white p-2 font-mono text-[10px] text-slate-700">wayland::Output (parasitic)</div>
+                  <div class="rounded border border-slate-300 bg-white p-2 font-mono text-[10px] text-slate-700">x11::Output (1x/2x SHM)</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Cross-Section (Autonomous Native Seam)</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">0 #[cfg] in callers</span>
+              </div>
+              <div class="space-y-2.5 my-2">
+                <div class="rounded border border-slate-300 border-l-4 border-l-slate-800 bg-stone-50 p-2.5">
+                  <div class="text-xs uppercase tracking-wider font-bold text-slate-900">main.rs + remote.rs (Uniform Cross-OS Interface)</div>
+                  <div class="font-mono text-[10px] text-slate-600 mt-0.5">passes logical Bounds + scale_factor + allow_overlay bool</div>
+                </div>
+                <div class="border-t-2 border-dashed border-slate-500 relative">
+                  <span class="bg-white px-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-500 absolute -top-2 left-3">NativeSurface &amp; Clipboard Seam</span>
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-950 p-3 text-slate-100 space-y-2">
+                  <div class="text-[10px] uppercase tracking-wider font-bold text-emerald-300">AUTONOMOUS PLATFORM ADAPTERS</div>
+                  <div class="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+                    <div class="rounded bg-slate-800 p-2 border border-slate-700">
+                      <div class="text-emerald-200 font-semibold">Wayland</div>
+                      <div class="text-slate-300 mt-0.5">Shared display; independent video &amp; selection</div>
+                    </div>
+                    <div class="rounded bg-slate-800 p-2 border border-slate-700">
+                      <div class="text-emerald-200 font-semibold">X11 SHM</div>
+                      <div class="text-slate-300 mt-0.5">Owns 1x/2x scale check internally</div>
+                    </div>
+                    <div class="rounded bg-slate-800 p-2 border border-slate-700">
+                      <div class="text-emerald-200 font-semibold">Non-Linux</div>
+                      <div class="text-slate-300 mt-0.5">Zero-cost no-op adapter</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">Wayland 零拷贝视频构造寄生在剪贴板模块 <code class="font-mono text-xs">Selection</code> 上，且 <code class="font-mono text-xs">Output</code> <strong>seam</strong> 把 X11 <code class="font-mono text-xs">1x/2x</code> 缩放限制与 17 处条件编译宏泄漏到调用方。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">分离共享 Wayland 连接上下文使视频与剪贴板独立降级，将倍率支持判定收回各 <code class="font-mono text-xs">Output</code> <strong>adapter</strong> 内部并提供跨平台统一入口。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：剪贴板协议版本不匹配不再连带关闭零拷贝视频</li>
+                <li><strong>Leverage</strong>：清除 <code class="font-mono text-xs">main.rs</code> / <code class="font-mono text-xs">remote.rs</code> 中 17 处平台宏</li>
+                <li>各平台缩放规则完全封装于对应 <strong>adapter</strong> 内</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- ================================================================
+             CANDIDATE 15: Theme Domain Helpers & Shared Role / Inbox Cleanup (Mass Partition)
+             ================================================================ -->
+        <article id="candidate-15" class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs font-semibold text-slate-400">15</span>
+                <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-500/25">Speculative</span>
+                <span class="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs text-slate-700">in-process</span>
+              </div>
+              <h2 class="editorial-serif text-xl font-bold text-slate-950">剥离 theme.rs 领域规则并收敛跨端角色与默认收件箱契约</h2>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5 font-mono text-xs text-slate-600">
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/theme.rs:212-298</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/desktop/src/remote.rs:111,550</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">crates/shared/src/lib.rs:20-41</span>
+            <span class="rounded bg-stone-100 px-2 py-0.5">web/transfer.js:5-9</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="diagram-box rounded-lg border border-slate-200 bg-stone-50/70 p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>Before · Domain Helpers Sheltered in Theme</span>
+                <span class="text-red-600 font-mono text-[11px] shrink-0 text-right">host::HostOptions borrow</span>
+              </div>
+              <div class="space-y-2.5 my-2 font-mono text-[10px]">
+                <div class="rounded border-2 border-red-400 bg-white p-3 space-y-1.5">
+                  <div class="font-bold text-slate-900 uppercase tracking-wider">desktop/src/theme.rs (512L mixed bag)</div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="rounded bg-stone-100 p-2 text-slate-700">Porcelain / Graphite palette + 28 SVG icons</div>
+                    <div class="rounded bg-red-50 p-2 text-red-800 border border-red-200">fuzzy_match + device_status + format_telemetry</div>
+                  </div>
+                </div>
+                <div class="rounded border border-red-300 bg-red-50/80 p-2.5 text-red-800">
+                  remote.rs (主控端) imports <code class="font-bold">host::HostOptions::default().inbox</code>
+                </div>
+                <div class="rounded border border-slate-300 bg-white p-2 text-slate-600">
+                  web/transfer.js <code class="font-bold">pretty()</code> stops at MiB (8 GiB → "8192.0 MiB")
+                </div>
+              </div>
+            </div>
+
+            <div class="diagram-box rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between">
+              <div class="flex items-start justify-between gap-3 text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                <span>After · Domain Logic Rehomed During Deepening</span>
+                <span class="text-emerald-700 font-mono text-[11px] shrink-0 text-right">piggyback on 02/05/07</span>
+              </div>
+              <div class="space-y-2.5 my-2 font-mono text-[10px]">
+                <div class="rounded border border-slate-300 bg-stone-50 p-2.5 text-slate-700">
+                  <span class="font-bold text-slate-900 uppercase tracking-wider">theme.rs</span> → pure colors, spacing &amp; 28 SVG assets only
+                </div>
+                <div class="deep rounded-lg border-2 border-slate-950 p-3 text-slate-100 space-y-2">
+                  <div class="text-[10px] uppercase tracking-wider font-bold text-emerald-300">REHOMED INTO DEEP MODULES</div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="rounded bg-slate-800 p-2 border border-slate-700 text-slate-200">DesktopHub: fuzzy_match &amp; 被控机 status</div>
+                    <div class="rounded bg-slate-800 p-2 border border-slate-700 text-slate-200">SessionCore + Web: GiB byte &amp; telemetry format</div>
+                  </div>
+                  <div class="rounded bg-slate-800 p-2 border border-slate-700 text-emerald-200">
+                    shared / client: Role enum + default_inbox_dir()
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 text-sm">
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Problem</div>
+              <p class="mt-1 text-slate-700 leading-snug">因桌面视图模块此前难以直测，模糊匹配、<strong>被控机</strong>状态与遥测格式化寄居在 <code class="font-mono text-xs">theme.rs</code> 色板中，且<strong>主控端</strong>反向借用 <code class="font-mono text-xs">HostOptions</code> 获取默认<strong>收件箱</strong>目录。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Solution</div>
+              <p class="mt-1 text-slate-700 leading-snug">在推进候选 02、05、07 时顺手将领域函数归位至所属 <strong>deep module</strong>，提供公共 <code class="font-mono text-xs">default_inbox_dir()</code> 并统一跨端 <code class="font-mono text-xs">GiB</code> 字节格式化。</p>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Wins</div>
+              <ul class="mt-1 space-y-1 text-slate-700 text-xs leading-snug list-disc list-inside">
+                <li><strong>Locality</strong>：<code class="font-mono text-xs">theme.rs</code> 回归纯粹视觉色板与图标资产</li>
+                <li>解除桌面<strong>主控端</strong>对<strong>被控机</strong>配置的跨角色引用</li>
+                <li>8 GiB 文件在原生与浏览器<strong>主控端</strong>显示一致</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ================================================================
+           TOP RECOMMENDATION SECTION
+           ================================================================ -->
+      <section id="top-recommendation" class="pt-4">
+        <div class="deep rounded-2xl border-2 border-slate-950 p-8 text-slate-100 shadow-md space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span class="rounded-full bg-emerald-400/15 px-3 py-1 font-mono text-xs font-semibold uppercase tracking-widest text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+              Top Recommendation
+            </span>
+            <a href="#candidate-01" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 transition-colors">
+              <span>Jump to Candidate 01</span>
+              <span aria-hidden="true">↑</span>
+            </a>
+          </div>
+          <h2 class="editorial-serif text-2xl font-bold text-white">
+            优先深化候选 01：控制会话信令握手与服务端被控机注册表（并同步并行推进纯内存状态缺陷修复 02 / 03）
+          </h2>
+          <p class="text-sm text-slate-300 leading-relaxed">
+            先把横跨 <code class="font-mono text-xs text-emerald-200">shared</code>、<code class="font-mono text-xs text-emerald-200">server</code> 与 <code class="font-mono text-xs text-emerald-200">client</code> 8 个文件的裸 <code class="font-mono text-xs text-emerald-200">Value</code> 信令协议与嵌套锁 <code class="font-mono text-xs text-emerald-200">Hosts</code> 表收敛进强类型契约与 <code class="font-mono text-xs text-emerald-200">HostRegistry</code> <strong>deep module</strong>（<a href="#candidate-01" class="underline decoration-emerald-400 underline-offset-4 text-emerald-300 font-mono">#candidate-01</a>），能以一处共享 <strong>seam</strong> 为后续客户端传输与桌面工作台深化解锁最高全链路 <strong>leverage</strong>，同时互不冲突地立刻修复 GPUI 零拷贝拖拽退让（<a href="#candidate-02" class="underline decoration-emerald-400 underline-offset-4 text-emerald-300 font-mono">#candidate-02</a>）与浏览器筛选误连（<a href="#candidate-03" class="underline decoration-emerald-400 underline-offset-4 text-emerald-300 font-mono">#candidate-03</a>）两处真实线上缺陷。
+          </p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
