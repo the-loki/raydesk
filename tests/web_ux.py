@@ -1,4 +1,4 @@
-"""Verify browser Porcelain Light default theme, Parsec micro-scale geometry, command palette, magnetic HUD, and strict CSP."""
+"""Verify full-viewport three-zone desktop workbench, split studio auth, theme toggle, command palette, HUD, and strict CSP."""
 from pathlib import Path
 import sys
 import tempfile
@@ -68,7 +68,6 @@ def register_account(page, url, username, password="test-passphrase-long"):
 
 
 def verify_session_hud_and_tools(page):
-    # Full-viewport zero-chrome video canvas.
     viewport = page.viewport_size
     video_box = page.locator("#screen").bounding_box()
     assert video_box == {
@@ -85,7 +84,6 @@ def verify_session_hud_and_tools(page):
         f"Session HUD height {hud_expanded_box['height']}px exceeds 30px micro-jewel budget"
     )
 
-    # Theme toggle inside active session HUD capsule.
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     page.get_by_role("button", name="切换主题", exact=True).click()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -93,7 +91,6 @@ def verify_session_hud_and_tools(page):
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
     check_no_inline_styles(page)
 
-    # 4-Quadrant magnetic drag-and-snap via .hud-grip with zero inline styles.
     targets = [
         ("top-left", 80, 28, lambda b: b["x"] < 60 and b["y"] < 60),
         (
@@ -130,7 +127,6 @@ def verify_session_hud_and_tools(page):
         assert box["height"] <= 30, f"HUD height {box['height']}px exceeded 30px"
         check_no_inline_styles(page)
 
-    # Windowed auto-compact after idle and hover expand.
     page.mouse.move(viewport["width"] // 2, viewport["height"] // 2)
     expect(toolbar).to_have_attribute("data-hud-state", "compact", timeout=6000)
     hud_box = toolbar.bounding_box()
@@ -138,7 +134,6 @@ def verify_session_hud_and_tools(page):
     page.mouse.move(hud_box["x"] + hud_box["width"] / 2, hud_box["y"] + hud_box["height"] / 2)
     expect(toolbar).to_have_attribute("data-hud-state", "expanded", timeout=2000)
 
-    # Live telemetry popover card (petite <= 244px width).
     page.locator("#telemetry-btn").click()
     diag = page.locator("#diagnostics-popover")
     expect(diag).to_be_visible()
@@ -149,7 +144,6 @@ def verify_session_hud_and_tools(page):
     page.locator("#telemetry-btn").click()
     expect(diag).to_be_hidden()
 
-    # Special Keys popover (petite <= 176px width): verify real X11 delivery of Super_L (133) and Ctrl+Alt+Del (37, 64, 119).
     page.locator("#screen").click()
     pixel(page, 1)
     x11 = display.Display()
@@ -193,7 +187,6 @@ def verify_session_hud_and_tools(page):
         x11.sync()
         x11.close()
 
-    # Non-squeezing right floating drawer (petite <= 284px width, segmented tabs + full-canvas drag highlight).
     before = page.locator("#screen").bounding_box()
     page.get_by_role("button", name="文件", exact=True).click()
     drawer = page.locator("#tools")
@@ -213,7 +206,6 @@ def verify_session_hud_and_tools(page):
     page.locator("#tab-files").click()
     expect(page.locator("#file-tools")).to_be_visible()
 
-    # Full-canvas dragenter / dragleave highlight via data-drop="active".
     page.evaluate("""() => {
         const stage = document.getElementById('stage')
         const dt = new DataTransfer()
@@ -251,6 +243,7 @@ def verify_all_ux_flows(pw, work, url):
         page.set_default_timeout(6000)
 
     try:
+        # 1. Mobile Auth: single-column collapse (<760px), zero horizontal overflow.
         mobile_ctx = browser.new_context(viewport={"width": 360, "height": 740})
         mobile_page = mobile_ctx.new_page()
         attach_guards(mobile_page)
@@ -259,8 +252,9 @@ def verify_all_ux_flows(pw, work, url):
         auth_text = mobile_page.locator("body").inner_text()
         for banned in ("DTLS-SRTP", "支持跨组织账号", "输入账号密码", "连接并操作"):
             assert banned not in auth_text, f"Verbose prose {banned!r} remained on Auth card"
+        expect(mobile_page.locator(".auth-showcase")).to_be_hidden()
         auth_box = mobile_page.locator(".auth-card").bounding_box()
-        assert auth_box["width"] <= 332, f"Auth card width {auth_box['width']}px exceeded 332px"
+        assert auth_box["width"] <= 340, f"Mobile auth card width {auth_box['width']}px exceeded 340px"
         submit_box = mobile_page.locator("#submit").bounding_box()
         assert submit_box["height"] <= 32, f"Auth submit height {submit_box['height']}px exceeded 32px"
         check_no_horizontal_overflow(mobile_page, "mobile auth")
@@ -275,32 +269,75 @@ def verify_all_ux_flows(pw, work, url):
         check_no_horizontal_overflow(mobile_page, "mobile auth error")
         mobile_ctx.close()
 
+        # 2. Desktop Split Studio Auth + Full-Viewport 3-Zone Desktop Workbench at 1440x900.
         owner_ctx = browser.new_context(
-            viewport={"width": 1280, "height": 800},
+            viewport={"width": 1440, "height": 900},
             permissions=["clipboard-read", "clipboard-write"],
         )
         owner = owner_ctx.new_page()
         attach_guards(owner)
+        owner.goto(url, wait_until="networkidle")
+        expect(owner.locator(".auth-showcase")).to_be_visible()
+        desktop_auth_box = owner.locator(".auth-card").bounding_box()
+        assert 700 <= desktop_auth_box["width"] <= 780, (
+            f"Expected Split Studio Auth window width 700..780px at 1440x900, got {desktop_auth_box}"
+        )
+        assert 400 <= desktop_auth_box["height"] <= 480, (
+            f"Expected Split Studio Auth window height 400..480px, got {desktop_auth_box}"
+        )
+        desktop_auth_text = owner.locator("body").inner_text()
+        for banned in ("DTLS-SRTP", "支持跨组织账号", "输入账号密码", "连接并操作"):
+            assert banned not in desktop_auth_text, f"Verbose prose {banned!r} on desktop Auth"
+        assert_theme_toggle(owner, "desktop split auth")
+
         register_account(owner, url, "alice")
-        assert_theme_toggle(owner, "desktop hub")
+        assert_theme_toggle(owner, "desktop 3-zone workbench")
         hub_text = owner.locator("body").inner_text()
         for banned in ("撤权", "已登记的被控机离线后", "单会话保护"):
-            assert banned not in hub_text, f"Verbose prose {banned!r} remained on Control Hub"
+            assert banned not in hub_text, f"Verbose prose {banned!r} remained on Workbench"
         check_no_inline_styles(owner)
 
-        # Parsec petite geometry checks on desktop hub.
+        # Verify edge-to-edge 3-zone spatial utilization at 1440x900 (ZERO side gaps!).
+        desk_box = owner.locator("main#desk").bounding_box()
+        assert desk_box["x"] == 0 and round(desk_box["x"] + desk_box["width"]) == 1440, (
+            f"main#desk must span 0..1440px edge-to-edge, got {desk_box}"
+        )
+        assert round(desk_box["height"]) == 900, f"main#desk must fill 900px height, got {desk_box}"
+
         rail_box = owner.locator("aside.rail").bounding_box()
-        assert rail_box["width"] <= 60, f"Icon rail width {rail_box['width']}px exceeded 60px"
-        col_box = owner.locator(".hub-column").bounding_box()
-        assert col_box["width"] <= 720, f"Workspace column width {col_box['width']}px exceeded 720px"
-        assert owner.locator(".kpi-card").count() == 0, "Oversized KPI boxes must be deleted"
+        assert rail_box["x"] == 0 and 180 <= rail_box["width"] <= 210, (
+            f"Left workspace sidebar must be 180..210px anchored at x=0, got {rail_box}"
+        )
+
+        workbench_box = owner.locator(".workbench").bounding_box()
+        assert workbench_box["width"] >= 940, (
+            f"Center workbench must NOT have a 680px cap (expected >=940px at 1440px, got {workbench_box})"
+        )
+
+        inspector_box = owner.locator("aside#inspector").bounding_box()
+        assert 250 <= inspector_box["width"] <= 285, (
+            f"Right inspector width must be 250..285px, got {inspector_box}"
+        )
+        assert round(inspector_box["x"] + inspector_box["width"]) == 1440, (
+            f"Right inspector must hug right viewport edge 1440px, got {inspector_box}"
+        )
+
+        # Petite micro-precision control heights preserved.
         org_box = owner.locator("#org").bounding_box()
-        assert org_box["height"] <= 26, f"Org switcher pill height {org_box['height']}px exceeded 26px"
+        assert org_box["height"] <= 30, f"Org selector height {org_box['height']}px exceeded 30px"
         pair_box = owner.locator("#pair").bounding_box()
         assert pair_box["height"] <= 28, f"Pair button height {pair_box['height']}px exceeded 28px"
+        toolbar_box = owner.locator(".workbench-toolbar").bounding_box()
+        assert toolbar_box["height"] <= 44, f"Toolbar height {toolbar_box['height']}px exceeded 44px"
+        statusbar_box = owner.locator(".workbench-statusbar").bounding_box()
+        assert statusbar_box["height"] <= 30, f"Status strip height {statusbar_box['height']}px exceeded 30px"
+
+        # Empty-state inspector shows compact 3-step setup checklist.
+        expect(owner.locator("#inspector-empty")).to_be_visible()
 
         # Create a second organization and invite bobby as a regular member.
         owner.get_by_role("button", name="组织管理", exact=True).click()
+        expect(owner.locator("#inspector-org")).to_be_visible()
         owner.get_by_role("button", name="创建组织", exact=True).click()
         dialog = owner.get_by_role("dialog")
         dialog_box = dialog.bounding_box()
@@ -309,14 +346,20 @@ def verify_all_ux_flows(pw, work, url):
         dialog.get_by_role("button", name="创建", exact=True).click()
         expect(dialog).to_have_count(0)
         expect(owner.get_by_role("heading", name="渲染集群")).to_be_visible()
+        expect(owner.locator(".org-nav-row")).to_have_count(2)
+
+        # Full-width Organization table sheet in center workbench.
+        members_card_box = owner.locator("#members-card").bounding_box()
+        assert members_card_box["width"] >= 900, (
+            f"Organization members table must fill center column (>=900px), got {members_card_box}"
+        )
 
         owner.get_by_role("button", name="邀请成员", exact=True).click()
         invite_code = owner.get_by_label("邀请码", exact=True).input_value()
         assert len(invite_code) >= 32
-        assert owner.locator("#cli-hint").count() == 0, "Verbose CLI tutorial box must be removed"
         owner.keyboard.press("Escape")
 
-        # Enroll two devices in 渲染集群 and confirm zero-prose pairing modal.
+        # Enroll 3 devices in 渲染集群 (1 live + 2 offline) to verify >=3 columns miniature screen tiles grid!
         owner.get_by_role("button", name="我的设备", exact=True).click()
         owner.locator("#pair").click()
         code_live = owner.get_by_label("配对码", exact=True).input_value()
@@ -325,22 +368,22 @@ def verify_all_ux_flows(pw, work, url):
         assert not code_clipped, "Pairing code input clipped horizontally inside petite modal"
         owner.keyboard.press("Escape")
 
-        owner.locator("#pair").click()
-        code_offline = owner.get_by_label("配对码", exact=True).input_value()
-        owner.keyboard.press("Escape")
+        for idx, host_name in enumerate(("Render-Node-02", "Build-Server-03")):
+            owner.locator("#pair").click()
+            code_off = owner.get_by_label("配对码", exact=True).input_value()
+            owner.keyboard.press("Escape")
+            off_dir = work / f"offline_host_{idx}"
+            off_dir.mkdir()
+            app_cmd = [Path("target/debug/raydesk-host"), "--config", off_dir / "machine.json"]
+            import subprocess as sp
+            sp.run([*app_cmd, "pair", "--server", url, "--name", host_name], input=code_off + "\n", text=True, check=True)
 
-        offline_dir = work / "offline_host"
-        offline_dir.mkdir()
-        pair_host(offline_dir, url, code_offline)
-
+        # Mobile member flow (<760px stacked single-column shell, 0 horizontal overflow).
         member_ctx = browser.new_context(viewport={"width": 360, "height": 740})
         member = member_ctx.new_page()
         attach_guards(member)
         register_account(member, url, "bobby")
-        mobile_rail_box = member.locator("aside.rail").bounding_box()
-        assert mobile_rail_box["height"] <= 46, (
-            f"Mobile top bar height {mobile_rail_box['height']}px exceeded 46px"
-        )
+        expect(member.locator("aside#inspector")).to_be_hidden()
         check_no_horizontal_overflow(member, "mobile hub empty")
         member.get_by_role("button", name="组织管理", exact=True).click()
         member.get_by_role("button", name="加入组织", exact=True).click()
@@ -355,42 +398,94 @@ def verify_all_ux_flows(pw, work, url):
 
         with process(sys.executable, "tests/surface.py"), host(work, url, code_live):
             cards = owner.locator("article.machine")
-            expect(cards).to_have_count(2, timeout=8000)
+            expect(cards).to_have_count(3, timeout=8000)
             live_card = cards.filter(has_text="在线 · 空闲")
-            offline_card = cards.filter(has_text="离线")
+            offline_cards = cards.filter(has_text="离线")
             expect(live_card).to_have_count(1, timeout=8000)
-            expect(offline_card).to_have_count(1)
+            expect(offline_cards).to_have_count(2)
 
-            row_box = live_card.bounding_box()
-            assert row_box["height"] <= 48, (
-                f"Machine row height {row_box['height']}px exceeded 48px Parsec row budget"
+            # Verify default "grid" view renders multi-column computer tiles (>= 3 columns at 1440px).
+            expect(owner.locator("#devices")).to_have_attribute("data-view", "grid")
+            boxes = [cards.nth(i).bounding_box() for i in range(3)]
+            distinct_cols = {round(b["x"]) for b in boxes}
+            assert len(distinct_cols) >= 3, (
+                f"Expected >=3 tile columns at 1440x900 in grid mode, got boxes={boxes}"
             )
+            screen_box = live_card.locator(".machine-screen").bounding_box()
+            assert 88 <= screen_box["height"] <= 104, (
+                f"Expected 96px miniature screen preview on computer tile, got {screen_box}"
+            )
+            bar_box = live_card.locator(".machine-bar").bounding_box()
+            assert bar_box["height"] <= 42, f"Tile bottom bar height {bar_box['height']}px exceeded 42px"
+
+            # Owner quick-enroll tile at grid tail uses unique non-colliding label ("签发配对码").
+            expect(owner.locator(".enroll-tile")).to_be_visible()
+            expect(owner.get_by_role("button", name="添加设备", exact=True)).to_have_count(1)
 
             expect(live_card.locator(".device-id")).to_contain_text("#")
             expect(live_card.get_by_role("button", name="连接", exact=True)).to_be_enabled()
-            expect(offline_card.get_by_role("button", name="连接", exact=True)).to_be_disabled()
+            expect(offline_cards.first.get_by_role("button", name="连接", exact=True)).to_be_disabled()
 
-            # Rename the live device to "Studio-Node" for distinct cross-org fuzzy search.
+            # Zone 3 Right Inspector tracks selected machine and updates on tile click.
+            expect(owner.locator("#inspector-device")).to_be_visible()
+            expect(owner.locator("#insp-name")).to_have_text("Studio Linux")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_enabled()
+            offline_cards.first.click()
+            expect(owner.locator("#insp-name")).to_have_text("Render-Node-02")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_disabled()
+            live_card.click()
+            expect(owner.locator("#insp-name")).to_have_text("Studio Linux")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_enabled()
+
+            # Rename the live device to "Studio-Node".
             live_card.get_by_role("button", name="重命名 Studio Linux", exact=True).click()
             r_dialog = owner.get_by_role("dialog")
             r_dialog.get_by_label("设备名称", exact=True).fill("Studio-Node")
             r_dialog.get_by_role("button", name="保存", exact=True).click()
             expect(r_dialog).to_have_count(0)
             expect(owner.get_by_role("heading", name="Studio-Node")).to_be_visible()
+            expect(owner.locator("#insp-name")).to_have_text("Studio-Node")
+
+            # Verify interactive status filter tabs & quick filter input.
+            owner.locator("[data-filter='online']").click()
+            expect(owner.locator("article.machine:visible")).to_have_count(1)
+            owner.locator("[data-filter='offline']").click()
+            expect(owner.locator("article.machine:visible")).to_have_count(2)
+            owner.locator("[data-filter='all']").click()
+            expect(owner.locator("article.machine:visible")).to_have_count(3)
+
+            owner.locator("#device-filter").fill("Build-Server")
+            expect(owner.locator("article.machine:visible")).to_have_count(1)
+            owner.locator("#device-filter").fill("")
+            expect(owner.locator("article.machine:visible")).to_have_count(3)
+
+            # Toggle to "list" mode -> full-width compact hairline rows across center column!
+            owner.locator("#view-list").click()
+            expect(owner.locator("#devices")).to_have_attribute("data-view", "list")
+            list_row_box = cards.first.bounding_box()
+            assert list_row_box["width"] >= 900 and list_row_box["height"] <= 46, (
+                f"Expected full-width <=46px row in list view, got {list_row_box}"
+            )
+            owner.locator("#view-grid").click()
+            expect(owner.locator("#devices")).to_have_attribute("data-view", "grid")
 
             member.get_by_role("button", name="我的设备", exact=True).click()
-            expect(member.locator("article.machine")).to_have_count(2, timeout=8000)
-            check_no_horizontal_overflow(member, "mobile populated device list")
+            expect(member.locator("article.machine")).to_have_count(3, timeout=8000)
+            check_no_horizontal_overflow(member, "mobile populated device tiles")
 
-            # Second controller occupies Studio-Node -> owner sees live "控制会话占用中".
-            member_desktop = browser.new_context(viewport={"width": 1024, "height": 720})
+            # Medium viewport (760..1059px -> 900x760): right inspector collapses cleanly, 2-zone shell fills 900px.
+            member_desktop = browser.new_context(viewport={"width": 900, "height": 760})
             peer = member_desktop.new_page()
             attach_guards(peer)
             peer.goto(url, wait_until="networkidle")
             peer.get_by_label("用户名", exact=True).fill("bobby")
             peer.get_by_label("密码", exact=True).fill("test-passphrase-long")
             peer.get_by_role("button", name="登录", exact=True).click()
-            peer.locator("#org").select_option(label="渲染集群")
+            expect(peer.locator("aside#inspector")).to_be_hidden()
+            check_no_horizontal_overflow(peer, "medium 2-zone workbench")
+
+            # Switch org via 1-click sidebar row on peer, then connect to occupy Studio-Node.
+            peer.get_by_role("button", name="切换组织 渲染集群", exact=True).click()
             peer_connect = (
                 peer.locator("article.machine")
                 .filter(has_text="在线 · 空闲")
@@ -404,7 +499,7 @@ def verify_all_ux_flows(pw, work, url):
             expect(busy_card).to_have_count(1, timeout=6000)
             expect(busy_card.get_by_role("button", name="连接", exact=True)).to_be_disabled()
             expect(owner.locator("#stat-busy")).to_have_text("1")
-            expect(owner.locator("#stat-offline")).to_have_text("1")
+            expect(owner.locator("#stat-offline")).to_have_text("2")
 
             peer.get_by_role("button", name="断开", exact=True).click()
             member_desktop.close()
@@ -412,7 +507,7 @@ def verify_all_ux_flows(pw, work, url):
                 1, timeout=6000
             )
 
-            # Switch owner back to default empty org via sleek #org pill, toggle theme via Ctrl+K palette,
+            # Switch owner back to default empty org via #org select, toggle theme via Ctrl+K palette,
             # then fuzzy-search "Studio-Node" across organizations and connect directly with Enter!
             owner.locator("#org").select_option(index=0)
             expect(owner.locator("#empty")).to_be_visible()
@@ -443,14 +538,23 @@ def verify_all_ux_flows(pw, work, url):
             expect(palette).to_be_hidden()
             pixel(owner, 2)
 
-            # Exercise full active session HUD, magnetic 4-quadrant snap, telemetry, special keys, and drawer.
             verify_session_hud_and_tools(owner)
 
             owner.get_by_role("button", name="断开", exact=True).click()
             expect(owner.get_by_role("heading", name="我的设备")).to_be_visible()
 
+            # Forgetting all devices clears stale text everywhere in DOM (including hidden inspector & closed dialogs).
+            for target_name in ("Build-Server-03", "Render-Node-02", "Studio-Node"):
+                owner.get_by_role("button", name=f"忘记 {target_name}", exact=True).click()
+                f_dialog = owner.get_by_role("dialog")
+                f_dialog.get_by_role("button", name="忘记设备", exact=True).click()
+                expect(f_dialog).to_have_count(0)
+                expect(owner.get_by_text(target_name, exact=True)).to_have_count(0)
+            expect(owner.locator("#empty")).to_be_visible()
+            expect(owner.locator("#inspector-empty")).to_be_visible()
+
         assert not warnings_and_errors, f"Browser emitted warnings/errors: {warnings_and_errors}"
-        print("All Parsec micro-precision, Porcelain Light / Graphite Dark theme, HUD, and CSP checks passed.")
+        print("All 3-zone desktop workbench, Split Auth, theme, HUD, and CSP checks passed.")
     finally:
         browser.close()
 

@@ -54,6 +54,16 @@ function icon(name, sizeClass = '') {
     return svg
 }
 
+function screenScene() {
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('class', 'screen-scene-svg')
+    svg.setAttribute('aria-hidden', 'true')
+    const use = document.createElementNS(SVG_NS, 'use')
+    use.setAttribute('href', '#i-screen-scene')
+    svg.append(use)
+    return svg
+}
+
 function element(tag, text, className) {
     const node = document.createElement(tag)
     if (text) node.textContent = text
@@ -146,15 +156,41 @@ let profile
 let team = false
 let refreshNumber = 0
 let selectedDeviceId = null
+let userSelectedDevice = false
+let activeFilter = 'all'
+let filterQuery = ''
+let viewMode = 'grid'
 
 function currentOrg() {
     return profile?.orgs.find(org => String(org.id) === $('org').value)
 }
 
 function deviceStatus(device) {
-    if (!device.online) return {key: 'offline', label: '离线', dot: 'dot-offline', badge: 'badge-offline'}
-    if (device.busy) return {key: 'busy', label: '控制会话占用中', dot: 'dot-warning', badge: 'badge-warning'}
-    return {key: 'online', label: '在线 · 空闲', dot: 'dot-online', badge: 'badge-online'}
+    if (!device.online) {
+        return {
+            key: 'offline',
+            label: '离线',
+            proto: '待机离线',
+            dot: 'dot-offline',
+            badge: 'badge-offline',
+        }
+    }
+    if (device.busy) {
+        return {
+            key: 'busy',
+            label: '控制会话占用中',
+            proto: '控制会话锁定',
+            dot: 'dot-warning',
+            badge: 'badge-warning',
+        }
+    }
+    return {
+        key: 'online',
+        label: '在线 · 空闲',
+        proto: 'WebRTC · P2P',
+        dot: 'dot-online',
+        badge: 'badge-online',
+    }
 }
 
 function startSession(device, orgId) {
@@ -170,6 +206,90 @@ function startSession(device, orgId) {
     }, notice)
 }
 
+function renderOrgSidebarList() {
+    const list = $('org-list')
+    if (!profile) {
+        list.replaceChildren()
+        return
+    }
+    const activeId = $('org').value
+    list.replaceChildren(...profile.orgs.map(org => {
+        const idle = org.devices.filter(d => d.online && !d.busy).length
+        const total = org.devices.length
+        const active = String(org.id) === activeId
+        const row = element('button', '', 'org-nav-row')
+        row.type = 'button'
+        row.setAttribute('aria-label', '切换组织 ' + org.name)
+        row.setAttribute('aria-pressed', String(active))
+        row.dataset.active = String(active)
+
+        const main = element('span', '', 'org-nav-row-main')
+        const dotClass = idle > 0 ? 'dot-online' : 'dot-offline'
+        main.append(
+            element('span', '', 'dot ' + dotClass),
+            element('span', org.name, 'org-nav-row-name')
+        )
+        const pill = element('span', `${idle}/${total}`, 'org-nav-pill mono')
+        row.append(main, pill)
+        row.onclick = () => {
+            if ($('org').value !== String(org.id)) {
+                $('org').value = String(org.id)
+                resetFilters()
+                show(team)
+            }
+        }
+        return row
+    }))
+}
+
+function resetFilters() {
+    activeFilter = 'all'
+    filterQuery = ''
+    userSelectedDevice = false
+    $('device-filter').value = ''
+    syncFilterTabButtons()
+}
+
+function syncFilterTabButtons() {
+    for (const tab of document.querySelectorAll('.filter-tab')) {
+        const active = tab.dataset.filter === activeFilter
+        tab.classList.toggle('active', active)
+        tab.setAttribute('aria-pressed', String(active))
+    }
+}
+
+function setViewMode(mode) {
+    viewMode = mode === 'list' ? 'list' : 'grid'
+    $('devices').dataset.view = viewMode
+    for (const [id, active] of [['view-grid', viewMode === 'grid'], ['view-list', viewMode === 'list']]) {
+        $(id).classList.toggle('active', active)
+        $(id).setAttribute('aria-pressed', String(active))
+    }
+    const org = currentOrg()
+    if (org) syncListHeaderAndEnrollTile(org)
+}
+
+for (const tab of document.querySelectorAll('.filter-tab')) {
+    tab.addEventListener('click', () => {
+        activeFilter = tab.dataset.filter || 'all'
+        syncFilterTabButtons()
+        applyDeviceFilters()
+    })
+}
+
+$('device-filter').addEventListener('input', () => {
+    filterQuery = $('device-filter').value.trim().toLowerCase()
+    applyDeviceFilters()
+})
+
+$('reset-filter').addEventListener('click', () => {
+    resetFilters()
+    applyDeviceFilters()
+})
+
+$('view-grid').addEventListener('click', () => setViewMode('grid'))
+$('view-list').addEventListener('click', () => setViewMode('list'))
+
 async function refresh(select) {
     const request = ++refreshNumber
     const next = await api('session') || null
@@ -181,7 +301,10 @@ async function refresh(select) {
     if (!profile) {
         document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close())
         $('devices').replaceChildren()
+        $('org-list').replaceChildren()
         $('people').replaceChildren()
+        $('palette-list').replaceChildren()
+        clearDeviceInspector()
         team = false
         return
     }
@@ -193,6 +316,81 @@ async function refresh(select) {
     show(team)
 }
 
+function updateStatusBar(org) {
+    const idleCount = org.devices.filter(d => d.online && !d.busy).length
+    $('status-org-name').textContent = org.name
+    $('status-fleet-summary').textContent = `${idleCount} 空闲 / 共 ${org.devices.length} 台`
+    $('nav-device-count').textContent = String(org.devices.length)
+}
+
+function clearDeviceInspector() {
+    $('insp-name').textContent = ''
+    $('insp-sub').textContent = ''
+    $('insp-screen-id').textContent = ''
+    $('insp-status-badge').replaceChildren()
+    $('insp-spec-status').textContent = ''
+    $('insp-spec-org').textContent = ''
+    $('insp-spec-id').textContent = ''
+    $('insp-connect').disabled = true
+    $('insp-connect').onclick = null
+}
+
+function renderInspector(org) {
+    const owner = org.role === 'owner'
+    const roleLabel = owner ? '所有者' : '成员'
+    const idleCount = org.devices.filter(d => d.online && !d.busy).length
+
+    if (team) {
+        clearDeviceInspector()
+        $('inspector-heading').textContent = '组织检查器'
+        $('inspector-chip').textContent = roleLabel
+        $('inspector-device').hidden = true
+        $('inspector-empty').hidden = true
+        $('inspector-org').hidden = false
+        $('insp-org-name').textContent = org.name
+        $('insp-org-role').textContent = roleLabel
+        $('insp-org-members').textContent = owner ? `${org.members.length} 人` : '已加入'
+        $('insp-org-devices').textContent = `${org.devices.length} 台`
+        $('insp-org-online').textContent = `${idleCount} 台`
+        return
+    }
+
+    $('inspector-org').hidden = true
+    const selected = org.devices.find(d => d.id === selectedDeviceId) || org.devices[0]
+    if (!selected) {
+        clearDeviceInspector()
+        $('inspector-heading').textContent = '接入向导'
+        $('inspector-chip').textContent = '0 台'
+        $('inspector-device').hidden = true
+        $('inspector-empty').hidden = false
+        $('insp-empty-org').textContent = org.name
+        $('insp-empty-role').textContent = roleLabel
+        return
+    }
+
+    const st = deviceStatus(selected)
+    $('inspector-heading').textContent = '设备检查器'
+    $('inspector-chip').textContent = '#' + selected.id
+    $('inspector-empty').hidden = true
+    $('inspector-device').hidden = false
+
+    $('insp-screen').dataset.status = st.key
+    $('insp-screen-id').textContent = '#' + selected.id
+    const badge = $('insp-status-badge')
+    badge.className = 'badge ' + st.badge
+    badge.replaceChildren(element('span', '', 'dot ' + st.dot), document.createTextNode(st.label))
+
+    $('insp-name').textContent = selected.name
+    $('insp-sub').textContent = '#' + selected.id
+    $('insp-spec-status').textContent = st.label
+    $('insp-spec-org').textContent = org.name
+    $('insp-spec-id').textContent = '#' + selected.id
+
+    const connectBtn = $('insp-connect')
+    connectBtn.disabled = !selected.online || Boolean(selected.busy)
+    connectBtn.onclick = () => startSession(selected)
+}
+
 function show(manage) {
     team = manage
     $('fleet').hidden = team
@@ -200,6 +398,7 @@ function show(manage) {
     $('fleet-title').hidden = team
     $('team-title').hidden = !team
     $('fleet-stats').hidden = team
+    $('fleet-search-wrap').hidden = team
     $('team-role-badge').hidden = !team
     $('fleet-actions').hidden = team
     $('team-actions').hidden = !team
@@ -207,12 +406,15 @@ function show(manage) {
         $(id).classList.toggle('selected', selected)
         $(id).setAttribute('aria-pressed', String(selected))
     }
+    renderOrgSidebarList()
     const org = currentOrg()
     if (!org) return
     const roleLabel = org.role === 'owner' ? '所有者' : '成员'
     $('account-role').textContent = roleLabel
     $('avatar-badge').title = `${profile.name} · ${roleLabel}`
+    updateStatusBar(org)
     ;(team ? showMembers : showDevices)(org)
+    renderInspector(org)
 }
 
 function management(text, label, handler, className = 'btn btn-ghost btn-row-action') {
@@ -226,58 +428,113 @@ function management(text, label, handler, className = 'btn btn-ghost btn-row-act
 function syncSelection(devices) {
     if (!devices.length) {
         selectedDeviceId = null
+        userSelectedDevice = false
         return
     }
-    if (devices.some(d => d.id === selectedDeviceId)) return
+    const current = devices.find(d => d.id === selectedDeviceId)
     const firstAvailable = devices.find(d => d.online && !d.busy)
+    if (current && (userSelectedDevice || (current.online && !current.busy) || !firstAvailable)) {
+        return
+    }
     selectedDeviceId = (firstAvailable || devices[0]).id
+}
+
+function selectDevice(deviceId) {
+    selectedDeviceId = deviceId
+    userSelectedDevice = true
+    for (const card of $('devices').querySelectorAll('article.machine')) {
+        card.dataset.selected = String(card.dataset.deviceId === String(deviceId))
+    }
+    const org = currentOrg()
+    if (org) renderInspector(org)
+}
+
+function syncListHeaderAndEnrollTile(org) {
+    const cards = [...$('devices').querySelectorAll('article.machine')]
+    const visibleCount = cards.filter(c => !c.hidden).length
+    $('list-head').hidden = !(viewMode === 'list' && visibleCount > 0)
+    $('filter-empty').hidden = !(org.devices.length > 0 && visibleCount === 0)
+    const enrollTile = $('devices').querySelector('.enroll-tile')
+    if (enrollTile) {
+        enrollTile.hidden = !(
+            viewMode === 'grid' &&
+            org.role === 'owner' &&
+            org.devices.length > 0 &&
+            activeFilter === 'all' &&
+            !filterQuery
+        )
+    }
+}
+
+function applyDeviceFilters() {
+    const org = currentOrg()
+    if (!org) return
+    for (const card of $('devices').querySelectorAll('article.machine')) {
+        const statusOk = activeFilter === 'all' || card.dataset.status === activeFilter
+        const queryOk =
+            !filterQuery ||
+            (card.dataset.searchText || '').includes(filterQuery)
+        card.hidden = !(statusOk && queryOk)
+    }
+    syncListHeaderAndEnrollTile(org)
 }
 
 function showDevices(org) {
     const owner = org.role === 'owner'
     $('pair').hidden = !owner
+    $('empty-issue-code').hidden = !owner
 
     const idleCount = org.devices.filter(d => d.online && !d.busy).length
     const busyCount = org.devices.filter(d => d.online && d.busy).length
     const offlineCount = org.devices.filter(d => !d.online).length
+    $('stat-all').textContent = String(org.devices.length)
     $('stat-online').textContent = String(idleCount)
     $('stat-busy').textContent = String(busyCount)
     $('stat-offline').textContent = String(offlineCount)
 
     $('empty').hidden = org.devices.length !== 0
-    $('empty-title').textContent = '暂无被控机'
+    $('empty-title').textContent = '暂无已登记被控机'
 
     syncSelection(org.devices)
 
-    $('devices').replaceChildren(...org.devices.map(device => {
+    const nodes = org.devices.map(device => {
         const st = deviceStatus(device)
         const item = element('article', '', 'machine' + (device.online ? ' online' : ''))
         item.setAttribute('role', 'listitem')
         item.dataset.status = st.key
         item.dataset.deviceId = String(device.id)
         item.dataset.selected = String(device.id === selectedDeviceId)
+        item.dataset.searchText = `${device.name} #${device.id} ${st.label}`.toLowerCase()
         item.onclick = event => {
             if (event.target.closest('button')) return
-            selectedDeviceId = device.id
-            for (const row of $('devices').children) {
-                row.dataset.selected = String(row.dataset.deviceId === String(device.id))
-            }
+            selectDevice(device.id)
+        }
+        item.ondblclick = event => {
+            if (event.target.closest('button')) return
+            if (device.online && !device.busy) startSession(device)
         }
 
-        const identity = element('div', '', 'device-identity')
-        const glyph = element('div', '', 'device-glyph')
-        glyph.append(icon('monitor'), element('span', '', 'glyph-dot dot ' + st.dot))
-        const titleInline = element('div', '', 'device-title-inline')
-        titleInline.append(
-            element('h2', device.name),
-            element('span', '#' + device.id, 'device-id mono')
-        )
-        identity.append(glyph, titleInline)
-
-        const telemetry = element('div', '', 'device-telemetry')
+        // Top 96px Miniature 16:10 Screen Viewport Preview (grid mode)
+        const screen = element('div', '', 'machine-screen')
+        const overlayTop = element('div', '', 'screen-overlay-top')
+        const idChip = element('span', '#' + device.id, 'device-id screen-id-chip mono')
         const statusBadge = element('p', '', 'badge ' + st.badge)
         statusBadge.append(element('span', '', 'dot ' + st.dot), document.createTextNode(st.label))
-        telemetry.append(statusBadge)
+        overlayTop.append(idChip, statusBadge)
+        const protoTag = element('span', st.proto, 'screen-proto-tag mono')
+        screen.append(overlayTop, screenScene(), protoTag)
+
+        // Bottom 38px Compact Control Bar (grid mode) / 40px Data Row (list mode)
+        const bar = element('div', '', 'machine-bar')
+        const identity = element('div', '', 'device-identity')
+        const listGlyph = element('span', '', 'list-only-glyph')
+        listGlyph.append(icon('monitor'))
+        identity.append(listGlyph, element('h2', device.name))
+
+        const listId = element('span', '#' + device.id, 'list-only-id mono')
+        const listStatus = element('span', '', 'list-only-status badge ' + st.badge)
+        listStatus.append(element('span', '', 'dot ' + st.dot), document.createTextNode(st.label))
+        const listChannel = element('span', st.proto, 'list-only-channel mono')
 
         const controls = element('div', '', 'device-controls')
         if (owner) {
@@ -290,7 +547,7 @@ function showDevices(org) {
                     submit: '保存',
                     apply: name => api(path, {name}),
                 })),
-                management('忘记设备', '忘记 ' + device.name, () => edit({
+                management('忘记', '忘记 ' + device.name, () => edit({
                     title: '忘记设备',
                     submit: '忘记设备',
                     danger: true,
@@ -306,9 +563,36 @@ function showDevices(org) {
         connectBtn.onclick = () => startSession(device)
         controls.append(connectBtn)
 
-        item.append(identity, telemetry, controls)
+        bar.append(identity, listId, listStatus, listChannel, controls)
+        item.append(screen, bar)
         return item
-    }))
+    })
+
+    if (owner && org.devices.length > 0) {
+        const enrollTile = element('div', '', 'enroll-tile')
+        enrollTile.setAttribute('role', 'listitem')
+        const title = element('span', '登记新被控机', 'enroll-tile-title')
+        const enrollBtn = element('button', '', 'btn btn-secondary btn-xs')
+        enrollBtn.type = 'button'
+        enrollBtn.setAttribute('aria-label', '签发配对码')
+        enrollBtn.append(icon('plus', 'icon-sm'), element('span', '签发配对码'))
+        enrollBtn.onclick = async () => {
+            enrollBtn.disabled = true
+            try {
+                await issue(true)
+            } catch (e) {
+                notice(e.message)
+            } finally {
+                enrollBtn.disabled = false
+            }
+        }
+        enrollTile.append(title, enrollBtn)
+        nodes.push(enrollTile)
+    }
+
+    $('devices').dataset.view = viewMode
+    $('devices').replaceChildren(...nodes)
+    applyDeviceFilters()
 }
 
 function showMembers(org) {
@@ -333,6 +617,20 @@ function showMembers(org) {
                 userBox.append(element('span', '当前账号', 'badge badge-accent'))
             }
 
+            const perms = element('div', '', 'member-perms')
+            if (person.role === 'owner') {
+                perms.append(
+                    element('span', '管理成员', 'badge badge-offline'),
+                    element('span', '签发配对码', 'badge badge-offline'),
+                    element('span', '控制会话', 'badge badge-online')
+                )
+            } else {
+                perms.append(
+                    element('span', '控制会话', 'badge badge-online'),
+                    element('span', '文件收件箱', 'badge badge-offline')
+                )
+            }
+
             const right = element('div', '', 'member-actions')
             right.append(element(
                 'span',
@@ -348,7 +646,7 @@ function showMembers(org) {
                     apply: () => api('orgs/' + org.id + '/members/' + person.id, null, 'DELETE'),
                 }), 'btn btn-danger-soft btn-xs'))
             }
-            item.append(userBox, right)
+            item.append(userBox, perms, right)
             return item
         }))
     } else {
@@ -403,9 +701,14 @@ $('edit').onclose = () => {
     $('edit-form').reset()
     $('edit-form').onsubmit = null
     $('edit-error').textContent = ''
+    $('edit-note').textContent = ''
+    $('edit-note').hidden = true
 }
 
-$('org').onchange = () => show(team)
+$('org').onchange = () => {
+    resetFilters()
+    show(team)
+}
 $('devices-tab').onclick = () => show(false)
 $('org-tab').onclick = () => show(true)
 
@@ -461,6 +764,7 @@ async function issue(pair) {
 }
 
 action('pair', () => issue(true))
+action('empty-issue-code', () => issue(true))
 action('invite', () => issue(false))
 $('pairing').onclose = () => {
     $('pair-code').value = ''
@@ -633,6 +937,11 @@ function openPalette() {
 
 $('open-palette').onclick = openPalette
 $('palette-input').addEventListener('input', renderPalette)
+$('palette').onclose = () => {
+    $('palette-input').value = ''
+    $('palette-list').replaceChildren()
+    paletteItems = []
+}
 $('palette').addEventListener('click', event => {
     if (event.target === $('palette')) $('palette').close()
 })
@@ -652,7 +961,7 @@ $('palette').addEventListener('keydown', event => {
     }
 })
 
-// Global Hub Keyboard Navigation (Ctrl/Cmd+K, Up/Down device row selection, Enter quick connect)
+// Global Workbench Keyboard Navigation (Ctrl/Cmd+K, Arrow selection, Enter quick connect)
 document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         if (profile && $('session').hidden) {
@@ -675,17 +984,19 @@ document.addEventListener('keydown', event => {
     const org = currentOrg()
     if (!org || !org.devices.length) return
 
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowRight' ||
+        event.key === 'ArrowLeft'
+    ) {
         event.preventDefault()
         const idx = org.devices.findIndex(d => d.id === selectedDeviceId)
-        const delta = event.key === 'ArrowDown' ? 1 : -1
+        const delta = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1
         const nextIdx = idx < 0 ? 0 : (idx + delta + org.devices.length) % org.devices.length
-        selectedDeviceId = org.devices[nextIdx].id
-        for (const row of $('devices').children) {
-            const active = row.dataset.deviceId === String(selectedDeviceId)
-            row.dataset.selected = String(active)
-            if (active) row.scrollIntoView({block: 'nearest'})
-        }
+        selectDevice(org.devices[nextIdx].id)
+        const activeCard = $('devices').querySelector(`article.machine[data-device-id="${selectedDeviceId}"]`)
+        activeCard?.scrollIntoView({block: 'nearest'})
     } else if (event.key === 'Enter') {
         const chosen =
             org.devices.find(d => d.id === selectedDeviceId && d.online && !d.busy) ||

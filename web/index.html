@@ -43,6 +43,18 @@
     <symbol id="i-plus" viewBox="0 0 24 24">
       <path d="M12 5v14M5 12h14"></path>
     </symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect>
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect>
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect>
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect>
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 24 24">
+      <path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"></path>
+      <circle cx="4.5" cy="6.5" r="1" fill="currentColor" stroke="none"></circle>
+      <circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"></circle>
+      <circle cx="4.5" cy="17.5" r="1" fill="currentColor" stroke="none"></circle>
+    </symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24">
       <path d="M13 2.5L5 13.5h7l-1 8 8-11h-7l1-8z"></path>
     </symbol>
@@ -102,161 +114,474 @@
     <symbol id="i-chevron" viewBox="0 0 24 24">
       <path d="M6.5 9.5L12 15l5.5-5.5"></path>
     </symbol>
+    <symbol id="i-screen-scene" viewBox="0 0 280 120">
+      <rect x="20" y="28" width="154" height="72" rx="5" fill="currentColor" fill-opacity="0.06" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.15"></rect>
+      <path d="M20 39h154" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"></path>
+      <circle cx="28" cy="33.5" r="1.6" fill="currentColor" fill-opacity="0.55"></circle>
+      <circle cx="34" cy="33.5" r="1.6" fill="currentColor" fill-opacity="0.35"></circle>
+      <circle cx="40" cy="33.5" r="1.6" fill="currentColor" fill-opacity="0.25"></circle>
+      <path d="M30 49h64M30 58h86M30 67h72M30 76h44M30 85h56" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.5" stroke-linecap="round"></path>
+      <rect x="124" y="47" width="40" height="34" rx="3" fill="currentColor" fill-opacity="0.09" stroke="currentColor" stroke-opacity="0.26" stroke-width="1"></rect>
+      <rect x="184" y="34" width="76" height="60" rx="5" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.24" stroke-width="1.15"></rect>
+      <path d="M184 44h76" stroke="currentColor" stroke-opacity="0.18" stroke-width="1"></path>
+      <path d="M193 54h42M193 63h56M193 72h34M193 81h48" stroke="currentColor" stroke-opacity="0.30" stroke-width="1.4" stroke-linecap="round"></path>
+      <rect x="104" y="106" width="72" height="6" rx="3" fill="currentColor" fill-opacity="0.16"></rect>
+    </symbol>
   </svg>
 
-  <!-- Petite Studio Auth Surface -->
+  <!-- Balanced 748x436 Split Studio Auth Window -->
   <main id="entry" class="auth-screen" hidden>
     <section class="auth-card" aria-labelledby="auth-title">
-      <div class="auth-header">
-        <div class="auth-brand-row">
-          <div class="brand-mark">
-            <svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>
+      <div class="auth-showcase" aria-hidden="true">
+        <div class="showcase-top">
+          <div class="showcase-brand">
+            <span class="brand-mark brand-mark-sm">
+              <svg class="icon icon-sm"><use href="#i-logo"></use></svg>
+            </span>
+            <span class="showcase-brand-name">Raydesk</span>
           </div>
-          <h1 id="auth-title">登录 Raydesk</h1>
+          <span class="badge badge-accent mono">120Hz Direct</span>
         </div>
-        <button type="button" id="theme-auth" class="theme-toggle" aria-label="切换主题" title="切换浅色 / 深色主题">
-          <svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
-          <svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
-        </button>
+
+        <div class="showcase-stage">
+          <div class="showcase-hud-pill">
+            <span class="showcase-hud-host">
+              <span class="dot dot-online"></span>
+              <b class="mono">WS-01</b>
+            </span>
+            <span class="showcase-hud-stat badge badge-online mono">直连 1ms · 120 FPS</span>
+          </div>
+
+          <div class="showcase-workbench">
+            <div class="showcase-mini-rail">
+              <span class="mini-rail-pill active"></span>
+              <span class="mini-rail-pill"></span>
+              <span class="mini-rail-pill"></span>
+            </div>
+            <div class="showcase-mini-tiles">
+              <div class="mini-tile mini-tile-online">
+                <div class="mini-tile-screen">
+                  <span class="dot dot-online"></span>
+                  <span class="mono">#1</span>
+                </div>
+                <div class="mini-tile-bar mono">WS-01</div>
+              </div>
+              <div class="mini-tile mini-tile-online">
+                <div class="mini-tile-screen">
+                  <span class="dot dot-online"></span>
+                  <span class="mono">#2</span>
+                </div>
+                <div class="mini-tile-bar mono">WS-02</div>
+              </div>
+              <div class="mini-tile mini-tile-busy">
+                <div class="mini-tile-screen">
+                  <span class="dot dot-warning"></span>
+                  <span class="mono">#3</span>
+                </div>
+                <div class="mini-tile-bar mono">WS-03</div>
+              </div>
+              <div class="mini-tile mini-tile-offline">
+                <div class="mini-tile-screen">
+                  <span class="dot dot-offline"></span>
+                  <span class="mono">#4</span>
+                </div>
+                <div class="mini-tile-bar mono">WS-04</div>
+              </div>
+            </div>
+            <div class="showcase-mini-insp">
+              <span class="mini-insp-preview"></span>
+              <span class="mini-insp-line"></span>
+              <span class="mini-insp-line short"></span>
+              <span class="mini-insp-cta"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-badges">
+          <span class="badge badge-offline mono">WebRTC P2P</span>
+          <span class="badge badge-offline mono">120 FPS</span>
+          <span class="badge badge-offline">收件箱</span>
+        </div>
       </div>
 
-      <form id="auth">
-        <div class="field-group">
-          <label for="username">用户名</label>
-          <input id="username" class="input" required autocomplete="username" autocapitalize="none" maxlength="32">
+      <div class="auth-form-pane">
+        <div class="auth-header">
+          <div class="auth-brand-row">
+            <div class="brand-mark">
+              <svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>
+            </div>
+            <h1 id="auth-title">登录 Raydesk</h1>
+          </div>
+          <button type="button" id="theme-auth" class="theme-toggle" aria-label="切换主题" title="切换浅色 / 深色主题">
+            <svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+            <svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+          </button>
         </div>
 
-        <div class="field-group">
-          <label for="password">密码</label>
-          <input id="password" class="input" required type="password" autocomplete="current-password" maxlength="256">
-        </div>
+        <form id="auth">
+          <div class="field-group">
+            <label for="username">用户名</label>
+            <input id="username" class="input" required autocomplete="username" autocapitalize="none" maxlength="32">
+          </div>
 
-        <div class="field-group" id="signup-label" hidden>
-          <label for="signup">注册码</label>
-          <input id="signup" class="input mono" type="password" autocomplete="off">
-        </div>
+          <div class="field-group">
+            <label for="password">密码</label>
+            <input id="password" class="input" required type="password" autocomplete="current-password" maxlength="256">
+          </div>
 
-        <p id="auth-error" class="form-alert" role="alert" hidden></p>
+          <div class="field-group" id="signup-label" hidden>
+            <label for="signup">注册码</label>
+            <input id="signup" class="input mono" type="password" autocomplete="off">
+          </div>
 
-        <button type="submit" class="btn btn-primary auth-submit" id="submit">登录</button>
+          <p id="auth-error" class="form-alert" role="alert" hidden></p>
 
-        <div class="auth-switch-row">
-          <span id="switch-note">还没有账号？</span>
-          <button class="btn-link" type="button" id="switch-auth">注册账号</button>
-        </div>
-      </form>
+          <button type="submit" class="btn btn-primary auth-submit" id="submit">登录</button>
+
+          <div class="auth-switch-row">
+            <span id="switch-note">还没有账号？</span>
+            <button class="btn-link" type="button" id="switch-auth">注册账号</button>
+          </div>
+        </form>
+      </div>
     </section>
   </main>
 
-  <!-- Parsec 52px Icon Rail + Focused Compact Workspace -->
+  <!-- Edge-to-Edge Full-Viewport Three-Zone Desktop Workbench -->
   <main id="desk" class="hub-shell" hidden>
+    <!-- Zone 1: Left 196px Workspace & Navigation Sidebar -->
     <aside class="rail" aria-label="主控导航">
-      <div class="rail-top">
-        <div class="brand-mark brand-mark-rail" title="Raydesk">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-logo"></use></svg>
+      <div class="rail-header">
+        <div class="rail-brand">
+          <div class="brand-mark brand-mark-sm" title="Raydesk">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-logo"></use></svg>
+          </div>
+          <span class="rail-brand-title">Raydesk</span>
         </div>
+
+        <button type="button" id="open-palette" class="rail-search-pill" aria-label="快速命令面板" title="快速命令面板 (Ctrl+K)">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search"></use></svg>
+          <kbd>Ctrl K</kbd>
+        </button>
       </div>
 
-      <nav class="rail-nav" aria-label="工作空间">
-        <button type="button" id="devices-tab" class="rail-btn selected" aria-label="我的设备" title="我的设备" aria-pressed="true">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-monitor"></use></svg>
-        </button>
-        <button type="button" id="org-tab" class="rail-btn" aria-label="组织管理" title="组织管理" aria-pressed="false">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-users"></use></svg>
-        </button>
-        <button type="button" id="open-palette" class="rail-btn" aria-label="快速命令面板" title="快速命令面板 (Ctrl+K)">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#i-search"></use></svg>
-        </button>
-      </nav>
+      <div class="rail-section rail-org-section">
+        <div class="rail-section-label">组织</div>
+        <div class="select-wrap">
+          <select id="org" class="org-select" aria-label="当前组织"></select>
+          <svg class="icon icon-sm select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </div>
+        <div id="org-list" class="rail-org-list" aria-label="已加入组织"></div>
+      </div>
+
+      <div class="rail-section rail-nav-section">
+        <div class="rail-section-label">工作台</div>
+        <nav class="rail-nav" aria-label="工作空间">
+          <button type="button" id="devices-tab" class="rail-nav-btn selected" aria-label="我的设备" aria-pressed="true">
+            <span class="rail-nav-main">
+              <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+              <span>我的设备</span>
+            </span>
+            <span id="nav-device-count" class="rail-count mono" aria-hidden="true">0</span>
+          </button>
+          <button type="button" id="org-tab" class="rail-nav-btn" aria-label="组织管理" aria-pressed="false">
+            <span class="rail-nav-main">
+              <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>
+              <span>组织管理</span>
+            </span>
+          </button>
+        </nav>
+      </div>
 
       <div class="rail-spacer"></div>
 
       <footer class="rail-footer">
-        <button type="button" id="theme-rail" class="theme-toggle" aria-label="切换主题" title="切换浅色 / 深色主题">
-          <svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
-          <svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
-        </button>
-        <button type="button" id="change-password" class="rail-sub-btn" aria-label="修改密码" title="修改密码">
-          <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
-        </button>
-        <div id="avatar-badge" class="avatar-wrap">
+        <div id="avatar-badge" class="rail-account">
           <span id="avatar" class="avatar" aria-hidden="true"></span>
-          <span id="account" class="sr-only"></span>
+          <span id="account" class="rail-account-name"></span>
           <span id="account-role" class="sr-only"></span>
         </div>
-        <button type="button" id="logout" class="rail-sub-btn" aria-label="退出登录" title="退出登录">
-          <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
-        </button>
+
+        <div class="rail-footer-actions">
+          <button type="button" id="theme-rail" class="theme-toggle rail-icon-btn" aria-label="切换主题" title="切换浅色 / 深色主题">
+            <svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+            <svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+          </button>
+          <button type="button" id="change-password" class="rail-icon-btn" aria-label="修改密码" title="修改密码">
+            <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
+          </button>
+          <button type="button" id="logout" class="rail-icon-btn" aria-label="退出登录" title="退出登录">
+            <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+          </button>
+        </div>
       </footer>
     </aside>
 
-    <div class="hub-stage">
-      <div class="hub-column">
-        <header class="hub-header">
-          <div class="hub-title-row">
-            <h1 id="fleet-title">我的设备</h1>
-            <h1 id="team-title" hidden></h1>
+    <!-- Zone 2: Center Fluid Workbench Canvas (max-width: none!) -->
+    <div class="workbench">
+      <header class="workbench-toolbar">
+        <div class="toolbar-left">
+          <h1 id="fleet-title">我的设备</h1>
+          <h1 id="team-title" hidden></h1>
+          <span id="team-role-badge" class="badge badge-accent" hidden></span>
 
-            <div class="select-wrap">
-              <select id="org" class="org-select" aria-label="当前组织"></select>
-              <svg class="icon icon-sm select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
-            </div>
-
-            <div id="fleet-stats" class="inline-stats" aria-label="被控机状态统计">
-              <span class="badge badge-online"><span class="dot dot-online"></span><b id="stat-online" class="mono">0</b><span>空闲</span></span>
-              <span class="badge badge-warning"><span class="dot dot-warning"></span><b id="stat-busy" class="mono">0</b><span>占用</span></span>
-              <span class="badge badge-offline"><span class="dot dot-offline"></span><b id="stat-offline" class="mono">0</b><span>离线</span></span>
-            </div>
-
-            <span id="team-role-badge" class="badge badge-accent" hidden></span>
-          </div>
-
-          <div id="fleet-actions" class="hub-actions">
-            <button type="button" id="pair" class="btn btn-primary">
-              <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
-              <span>添加设备</span>
+          <div id="fleet-stats" class="filter-tabs" role="group" aria-label="被控机状态筛选">
+            <button type="button" class="filter-tab active" data-filter="all" aria-label="筛选全部" aria-pressed="true">
+              <span>全部</span>
+              <b id="stat-all" class="mono">0</b>
+            </button>
+            <button type="button" class="filter-tab" data-filter="online" aria-label="筛选空闲" aria-pressed="false">
+              <span class="dot dot-online"></span>
+              <span>空闲</span>
+              <b id="stat-online" class="mono">0</b>
+            </button>
+            <button type="button" class="filter-tab" data-filter="busy" aria-label="筛选占用" aria-pressed="false">
+              <span class="dot dot-warning"></span>
+              <span>占用</span>
+              <b id="stat-busy" class="mono">0</b>
+            </button>
+            <button type="button" class="filter-tab" data-filter="offline" aria-label="筛选离线" aria-pressed="false">
+              <span class="dot dot-offline"></span>
+              <span>离线</span>
+              <b id="stat-offline" class="mono">0</b>
             </button>
           </div>
 
-          <div id="team-actions" class="hub-actions" hidden>
-            <button type="button" id="create-org" class="btn btn-secondary">创建组织</button>
-            <button type="button" id="join-org" class="btn btn-secondary">加入组织</button>
-            <button type="button" id="invite" class="btn btn-primary">
-              <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
-              <span>邀请成员</span>
+          <div id="fleet-search-wrap" class="quick-filter-wrap">
+            <svg class="icon icon-sm quick-filter-icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input id="device-filter" type="search" class="quick-filter-input" placeholder="筛选设备..." aria-label="筛选设备" autocomplete="off">
+          </div>
+        </div>
+
+        <div id="fleet-actions" class="toolbar-right">
+          <div class="view-toggle" role="group" aria-label="视图模式">
+            <button type="button" id="view-grid" class="view-toggle-btn active" aria-label="卡片视图" aria-pressed="true">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#i-grid"></use></svg>
+              <span>卡片</span>
+            </button>
+            <button type="button" id="view-list" class="view-toggle-btn" aria-label="列表视图" aria-pressed="false">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#i-list"></use></svg>
+              <span>列表</span>
             </button>
           </div>
-        </header>
 
-        <!-- Workspace A: 我的设备 -->
-        <section id="fleet" class="hub-pane">
-          <div id="empty" class="empty-state" hidden>
+          <button type="button" id="pair" class="btn btn-primary" aria-label="添加设备">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>添加设备</span>
+          </button>
+        </div>
+
+        <div id="team-actions" class="toolbar-right" hidden>
+          <button type="button" id="create-org" class="btn btn-secondary">创建组织</button>
+          <button type="button" id="join-org" class="btn btn-secondary">加入组织</button>
+          <button type="button" id="invite" class="btn btn-primary">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>邀请成员</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Workspace A: 我的设备 -->
+      <section id="fleet" class="workbench-body">
+        <div id="empty" class="empty-state" hidden>
+          <div class="empty-card">
             <img src="/desks.svg" alt="">
-            <p id="empty-title">暂无被控机</p>
+            <p id="empty-title">暂无已登记被控机</p>
+            <button type="button" id="empty-issue-code" class="btn btn-secondary btn-sm" aria-label="签发新机配对码">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"></use></svg>
+              <span>签发配对码</span>
+            </button>
           </div>
+        </div>
 
-          <div id="devices" class="device-list" role="list"></div>
+        <div id="list-head" class="list-table-head" hidden aria-hidden="true">
+          <span>被控机</span>
+          <span>编号</span>
+          <span>状态</span>
+          <span>通道</span>
+          <span class="list-head-right">操作</span>
+        </div>
+
+        <div id="devices" class="device-grid" role="list" data-view="grid"></div>
+
+        <div id="filter-empty" class="filter-empty-bar" hidden>
+          <span>无匹配当前筛选条件的被控机</span>
+          <button type="button" id="reset-filter" class="btn-link">重置筛选</button>
+        </div>
+      </section>
+
+      <!-- Workspace B: 组织管理 -->
+      <section id="team" class="workbench-body" hidden>
+        <section id="members-card" class="org-table-card">
+          <div class="org-table-header">
+            <h2 id="member-title">组织成员</h2>
+            <div class="org-table-cols" aria-hidden="true">
+              <span>角色与权限</span>
+            </div>
+          </div>
+          <ul id="people" class="member-list"></ul>
         </section>
 
-        <!-- Workspace B: 组织管理 -->
-        <section id="team" class="hub-pane" hidden>
-          <section id="members-card" class="org-table-card">
-            <div class="org-table-header">
-              <h2 id="member-title">组织成员</h2>
-            </div>
-            <ul id="people" class="member-list"></ul>
-          </section>
-
-          <section id="membership-card" class="policy-callout" hidden>
+        <section id="membership-card" class="policy-callout" hidden>
+          <div class="policy-callout-row">
             <svg class="icon text-accent" aria-hidden="true"><use href="#i-shield"></use></svg>
             <p id="membership"></p>
-          </section>
+          </div>
+          <div class="member-perm-tags">
+            <span class="badge badge-online">发起控制会话</span>
+            <span class="badge badge-offline">双向剪贴板</span>
+            <span class="badge badge-offline">远端收件箱</span>
+          </div>
+        </section>
+      </section>
+
+      <footer class="workbench-statusbar">
+        <div class="statusbar-left">
+          <span class="dot dot-online"></span>
+          <span id="status-org-name" class="statusbar-org"></span>
+          <span class="statusbar-sep">·</span>
+          <span id="status-fleet-summary" class="mono">0 空闲 / 共 0 台</span>
+        </div>
+        <div class="statusbar-right">
+          <span><kbd>↑↓</kbd> 选择</span>
+          <span><kbd>Enter</kbd> 直连</span>
+          <span><kbd>Ctrl K</kbd> 命令</span>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Zone 3: Right 268px Edge-Anchored Inspector Dock (>= 1060px) -->
+    <aside id="inspector" class="inspector-dock" aria-label="属性检查器">
+      <header class="inspector-header">
+        <span id="inspector-heading" class="inspector-header-title">设备检查器</span>
+        <span id="inspector-chip" class="badge badge-offline mono">#–</span>
+      </header>
+
+      <div class="inspector-body">
+        <!-- Selected Machine Inspector -->
+        <section id="inspector-device" class="inspector-panel" hidden>
+          <div id="insp-screen" class="inspector-screen" data-status="offline">
+            <div class="screen-overlay-top">
+              <span id="insp-screen-id" class="screen-id-chip mono">#1</span>
+              <span id="insp-status-badge" class="badge badge-offline"></span>
+            </div>
+            <svg class="screen-scene-svg" aria-hidden="true"><use href="#i-screen-scene"></use></svg>
+          </div>
+
+          <div class="insp-identity-block">
+            <strong id="insp-name" class="insp-device-name"></strong>
+            <span id="insp-sub" class="insp-device-sub mono"></span>
+          </div>
+
+          <button type="button" id="insp-connect" class="btn btn-primary insp-connect-btn" aria-label="发起控制会话">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-bolt"></use></svg>
+            <span>发起控制会话</span>
+          </button>
+
+          <dl class="insp-specs">
+            <div class="insp-spec-row">
+              <dt>当前状态</dt>
+              <dd id="insp-spec-status"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>所属组织</dt>
+              <dd id="insp-spec-org"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>设备编号</dt>
+              <dd id="insp-spec-id" class="mono"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>传输通道</dt>
+              <dd class="mono">WebRTC P2P / TURN</dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>剪贴板</dt>
+              <dd>双向直粘</dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>文件通道</dt>
+              <dd>远端收件箱</dd>
+            </div>
+          </dl>
+        </section>
+
+        <!-- Empty Fleet Checklist Inspector -->
+        <section id="inspector-empty" class="inspector-panel">
+          <ol class="insp-steps">
+            <li>
+              <span class="insp-step-num mono">01</span>
+              <span>签发配对码</span>
+            </li>
+            <li>
+              <span class="insp-step-num mono">02</span>
+              <span>被控机配对</span>
+            </li>
+            <li>
+              <span class="insp-step-num mono">03</span>
+              <span>发起会话</span>
+            </li>
+          </ol>
+
+          <dl class="insp-specs">
+            <div class="insp-spec-row">
+              <dt>所属组织</dt>
+              <dd id="insp-empty-org"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>我的角色</dt>
+              <dd id="insp-empty-role"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>传输通道</dt>
+              <dd class="mono">WebRTC P2P / TURN</dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>文件通道</dt>
+              <dd>远端收件箱</dd>
+            </div>
+          </dl>
+        </section>
+
+        <!-- Organization Management Inspector -->
+        <section id="inspector-org" class="inspector-panel" hidden>
+          <dl class="insp-specs">
+            <div class="insp-spec-row">
+              <dt>当前组织</dt>
+              <dd id="insp-org-name"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>我的角色</dt>
+              <dd id="insp-org-role"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>成员数</dt>
+              <dd id="insp-org-members" class="mono"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>已登记设备</dt>
+              <dd id="insp-org-devices" class="mono"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>在线可连</dt>
+              <dd id="insp-org-online" class="mono"></dd>
+            </div>
+            <div class="insp-spec-row">
+              <dt>会话边界</dt>
+              <dd>实时信令复查</dd>
+            </div>
+          </dl>
         </section>
       </div>
-    </div>
+
+      <footer class="inspector-footer">
+        <span class="mono">WebRTC · 120 FPS</span>
+        <span>收件箱隔离</span>
+      </footer>
+    </aside>
   </main>
 
-  <!-- Active Remote Control Session (100% Zero-Chrome Canvas + Parsec Micro-Jewel HUD) -->
+  <!-- Active Remote Control Session (100% Zero-Chrome Canvas + Micro-Jewel HUD) -->
   <main id="session" data-dock="top-center" hidden>
     <button type="button" id="reveal" aria-label="显示工具栏" title="显示工具栏"></button>
 
