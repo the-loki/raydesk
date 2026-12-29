@@ -1,90 +1,27 @@
 """Real browser, server and isolated Linux desktop. Run inside the test image."""
-from contextlib import contextmanager
 from pathlib import Path
-import os
-import socket
 import subprocess as sp
 import tempfile
-import time
-import secrets
 import sys
-from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-BIN = Path(os.getenv("BIN", "target/debug"))
-ART = Path("target/qa")
-ART.mkdir(parents=True, exist_ok=True)
-
-
-@contextmanager
-def process(*args, env=None, **kwargs):
-    p = sp.Popen(args, env={**os.environ, **(env or {})}, **kwargs)
-    try:
-        yield p
-    finally:
-        if p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(5)
-            except sp.TimeoutExpired:
-                p.kill()
-                p.wait()
-
-
-def wait_for(condition, timeout=10):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if value := condition():
-            return value
-        time.sleep(0.05)
-    raise TimeoutError(f"condition timed out in {timeout}s")
-
-
-@contextmanager
-def server(work, env=None):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        addr = s.getsockname()
-    with process(BIN / "raydesk-server", env={
-        "RAYDESK_LISTEN": f"{addr[0]}:{addr[1]}", "RAYDESK_DB": str(work / "db"),
-        **(env or {})
-    }) as service:
-        def ready():
-            assert service.poll() is None
-            with socket.socket() as probe:
-                return probe.connect_ex(addr) == 0
-        wait_for(ready)
-        yield f"http://{addr[0]}:{addr[1]}"
-
-
-@contextmanager
-def network(work):
-    if "--relay" not in sys.argv:
-        yield {}
-        return
-    ip=socket.gethostbyname(socket.gethostname())
-    secret=secrets.token_hex(32)
-    with (ART/"turn.log").open("w") as log, process("turnserver","-n","--no-cli",
-        "--no-tls","--no-dtls","--no-multicast-peers","--use-auth-secret","--realm=raydesk.test",
-        "--static-auth-secret="+secret,"-L",ip,"-E",ip,"--pidfile="+str(work/"turn.pid"),
-        "--log-file=stdout","--relay-threads=2","--min-port=49200","--max-port=49249",
-        stdout=log,stderr=sp.STDOUT) as turn:
-        def ready():
-            assert turn.poll() is None
-            with socket.socket() as check:
-                return check.connect_ex((ip,3478)) == 0
-        wait_for(ready)
-        yield {"RAYDESK_ICE":f"turn:{ip}:3478?transport=udp","RAYDESK_TURN_SECRET":secret,"RAYDESK_RELAY_ONLY":"1"}
-
-
-def verify_assets(url, context=None):
-    for asset in sorted(Path("web").iterdir()):
-        if asset.name.startswith(".") or not asset.is_file():
-            continue
-        path = "/" if asset.name == "index.html" else "/" + asset.name
-        with urlopen(url + path, context=context, timeout=3) as response:
-            assert response.read() == asset.read_bytes(), f"Outdated web asset at {path}"
+from harness import (
+    ART,
+    BIN,
+    DEFAULT_PASSWORD,
+    check_drag,
+    check_final_pointer,
+    check_wheel,
+    free_port,
+    host,
+    network,
+    pair_host,
+    process,
+    server,
+    verify_assets,
+    wait_for,
+)
 
 
 def enroll(page, url):
@@ -92,12 +29,12 @@ def enroll(page, url):
     page.screenshot(path=ART / "login.png")
     page.get_by_role("button", name="注册账号").click(timeout=3000)
     page.get_by_label("用户名", exact=True).fill("alice")
-    page.get_by_label("密码", exact=True).fill("test-passphrase-long")
+    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
     page.get_by_role("button", name="创建账号").click()
     expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
     page.get_by_role("button", name="退出登录").click()
     page.get_by_label("用户名", exact=True).fill("alice")
-    page.get_by_label("密码", exact=True).fill("test-passphrase-long")
+    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
     page.get_by_role("button", name="登录", exact=True).click()
     page.get_by_role("button", name="添加设备").first.click()
     expect(page.get_by_label("配对码",exact=True)).to_be_visible()
@@ -105,21 +42,6 @@ def enroll(page, url):
     assert len(code)>=32
     page.keyboard.press("Escape")
     return code
-
-
-def pair_host(work, url, code):
-    config = work/"machine.json"
-    app = [BIN / "raydesk-host","--config",config]
-    sp.run([*app, "pair", "--server", url, "--name", "Studio Linux"], input=code+"\n", text=True, check=True)
-    assert config.stat().st_mode & 0o077 == 0
-    return app
-
-
-@contextmanager
-def host(work, url, code, extra=(), log=None, env=None):
-    app=pair_host(work,url,code)
-    with process(*app, "run", "--unattended", "--inbox", work/"inbox", *extra, stderr=log, env=env) as host_process:
-        yield host_process
 
 
 def pixel(page, channel):
@@ -413,17 +335,6 @@ def delayed_wheel(page,work):
     print("Fine pixel scrolling and multi-line wheel events produced three ticks.")
 
 
-def check_wheel(work,x,screen=None):
-    log=work/"buttons"
-    wait_for(lambda:log.read_text(),2)
-    clicks=log.read_text().splitlines()
-    assert len(clicks)==1,clicks
-    kind,px,py=clicks[0].split()
-    assert kind=="ButtonPress" and abs(int(px)-x)<3 and abs(int(py)-300)<3,clicks
-    check_final_pointer(screen)
-    print("Wheel reached the target despite a missing move.")
-
-
 def letterbox(page,work):
     box=page.locator("video").bounding_box()
     assert box["width"] > box["height"]*4/3+40
@@ -453,28 +364,6 @@ def letterbox(page,work):
     edges=[e.split()[0] for e in log.read_text().splitlines()]
     assert edges==["ButtonPress","ButtonPress","ButtonRelease","ButtonRelease"],edges
     print("Both buttons released after a chorded click.")
-
-
-def check_drag(work,screen=None):
-    log=work/"buttons"
-    wait_for(lambda:len(log.read_text().splitlines())>=2,2)
-    clicks=log.read_text().splitlines()
-    assert len(clicks)==2,clicks
-    for line, event, x in zip(clicks,["ButtonPress","ButtonRelease"],[200,400]):
-        kind,px,py=line.split()
-        assert kind==event and abs(int(px)-x)<3 and abs(int(py)-300)<3,clicks
-    check_final_pointer(screen)
-    print("An overtaking pointer preserved the drag endpoints and final position.")
-
-
-def check_final_pointer(screen,x=600):
-    from Xlib import display
-    connection=display.Display(screen)
-    try:
-        root=connection.screen().root
-        wait_for(lambda:abs(root.query_pointer().root_x-x)<3,2)
-    finally:
-        connection.close()
 
 
 def resize_desktop(page):

@@ -8,10 +8,13 @@ import socket
 import subprocess as sp
 import sys
 import tempfile
-import native
 from urllib.request import urlopen
-from browser import ART, BIN, expect, host, pixel, process, sync_playwright, wait_for
-from native import register
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import pixel
+from gpui_driver import launch_gpui
+from harness import ART, BIN, DEFAULT_PASSWORD, host, process, register_host_code, wait_for
 
 url = "http://127.0.0.1:9120"
 transport = os.environ["TURN_TRANSPORT"]
@@ -75,7 +78,7 @@ def viewer(work):
             page.on("websocket",lambda ws:ws.on("framereceived",receive))
             page.goto(url)
             page.get_by_label("用户名",exact=True).fill("alice")
-            page.get_by_label("密码",exact=True).fill("test-passphrase-long")
+            page.get_by_label("密码",exact=True).fill(DEFAULT_PASSWORD)
             page.get_by_role("button",name="登录",exact=True).click()
             page.get_by_role("button",name="连接",exact=True).first.click(timeout=14000)
             pixel(page,2)
@@ -90,19 +93,19 @@ def viewer(work):
         finally:
             browser.close()
     os.environ.update(VK_ICD_FILENAMES="/dev/null", XDG_RUNTIME_DIR=str(work))
-    with native.login(work, url):
+    with launch_gpui(work, url) as drv:
         try:
-            wait_for(lambda: native.pixel(0), 20)
-            native.xdo("mousemove", 540, 420, "click", 1)
-            wait_for(lambda: native.pixel(1))
-            native.xdo("key", "x")
-            wait_for(lambda: native.pixel(0))
-            native.screenshot(f"automatic-{transport}")
+            wait_for(lambda: drv.canvas_has_channel(0), 20)
+            drv.click_canvas()
+            wait_for(lambda: drv.canvas_has_channel(1))
+            drv.xdo("key", "x")
+            wait_for(lambda: drv.canvas_has_channel(0))
+            drv.save_native_screenshot(f"automatic-{transport}")
         except Exception:
-            native.screenshot(f"automatic-{transport}-failure")
+            drv.save_native_screenshot(f"automatic-{transport}-failure")
             raise
-        native.xdo("key", "ctrl+alt+Escape")
-        wait_for(lambda: not native.pixel(0))
+        drv.disconnect_shortcut()
+        wait_for(lambda: not drv.canvas_has_channel(0))
         print("GPUI automatic TURN fallback with", transport, "delivered video and input.")
 
 
@@ -121,7 +124,7 @@ def endpoint(role):
     with process(sys.executable, __file__, "adapter"), tempfile.TemporaryDirectory() as tmp:
         wait_for(ready,12)
         if role == "host":
-            with process(sys.executable,"tests/surface.py"), host(Path(tmp),url,register(url)) as p:
+            with process(sys.executable,"tests/surface.py"), host(Path(tmp),url,register_host_code(url)) as p:
                 Path("/tmp/paired").touch()
                 p.wait(timeout=80)
                 raise RuntimeError("host ended early")

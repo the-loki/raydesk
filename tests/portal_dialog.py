@@ -3,7 +3,7 @@ import os
 import subprocess as sp
 import time
 from PIL import ImageGrab
-from browser import ART, wait_for
+from harness import ART, wait_for
 
 desktop = os.environ["PORTAL_TEST_DESKTOP"]
 display = os.environ["TEST_DISPLAY"]

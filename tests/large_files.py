@@ -3,7 +3,11 @@ import hashlib
 from pathlib import Path
 import sys
 import tempfile
-from browser import enroll, expect, host, network, pixel, process, server, sync_playwright
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import enroll, pixel
+from harness import host, network, process, server
 
 NAME = "大文件.dat"
 

@@ -1,6 +1,4 @@
 """Exercise the packaged deployment from an isolated Linux desktop."""
-from browser import ART, expect, host, pixel, process, sync_playwright, verify_assets, wait_for
-from organizations import button, code
 from pathlib import Path
 import base64
 import hashlib
@@ -11,6 +9,12 @@ import subprocess as sp
 import sys
 import tempfile
 from urllib.request import urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import pixel
+from harness import ART, host, process, verify_assets, wait_for
+from organizations import button, code
 
 url = "https://desk.internal"
 ca = os.environ["SSL_CERT_FILE"] = "/tmp/root.crt"

@@ -1,8 +1,12 @@
 """Verify access changes with two independent browser profiles and a live host."""
-from browser import ART, expect, host, pixel, process, server, sync_playwright
 from pathlib import Path
 import sys
 import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import pixel
+from harness import ART, host, process, server
 
 
 def button(page, name):

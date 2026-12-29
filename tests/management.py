@@ -1,132 +1,104 @@
 """Drive organization and remembered-machine management in the native UI."""
-import subprocess as sp
-import os
-from PIL import ImageGrab
+from pathlib import Path
 import tempfile
 import time
-from browser import BIN, process, server, sync_playwright, wait_for
-from native import screenshot, xdo
-from pathlib import Path
+
+from gpui_driver import GpuiDriver
+from harness import (
+    AccountClient,
+    BIN,
+    DEFAULT_PASSWORD,
+    process,
+    server,
+    wait_for,
+)
 
 
-def click(x, y):
-    xdo("mousemove", "--window", wid, x, y, "click", 1)
-    time.sleep(.35)
-
-
-def read_code():
-    def read():
-        r = sp.run(["xclip", "-selection", "clipboard", "-out"], capture_output=True, timeout=2)
-        return r.stdout.decode().strip() if len(r.stdout.strip()) == 43 else None
-    xdo("key", "ctrl+c")
-    result = wait_for(read, 3)
-    xdo("key", "Escape")
-    return result
-
-
-with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
+with tempfile.TemporaryDirectory() as folder:
     work = Path(folder)
-    with server(work) as url, process(BIN / "raydesk", env={"RAYDESK_SERVER":url, "HOME":folder}) as app:
-        def register(name):
-            api = pw.request.new_context(base_url=url)
-            assert api.post("/api/register", data={"name": name, "password": "test-passphrase-long"}).ok
-            return api
+    with server(work) as url, process(
+        BIN / "raydesk", env={"RAYDESK_SERVER": url, "HOME": folder}
+    ) as app:
+        owner = AccountClient.register(url, "alice")
+        member = AccountClient.register(url, "bobby")
 
-        owner = register("alice")
-        member = register("bobby")
-
-        def orgs():
-            return owner.get("/api/me").json()["orgs"]
-
-        def window():
-            assert app.poll() is None
-            try:
-                return xdo("search", "--onlyvisible", "--name", "^Raydesk$").splitlines()[0]
-            except (sp.CalledProcessError, IndexError):
-                return None
-
-        wid = wait_for(window, 18)
-        xdo("windowfocus", "--sync", wid)
+        drv = GpuiDriver()
+        drv.wait_main_window(app, timeout=18)
         time.sleep(1.5)
-        xdo("type", "alice")
-        xdo("key", "Tab")
-        xdo("type", "test-passphrase-long")
-        xdo("key", "Return")
-        time.sleep(.9)
-        screenshot("home")
-        xdo("key", "ctrl+k")
-        time.sleep(.35)
-        screenshot("command-palette")
-        xdo("key", "Escape")
-        time.sleep(.25)
-        click(722, 31)
-        screenshot("pairing-code")
-        code = read_code()
-        assert owner.post("/api/pair", data={"name":"Laptop","code":code}).ok
+        drv.login_keyboard("alice", DEFAULT_PASSWORD, settle=0.9)
+        drv.save_native_screenshot("home")
+
+        drv.xdo("key", "ctrl+k")
+        time.sleep(0.35)
+        drv.save_native_screenshot("command-palette")
+        drv.xdo("key", "Escape")
+        time.sleep(0.25)
+
+        drv.click_add_device()
+        drv.save_native_screenshot("pairing-code")
+        code = drv.copy_dialog_code()
+        owner.pair_device(code, name="Laptop")
         time.sleep(3.3)
-        screenshot("managed")
-        click(617, 80)
-        xdo("key", "ctrl+a")
-        xdo("type", "Library")
-        xdo("key", "Return")
-        wait_for(lambda: orgs()[0]["devices"][0]["name"] == "Library", 3)
-        click(671, 80)
-        screenshot("forget")
-        click(522, 290)
-        wait_for(lambda: not orgs()[0]["devices"], 3)
+        drv.save_native_screenshot("managed")
+
+        drv.click_device_action("rename", row=0)
+        drv.xdo("key", "ctrl+a")
+        drv.xdo("type", "Library")
+        drv.xdo("key", "Return")
+        wait_for(lambda: owner.orgs()[0]["devices"][0]["name"] == "Library", 3)
+
+        drv.click_device_action("forget", row=0)
+        drv.save_native_screenshot("forget")
+        drv.confirm_modal()
+        wait_for(lambda: not owner.orgs()[0]["devices"], 3)
         print("Native pairing code, rename and removal passed.")
-        click(26, 98)
-        screenshot("organization")
-        click(635, 31)
-        xdo("type", "Graphics")
-        xdo("key", "Return")
-        wait_for(lambda: len(orgs()) == 2, 3)
-        time.sleep(.4)
-        screenshot("created")
-        click(710, 82)
-        invite = read_code()
-        assert member.post("/api/join", data={"code":invite}).ok
+
+        drv.switch_rail_tab("org")
+        drv.save_native_screenshot("organization")
+        drv.click_org_header_action("create")
+        drv.xdo("type", "Graphics")
+        drv.xdo("key", "Return")
+        wait_for(lambda: len(owner.orgs()) == 2, 3)
+        time.sleep(0.4)
+        drv.save_native_screenshot("created")
+
+        drv.click_org_invite()
+        invite = drv.copy_dialog_code()
+        member.join_org(invite)
         time.sleep(3.4)
-        screenshot("members")
-        click(729, 172)
-        click(522, 290)
-        wait_for(lambda: len(orgs()[1]["members"]) == 1, 4)
+        drv.save_native_screenshot("members")
+
+        drv.click_member_remove(row=1)
+        drv.confirm_modal()
+        wait_for(lambda: len(owner.orgs()[1]["members"]) == 1, 4)
         print("Native organization, invitation and revocation passed.")
-        code = member.post("/api/orgs/2/invites").json()["code"]
-        click(723, 31)
-        xdo("type", "--delay", "3", "--", code)
-        xdo("key", "Return")
-        wait_for(lambda: len(orgs()) == 3, 5)
-        assert next(o for o in orgs() if o["id"]==2)["role"]=="member"
+
+        code = member.issue_invite(org_id=2)
+        drv.click_org_header_action("join")
+        drv.xdo("type", "--delay", "3", "--", code)
+        drv.xdo("key", "Return")
+        wait_for(lambda: len(owner.orgs()) == 3, 5)
+        assert next(o for o in owner.orgs() if o["id"] == 2)["role"] == "member"
         print("Native join passed.")
 
-        def signed_out():
-            geo = dict(s.split("=", 1) for s in xdo("getwindowgeometry", "--shell", wid).splitlines() if "=" in s)
-            wx, wy = int(geo["X"]), int(geo["Y"])
-            snap = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
-            for dy in range(280, 440, 4):
-                rgb = snap.getpixel((wx + 390, wy + dy))
-                if rgb[0] < 65 and 75 < rgb[1] < 130 and rgb[2] > 205:
-                    return True
-            return False
+        time.sleep(0.4)
+        drv.switch_rail_tab("password")
+        drv.save_native_screenshot("change-password")
+        new_pass = " new passphrase for alice "
+        drv.xdo("type", DEFAULT_PASSWORD)
+        drv.xdo("key", "Tab")
+        drv.xdo("type", new_pass)
+        drv.xdo("key", "Tab")
+        drv.xdo("type", new_pass)
+        drv.xdo("key", "Return")
+        wait_for(lambda: owner.me_status() == 401, 4)
+        wait_for(drv.is_signed_out, 3)
 
-        time.sleep(.4)
-        click(26, 433)
-        screenshot("change-password")
-        new=" new passphrase for alice "
-        xdo("type", "test-passphrase-long")
-        xdo("key", "Tab")
-        xdo("type", new)
-        xdo("key", "Tab")
-        xdo("type", new)
-        xdo("key", "Return")
-        wait_for(lambda: owner.get("/api/me").status == 401, 4)
-        wait_for(signed_out, 3)
-        xdo("type", new)
-        xdo("key", "Return")
-        wait_for(lambda: not signed_out(), 4)
-        assert owner.post("/api/login",data={"name":"alice","password":new}).ok
-        assert len(orgs()) == 3
-        assert owner.post("/api/password",data={"currentPassword":new,"newPassword":"replaced passphrase"}).ok
-        wait_for(signed_out, 6)
+        drv.xdo("type", new_pass)
+        drv.xdo("key", "Return")
+        wait_for(lambda: not drv.is_signed_out(), 4)
+        owner = AccountClient.login(url, "alice", new_pass)
+        assert len(owner.orgs()) == 3
+        owner.change_password(new_pass, "replaced passphrase")
+        wait_for(drv.is_signed_out, 6)
         print("Native password change, re-login and logout from another controller passed.")

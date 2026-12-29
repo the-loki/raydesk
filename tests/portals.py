@@ -6,8 +6,10 @@ import sys
 import tempfile
 import time
 
-from browser import ART, exchange_clipboard, exchange_files, expect, host, process, server, pixel, wait_for, sync_playwright
-from native import register
+from playwright.sync_api import expect, sync_playwright
+
+from browser import exchange_clipboard, exchange_files, pixel
+from harness import ART, DEFAULT_PASSWORD, host, process, register_host_code, server, wait_for
 from portal_dialog import choose, desktop, xdo
 
 
@@ -21,14 +23,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             time.sleep(.5)
             xdo("mousemove", 520, 507, "key", "Escape")
             time.sleep(.6)
-        with host(work, url, register(url)):
+        with host(work, url, register_host_code(url)):
             browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True,
                 env={k:v for k,v in os.environ.items() if k != "WAYLAND_DISPLAY"})
             try:
                 page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
                 page.goto(url)
                 page.get_by_label("用户名", exact=True).fill("alice")
-                page.get_by_label("密码", exact=True).fill("test-passphrase-long")
+                page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
                 page.get_by_role("button", name="登录", exact=True).click()
                 connect = page.get_by_role("button", name="连接", exact=True).first
                 disconnect = page.get_by_role("button", name="断开", exact=True)

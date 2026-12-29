@@ -1,13 +1,15 @@
 """Use one enrolled Xfce desktop from Chromium and then a fresh GPUI profile."""
 import os
-from pathlib import Path
-import time
 import subprocess as sp
+import time
 
-from PIL import ImageGrab
+from playwright.sync_api import expect
 
-from browser import ART, expect, process, wait_for
-from native import login, xdo
+from gpui_driver import launch_gpui, window_size_for_canvas, xdo
+from harness import ART, wait_for, x11_display
+
+HANDOFF_CANVAS_SIZE = (1572, 900)
+REMOTE_DESKTOP_SIZE = (1280, 900)
 
 name = "工作站操作说明.txt"
 notes = """Raydesk  /  Studio Linux
@@ -30,65 +32,83 @@ notes = """Raydesk  /  Studio Linux
 
 
 def upload(page, work, note, editor, desktop):
-    xdo("windowsize",editor,824,592,"windowmove",editor,158,102)
+    xdo("windowsize", editor, 824, 592, "windowmove", editor, 158, 102)
     page.wait_for_timeout(400)
     page.locator("video").click()
     page.keyboard.press("Control+a")
-    page.evaluate("""text=>{
+    page.evaluate(
+        """text=>{
       const data = new DataTransfer()
       data.setData('text/plain',text)
       document.querySelector('video').dispatchEvent(new ClipboardEvent(
           'paste', {bubbles:true, cancelable:true, clipboardData:data}))
-    }""", notes)
+    }""",
+        notes,
+    )
     page.wait_for_timeout(500)
     page.keyboard.press("Control+s")
     wait_for(lambda: note.read_text().rstrip("\n") == notes)
     page.get_by_role("button", name="文件", exact=True).click()
-    page.get_by_label("发送文件", exact=True).set_input_files({
-        "name":name, "mimeType":"text/plain", "buffer":notes.encode()})
-    target = work/"inbox"/name
-    expect(page.get_by_role("button", name="下载 "+name)).to_be_enabled()
+    page.get_by_label("发送文件", exact=True).set_input_files(
+        {"name": name, "mimeType": "text/plain", "buffer": notes.encode()}
+    )
+    target = work / "inbox" / name
+    expect(page.get_by_role("button", name="下载 " + name)).to_be_enabled()
     assert target.read_bytes() == notes.encode()
     page.set_viewport_size(dict(width=1640, height=960))
-    page.mouse.move(140,30)
+    page.mouse.move(140, 30)
     page.wait_for_timeout(1000)
-    page.screenshot(path=ART/f"{desktop}-handoff-browser.png")
+    page.screenshot(path=ART / f"{desktop}-handoff-browser.png")
 
 
 def resume(url, work, note, desktop):
-    profile = work/"controller"
+    profile = work / "controller"
     profile.mkdir()
     local = ":92"
+    win_w, win_h = window_size_for_canvas(*HANDOFF_CANVAS_SIZE)
     original = os.environ.copy()
     try:
-        with process("Xvfb",local,"-screen","0","1572x926x24","-nolisten","tcp"):
-            wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-            os.environ.update(DISPLAY=local, VK_ICD_FILENAMES="/dev/null", EXPECT_XSHM="pixmap",
-                              XDG_CONFIG_HOME=str(profile/"config"), XDG_CACHE_HOME=str(profile/"cache"))
-            with login(profile,url,connect=False) as wid:
-                xdo("windowmove",wid,0,0,"windowsize","--sync",wid,1572,926)
-                xdo("key","Return")
-                wait_for(lambda:"X11 direct decode 1280x900" in (profile/"viewer.log").read_text(),15)
-                xdo("mousemove","--window",wid,1422,13,"click",1)
-                time.sleep(1)
-                xdo("mousemove","--window",wid,1526,126,"click",1)
-                received = profile/"Raydesk"/name
+        with x11_display(local, f"{win_w}x{win_h}x24"):
+            os.environ.update(
+                DISPLAY=local,
+                VK_ICD_FILENAMES="/dev/null",
+                EXPECT_XSHM="pixmap",
+                XDG_CONFIG_HOME=str(profile / "config"),
+                XDG_CACHE_HOME=str(profile / "cache"),
+            )
+            with launch_gpui(profile, url, connect=False) as drv:
+                drv.resize_for_canvas(*HANDOFF_CANVAS_SIZE, move_to=(0, 0))
+                drv.connect_first_keyboard()
+                wait_for(
+                    lambda: "X11 direct decode 1280x900" in (profile / "viewer.log").read_text(),
+                    15,
+                )
+                drv.toggle_session_files(pause=1.0)
+                drv.download_inbox_row(0)
+                received = profile / "Raydesk" / name
                 wait_for(received.exists)
-                assert received.read_bytes()==notes.encode()
-                xdo("mousemove","--window",wid,550,410,"click",1)
-                xdo("key","ctrl+End","Return")
-                edit="  • GPUI      已下载文件并完成核对"
-                sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],
-                       input=edit.encode(), stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
-                xdo("key","ctrl+v")
-                time.sleep(.6)
-                xdo("key","ctrl+s")
-                wait_for(lambda:note.read_text().rstrip("\n")==notes+"\n"+edit)
-                xdo("mousemove","--window",wid,1170,760)
+                assert received.read_bytes() == notes.encode()
+                drv.click_canvas(0.35, 0.43, source_size=REMOTE_DESKTOP_SIZE)
+                drv.xdo("key", "ctrl+End", "Return")
+                edit = "  • GPUI      已下载文件并完成核对"
+                sp.run(
+                    ["xclip", "-selection", "clipboard", "-in", "-target", "UTF8_STRING"],
+                    input=edit.encode(),
+                    stdout=sp.DEVNULL,
+                    stderr=sp.DEVNULL,
+                    check=True,
+                )
+                drv.xdo("key", "ctrl+v")
+                time.sleep(0.6)
+                drv.xdo("key", "ctrl+s")
+                wait_for(lambda: note.read_text().rstrip("\n") == notes + "\n" + edit)
+                drv.move_point(*drv.canvas_point(0.8, 0.82, source_size=REMOTE_DESKTOP_SIZE))
                 time.sleep(4.4)
-                ImageGrab.grab(xdisplay=local).save(ART/f"{desktop}-handoff-native.png")
-                xdo("key","ctrl+shift+F12")
-                print("GPUI resumed the enrolled browser desktop, retrieved its upload and saved a new edit.")
+                drv.capture(ART / f"{desktop}-handoff-native.png")
+                drv.disconnect_shortcut(desktop="GNOME")
+                print(
+                    "GPUI resumed the enrolled browser desktop, retrieved its upload and saved a new edit."
+                )
     finally:
         os.environ.clear()
         os.environ.update(original)

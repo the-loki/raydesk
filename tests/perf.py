@@ -1,18 +1,38 @@
 """Measure the whole session. All displays and files live in the container."""
-from browser import ART, BIN, host, network, process, server, wait_for, expect, sync_playwright
-from native import register
-from usage import CpuLoad, Usage, named, udp_receive_drops
-from results import summary, capture_rates, decoder_rates
-from pathlib import Path
-from contextlib import closing, nullcontext, contextmanager
+from contextlib import contextmanager, nullcontext
 from fractions import Fraction
+from pathlib import Path
 import json
 import os
 import re
+import subprocess as sp
 import sys
 import tempfile
 import time
-import subprocess as sp
+
+from playwright.sync_api import expect, sync_playwright
+
+from gpui_driver import (
+    GpuiDriver,
+    SESSION_BAR_HEIGHT,
+    direct_surface_bounds,
+    window_size_for_canvas,
+)
+from harness import (
+    ART,
+    BIN,
+    DEFAULT_PASSWORD,
+    host,
+    network,
+    process,
+    register_host_code,
+    server,
+    sway_compositor,
+    wait_for,
+    x11_display,
+)
+from results import capture_rates, decoder_rates, summary
+from usage import CpuLoad, Usage, named, udp_receive_drops
 
 COUNT=int(os.getenv("SAMPLES","100"))
 DEFAULT_HZ=240 if int(os.getenv("FPS","60"))>60 else 120
@@ -81,18 +101,23 @@ class BackgroundFile:
         page.get_by_role("button",name="关闭工具面板").click()
         page.locator("video").focus()
 
-    def desktop(self,xdo,env):
+    def desktop(self, drv, env):
         if self.download:
-            xdo("mousemove",WIDTH-150,13,"click",1)
-            time.sleep(.5)
-            self.started=time.time()
-            xdo("mousemove",WIDTH-46,126,"mousedown",1,"mouseup",1)
-            xdo("mousemove",WIDTH-150,13,"mousedown",1,"mouseup",1)
+            drv.toggle_session_files(pause=0.5)
+            self.started = time.time()
+            drv.download_inbox_row(0)
+            drv.toggle_session_files(pause=0)
         else:
-            sp.run(["xclip","-selection","clipboard","-in","-target","text/uri-list"],
-                input=(self.source.as_uri()+"\r\n").encode(),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
-            self.started=time.time()
-            xdo("key","ctrl+v")
+            sp.run(
+                ["xclip", "-selection", "clipboard", "-in", "-target", "text/uri-list"],
+                input=(self.source.as_uri() + "\r\n").encode(),
+                env=env,
+                stdout=sp.DEVNULL,
+                stderr=sp.DEVNULL,
+                check=True,
+            )
+            self.started = time.time()
+            drv.xdo("key", "ctrl+v")
 
     def verify(self,data):
         wait_for(self.dest.exists,60)
@@ -115,19 +140,11 @@ def media_counters(page):
 
 
 @contextmanager
-def viewer_screen(env,extra):
-    high="--xorg120" in sys.argv
+def viewer_screen(env, extra):
+    high = "--xorg120" in sys.argv
     if high:
-        assert SIZE=="1920x1080"
-        server=process("/usr/lib/xorg/Xorg",":92","-config","virtual-120.conf","-noreset","-nolisten","tcp",
-                       env={"XDG_DATA_HOME":"/tmp/virtual-xorg"})
-    else:
-        server=process("Xvfb",":92","-screen","0",f"{WIDTH}x{HEIGHT+extra}x24","-nolisten","tcp")
-    with server:
-        wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
-        if high:
-            modes=sp.check_output(["xrandr","--current"],env=env,text=True)
-            assert re.search(r"1920x1270.*\b120\.00\*",modes), "Expected active 120 Hz Xorg mode"
+        assert SIZE == "1920x1080"
+    with x11_display(":92", f"{WIDTH}x{HEIGHT + extra}x24", high_hz=high, env=env):
         yield "Xorg 120 Hz" if high else "Xvfb"
 
 
@@ -205,78 +222,74 @@ def browser(url,transfer):
         return data
 
 @contextmanager
-def controller_desktop(work,env):
+def controller_desktop(work, env):
     if not SWAY_VIEWER:
         yield env
         return
-    config=work/"sway.conf"
-    config.write_text(f"""xwayland disable
-default_border none
-output * mode {WIDTH}x{HEIGHT+26}
-seat seat0 hide_cursor 0
-focus_follows_mouse no
-""")
-    with process("sway","--unsupported-gpu","-c",str(config),env={
-            **env,"WLR_BACKENDS":"x11","WLR_RENDERER":"pixman","WLR_LIBINPUT_NO_DEVICES":"1"}) as compositor:
-        def socket():
-            assert compositor.poll() is None
-            return next((s.name for s in work.glob("wayland-*") if s.is_socket()),None)
-        yield {**env,"DISPLAY":"","WAYLAND_DISPLAY":wait_for(socket),
-               "XDG_SESSION_TYPE":"wayland","XDG_CURRENT_DESKTOP":"sway"}
+    win_w, win_h = window_size_for_canvas(WIDTH, HEIGHT)
+    with sway_compositor(work, ":92", win_w, win_h, env=env) as wl_env:
+        yield wl_env
 
 
-def native(url,work,transfer):
-    env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
+def native(url, work, transfer):
+    env = {
+        **os.environ,
+        "DISPLAY": ":92",
+        "XDG_RUNTIME_DIR": str(work),
+        "RAYDESK_SERVER": url,
+        "HOME": str(work),
+        "RAYDESK_RENDER_LOG": "1",
+    }
     if "--vulkan" not in sys.argv and not SWAY_VIEWER:
-        env["VK_ICD_FILENAMES"]="/dev/null"
-    with viewer_screen(env,26) as screen:
-        log=work/"viewer.log"
-        with controller_desktop(work,env) as desktop,log.open("w") as stream,process(BIN/"raydesk",env=desktop,stderr=stream) as controller:
-            def xdo(*args):
-                return sp.run(["xdotool",*map(str,args)],env=env,text=True,stdout=sp.PIPE,stderr=sp.DEVNULL).stdout.strip()
-            def window():
-                assert controller.poll() is None
-                if SWAY_VIEWER:
-                    from Xlib.display import Display
-                    with closing(Display(":92")) as d:
-                        return next((w.id for w in d.screen().root.query_tree().children
-                                     if w.get_geometry().width==WIDTH),None)
-                return xdo("search","--onlyvisible","--name","^Raydesk$")
-            wid=wait_for(window,15)
-            xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+26,"windowfocus",wid)
-            time.sleep(1.4 if SWAY_VIEWER else .5)
+        env["VK_ICD_FILENAMES"] = "/dev/null"
+    win_w, win_h = window_size_for_canvas(WIDTH, HEIGHT)
+    with viewer_screen(env, SESSION_BAR_HEIGHT) as screen:
+        log = work / "viewer.log"
+        with controller_desktop(work, env) as desktop, log.open("w") as stream, process(
+            BIN / "raydesk", env=desktop, stderr=stream
+        ) as controller:
+            drv = GpuiDriver(display=":92", size=(win_w, win_h))
+            wid = drv.wait_main_window(
+                controller,
+                timeout=15,
+                compositor_exact_width=WIDTH if SWAY_VIEWER else None,
+                focus=False,
+            )
+            drv.wid = wid
+            drv.resize_window(win_w, win_h, move_to=(0, 0), sync=False)
+            drv.xdo("windowfocus", wid)
+            time.sleep(1.4 if SWAY_VIEWER else 0.5)
             if SWAY_VIEWER:
-                socket,=work.glob("sway-ipc.*.sock")
-                output,=json.loads(sp.check_output(["swaymsg","-s",socket,"-r","-t","get_outputs"],env=env))
-                mode=output["current_mode"]
-                assert (mode["width"],mode["height"])==(WIDTH,HEIGHT+26)
-            xdo("type","alice")
-            xdo("key","Tab")
-            xdo("type","test-passphrase-long")
-            xdo("key","Return")
+                (socket,) = work.glob("sway-ipc.*.sock")
+                (output,) = json.loads(
+                    sp.check_output(["swaymsg", "-s", socket, "-r", "-t", "get_outputs"], env=env)
+                )
+                mode = output["current_mode"]
+                assert (mode["width"], mode["height"]) == (win_w, win_h)
+            drv.login_keyboard("alice", DEFAULT_PASSWORD, settle=0)
             # Wait for the actual enabled Connect button, including under delayed signaling.
-            from Xlib import X, display
-            d=display.Display(":92")
-            def can_connect():
-                p=d.screen().root.get_image(WIDTH-54,80,1,1,X.ZPixmap,0xffffffff).data
-                return p[0]>190 and p[1]<125 and p[2]<80
             try:
-                wait_for(can_connect,15)
+                drv.wait_connect_ready(row=0, timeout=15)
             except TimeoutError:
-                from PIL import ImageGrab
-                ImageGrab.grab(xdisplay=":92").save(ART/"controller-login-failed.png")
+                drv.capture(ART / "controller-login-failed.png")
                 raise
-            finally:
-                d.close()
-            if SCALED:xdo("windowsize","--sync",wid,WIDTH//2,HEIGHT//2+88)
-            if WINDOW:xdo("windowsize","--sync",wid,1040,712)
-            xdo("key","Return")
+            if SCALED:
+                drv.resize_window(WIDTH // 2, HEIGHT // 2 + 88)
+            if WINDOW:
+                drv.resize_window(1040, 712)
+            drv.connect_first_keyboard()
             if PORTAL:
                 from portal_dialog import choose
+
                 choose(True)
-            slow="--slow-display" in sys.argv
-            with process(sys.executable, "tests/perf/slow_display.py",env=env) if slow else nullcontext():
-                data=observe("native",controller.pid,lambda:transfer.desktop(xdo,env) if transfer else None)
+            slow = "--slow-display" in sys.argv
+            with process(sys.executable, "tests/perf/slow_display.py", env=env) if slow else nullcontext():
+                data = observe(
+                    "native",
+                    controller.pid,
+                    lambda: transfer.desktop(drv, env) if transfer else None,
+                    window_size=drv.size,
+                )
             if SWAY_VIEWER:
                 data["swayRefreshHz"]=mode["refresh"]/1000
             if SWAY_VIEWER or "--xorg120" in sys.argv:
@@ -344,7 +357,7 @@ def finish_usage(usage):
     return {role:measurement.report() for role,measurement in usage.items()}
 
 
-def observe(name,pid=None,begin=None,measured_page=None):
+def observe(name,pid=None,begin=None,measured_page=None,window_size=None):
     from Xlib import X, XK, display
     from Xlib.ext import xtest
     from PIL import ImageGrab
@@ -361,7 +374,13 @@ def observe(name,pid=None,begin=None,measured_page=None):
         for y in range(500):
             run=run+1 if data[y*4+2]>180 and data[y*4+1]<75 else 0
             if run==128:return y-run+1
-    top=77 if WINDOW else 57 if SCALED else 26 if pid else wait_for(browser_top)
+    top=(
+        direct_surface_bounds(*window_size, source_size=(WIDTH, HEIGHT))[1]
+        if (pid and window_size)
+        else SESSION_BAR_HEIGHT
+        if pid
+        else wait_for(browser_top)
+    )
     line=top+52//divisor
     pos=52//divisor*4
     stamp_offsets=[(216+i*48)//divisor*4+1 for i in range(12)]
@@ -521,7 +540,7 @@ def main():
         if SCALED or WINDOW:assert viewer=="native" and not (transfer or IDLE)
         assert not (SCALED and WINDOW)
         with network(work) as net,server(work,net) as url:
-            code=register(url)
+            code=register_host_code(url)
             scene = {"SOURCE_HZ":str(SOURCE_HZ)}
             if POINTER:
                 assert viewer=="native" or "--headed" in sys.argv

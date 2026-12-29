@@ -3,8 +3,11 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
-from browser import (ART, enroll, expect, host, network, pixel, process, server,
-                     sync_playwright, exchange_files, delayed_drag, delayed_wheel, letterbox)
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import delayed_drag, delayed_wheel, enroll, exchange_files, letterbox, pixel
+from harness import ART, host, network, process, server
 
 
 def control(page, work):

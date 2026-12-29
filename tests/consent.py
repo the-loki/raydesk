@@ -4,7 +4,11 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
-from browser import enroll, expect, pair_host, pixel, process, server, sync_playwright, wait_for
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import enroll, pixel
+from harness import pair_host, process, server, wait_for
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

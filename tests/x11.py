@@ -5,8 +5,20 @@ import subprocess as sp
 import sys
 import time
 from PIL import ImageGrab
-from browser import ART, enroll, expect, host, network, process, server, sync_playwright, wait_for
-from native import login, register, xdo
+from playwright.sync_api import expect, sync_playwright
+
+from browser import enroll
+from gpui_driver import is_dominant_channel, launch_gpui, xdo
+from harness import (
+    ART,
+    host,
+    network,
+    process,
+    register_host_code,
+    server,
+    wait_for,
+    x11_display,
+)
 
 desktop = sys.argv[1]
 work = Path.home()
@@ -109,33 +121,42 @@ def web(url):
 
 
 def native(url):
-    code=register(url)
-    local=os.environ["DISPLAY"]
-    os.environ["VK_ICD_FILENAMES"]="/dev/null"
-    with process("Xvfb",":91","-screen","0","800x600x24","-nolisten","tcp"):
-        wait_for(lambda:Path("/tmp/.X11-unix/X91").exists())
-        os.environ["DISPLAY"]=":91"
-        with process(sys.executable,"tests/surface.py",env={"TEST_PASTED":str(work/"paste")}),host(work,url,code):
-            os.environ["DISPLAY"]=local
-            with login(work,url) as wid:
-                xdo("windowactivate","--sync",wid)
+    code = register_host_code(url)
+    local = os.environ["DISPLAY"]
+    os.environ["VK_ICD_FILENAMES"] = "/dev/null"
+    with x11_display(":91", "800x600x24"):
+        os.environ["DISPLAY"] = ":91"
+        with process(
+            sys.executable, "tests/surface.py", env={"TEST_PASTED": str(work / "paste")}
+        ), host(work, url, code):
+            os.environ["DISPLAY"] = local
+            with launch_gpui(work, url) as drv:
+                drv.xdo("windowactivate", "--sync", drv.wid)
+                probe = drv.canvas_point(0.4, 0.6)
+
                 def color(channel):
-                    rgb=ImageGrab.grab(xdisplay=local).getpixel((600,500))
-                    return rgb[channel]>150 and max(rgb[(channel+1)%3],rgb[(channel+2)%3])<125
-                wait_for(lambda:color(2),12)
-                ImageGrab.grab(xdisplay=local).save(ART/f"{desktop}-gpui.png")
-                xdo("mousemove","--window",wid,520,385,"click",1)
-                wait_for(lambda:color(1),4)
-                xdo("key","x")
-                wait_for(lambda:color(0),4)
-                text=("GPUI "+desktop+" 复制粘贴").encode()
-                sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],input=text,
-                       check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-                xdo("key","ctrl+v")
-                wait_for(lambda:(work/"paste").exists() and (work/"paste").read_bytes()==text)
-                xdo("key","ctrl+shift+F12")
-                wait_for(lambda:not color(0),4)
-                print(desktop,wm,"GPUI click, keyboard, clipboard paste and disconnect passed.")
+                    rgb = drv.window_pixel(*probe)
+                    return is_dominant_channel(rgb, channel, high=150, low=125)
+
+                wait_for(lambda: color(2), 12)
+                drv.capture(ART / f"{desktop}-gpui.png")
+                drv.click_canvas()
+                wait_for(lambda: color(1), 4)
+                drv.xdo("key", "x")
+                wait_for(lambda: color(0), 4)
+                text = ("GPUI " + desktop + " 复制粘贴").encode()
+                sp.run(
+                    ["xclip", "-selection", "clipboard", "-in", "-target", "UTF8_STRING"],
+                    input=text,
+                    check=True,
+                    stdout=sp.DEVNULL,
+                    stderr=sp.DEVNULL,
+                )
+                drv.xdo("key", "ctrl+v")
+                wait_for(lambda: (work / "paste").exists() and (work / "paste").read_bytes() == text)
+                drv.disconnect_shortcut(desktop="GNOME")
+                wait_for(lambda: not color(0), 4)
+                print(desktop, wm, "GPUI click, keyboard, clipboard paste and disconnect passed.")
 
 
 with process(session) as environment:

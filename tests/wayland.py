@@ -1,8 +1,12 @@
-from browser import ART, server,host,process,network,enroll,exchange_clipboard,pixel,sync_playwright,expect,wait_for
 import os
 from pathlib import Path
 import sys
 import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import enroll, exchange_clipboard, pixel
+from harness import ART, host, network, process, server, wait_for
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     work=Path(tmp)

@@ -7,7 +7,10 @@ import sys
 import tempfile
 
 from PIL import Image
-from browser import enroll, expect, host, network, pixel, process, server, sync_playwright, wait_for
+from playwright.sync_api import expect, sync_playwright
+
+from browser import enroll, pixel
+from harness import host, network, process, server, wait_for, x11_display
 
 
 def read(fmt, env=None):
@@ -106,8 +109,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     work = Path(directory)
     viewer = {**os.environ, "DISPLAY": ":92"}
     assert os.environ["DISPLAY"] != viewer["DISPLAY"]
-    with process("Xvfb", ":92", "-screen", "0", "1480x980x24", "-nolisten", "tcp"):
-        wait_for(lambda: Path("/tmp/.X11-unix/X92").exists())
+    with x11_display(":92", "1480x980x24"):
         with network(work) as ice, server(work, ice) as url:
             if "--firefox" in sys.argv:
                 browser = pw.firefox.launch(headless=False, env=viewer)
