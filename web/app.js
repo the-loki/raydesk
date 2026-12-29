@@ -3,6 +3,37 @@ import {connect} from './session.js'
 export const $ = id => document.getElementById(id)
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
+const THEME_KEY = 'raydesk-theme'
+
+function readSavedTheme() {
+    try {
+        const saved = localStorage.getItem(THEME_KEY)
+        if (saved === 'dark' || saved === 'light') return saved
+    } catch {}
+    return 'light'
+}
+
+function applyTheme(theme, persist = false) {
+    document.documentElement.dataset.theme = theme
+    if (persist) {
+        try {
+            localStorage.setItem(THEME_KEY, theme)
+        } catch {}
+    }
+}
+
+function toggleTheme() {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+    applyTheme(next, true)
+    if (!$('session').hidden) {
+        $('screen').focus({preventScroll: true})
+    }
+}
+
+applyTheme(readSavedTheme())
+for (const btn of document.querySelectorAll('.theme-toggle')) {
+    btn.addEventListener('click', toggleTheme)
+}
 
 let toastTimer
 export function notice(message) {
@@ -72,15 +103,10 @@ let registration = false
 function authMode(signup) {
     registration = signup
     setAuthError('')
-    $('auth-title').textContent = signup ? '创建 Raydesk 账号' : '登录 Raydesk'
-    $('auth-subtitle').textContent = signup
-        ? '创建账号并加入或管理你的组织被控机'
-        : '连接并操作已授权组织内的被控机'
+    $('auth-title').textContent = signup ? '创建账号' : '登录 Raydesk'
     $('signup-label').hidden = !signup
     $('password').autocomplete = signup ? 'new-password' : 'current-password'
     $('password').minLength = signup ? 12 : 1
-    $('password').placeholder = signup ? '至少 12 个字符' : '输入密码'
-    $('password-hint').textContent = signup ? '至少 12 个字符' : '输入账号密码'
     $('submit').textContent = signup ? '创建账号' : '登录'
     $('switch-note').textContent = signup ? '已有账号？' : '还没有账号？'
     $('switch-auth').textContent = signup ? '返回登录' : '注册账号'
@@ -144,34 +170,6 @@ function startSession(device, orgId) {
     }, notice)
 }
 
-function renderOrgRail() {
-    if (!profile) return
-    $('org-count-badge').textContent = String(profile.orgs.length)
-    const activeId = $('org').value
-    $('org-list').replaceChildren(...profile.orgs.map(org => {
-        const idle = org.devices.filter(d => d.online && !d.busy).length
-        const anyOnline = org.devices.some(d => d.online)
-        const anyBusy = org.devices.some(d => d.online && d.busy)
-        const dotClass = idle > 0 ? 'dot-online' : anyBusy || anyOnline ? 'dot-warning' : 'dot-offline'
-
-        const btn = element('button', '', 'org-item')
-        btn.type = 'button'
-        const isCurrent = String(org.id) === activeId
-        btn.setAttribute('aria-current', String(isCurrent))
-        btn.setAttribute('aria-label', `切换至组织 ${org.name}（${idle}/${org.devices.length} 空闲）`)
-
-        const left = element('span', '', 'org-item-left')
-        left.append(element('span', '', 'dot ' + dotClass), element('span', org.name, 'org-item-name'))
-        const count = element('span', `${idle}/${org.devices.length}`, 'org-count mono')
-        btn.append(left, count)
-        btn.onclick = () => {
-            $('org').value = String(org.id)
-            show(team)
-        }
-        return btn
-    }))
-}
-
 async function refresh(select) {
     const request = ++refreshNumber
     const next = await api('session') || null
@@ -184,7 +182,6 @@ async function refresh(select) {
         document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close())
         $('devices').replaceChildren()
         $('people').replaceChildren()
-        $('org-list').replaceChildren()
         team = false
         return
     }
@@ -200,18 +197,25 @@ function show(manage) {
     team = manage
     $('fleet').hidden = team
     $('team').hidden = !team
+    $('fleet-title').hidden = team
+    $('team-title').hidden = !team
+    $('fleet-stats').hidden = team
+    $('team-role-badge').hidden = !team
+    $('fleet-actions').hidden = team
+    $('team-actions').hidden = !team
     for (const [id, selected] of [['devices-tab', !team], ['org-tab', team]]) {
         $(id).classList.toggle('selected', selected)
         $(id).setAttribute('aria-pressed', String(selected))
     }
-    renderOrgRail()
     const org = currentOrg()
     if (!org) return
-    $('account-role').textContent = org.role === 'owner' ? '组织所有者' : '组织成员'
+    const roleLabel = org.role === 'owner' ? '所有者' : '成员'
+    $('account-role').textContent = roleLabel
+    $('avatar-badge').title = `${profile.name} · ${roleLabel}`
     ;(team ? showMembers : showDevices)(org)
 }
 
-function management(text, label, handler, className = 'btn btn-ghost btn-sm') {
+function management(text, label, handler, className = 'btn btn-ghost btn-row-action') {
     const button = element('button', text, className)
     button.type = 'button'
     button.setAttribute('aria-label', label)
@@ -232,7 +236,6 @@ function syncSelection(devices) {
 function showDevices(org) {
     const owner = org.role === 'owner'
     $('pair').hidden = !owner
-    $('fleet-org-badge').textContent = `${org.name} · ${owner ? '所有者' : '成员'}`
 
     const idleCount = org.devices.filter(d => d.online && !d.busy).length
     const busyCount = org.devices.filter(d => d.online && d.busy).length
@@ -242,10 +245,7 @@ function showDevices(org) {
     $('stat-offline').textContent = String(offlineCount)
 
     $('empty').hidden = org.devices.length !== 0
-    $('empty-title').textContent = owner ? '当前组织尚无被控机' : '当前组织尚无已登记的被控机'
-    $('empty-note').textContent = owner
-        ? '点击右上角「添加设备」签发一次性配对码，在被控机上完成登记。'
-        : '请联系组织所有者添加被控机，登记上线后即可在此发起控制会话。'
+    $('empty-title').textContent = '暂无被控机'
 
     syncSelection(org.devices)
 
@@ -266,14 +266,13 @@ function showDevices(org) {
 
         const identity = element('div', '', 'device-identity')
         const glyph = element('div', '', 'device-glyph')
-        glyph.append(icon('monitor', 'icon-lg'))
-        const wrap = element('div', '', 'device-name-wrap')
-        const headingLine = element('div', '', 'device-heading-line')
-        headingLine.append(element('h2', device.name))
-        const metaLine = element('div', '', 'device-meta-line')
-        metaLine.append(element('span', '#' + device.id, 'device-id mono'))
-        wrap.append(headingLine, metaLine)
-        identity.append(glyph, wrap)
+        glyph.append(icon('monitor'), element('span', '', 'glyph-dot dot ' + st.dot))
+        const titleInline = element('div', '', 'device-title-inline')
+        titleInline.append(
+            element('h2', device.name),
+            element('span', '#' + device.id, 'device-id mono')
+        )
+        identity.append(glyph, titleInline)
 
         const telemetry = element('div', '', 'device-telemetry')
         const statusBadge = element('p', '', 'badge ' + st.badge)
@@ -295,13 +294,13 @@ function showDevices(org) {
                     title: '忘记设备',
                     submit: '忘记设备',
                     danger: true,
-                    note: `忘记「${device.name}」将立即终止其活动控制会话，原配对凭据即刻失效。再次添加需重新签发配对码。`,
+                    note: device.name,
                     apply: () => api(path, null, 'DELETE'),
-                }), 'btn btn-ghost btn-sm btn-forget')
+                }), 'btn btn-ghost btn-row-action btn-forget')
             )
         }
 
-        const connectBtn = element('button', '连接', 'btn btn-primary')
+        const connectBtn = element('button', '连接', 'btn btn-primary btn-connect')
         connectBtn.type = 'button'
         connectBtn.disabled = !device.online || Boolean(device.busy)
         connectBtn.onclick = () => startSession(device)
@@ -318,11 +317,11 @@ function showMembers(org) {
     $('team-role-badge').textContent = owner ? '所有者' : '成员'
     $('invite').hidden = !owner
     $('members-card').hidden = !owner
+    $('membership-card').hidden = owner
 
     if (owner) {
         $('member-title').textContent = `组织成员 · ${org.members.length}`
-        $('membership-heading').textContent = '所有者权限与实时撤权机制'
-        $('membership').textContent = '成员可查看并请求连接本组织内的在线被控机。移除成员或忘记设备将在约 1 秒内终止其活动控制会话。'
+        $('membership').textContent = ''
         $('people').replaceChildren(...org.members.map(person => {
             const item = element('li')
             const userBox = element('div', '', 'member-user')
@@ -345,17 +344,16 @@ function showMembers(org) {
                     title: '移除成员',
                     submit: '移除成员',
                     danger: true,
-                    note: `移除「${person.name}」后，此账号将立即失去本组织全部被控机的访问权限，正在进行的控制会话也会在约 1 秒内断开。`,
+                    note: person.name,
                     apply: () => api('orgs/' + org.id + '/members/' + person.id, null, 'DELETE'),
-                }), 'btn btn-danger-soft btn-sm'))
+                }), 'btn btn-danger-soft btn-xs'))
             }
             item.append(userBox, right)
             return item
         }))
     } else {
         $('people').replaceChildren()
-        $('membership-heading').textContent = '组织成员访问权限说明'
-        $('membership').textContent = `您是「${org.name}」的成员。您可以查看并请求连接本组织内的全部在线被控机；成员名单管理与配对码签发仅限组织所有者操作。`
+        $('membership').textContent = `${org.name} · 普通成员 · 可连接本组织在线被控机`
     }
 }
 
@@ -416,7 +414,6 @@ function openPasswordModal() {
         title: '修改密码',
         password: true,
         submit: '保存并退出',
-        note: '保存后，此账号的所有主控端将退出登录，正在进行的控制会话会断开；已登记的被控机将保留。',
         async apply() {
             const currentPassword = $('current-password').value
             const newPassword = $('new-password').value
@@ -442,7 +439,6 @@ function openJoinOrgModal() {
         title: '加入组织',
         label: '邀请码',
         submit: '加入',
-        note: '请输入组织所有者签发给你的一次性邀请码。',
         apply: code => api('join', {code}),
     })
 }
@@ -457,15 +453,10 @@ async function issue(pair) {
     const {code} = await api('orgs/' + org.id + (pair ? '/pairings' : '/invites'), {})
     const label = pair ? '配对码' : '邀请码'
     $('code-title').textContent = pair ? '添加设备' : '邀请成员'
-    $('code-note').textContent = pair
-        ? `在被控机上打开 Raydesk「本机共享」，填入下方一次性配对码完成登记。`
-        : `对方加入「${org.name}」后可查看并请求连接组织内的在线被控机，请仅邀请受信任的成员。`
     $('code-org').textContent = org.name
     $('pair-code').value = code
     $('code-label').textContent = label
     $('copy-code').textContent = '复制' + label
-    $('cli-hint').hidden = !pair
-    $('cli-command').textContent = `raydesk-host pair --server ${location.origin} --name Studio-Host`
     $('pairing').showModal()
 }
 
@@ -485,7 +476,7 @@ action('copy-code', async () => {
     }
 })
 
-// Ctrl/Cmd + K Floating Command Palette
+// Ctrl/Cmd + K Petite Floating Command Palette
 let paletteItems = []
 let paletteActive = 0
 
@@ -519,14 +510,14 @@ function renderPalette() {
             btn.disabled = !actionable
             const left = element('div', '', 'palette-item-left')
             left.append(element('span', '', 'dot ' + st.dot))
-            const info = element('div')
-            info.append(
-                element('div', device.name, 'palette-item-title'),
-                element('div', `${org.name} · #${device.id}`, 'palette-item-sub mono')
+            const inline = element('div', '', 'palette-item-inline')
+            inline.append(
+                element('span', device.name, 'palette-item-title'),
+                element('span', `${org.name} · #${device.id}`, 'palette-item-sub mono')
             )
-            left.append(info)
+            left.append(inline)
             const right = actionable
-                ? element('span', 'Enter 直连', 'badge badge-online mono')
+                ? element('span', '直连', 'badge badge-online mono')
                 : element('span', st.label, 'badge ' + st.badge)
             btn.append(left, right)
             if (actionable) {
@@ -542,66 +533,60 @@ function renderPalette() {
     }
 
     if (deviceRows.length) {
-        list.append(element('div', '跨组织被控机直连', 'palette-group-title'), ...deviceRows)
+        list.append(element('div', '被控机', 'palette-group-title'), ...deviceRows)
     }
 
     const org = currentOrg()
+    const isDark = document.documentElement.dataset.theme === 'dark'
     const commands = []
     if (org?.role === 'owner') {
         commands.push({
-            title: '添加设备 — 签发一次性配对码',
-            sub: `向「${org.name}」登记新被控机（10 分钟内有效）`,
+            title: '添加设备',
             iconName: 'plus',
             run: () => issue(true),
         })
         commands.push({
-            title: '邀请成员 — 签发一次性邀请码',
-            sub: `邀请新成员加入「${org.name}」`,
+            title: '邀请成员',
             iconName: 'users',
             run: () => issue(false),
         })
     }
     commands.push(
         {
-            title: '创建新组织',
-            sub: '为独立团队或被控机范围新建组织',
+            title: '切换浅色 / 深色主题',
+            iconName: isDark ? 'sun' : 'moon',
+            run: toggleTheme,
+        },
+        {
+            title: '创建组织',
             iconName: 'org',
             run: openCreateOrgModal,
         },
         {
-            title: '凭邀请码加入组织',
-            sub: '使用组织所有者签发的一次性邀请码加入',
+            title: '加入组织',
             iconName: 'plus',
             run: openJoinOrgModal,
         },
         {
-            title: team ? '切换至我的设备' : '切换至组织管理',
-            sub: team ? '查看并发起被控机控制会话' : '查看组织角色、成员与权限边界',
+            title: team ? '我的设备' : '组织管理',
             iconName: team ? 'monitor' : 'users',
             run: () => show(!team),
         },
         {
-            title: '修改账号密码',
-            sub: '更新登录密码并吊销旧会话',
+            title: '修改密码',
             iconName: 'key',
             run: openPasswordModal,
         }
     )
 
-    const matchedCommands = commands.filter(cmd => fuzzyMatch(query, cmd.title, cmd.sub))
+    const matchedCommands = commands.filter(cmd => fuzzyMatch(query, cmd.title))
     if (matchedCommands.length) {
-        list.append(element('div', '组织与账号快捷操作', 'palette-group-title'))
+        list.append(element('div', '命令', 'palette-group-title'))
         for (const cmd of matchedCommands) {
             const btn = element('button', '', 'palette-item')
             btn.type = 'button'
             const left = element('div', '', 'palette-item-left')
-            left.append(icon(cmd.iconName))
-            const info = element('div')
-            info.append(
-                element('div', cmd.title, 'palette-item-title'),
-                element('div', cmd.sub, 'palette-item-sub')
-            )
-            left.append(info)
+            left.append(icon(cmd.iconName), element('span', cmd.title, 'palette-item-title'))
             btn.append(left)
             const run = () => {
                 $('palette').close()
@@ -614,7 +599,7 @@ function renderPalette() {
     }
 
     if (!deviceRows.length && !matchedCommands.length) {
-        list.append(element('div', '未找到匹配的被控机或命令', 'palette-empty'))
+        list.append(element('div', '无匹配结果', 'palette-empty'))
     }
 
     paletteActive = 0
@@ -647,7 +632,6 @@ function openPalette() {
 }
 
 $('open-palette').onclick = openPalette
-$('palette-close').onclick = () => $('palette').close()
 $('palette-input').addEventListener('input', renderPalette)
 $('palette').addEventListener('click', event => {
     if (event.target === $('palette')) $('palette').close()
