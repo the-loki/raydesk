@@ -51,6 +51,7 @@ class GpuiGeometryTests(unittest.TestCase):
 
         self.assertEqual(gd.fullscreen_trigger_point(1152), (576, 1))
         self.assertEqual(gd.fullscreen_capsule_point("fullscreen", 1152), (819, 20))
+        self.assertEqual(gd.FULLSCREEN_TOP_PROBE, (340, 11))
 
     def test_hub_rail_and_device_actions_scale_across_window_widths(self):
         self.assertEqual(gd.rail_tab_point("devices", 520), (26, 60))
