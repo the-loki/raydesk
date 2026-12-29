@@ -1,5 +1,6 @@
-use raydesk_client::api::{Machine, Server};
+use raydesk_client::api::{Machine, Server, default_inbox_dir};
 use raydesk_server::{Config, router};
+use raydesk_shared::Role;
 use serde_json::json;
 use std::path::Path;
 
@@ -20,12 +21,10 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
         .auth("alice", "test-passphrase-long", Some(""))
         .await
         .unwrap();
-    let invite = user.post("/api/orgs/1/pairings", json!({})).await.unwrap();
+    let invite = user.issue_pairing(1).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("machine.json");
-    s.pair("Studio", invite["code"].as_str().unwrap(), &path)
-        .await
-        .unwrap();
+    s.pair("Studio", &invite.code, &path).await.unwrap();
     let d = Machine::load(&path).unwrap();
     assert_eq!(d.enrollment.id, 1);
     assert_eq!(d.enrollment.organization, "alice 的设备");
@@ -49,6 +48,101 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     assert!(user.profile().await.unwrap().orgs[0].devices.is_empty());
 }
 
+#[tokio::test]
+async fn typed_user_client_manages_organizations_members_devices_and_passwords() {
+    assert_eq!(
+        default_inbox_dir().file_name().and_then(|n| n.to_str()),
+        Some("Raydesk")
+    );
+    let s = server().await;
+    let owner = s
+        .auth("alice", "test-passphrase-long", Some(""))
+        .await
+        .unwrap();
+    let member = s
+        .auth("bruce", "test-passphrase-long", Some(""))
+        .await
+        .unwrap();
+
+    let created = owner.create_org("测试实验室").await.unwrap();
+    let invite = owner.issue_invite(created.id).await.unwrap();
+    assert!(invite.expires > 0);
+    let joined = member.join_org(&invite.code).await.unwrap();
+    assert_eq!(joined.id, created.id);
+
+    let member_profile = member.profile().await.unwrap();
+    let joined_org = member_profile
+        .orgs
+        .iter()
+        .find(|o| o.id == created.id)
+        .unwrap();
+    assert_eq!(joined_org.role, Role::Member);
+
+    let pairing = owner.issue_pairing(created.id).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let machine = s
+        .pair(
+            "Render Node",
+            &pairing.code,
+            &dir.path().join("machine.json"),
+        )
+        .await
+        .unwrap();
+    owner
+        .rename_device(machine.enrollment.id, "Studio Render")
+        .await
+        .unwrap();
+
+    let owner_profile = owner.profile().await.unwrap();
+    let managed_org = owner_profile
+        .orgs
+        .iter()
+        .find(|o| o.id == created.id)
+        .unwrap();
+    assert_eq!(managed_org.role, Role::Owner);
+    assert_eq!(managed_org.devices[0].name, "Studio Render");
+
+    owner.forget_device(machine.enrollment.id).await.unwrap();
+    assert!(
+        owner
+            .profile()
+            .await
+            .unwrap()
+            .orgs
+            .into_iter()
+            .find(|o| o.id == created.id)
+            .unwrap()
+            .devices
+            .is_empty()
+    );
+
+    owner
+        .remove_member(created.id, member_profile.id)
+        .await
+        .unwrap();
+    assert!(
+        !member
+            .profile()
+            .await
+            .unwrap()
+            .orgs
+            .iter()
+            .any(|o| o.id == created.id)
+    );
+
+    owner
+        .change_password("test-passphrase-long", "updated-passphrase-123")
+        .await
+        .unwrap();
+    assert!(owner.current_profile().await.unwrap().is_none());
+
+    let relogged = s
+        .auth("alice", "updated-passphrase-123", None)
+        .await
+        .unwrap();
+    assert_eq!(relogged.profile().await.unwrap().name, "alice");
+}
+
 use futures_util::StreamExt;
 use raydesk_client::host::{HostEvent, HostOptions, serve_once};
 use tokio_tungstenite::{
@@ -63,14 +157,10 @@ async fn attended_host_identifies_the_caller_and_can_decline_before_opening_a_di
         .auth("alice", "test-passphrase-long", Some(""))
         .await
         .unwrap();
-    let invite = user.post("/api/orgs/1/pairings", json!({})).await.unwrap();
+    let invite = user.issue_pairing(1).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let machine = s
-        .pair(
-            "Studio",
-            invite["code"].as_str().unwrap(),
-            &dir.path().join("machine.json"),
-        )
+        .pair("Studio", &invite.code, &dir.path().join("machine.json"))
         .await
         .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -147,14 +237,10 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
             .auth("alice", "test-passphrase-long", Some(""))
             .await
             .unwrap();
-        let invite = user.post("/api/orgs/1/pairings", json!({})).await.unwrap();
+        let invite = user.issue_pairing(1).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let machine = s
-            .pair(
-                "Studio",
-                invite["code"].as_str().unwrap(),
-                &dir.path().join("machine.json"),
-            )
+            .pair("Studio", &invite.code, &dir.path().join("machine.json"))
             .await
             .unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

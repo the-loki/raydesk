@@ -1,0 +1,285 @@
+use raydesk_shared::{
+    CreatedEntity, Credentials, Device, IssuedCode, Member, Named, Org, PairRequest,
+    PasswordChange, Profile, RedeemCode, Role,
+    signal::{IceCandidate, IceServer, SessionCapabilities, SignalMessage},
+    validate_account_name, validate_label, validate_password,
+};
+use serde_json::{Value, json};
+
+#[test]
+fn role_and_profile_serialize_wire_compatible_lowercase_roles() {
+    assert!(Role::Owner.is_owner());
+    assert!(!Role::Member.is_owner());
+    assert_eq!("owner".parse::<Role>().unwrap(), Role::Owner);
+    assert_eq!("member".parse::<Role>().unwrap(), Role::Member);
+    assert!("admin".parse::<Role>().is_err());
+
+    let profile = Profile {
+        id: 1,
+        name: "alice".into(),
+        orgs: vec![Org {
+            id: 10,
+            name: "研发组".into(),
+            role: Role::Owner,
+            devices: vec![Device {
+                id: 7,
+                name: "Workstation".into(),
+                online: true,
+                busy: false,
+            }],
+            members: vec![Member {
+                id: 2,
+                name: "bob".into(),
+                role: Role::Member,
+            }],
+        }],
+    };
+    let encoded = serde_json::to_value(&profile).unwrap();
+    assert_eq!(encoded["orgs"][0]["role"], "owner");
+    assert_eq!(encoded["orgs"][0]["members"][0]["role"], "member");
+
+    let decoded: Profile = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.orgs[0].role, Role::Owner);
+    assert_eq!(decoded.orgs[0].members[0].role, Role::Member);
+}
+
+#[test]
+fn management_payloads_match_camel_case_and_optional_field_wire_contracts() {
+    let login = Credentials {
+        name: "alice".into(),
+        password: "test-passphrase-long".into(),
+        signup_key: None,
+    };
+    let login_json = serde_json::to_value(&login).unwrap();
+    assert_eq!(
+        login_json,
+        json!({"name": "alice", "password": "test-passphrase-long"})
+    );
+
+    let signup: Credentials = serde_json::from_value(
+        json!({"name": "alice", "password": "test-passphrase-long", "signupKey": "invite-1"}),
+    )
+    .unwrap();
+    assert_eq!(signup.signup_key.as_deref(), Some("invite-1"));
+
+    let change = PasswordChange {
+        current_password: "old-password-1".into(),
+        new_password: "new-password-2".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&change).unwrap(),
+        json!({"currentPassword": "old-password-1", "newPassword": "new-password-2"})
+    );
+
+    assert_eq!(
+        serde_json::to_value(&Named {
+            name: "测试组".into()
+        })
+        .unwrap(),
+        json!({"name": "测试组"})
+    );
+    assert_eq!(
+        serde_json::to_value(&RedeemCode { code: "abc".into() }).unwrap(),
+        json!({"code": "abc"})
+    );
+    assert_eq!(
+        serde_json::to_value(&PairRequest {
+            name: "Studio".into(),
+            code: "xyz".into(),
+        })
+        .unwrap(),
+        json!({"name": "Studio", "code": "xyz"})
+    );
+
+    let issued: IssuedCode =
+        serde_json::from_value(json!({"code": "token-1", "expires": 1_700_000_600_i64})).unwrap();
+    assert_eq!(issued.code, "token-1");
+    assert_eq!(issued.expires, 1_700_000_600);
+
+    let entity: CreatedEntity = serde_json::from_value(json!({"id": 42})).unwrap();
+    assert_eq!(entity.id, 42);
+}
+
+#[test]
+fn domain_validators_enforce_account_password_and_label_bounds() {
+    assert_eq!(
+        validate_account_name("  alice_01.测试-机 "),
+        Ok("alice_01.测试-机")
+    );
+    assert!(validate_account_name("ab").is_err());
+    assert!(validate_account_name(&"a".repeat(33)).is_err());
+    assert!(validate_account_name("alice smith").is_err());
+    assert!(validate_account_name("alice@example").is_err());
+
+    assert!(validate_password("  passphrase  ").is_ok());
+    assert!(validate_password("十一字密码不够长abc").is_err());
+    assert!(validate_password("十二个字符的中文密码ok").is_ok());
+    assert!(validate_password(&"a".repeat(256)).is_ok());
+    assert!(validate_password(&"a".repeat(257)).is_err());
+
+    assert_eq!(validate_label("  Studio Node 01  "), Ok("Studio Node 01"));
+    assert_eq!(
+        validate_label(&"机".repeat(64)).unwrap().chars().count(),
+        64
+    );
+    assert!(validate_label("   ").is_err());
+    assert!(validate_label(&"x".repeat(65)).is_err());
+    assert!(validate_label("Studio\nNode").is_err());
+    assert!(validate_label("Studio\0Node").is_err());
+}
+
+#[test]
+fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
+    for (msg, expected) in [
+        (SignalMessage::Ready, json!({"type": "ready"})),
+        (
+            SignalMessage::Request {
+                user: "alice".into(),
+            },
+            json!({"type": "request", "user": "alice"}),
+        ),
+        (SignalMessage::Accept, json!({"type": "accept"})),
+    ] {
+        let raw = serde_json::to_value(&msg).unwrap();
+        assert_eq!(raw, expected);
+        assert_eq!(serde_json::from_value::<SignalMessage>(raw).unwrap(), msg);
+    }
+
+    let start = SignalMessage::Start {
+        ice_servers: vec![
+            IceServer {
+                urls: vec!["stun:turn.example:3478".into()],
+                username: None,
+                credential: None,
+            },
+            IceServer {
+                urls: vec!["turn:turn.example:3478?transport=udp".into()],
+                username: Some("1700003600:nonce".into()),
+                credential: Some("secret-hmac".into()),
+            },
+        ],
+        relay: true,
+    };
+    let start_json = serde_json::to_value(&start).unwrap();
+    assert!(start_json["iceServers"][0].get("username").is_none());
+    assert!(start_json["iceServers"][0].get("credential").is_none());
+    assert_eq!(start_json["iceServers"][1]["username"], "1700003600:nonce");
+    assert_eq!(start_json["relay"], true);
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(start_json).unwrap(),
+        start
+    );
+
+    let browser_offer_json = json!({"type": "offer", "sdp": "v=0"});
+    let browser_offer: SignalMessage = serde_json::from_value(browser_offer_json.clone()).unwrap();
+    assert_eq!(
+        browser_offer,
+        SignalMessage::Offer {
+            sdp: "v=0".into(),
+            capabilities: SessionCapabilities::default(),
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&browser_offer).unwrap(),
+        browser_offer_json
+    );
+
+    let browser_answer = SignalMessage::Answer {
+        sdp: "v=0\r\na=answer".into(),
+        capabilities: SessionCapabilities::host_answer(SessionCapabilities::default()),
+    };
+    assert_eq!(
+        serde_json::to_value(&browser_answer).unwrap(),
+        json!({
+            "type": "answer",
+            "sdp": "v=0\r\na=answer",
+            "orderedMotion": true,
+            "positionedWheel": true,
+            "refreshVideo": true,
+        })
+    );
+
+    let native_offer = SignalMessage::Offer {
+        sdp: "v=0\r\na=native".into(),
+        capabilities: SessionCapabilities::viewer_offer(),
+    };
+    let native_offer_json = serde_json::to_value(&native_offer).unwrap();
+    assert_eq!(
+        native_offer_json,
+        json!({
+            "type": "offer",
+            "sdp": "v=0\r\na=native",
+            "inputFeedback": 1,
+        })
+    );
+    let SignalMessage::Offer { capabilities, .. } =
+        serde_json::from_value::<SignalMessage>(native_offer_json).unwrap()
+    else {
+        panic!("expected offer");
+    };
+    assert!(capabilities.input_feedback);
+
+    let native_answer = SignalMessage::Answer {
+        sdp: "v=0\r\na=native-answer".into(),
+        capabilities: SessionCapabilities::host_answer(capabilities),
+    };
+    let native_answer_json = serde_json::to_value(&native_answer).unwrap();
+    assert_eq!(
+        native_answer_json,
+        json!({
+            "type": "answer",
+            "sdp": "v=0\r\na=native-answer",
+            "orderedMotion": true,
+            "positionedWheel": true,
+            "refreshVideo": true,
+            "inputFeedback": 1,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(native_answer_json).unwrap(),
+        native_answer
+    );
+
+    let future_version: SignalMessage =
+        serde_json::from_value(json!({"type": "offer", "sdp": "v=0", "inputFeedback": 2})).unwrap();
+    assert_eq!(
+        future_version,
+        SignalMessage::Offer {
+            sdp: "v=0".into(),
+            capabilities: SessionCapabilities::default(),
+        }
+    );
+
+    let candidate_with_nulls: Value = json!({
+        "type": "candidate",
+        "candidate": {
+            "candidate": "candidate:1 1 UDP 2122260223 127.0.0.1 50000 typ host",
+            "sdpMid": null,
+            "sdpMLineIndex": 0,
+            "usernameFragment": "ufrag1"
+        }
+    });
+    let parsed_candidate: SignalMessage = serde_json::from_value(candidate_with_nulls).unwrap();
+    assert_eq!(
+        parsed_candidate,
+        SignalMessage::Candidate {
+            candidate: IceCandidate {
+                candidate: "candidate:1 1 UDP 2122260223 127.0.0.1 50000 typ host".into(),
+                sdp_mid: None,
+                sdp_mline_index: Some(0),
+                username_fragment: Some("ufrag1".into()),
+            }
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&parsed_candidate).unwrap(),
+        json!({
+            "type": "candidate",
+            "candidate": {
+                "candidate": "candidate:1 1 UDP 2122260223 127.0.0.1 50000 typ host",
+                "sdpMLineIndex": 0,
+                "usernameFragment": "ufrag1"
+            }
+        })
+    );
+}

@@ -1,4 +1,4 @@
-use raydesk_server::{Config, router};
+use raydesk_server::{Config, ManualClock, router};
 use reqwest::{Client, Response, StatusCode, header};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -653,4 +653,295 @@ async fn device_reports_busy_only_while_occupied_by_a_control_session() {
     let mut host = s.socket("/api/host", &key).await.unwrap();
     assert_eq!(receive(&mut host).await["type"], "ready");
     assert_eq!(state().await, (Some(true), Some(false)));
+}
+
+#[tokio::test]
+async fn pairing_and_invite_codes_expire_after_ten_minutes() {
+    let clock = ManualClock::new(1_700_000_000);
+    let s =
+        Server::configured(Config::local(Path::new(":memory:")).with_clock(clock.clone())).await;
+    let owner = s.register("alice").await;
+    let member = s.register("bob").await;
+    let org = s
+        .post("/api/orgs", &owner, json!({"name": "测试组"}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let invite = s
+        .post(&format!("/api/orgs/{org}/invites"), &owner, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let pairing = s
+        .post(&format!("/api/orgs/{org}/pairings"), &owner, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(invite["expires"], 1_700_000_600);
+    assert_eq!(pairing["expires"], 1_700_000_600);
+
+    clock.advance(599);
+    assert_eq!(
+        s.post("/api/join", &member, json!({"code": invite["code"]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        s.post(
+            "/api/pair",
+            "",
+            json!({"code": pairing["code"], "name": "StillValid"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    let expired_invite = s
+        .post(&format!("/api/orgs/{org}/invites"), &owner, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let expired_pairing = s
+        .post(&format!("/api/orgs/{org}/pairings"), &owner, json!({}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let carol = s.register("carol").await;
+
+    clock.advance(600);
+    assert_eq!(
+        s.post("/api/join", &carol, json!({"code": expired_invite["code"]}),)
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        s.post(
+            "/api/pair",
+            "",
+            json!({"code": expired_pairing["code"], "name": "TooLate"}),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn expired_account_session_immediately_terminates_an_active_control_session() {
+    let clock = ManualClock::new(1_700_000_000);
+    let s =
+        Server::configured(Config::local(Path::new(":memory:")).with_clock(clock.clone())).await;
+    let alice = s.register("alice").await;
+    let device = s.pair(&alice, 1).await;
+    let mut host = s
+        .socket(
+            "/api/host",
+            &format!("Bearer {}", device["token"].as_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+
+    let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "request");
+    send(&mut host, json!({"type": "accept"})).await;
+    assert_eq!(receive(&mut viewer).await["type"], "start");
+    assert_eq!(receive(&mut host).await["type"], "start");
+
+    clock.advance(86_399);
+    assert_eq!(s.get("/api/me", &alice).await.status(), StatusCode::OK);
+
+    clock.advance(1);
+    assert_eq!(
+        s.get("/api/me", &alice).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(receive(&mut viewer).await, Value::Null);
+    assert_eq!(receive(&mut host).await, Value::Null);
+}
+
+#[tokio::test]
+async fn login_rate_limit_recovers_after_sixty_seconds() {
+    let clock = ManualClock::new(1_700_000_000);
+    let s =
+        Server::configured(Config::local(Path::new(":memory:")).with_clock(clock.clone())).await;
+    s.register("alice").await;
+    clock.advance(60);
+
+    for _ in 0..8 {
+        assert_eq!(
+            s.post(
+                "/api/login",
+                "",
+                json!({"name": "alice", "password": "wrong-passphrase-1"}),
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    clock.advance(59);
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    clock.advance(1);
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn forgetting_or_unpairing_a_device_immediately_evicts_idle_and_active_host_connections() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+
+    let d1 = s.pair(&alice, 1).await;
+    let id1 = d1["id"].as_i64().unwrap();
+    let mut host1 = s
+        .socket(
+            "/api/host",
+            &format!("Bearer {}", d1["token"].as_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host1).await["type"], "ready");
+
+    let del1 = s
+        .client
+        .delete(format!("{}/api/devices/{id1}", s.url))
+        .header(header::COOKIE, &alice)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del1.status(), StatusCode::NO_CONTENT);
+    let closed_fast =
+        tokio::time::timeout(std::time::Duration::from_millis(300), receive(&mut host1))
+            .await
+            .expect("idle host socket should be evicted immediately without waiting for poll tick");
+    assert_eq!(closed_fast, Value::Null);
+
+    let d2 = s.pair(&alice, 1).await;
+    let id2 = d2["id"].as_i64().unwrap();
+    let mut host2 = s
+        .socket(
+            "/api/host",
+            &format!("Bearer {}", d2["token"].as_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host2).await["type"], "ready");
+    let mut viewer2 = s
+        .socket(&format!("/api/control/{id2}"), &alice)
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host2).await["type"], "request");
+    send(&mut host2, json!({"type": "accept"})).await;
+    assert_eq!(receive(&mut viewer2).await["type"], "start");
+    assert_eq!(receive(&mut host2).await["type"], "start");
+
+    let del2 = s
+        .client
+        .delete(format!("{}/api/devices/{id2}", s.url))
+        .header(header::COOKIE, &alice)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del2.status(), StatusCode::NO_CONTENT);
+    let (h2, v2) = tokio::time::timeout(std::time::Duration::from_millis(300), async {
+        tokio::join!(receive(&mut host2), receive(&mut viewer2))
+    })
+    .await
+    .expect("active control session should be evicted immediately on forget");
+    assert_eq!((h2, v2), (Value::Null, Value::Null));
+
+    let d3 = s.pair(&alice, 1).await;
+    let token3 = d3["token"].as_str().unwrap();
+    let mut host3 = s
+        .socket("/api/host", &format!("Bearer {token3}"))
+        .await
+        .unwrap();
+    assert_eq!(receive(&mut host3).await["type"], "ready");
+    let unpair = s
+        .client
+        .delete(format!("{}/api/host", s.url))
+        .bearer_auth(token3)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unpair.status(), StatusCode::NO_CONTENT);
+    let closed_unpair =
+        tokio::time::timeout(std::time::Duration::from_millis(300), receive(&mut host3))
+            .await
+            .expect("unpaired host socket should be evicted immediately");
+    assert_eq!(closed_unpair, Value::Null);
+}
+
+#[tokio::test]
+async fn signaling_rejects_premature_offers_and_enforces_message_cap() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let d = s.pair(&alice, 1).await;
+    let key = format!("Bearer {}", d["token"].as_str().unwrap());
+
+    let mut host = s.socket("/api/host", &key).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "request");
+    send(&mut viewer, json!({"type": "offer", "sdp": "v=0"})).await;
+    assert_eq!(receive(&mut viewer).await, Value::Null);
+    assert_eq!(receive(&mut host).await, Value::Null);
+
+    let mut host = s.socket("/api/host", &key).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "ready");
+    let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
+    assert_eq!(receive(&mut host).await["type"], "request");
+    send(&mut host, json!({"type": "accept"})).await;
+    assert_eq!(receive(&mut viewer).await["type"], "start");
+    assert_eq!(receive(&mut host).await["type"], "start");
+
+    let candidate = json!({"type": "candidate", "candidate": {"candidate": "c1"}});
+    for _ in 0..256 {
+        send(&mut viewer, candidate.clone()).await;
+        assert_eq!(receive(&mut host).await, candidate);
+    }
+    send(&mut viewer, candidate).await;
+    assert_eq!(receive(&mut viewer).await, Value::Null);
+    assert_eq!(receive(&mut host).await, Value::Null);
 }

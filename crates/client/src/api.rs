@@ -1,8 +1,11 @@
 use anyhow::{Context, Result, bail, ensure};
-use raydesk_shared::{Enrollment, Profile};
+use raydesk_shared::{
+    CreatedEntity, Credentials, Enrollment, IssuedCode, Named, PairRequest, PasswordChange,
+    Profile, RedeemCode,
+};
 use reqwest::{Client, Response, header};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -33,6 +36,13 @@ pub fn machine_path() -> Result<PathBuf> {
         .context("未找到配置目录")?
         .join("raydesk")
         .join("machine.json"))
+}
+
+pub fn default_inbox_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default()
+        .join("Raydesk")
 }
 
 impl Machine {
@@ -109,10 +119,15 @@ impl Server {
         } else {
             "login"
         };
+        let payload = Credentials {
+            name: name.to_owned(),
+            password: password.to_owned(),
+            signup_key: signup.map(str::to_owned),
+        };
         let resp = checked(
             self.client
                 .post(format!("{}/api/{action}", self.origin))
-                .json(&json!({"name":name,"password":password,"signupKey":signup}))
+                .json(&payload)
                 .send()
                 .await?,
         )
@@ -141,10 +156,14 @@ impl Server {
             .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        let payload = PairRequest {
+            name: name.to_owned(),
+            code: code.trim().to_owned(),
+        };
         let response = checked(
             self.client
                 .post(format!("{}/api/pair", self.origin))
-                .json(&json!({"name":name,"code":code.trim()}))
+                .json(&payload)
                 .send()
                 .await?,
         )
@@ -179,26 +198,98 @@ impl User {
         Ok(Some(checked(res).await?.json().await?))
     }
 
-    pub async fn post(&self, path: &str, body: Value) -> Result<Value> {
-        ensure!(path.starts_with("/api/"), "无效的请求路径");
-        let res = checked(
+    pub async fn change_password(&self, current_password: &str, new_password: &str) -> Result<()> {
+        self.post_empty(
+            "/api/password",
+            &PasswordChange {
+                current_password: current_password.to_owned(),
+                new_password: new_password.to_owned(),
+            },
+        )
+        .await
+    }
+
+    pub async fn create_org(&self, name: &str) -> Result<CreatedEntity> {
+        self.post_json(
+            "/api/orgs",
+            &Named {
+                name: name.to_owned(),
+            },
+        )
+        .await
+    }
+
+    pub async fn issue_invite(&self, org: i64) -> Result<IssuedCode> {
+        self.post_json(&format!("/api/orgs/{org}/invites"), &Empty {})
+            .await
+    }
+
+    pub async fn join_org(&self, code: &str) -> Result<CreatedEntity> {
+        self.post_json(
+            "/api/join",
+            &RedeemCode {
+                code: code.to_owned(),
+            },
+        )
+        .await
+    }
+
+    pub async fn remove_member(&self, org: i64, member: i64) -> Result<()> {
+        self.delete_empty(&format!("/api/orgs/{org}/members/{member}"))
+            .await
+    }
+
+    pub async fn issue_pairing(&self, org: i64) -> Result<IssuedCode> {
+        self.post_json(&format!("/api/orgs/{org}/pairings"), &Empty {})
+            .await
+    }
+
+    pub async fn rename_device(&self, device: i64, name: &str) -> Result<()> {
+        self.post_empty(
+            &format!("/api/devices/{device}"),
+            &Named {
+                name: name.to_owned(),
+            },
+        )
+        .await
+    }
+
+    pub async fn forget_device(&self, device: i64) -> Result<()> {
+        self.delete_empty(&format!("/api/devices/{device}")).await
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        self.post_empty("/api/logout", &Empty {}).await
+    }
+
+    async fn post_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R> {
+        let res = self.send_post(path, body).await?;
+        Ok(res.json().await?)
+    }
+
+    async fn post_empty<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
+        self.send_post(path, body).await?;
+        Ok(())
+    }
+
+    async fn send_post<B: Serialize>(&self, path: &str, body: &B) -> Result<Response> {
+        checked(
             self.server
                 .client
                 .post(format!("{}{path}", self.server.origin))
                 .header(header::COOKIE, &self.cookie)
-                .json(&body)
+                .json(body)
                 .send()
                 .await?,
         )
-        .await?;
-        if res.status() == 204 {
-            return Ok(Value::Null);
-        }
-        Ok(res.json().await?)
+        .await
     }
 
-    pub async fn delete(&self, path: &str) -> Result<()> {
-        ensure!(path.starts_with("/api/"), "无效的请求路径");
+    async fn delete_empty(&self, path: &str) -> Result<()> {
         checked(
             self.server
                 .client
@@ -210,9 +301,7 @@ impl User {
         .await?;
         Ok(())
     }
-
-    pub async fn logout(&self) -> Result<()> {
-        self.post("/api/logout", json!({})).await?;
-        Ok(())
-    }
 }
+
+#[derive(Serialize)]
+struct Empty {}

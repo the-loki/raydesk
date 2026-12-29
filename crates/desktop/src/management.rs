@@ -1,6 +1,5 @@
 use super::*;
 use raydesk_shared::{Device, Org};
-use serde_json::{Value, json};
 
 #[derive(Clone)]
 pub(crate) enum Action {
@@ -35,7 +34,7 @@ pub(super) enum PaletteItem {
     SwitchOrg {
         org_index: usize,
         org_name: String,
-        role: String,
+        role: raydesk_shared::Role,
     },
     PairCurrentOrg,
     InviteCurrentOrg,
@@ -82,7 +81,7 @@ pub(super) fn palette_entries(
                 items.push(PaletteItem::SwitchOrg {
                     org_index,
                     org_name: org.name.clone(),
-                    role: org.role.clone(),
+                    role: org.role,
                 });
             }
         }
@@ -90,7 +89,7 @@ pub(super) fn palette_entries(
     let is_owner = profile
         .orgs
         .get(active_org)
-        .is_some_and(|o| o.role == "owner");
+        .is_some_and(|o| o.role.is_owner());
     let actions: &[(&str, PaletteItem, bool)] = &[
         (
             "添加设备 配对码 pair",
@@ -526,7 +525,7 @@ impl Desk {
                         div()
                             .text_size(px(10.5))
                             .text_color(rgb(pal.text_muted))
-                            .child(if role == "owner" {
+                            .child(if role.is_owner() {
                                 "所有者"
                             } else {
                                 "成员"
@@ -790,48 +789,36 @@ impl Desk {
         let action = dialog.action.clone();
         let user = user.clone();
         let task = tokio::spawn(async move {
-            let response = match action {
+            let (code, selected) = match action {
                 Action::Password => {
-                    user.post(
-                        "/api/password",
-                        json!({"currentPassword":value,"newPassword":new_password}),
-                    )
-                    .await?
+                    user.change_password(&value, new_password.as_deref().unwrap_or_default())
+                        .await?;
+                    (None, None)
                 }
-                Action::Create => user.post("/api/orgs", json!({"name":value})).await?,
-                Action::Join => user.post("/api/join", json!({"code":value})).await?,
+                Action::Create => (None, Some(user.create_org(&value).await?.id)),
+                Action::Join => (None, Some(user.join_org(&value).await?.id)),
                 Action::Rename(device) => {
-                    user.post(
-                        &format!("/api/devices/{}", device.id),
-                        json!({"name":value}),
-                    )
-                    .await?
+                    user.rename_device(device.id, &value).await?;
+                    (None, None)
                 }
-                Action::Invite(id) => {
-                    user.post(&format!("/api/orgs/{id}/invites"), json!({}))
-                        .await?
-                }
-                Action::Pair(id) => {
-                    user.post(&format!("/api/orgs/{id}/pairings"), json!({}))
-                        .await?
-                }
+                Action::Invite(id) => (Some(user.issue_invite(id).await?.code), None),
+                Action::Pair(id) => (Some(user.issue_pairing(id).await?.code), None),
                 Action::Forget(d) => {
-                    user.delete(&format!("/api/devices/{}", d.id)).await?;
-                    Value::Null
+                    user.forget_device(d.id).await?;
+                    (None, None)
                 }
                 Action::Remove { org, id, .. } => {
-                    user.delete(&format!("/api/orgs/{org}/members/{id}"))
-                        .await?;
-                    Value::Null
+                    user.remove_member(org, id).await?;
+                    (None, None)
                 }
             };
             // A successful mutation must not be retried if only the refresh failed.
-            let profile = if password || response["code"].is_string() {
+            let profile = if password || code.is_some() {
                 None
             } else {
                 user.profile().await.ok()
             };
-            Ok::<_, anyhow::Error>((response, profile))
+            Ok::<_, anyhow::Error>((code, selected, profile))
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
@@ -839,15 +826,13 @@ impl Desk {
                 s.busy = false;
                 match result {
                     Ok(_) if password => s.signed_out("密码已修改，请重新登录", w, cx),
-                    Ok((response, profile)) => {
-                        if let (Some(dialog), Some(code)) =
-                            (&mut s.dialog, response["code"].as_str())
-                        {
-                            dialog.code = Some(code.to_owned());
+                    Ok((code, selected, profile)) => {
+                        if let (Some(dialog), Some(code)) = (&mut s.dialog, code) {
+                            dialog.code = Some(code);
                         } else {
                             s.dismiss(w, cx);
                             if let Some(profile) = profile {
-                                s.update_profile(profile, response["id"].as_i64());
+                                s.update_profile(profile, selected);
                             } else {
                                 s.status = "操作已完成".into()
                             }
@@ -1139,7 +1124,7 @@ impl Desk {
     }
 
     fn machines(&self, content: Div, org: &Org, pal: &Palette, cx: &Context<Self>) -> Div {
-        let owner = org.role == "owner";
+        let owner = org.role.is_owner();
         let id = org.id;
         let idle_count = org.devices.iter().filter(|d| d.online && !d.busy).count();
         let busy_count = org.devices.iter().filter(|d| d.online && d.busy).count();
@@ -1396,7 +1381,7 @@ impl Desk {
 
     fn members(&self, content: Div, org: &Org, pal: &Palette, cx: &Context<Self>) -> Div {
         let id = org.id;
-        let owner = org.role == "owner";
+        let owner = org.role.is_owner();
         let header = row()
             .h(px(38.))
             .justify_between()
@@ -1525,7 +1510,7 @@ impl Desk {
         for (idx, member) in org.members.iter().enumerate() {
             let name = member.name.clone();
             let member_id = member.id;
-            let is_member_owner = member.role == "owner";
+            let is_member_owner = member.role.is_owner();
             let removable = owner && !is_member_owner;
             let initial = name
                 .chars()
@@ -1883,14 +1868,14 @@ mod tests {
                 Org {
                     id: 1,
                     name: "研发组".into(),
-                    role: "member".into(),
+                    role: raydesk_shared::Role::Member,
                     devices: vec![dev(11, "Studio Linux", true, false)],
                     members: vec![],
                 },
                 Org {
                     id: 2,
                     name: "渲染集群".into(),
-                    role: "owner".into(),
+                    role: raydesk_shared::Role::Owner,
                     devices: vec![dev(22, "Render Node", true, true)],
                     members: vec![],
                 },

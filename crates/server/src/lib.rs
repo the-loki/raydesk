@@ -1,6 +1,7 @@
 mod orgs;
 mod signal;
 mod web;
+
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -11,16 +12,63 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
-use raydesk_shared::{Device, Member, Org, Profile};
+use raydesk_shared::{
+    CreatedEntity, Credentials, Device, Member, Org, PasswordChange, Profile, Role,
+    validate_account_name, validate_password,
+};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
+
+pub trait Clock: Send + Sync + 'static {
+    fn unix_seconds(&self) -> i64;
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn unix_seconds(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64
+    }
+}
+
+#[derive(Clone)]
+pub struct ManualClock {
+    now: Arc<AtomicI64>,
+}
+
+impl ManualClock {
+    pub fn new(unix_seconds: i64) -> Self {
+        Self {
+            now: Arc::new(AtomicI64::new(unix_seconds)),
+        }
+    }
+
+    pub fn advance(&self, seconds: i64) {
+        self.now.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub fn set(&self, unix_seconds: i64) {
+        self.now.store(unix_seconds, Ordering::SeqCst);
+    }
+}
+
+impl Clock for ManualClock {
+    fn unix_seconds(&self) -> i64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
 
 pub struct Config {
     pub db: PathBuf,
@@ -29,6 +77,7 @@ pub struct Config {
     pub turn_secret: Option<String>,
     pub relay_only: bool,
     pub signup_key: Option<String>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl Config {
@@ -40,15 +89,20 @@ impl Config {
             turn_secret: None,
             relay_only: false,
             signup_key: None,
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    pub fn with_clock(mut self, clock: impl Clock) -> Self {
+        self.clock = Arc::new(clock);
+        self
     }
 }
 
 #[derive(Clone)]
 struct App {
     db: Arc<Mutex<Connection>>,
-    hosts: signal::Hosts,
-    host_ready: Arc<tokio::sync::Notify>,
+    hosts: signal::HostRegistry,
     config: Arc<Config>,
     attempts: Arc<Mutex<std::collections::HashMap<String, (i64, u8)>>>,
     hashing: Arc<tokio::sync::Semaphore>,
@@ -90,7 +144,6 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         config: Arc::new(config),
         db: Arc::new(Mutex::new(db)),
         hosts: Default::default(),
-        host_ready: Default::default(),
     };
     Ok(Router::new()
         .route("/api/register", post(register))
@@ -125,11 +178,14 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+fn bad_request(message: &'static str) -> Error {
+    Error(StatusCode::BAD_REQUEST, message)
+}
+
+fn parse_role(raw: String) -> rusqlite::Result<Role> {
+    raw.parse().map_err(|err: &'static str| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, err.into())
+    })
 }
 
 fn token() -> String {
@@ -153,43 +209,25 @@ fn session(headers: &HeaderMap) -> Result<[u8; 32]> {
         .ok_or(AUTH)
 }
 
-fn account(db: &Connection, headers: &HeaderMap) -> Result<i64> {
+fn account(db: &Connection, headers: &HeaderMap, now: i64) -> Result<i64> {
     db.query_row(
         "SELECT account FROM sessions WHERE token=? AND expires>?",
-        params![session(headers)?, now()],
+        params![session(headers)?, now],
         |row| row.get(0),
     )
     .optional()?
     .ok_or(AUTH)
 }
 
-fn new_session(db: &Connection, id: i64) -> Result<Response> {
+fn new_session(db: &Connection, id: i64, now: i64) -> Result<Response> {
     let secret = token();
-    db.execute("DELETE FROM sessions WHERE expires<=?", [now()])?;
+    db.execute("DELETE FROM sessions WHERE expires<=?", [now])?;
     db.execute(
         "INSERT INTO sessions VALUES (?,?,?)",
-        params![digest(&secret), id, now() + 86400],
+        params![digest(&secret), id, now + 86400],
     )?;
     let value = format!("raydesk={secret}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400");
-    Ok(([(header::SET_COOKIE, value)], Json(json!({"id": id}))).into_response())
-}
-
-#[derive(Deserialize)]
-struct Credentials {
-    name: String,
-    password: String,
-    #[serde(rename = "signupKey")]
-    signup_key: Option<String>,
-}
-
-fn validate_password(password: &str) -> Result<()> {
-    if password.chars().count() < 12 || password.len() > 256 {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "密码至少需要 12 个字符，最多 256 字节",
-        ));
-    }
-    Ok(())
+    Ok(([(header::SET_COOKIE, value)], Json(CreatedEntity { id })).into_response())
 }
 
 fn hash_password(password: &str) -> Result<String> {
@@ -224,19 +262,10 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
     if app.config.signup_key.is_some() && app.config.signup_key != input.signup_key {
         return Err(Error(StatusCode::FORBIDDEN, "请向服务管理员索取注册码"));
     }
-    let name = input.name.trim();
-    if !(3..=32).contains(&name.chars().count())
-        || !name
-            .chars()
-            .all(|c| c.is_alphanumeric() || "-_.".contains(c))
-    {
-        return Err(Error(
-            StatusCode::BAD_REQUEST,
-            "账号需要 3 到 32 个字母、数字、汉字或 ._-",
-        ));
-    }
-    validate_password(&input.password)?;
+    let name = validate_account_name(&input.name).map_err(bad_request)?;
+    validate_password(&input.password).map_err(bad_request)?;
     let hash = password_task(app.capacity(name)?, move || hash_password(&input.password)).await?;
+    let now = app.now();
     let mut db = app.db.lock().map_err(|_| INTERNAL)?;
     let tx = db.transaction()?;
     if tx.execute(
@@ -255,7 +284,7 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
         "INSERT INTO members VALUES (?,?,'owner')",
         [tx.last_insert_rowid(), id],
     )?;
-    let response = new_session(&tx, id)?;
+    let response = new_session(&tx, id, now)?;
     tx.commit()?;
     Ok(response)
 }
@@ -268,49 +297,65 @@ async fn current_session(app: State<App>, headers: HeaderMap) -> Result<Response
 }
 
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>> {
-    let db = app.db.lock().map_err(|_| INTERNAL)?;
-    let id = account(&db, &headers)?;
-    let name = db.query_row("SELECT name FROM accounts WHERE id=?", [id], |r| r.get(0))?;
-    let mut stmt = db.prepare(
-        "SELECT org,name,role FROM members JOIN orgs ON org=id WHERE account=? ORDER BY org",
-    )?;
-    let mut orgs = stmt
-        .query_map([id], |row| {
-            Ok(Org {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                role: row.get(2)?,
-                devices: Vec::new(),
-                members: Vec::new(),
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for org in &mut orgs {
-        let mut devices =
-            db.prepare_cached("SELECT id,name FROM devices WHERE org=? ORDER BY id")?;
-        org.devices = devices
-            .query_map([org.id], |r| {
-                let id = r.get(0)?;
-                let busy = app.hosts.lock().unwrap().get(&id).map(Option::is_none);
-                Ok(Device {
-                    id,
-                    name: r.get(1)?,
-                    online: busy.is_some(),
-                    busy: busy == Some(true),
+    let now = app.now();
+    let (id, name, mut orgs) = {
+        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let id = account(&db, &headers, now)?;
+        let name = db.query_row("SELECT name FROM accounts WHERE id=?", [id], |r| r.get(0))?;
+        let mut stmt = db.prepare(
+            "SELECT org,name,role FROM members JOIN orgs ON org=id WHERE account=? ORDER BY org",
+        )?;
+        let mut orgs = stmt
+            .query_map([id], |row| {
+                Ok(Org {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    role: parse_role(row.get(2)?)?,
+                    devices: Vec::new(),
+                    members: Vec::new(),
                 })
             })?
-            .collect::<rusqlite::Result<_>>()?;
-        if org.role == "owner" {
-            let mut members = db.prepare_cached("SELECT id,name,role FROM members JOIN accounts ON account=id WHERE org=? ORDER BY id")?;
-            org.members = members
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for org in &mut orgs {
+            let mut devices =
+                db.prepare_cached("SELECT id,name FROM devices WHERE org=? ORDER BY id")?;
+            org.devices = devices
                 .query_map([org.id], |r| {
-                    Ok(Member {
+                    Ok(Device {
                         id: r.get(0)?,
                         name: r.get(1)?,
-                        role: r.get(2)?,
+                        online: false,
+                        busy: false,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
+            if org.role.is_owner() {
+                let mut members = db.prepare_cached(
+                    "SELECT id,name,role FROM members JOIN accounts ON account=id WHERE org=? ORDER BY id",
+                )?;
+                org.members = members
+                    .query_map([org.id], |r| {
+                        Ok(Member {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                            role: parse_role(r.get(2)?)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+            }
+        }
+        (id, name, orgs)
+    };
+
+    let statuses = app
+        .hosts
+        .snapshot(orgs.iter().flat_map(|org| org.devices.iter().map(|d| d.id)));
+    for org in &mut orgs {
+        for device in &mut org.devices {
+            if let Some(status) = statuses.get(&device.id) {
+                device.online = status.online;
+                device.busy = status.busy;
+            }
         }
     }
     Ok(Json(Profile { id, name, orgs }))
@@ -336,6 +381,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
         Ok(hash)
     })
     .await?;
+    let now = app.now();
     let db = app.db.lock().map_err(|_| INTERNAL)?;
     // A concurrent password change can complete while verification runs.
     if !db.query_row(
@@ -349,14 +395,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
         .lock()
         .map_err(|_| INTERNAL)?
         .remove(&input.name.trim().to_ascii_lowercase());
-    new_session(&db, id)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PasswordChange {
-    current_password: String,
-    new_password: String,
+    new_session(&db, id, now)
 }
 
 async fn change_password(
@@ -364,16 +403,17 @@ async fn change_password(
     headers: HeaderMap,
     Json(input): Json<PasswordChange>,
 ) -> Result<Response> {
+    let now = app.now();
     let (id, name, hash): (_, String, String) = {
         let db = app.db.lock().map_err(|_| INTERNAL)?;
-        let id = account(&db, &headers)?;
+        let id = account(&db, &headers, now)?;
         db.query_row("SELECT name,password FROM accounts WHERE id=?", [id], |r| {
             Ok((id, r.get(0)?, r.get(1)?))
         })?
     };
-    validate_password(&input.new_password)?;
+    validate_password(&input.new_password).map_err(bad_request)?;
     if input.current_password == input.new_password {
-        return Err(Error(StatusCode::BAD_REQUEST, "新密码应与当前密码不同"));
+        return Err(bad_request("新密码应与当前密码不同"));
     }
     let replacement = password_task(app.capacity(&name)?, move || {
         if !matches_password(&input.current_password, &hash)? {
@@ -382,9 +422,10 @@ async fn change_password(
         hash_password(&input.new_password)
     })
     .await?;
+    let now = app.now();
     let mut db = app.db.lock().map_err(|_| INTERNAL)?;
     let tx = db.transaction()?;
-    if account(&tx, &headers)? != id {
+    if account(&tx, &headers, now)? != id {
         return Err(AUTH);
     }
     tx.execute(
@@ -466,10 +507,14 @@ async fn boundary(
 }
 
 impl App {
+    fn now(&self) -> i64 {
+        self.config.clock.unix_seconds()
+    }
+
     fn capacity(&self, name: &str) -> Result<tokio::sync::OwnedSemaphorePermit> {
         const BUSY: Error = Error(StatusCode::TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
         let mut attempts = self.attempts.lock().map_err(|_| INTERNAL)?;
-        let now = now();
+        let now = self.now();
         attempts.retain(|_, (start, _)| *start + 60 > now);
         if attempts.len() >= 1024 || name.len() > 128 {
             return Err(BUSY);
