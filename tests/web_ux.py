@@ -446,18 +446,49 @@ def verify_all_ux_flows(pw, work, url):
             expect(owner.get_by_role("heading", name="Studio-Node")).to_be_visible()
             expect(owner.locator("#insp-name")).to_have_text("Studio-Node")
 
-            # Verify interactive status filter tabs & quick filter input.
+            # Verify interactive status filter tabs & quick filter input converge Right Inspector, Arrow keys, and Enter quick-connect!
             owner.locator("[data-filter='online']").click()
             expect(owner.locator("article.machine:visible")).to_have_count(1)
+            expect(owner.locator("#insp-name")).to_have_text("Studio-Node")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_enabled()
+
             owner.locator("[data-filter='offline']").click()
             expect(owner.locator("article.machine:visible")).to_have_count(2)
+            expect(owner.locator("#insp-name")).to_have_text("Render-Node-02")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_disabled()
+            owner.locator("[data-filter='offline']").evaluate("el => el.blur()")
+            owner.keyboard.press("ArrowDown")
+            expect(owner.locator("#insp-name")).to_have_text("Build-Server-03")
+            owner.keyboard.press("ArrowDown")
+            expect(owner.locator("#insp-name")).to_have_text("Render-Node-02")
+            owner.keyboard.press("Enter")
+            expect(owner.locator("#session")).to_be_hidden()
+
             owner.locator("[data-filter='all']").click()
             expect(owner.locator("article.machine:visible")).to_have_count(3)
+            offline_cards.first.click()
+            expect(owner.locator("#insp-name")).to_have_text("Render-Node-02")
 
             owner.locator("#device-filter").fill("Build-Server")
             expect(owner.locator("article.machine:visible")).to_have_count(1)
+            expect(owner.locator("#insp-name")).to_have_text("Build-Server-03")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_disabled()
+
+            owner.locator("#device-filter").fill("Studio-Node")
+            expect(owner.locator("article.machine:visible")).to_have_count(1)
+            expect(owner.locator("#insp-name")).to_have_text("Studio-Node")
+            expect(owner.get_by_role("button", name="发起控制会话", exact=True)).to_be_enabled()
+            owner.locator("#device-filter").evaluate("el => el.blur()")
+            owner.keyboard.press("Enter")
+            pixel(owner, 2)
+            owner.get_by_role("button", name="断开", exact=True).click()
+            expect(owner.get_by_role("heading", name="我的设备")).to_be_visible()
+
             owner.locator("#device-filter").fill("")
             expect(owner.locator("article.machine:visible")).to_have_count(3)
+            expect(owner.locator("article.machine").filter(has_text="在线 · 空闲")).to_have_count(
+                1, timeout=6000
+            )
 
             # Toggle to "list" mode -> full-width compact hairline rows across center column!
             owner.locator("#view-list").click()
@@ -517,6 +548,7 @@ def verify_all_ux_flows(pw, work, url):
             expect(palette).to_be_visible()
             pal_box = palette.bounding_box()
             assert pal_box["width"] <= 432, f"Palette width {pal_box['width']}px exceeded 432px"
+            expect(palette.get_by_role("button", name="切换组织 渲染集群")).to_be_visible()
             owner.locator("#palette-input").fill("切换浅色 / 深色主题")
             owner.keyboard.press("Enter")
             expect(palette).to_be_hidden()

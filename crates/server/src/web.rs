@@ -15,6 +15,18 @@ macro_rules! asset {
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .route(
+            "/workbench.js",
+            asset!("workbench.js", "text/javascript; charset=utf-8"),
+        )
+        .route(
+            "/input_channel.js",
+            asset!("input_channel.js", "text/javascript; charset=utf-8"),
+        )
+        .route(
+            "/transfer_protocol.js",
+            asset!("transfer_protocol.js", "text/javascript; charset=utf-8"),
+        )
+        .route(
             "/transfer.js",
             asset!("transfer.js", "text/javascript; charset=utf-8"),
         )
