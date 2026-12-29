@@ -147,6 +147,12 @@ class GpuiGeometryTests(unittest.TestCase):
         self.assertTrue(gd.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(gd.is_dominant_channel((140, 140, 140), 1))
 
+        self.assertEqual(gd.modal_scrim_probe_point(780, 520), (756, 496))
+        self.assertTrue(gd.is_modal_scrim_clear((245, 246, 248)))
+        self.assertFalse(gd.is_modal_scrim_clear((190, 193, 199)))
+        self.assertTrue(gd.is_modal_scrim_clear((18, 19, 22)))
+        self.assertFalse(gd.is_modal_scrim_clear((9, 10, 13)))
+
         class FakeSurface:
             size = (1040, 60)
 

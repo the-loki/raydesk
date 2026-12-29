@@ -222,6 +222,10 @@ def hub_surface_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
     return (width // 2 + 10, height - 100)
 
 
+def modal_scrim_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
+    return (width - 24, height - 24)
+
+
 def window_canvas_probe_point(width=800, height=626, fullscreen=False):
     return canvas_point(width, height, 0.4125, 0.4567, fullscreen=fullscreen)
 
@@ -282,6 +286,12 @@ def is_hub_background(rgb):
     return (rgb[0] >= 220 and rgb[1] >= 220 and rgb[2] >= 220) or (
         rgb[0] < 60 and rgb[2] >= rgb[0]
     )
+
+
+def is_modal_scrim_clear(rgb):
+    light_clear = rgb[0] >= 230 and rgb[1] >= 230 and rgb[2] >= 230
+    dark_clear = 15 <= rgb[0] <= 30 and 15 <= rgb[1] <= 32 and 18 <= rgb[2] <= 36
+    return light_clear or dark_clear
 
 
 def is_primary_accent(rgb):
@@ -553,9 +563,29 @@ class GpuiDriver:
         x, y = modal_confirm_point(width=self.size[0], height=self.size[1])
         self.click_point(x, y, pause=pause)
 
-    def copy_dialog_code(self, expected_len=43, timeout=3):
+    def modal_scrim_is_clear(self):
+        px, py = modal_scrim_probe_point(*self.size)
+        return is_modal_scrim_clear(self.window_pixel(px, py))
+
+    def wait_modal_open(self, timeout=4):
+        _poll_until(lambda: not self.modal_scrim_is_clear(), timeout)
+
+    def wait_modal_closed(self, timeout=5):
+        _poll_until(self.modal_scrim_is_clear, timeout)
+
+    def copy_dialog_code(self, expected_len=43, timeout=4):
+        env = os.environ if self.display is None else {**os.environ, "DISPLAY": self.display}
+        sp.run(
+            ["xclip", "-selection", "clipboard", "-in"],
+            input=b"",
+            env=env,
+            stdout=sp.DEVNULL,
+            stderr=sp.DEVNULL,
+            check=True,
+        )
+
         def read_clipboard():
-            env = os.environ if self.display is None else {**os.environ, "DISPLAY": self.display}
+            self.xdo("key", "ctrl+c")
             r = sp.run(
                 ["xclip", "-selection", "clipboard", "-out"],
                 capture_output=True,
@@ -565,8 +595,7 @@ class GpuiDriver:
             text = r.stdout.decode("utf-8", "ignore").strip()
             return text if len(text) == expected_len else None
 
-        self.xdo("key", "ctrl+c")
-        code = _poll_until(read_clipboard, timeout)
+        code = _poll_until(read_clipboard, timeout, interval=0.08)
         self.xdo("key", "Escape")
         return code
 
