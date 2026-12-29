@@ -1,0 +1,1069 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Raydesk — Obsidian Precision Studio 高保真交互原型</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Pure Vector SVG Sprite (1.8px uniform stroke, zero emojis) -->
+  <svg hidden aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="13" height="10" rx="2"></rect>
+      <path d="M8 18h13V9a2 2 0 0 0-2-2h-3"></path>
+      <path d="M11 14l4-4m0 0h-3m3 0v3"></path>
+    </symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24">
+      <rect x="2.5" y="3.5" width="19" height="13" rx="2"></rect>
+      <path d="M8 20.5h8M12 16.5v4"></path>
+    </symbol>
+    <symbol id="i-org" viewBox="0 0 24 24">
+      <path d="M12 3L3 7.5 12 12l9-4.5L12 3z"></path>
+      <path d="M3 12.5l9 4.5 9-4.5"></path>
+      <path d="M3 17l9 4.5 9-4.5"></path>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.5"></circle>
+      <path d="M3 19.5c0-3 2.7-5.5 6-5.5s6 2.5 6 5.5"></path>
+      <path d="M16 5a3.2 3.2 0 0 1 0 6.2M21 19.5c0-2.5-1.9-4.6-4.5-5.2"></path>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7"></circle>
+      <path d="M20 20l-3.8-3.8"></path>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"></path>
+    </symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24">
+      <path d="M13 2L4.5 13.5H12L11 22l8.5-11.5H12L13 2z"></path>
+    </symbol>
+    <symbol id="i-share" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+      <path d="M9 20h6M12 13V7m0 0L9.5 9.5M12 7l2.5 2.5"></path>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="4.5" y="11" width="15" height="9.5" rx="2"></rect>
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11"></path>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="M12 2.8l7.5 3.2v5.6c0 5-3.2 8.6-7.5 10.2-4.3-1.6-7.5-5.2-7.5-10.2V6L12 2.8z"></path>
+      <path d="M9 12.2l2 2 4.2-4.4"></path>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <circle cx="8" cy="15" r="4"></circle>
+      <path d="M11 12l8.5-8.5M16 6l2.5 2.5M18.5 3.5L21 6"></path>
+    </symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24">
+      <path d="M9 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"></path>
+      <path d="M16 17l5-5-5-5M21 12H9"></path>
+    </symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24">
+      <circle cx="9" cy="6" r="1.2" fill="currentColor"></circle>
+      <circle cx="15" cy="6" r="1.2" fill="currentColor"></circle>
+      <circle cx="9" cy="12" r="1.2" fill="currentColor"></circle>
+      <circle cx="15" cy="12" r="1.2" fill="currentColor"></circle>
+      <circle cx="9" cy="18" r="1.2" fill="currentColor"></circle>
+      <circle cx="15" cy="18" r="1.2" fill="currentColor"></circle>
+    </symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24">
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2"></rect>
+      <path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 13h.01M17.5 13h.01M8.5 15.5h7"></path>
+    </symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24">
+      <rect x="5" y="4.5" width="14" height="16.5" rx="2"></rect>
+      <path d="M9 4.5V3.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"></path>
+      <path d="M8.5 11h7M8.5 15h4.5"></path>
+    </symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M3 6.5A2 2 0 0 1 5 4.5h4.2l2.2 2.3H19a2 2 0 0 1 2 2v9.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.5z"></path>
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+      <path d="M12 15V4m0 0L8 8m4-4l4 4"></path>
+      <path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"></path>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 4v11m0 0l-4-4m4 4l4-4"></path>
+      <path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"></path>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M20 11A8 8 0 0 0 6.3 5.3L4 7.5M4 4v3.5h3.5"></path>
+      <path d="M4 13a8 8 0 0 0 13.7 5.7L20 16.5M20 20v-3.5h-3.5"></path>
+    </symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24">
+      <path d="M8 3.5H4.5v3.5M16 3.5h3.5v3.5M8 20.5H4.5V17M16 20.5h3.5V17"></path>
+    </symbol>
+    <symbol id="i-power" viewBox="0 0 24 24">
+      <path d="M12 3v8"></path>
+      <path d="M6.8 6.4a8 8 0 1 0 10.4 0"></path>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6L6 18"></path>
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24">
+      <path d="M6 9l6 6 6-6"></path>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24">
+      <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"></rect>
+      <path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"></path>
+    </symbol>
+  </svg>
+
+  <!-- ========================================================================
+       SCENE 1: AUTH (STUDIO LOGIN & REGISTER)
+       ======================================================================== -->
+  <main id="view-auth" class="auth-screen" hidden>
+    <div class="auth-topbar">
+      <div class="server-pill">
+        <svg class="icon icon-sm"><use href="#i-lock"></use></svg>
+        <span>服务器地址</span>
+        <strong class="mono">https://desk.studio.internal</strong>
+      </div>
+      <button type="button" class="btn btn-secondary" data-goto="gpui-floating-host">
+        <svg class="icon icon-sm"><use href="#i-share"></use></svg>
+        <span>本机共享</span>
+      </button>
+    </div>
+
+    <section class="auth-card" aria-labelledby="auth-heading">
+      <div class="auth-header">
+        <div class="brand-mark">
+          <svg class="icon icon-lg"><use href="#i-logo"></use></svg>
+        </div>
+        <div>
+          <h1 id="auth-heading">登录 Raydesk</h1>
+          <p>连接并操作已授权组织内的被控机</p>
+        </div>
+      </div>
+
+      <div class="segmented" role="tablist" aria-label="登录或注册切换">
+        <button type="button" role="tab" id="tab-login" aria-selected="true">登录账号</button>
+        <button type="button" role="tab" id="tab-register" aria-selected="false">注册账号</button>
+      </div>
+
+      <form id="demo-auth-form">
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="auth-user">用户名</label>
+            <span class="field-hint">支持跨组织身份</span>
+          </div>
+          <input id="auth-user" class="input input-focused-demo" type="text" value="alice" autocomplete="username">
+        </div>
+
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="auth-pass">密码</label>
+            <span class="field-hint">至少 12 个字符</span>
+          </div>
+          <input id="auth-pass" class="input" type="password" value="correct-horse-battery" autocomplete="current-password">
+        </div>
+
+        <div class="field-group" id="signup-key-group" hidden>
+          <div class="field-label-row">
+            <label for="auth-key">注册码</label>
+            <span class="field-hint">由服务管理员提供</span>
+          </div>
+          <input id="auth-key" class="input mono" type="text" placeholder="可选管理员注册凭证">
+        </div>
+
+        <button type="submit" id="auth-cta" class="btn btn-primary btn-lg auth-submit">
+          <span>登录</span>
+        </button>
+      </form>
+
+      <div class="auth-footer-note">
+        <span><kbd>Tab</kbd> 切换 · <kbd>Enter</kbd> 登录</span>
+        <span class="mono">WebRTC DTLS-SRTP</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- ========================================================================
+       SCENES 2, 3, 4, 5: PRECISION CONTROL HUB (DEVICES + ORG + OVERLAYS)
+       ======================================================================== -->
+  <div id="view-hub-shell" class="hub-shell" hidden>
+    <!-- Left Organization & Navigation Rail -->
+    <aside class="rail" aria-label="组织与主控导航">
+      <div class="rail-brand">
+        <div class="rail-brand-left">
+          <div class="brand-mark brand-mark-sm">
+            <svg class="icon"><use href="#i-logo"></use></svg>
+          </div>
+          <span>Raydesk</span>
+        </div>
+        <span class="badge badge-accent mono">120Hz</span>
+      </div>
+
+      <button type="button" class="cmd-trigger" data-goto="palette" aria-label="打开命令面板">
+        <span class="cmd-trigger-left">
+          <svg class="icon icon-sm"><use href="#i-search"></use></svg>
+          <span>搜索被控机或命令...</span>
+        </span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="rail-section-label">
+        <span>组织</span>
+        <span>3</span>
+      </div>
+
+      <div class="org-list" role="navigation" aria-label="切换组织">
+        <button type="button" class="org-item" aria-current="true">
+          <span class="org-item-left">
+            <span class="dot dot-online"></span>
+            <span class="org-item-name">设计工作站组</span>
+          </span>
+          <span class="org-count mono">2/4 空闲</span>
+        </button>
+        <button type="button" class="org-item" aria-current="false">
+          <span class="org-item-left">
+            <span class="dot dot-online"></span>
+            <span class="org-item-name">家庭实验室</span>
+          </span>
+          <span class="org-count mono">1/2 空闲</span>
+        </button>
+        <button type="button" class="org-item" aria-current="false">
+          <span class="org-item-left">
+            <span class="dot dot-warning"></span>
+            <span class="org-item-name">渲染计算集群</span>
+          </span>
+          <span class="org-count mono">4/6 空闲</span>
+        </button>
+      </div>
+
+      <div class="nav-group">
+        <button type="button" id="nav-devices" class="nav-btn" aria-pressed="true" data-goto="hub">
+          <svg class="icon"><use href="#i-monitor"></use></svg>
+          <span>我的设备</span>
+        </button>
+        <button type="button" id="nav-org" class="nav-btn" aria-pressed="false" data-goto="org">
+          <svg class="icon"><use href="#i-users"></use></svg>
+          <span>组织管理</span>
+        </button>
+      </div>
+
+      <div class="rail-spacer"></div>
+
+      <!-- GPUI Host Sharing Live Status Card in Rail -->
+      <div class="host-rail-card">
+        <div class="host-rail-top">
+          <span class="org-item-left">
+            <span class="dot dot-online"></span>
+            <span>本机共享已上线</span>
+          </span>
+          <span class="mono text-xs-online">120 FPS</span>
+        </div>
+        <div class="host-rail-sub">Studio-Host · 需本机确认</div>
+        <button type="button" class="btn btn-secondary btn-sm" data-goto="gpui-floating-host">
+          <svg class="icon icon-sm"><use href="#i-share"></use></svg>
+          <span>查看共享浮窗形态</span>
+        </button>
+      </div>
+
+      <div class="rail-account">
+        <div class="account-user">
+          <div class="avatar">A</div>
+          <div class="account-meta">
+            <span class="account-name">alice</span>
+            <span class="account-role">组织所有者</span>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button type="button" class="icon-btn" title="修改密码" aria-label="修改密码">
+            <svg class="icon icon-sm"><use href="#i-key"></use></svg>
+          </button>
+          <button type="button" class="icon-btn" title="退出登录" aria-label="退出登录" data-goto="auth">
+            <svg class="icon icon-sm"><use href="#i-logout"></use></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace A: 我的设备 -->
+    <section id="subview-devices" class="hub-main">
+      <header class="hub-header">
+        <div class="hub-title-group">
+          <div class="hub-title-row">
+            <h1>我的设备</h1>
+            <span class="badge badge-accent">设计工作站组 · 所有者</span>
+          </div>
+          <p class="hub-subtitle">已登记的被控机离线后仍保留在组织列表中；每台被控机同一时刻仅接受一个活动控制会话。</p>
+        </div>
+        <div class="hub-actions">
+          <button type="button" class="btn btn-secondary" data-goto="palette">
+            <svg class="icon icon-sm"><use href="#i-search"></use></svg>
+            <span>快速跳转</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button type="button" class="btn btn-primary" data-goto="pairing">
+            <svg class="icon icon-sm"><use href="#i-plus"></use></svg>
+            <span>添加设备</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="hub-body">
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">在线 · 空闲可连</div>
+              <div class="kpi-value mono">2 台</div>
+            </div>
+            <span class="badge badge-online"><span class="dot dot-online"></span>即刻连接</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">控制会话占用中</div>
+              <div class="kpi-value mono">1 台</div>
+            </div>
+            <span class="badge badge-warning"><span class="dot dot-warning"></span>单会话保护</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">已登记 · 离线保留</div>
+              <div class="kpi-value mono">1 台</div>
+            </div>
+            <span class="badge badge-offline"><span class="dot dot-offline"></span>等待开启共享</span>
+          </div>
+        </div>
+
+        <div class="device-list" role="list">
+          <!-- Row 1: Selected Online & Idle Workstation -->
+          <article class="device-row" data-status="online" data-selected="true" role="listitem">
+            <div class="device-identity">
+              <div class="device-glyph">
+                <svg class="icon icon-lg"><use href="#i-monitor"></use></svg>
+              </div>
+              <div class="device-name-wrap">
+                <h2>
+                  <span>Studio-Linux</span>
+                  <kbd>Enter 直连</kbd>
+                </h2>
+                <div class="device-os mono">Linux Wayland · 1920×1080 · NVENC 硬编</div>
+              </div>
+            </div>
+            <div class="device-telemetry">
+              <span class="badge badge-online"><span class="dot dot-online"></span>在线 · 空闲</span>
+              <span class="badge badge-accent mono">120 FPS 上限</span>
+              <span class="device-spec">无人值守已开启</span>
+            </div>
+            <div class="device-controls">
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="重命名 Studio-Linux">重命名</button>
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="忘记 Studio-Linux">忘记设备</button>
+              <button type="button" class="btn btn-primary" data-goto="session-compact">连接</button>
+            </div>
+          </article>
+
+          <!-- Row 2: Online & Interactive Consent -->
+          <article class="device-row" data-status="online" role="listitem">
+            <div class="device-identity">
+              <div class="device-glyph">
+                <svg class="icon icon-lg"><use href="#i-monitor"></use></svg>
+              </div>
+              <div class="device-name-wrap">
+                <h2><span>Win-Workstation</span></h2>
+                <div class="device-os mono">Windows 11 x64 · 2560×1440 · DXGI</div>
+              </div>
+            </div>
+            <div class="device-telemetry">
+              <span class="badge badge-online"><span class="dot dot-online"></span>在线 · 空闲</span>
+              <span class="badge badge-offline mono">60 FPS 上限</span>
+              <span class="device-spec">需被控机确认</span>
+            </div>
+            <div class="device-controls">
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="重命名 Win-Workstation">重命名</button>
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="忘记 Win-Workstation">忘记设备</button>
+              <button type="button" class="btn btn-primary" data-goto="session-expanded">连接</button>
+            </div>
+          </article>
+
+          <!-- Row 3: Online & Busy (Occupied by active control session) -->
+          <article class="device-row" data-status="busy" role="listitem">
+            <div class="device-identity">
+              <div class="device-glyph">
+                <svg class="icon icon-lg"><use href="#i-monitor"></use></svg>
+              </div>
+              <div class="device-name-wrap">
+                <h2><span>Render-Node-01</span></h2>
+                <div class="device-os mono">Linux X11 · 3840×2160 · RTX NVENC</div>
+              </div>
+            </div>
+            <div class="device-telemetry">
+              <span class="badge badge-warning"><span class="dot dot-warning"></span>控制会话占用中</span>
+              <span class="device-spec">组织成员正在操作</span>
+            </div>
+            <div class="device-controls">
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="重命名 Render-Node-01">重命名</button>
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="忘记 Render-Node-01">忘记设备</button>
+              <button type="button" class="btn btn-secondary" disabled>连接</button>
+            </div>
+          </article>
+
+          <!-- Row 4: Registered & Offline -->
+          <article class="device-row" data-status="offline" role="listitem">
+            <div class="device-identity">
+              <div class="device-glyph">
+                <svg class="icon icon-lg"><use href="#i-monitor"></use></svg>
+              </div>
+              <div class="device-name-wrap">
+                <h2><span>Archive-NAS-Desk</span></h2>
+                <div class="device-os mono">Debian 13 · OpenH264 轻量包</div>
+              </div>
+            </div>
+            <div class="device-telemetry">
+              <span class="badge badge-offline"><span class="dot dot-offline"></span>离线</span>
+              <span class="device-spec">本机共享未启动 · 保留组织登记</span>
+            </div>
+            <div class="device-controls">
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="重命名 Archive-NAS-Desk">重命名</button>
+              <button type="button" class="btn btn-ghost btn-sm" aria-label="忘记 Archive-NAS-Desk">忘记设备</button>
+              <button type="button" class="btn btn-secondary" disabled>连接</button>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <footer class="hub-footer">
+        <div class="shortcut-hints">
+          <span><kbd>↑</kbd><kbd>↓</kbd> 选择被控机</span>
+          <span><kbd>Enter</kbd> 发起控制会话</span>
+          <span><kbd>Ctrl K</kbd> 跨组织命令面板</span>
+        </div>
+        <span class="mono">信令实时鉴权 · 撤权 ≤ 1s 生效</span>
+      </footer>
+    </section>
+
+    <!-- Main Workspace B: 组织管理 (SCENE 5) -->
+    <section id="subview-org" class="hub-main" hidden>
+      <header class="hub-header">
+        <div class="hub-title-group">
+          <div class="hub-title-row">
+            <h1>设计工作站组</h1>
+            <span class="badge badge-accent">组织所有者权限</span>
+          </div>
+          <p class="hub-subtitle">管理共同访问本组被控机的成员账号；移除成员或忘记设备将在约 1 秒内终止其活动控制会话。</p>
+        </div>
+        <div class="hub-actions">
+          <button type="button" class="btn btn-secondary">创建组织</button>
+          <button type="button" class="btn btn-secondary">加入组织</button>
+          <button type="button" class="btn btn-primary">
+            <svg class="icon icon-sm"><use href="#i-plus"></use></svg>
+            <span>邀请成员</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="hub-body">
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">组织成员账号</div>
+              <div class="kpi-value mono">3 名</div>
+            </div>
+            <span class="badge badge-accent">1 所有者 · 2 成员</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">组织内已登记被控机</div>
+              <div class="kpi-value mono">4 台</div>
+            </div>
+            <span class="badge badge-online">配对凭据独立保存</span>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">一次性邀请码时效</div>
+              <div class="kpi-value mono">10 分钟</div>
+            </div>
+            <span class="badge badge-offline">单次消费即刻失效</span>
+          </div>
+        </div>
+
+        <div class="org-table-card">
+          <div class="org-table-header">
+            <span>成员账号与角色</span>
+            <span class="mono">实时会话授权同步中</span>
+          </div>
+
+          <div class="member-row">
+            <div class="member-user">
+              <div class="avatar">A</div>
+              <div>
+                <div class="account-name">alice <span class="badge badge-accent">当前账号</span></div>
+                <div class="account-role">可签发配对码、邀请或移除成员、重命名与忘记设备</div>
+              </div>
+            </div>
+            <div><span class="badge badge-accent">所有者</span></div>
+            <div class="mono text-xs-muted">不可移除所有者</div>
+          </div>
+
+          <div class="member-row">
+            <div class="member-user">
+              <div class="avatar">L</div>
+              <div>
+                <div class="account-name">linus</div>
+                <div class="account-role">可查看本组织被控机并发起控制会话</div>
+              </div>
+            </div>
+            <div>
+              <span class="badge badge-warning"><span class="dot dot-warning"></span>正在控制 Render-Node-01</span>
+            </div>
+            <div>
+              <button type="button" class="btn btn-danger-soft btn-sm" aria-label="移除 linus">移除</button>
+            </div>
+          </div>
+
+          <div class="member-row">
+            <div class="member-user">
+              <div class="avatar">M</div>
+              <div>
+                <div class="account-name">maya</div>
+                <div class="account-role">可查看本组织被控机并发起控制会话</div>
+              </div>
+            </div>
+            <div><span class="badge badge-offline">成员 · 当前空闲</span></div>
+            <div>
+              <button type="button" class="btn btn-danger-soft btn-sm" aria-label="移除 maya">移除</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="policy-callout">
+          <svg class="icon icon-lg"><use href="#i-shield"></use></svg>
+          <div>
+            <strong>授权边界与普通成员视角说明：</strong>机器登记与<strong>无人值守</strong>是两项相互独立的授权。当以普通<strong>成员</strong>角色访问时，界面自动收起成员管理表与配对码入口，展示清晰的组织成员权限说明卡。
+          </div>
+        </div>
+      </div>
+
+      <footer class="hub-footer">
+        <div class="shortcut-hints">
+          <span>隔离不同信任范围时请另建独立组织</span>
+        </div>
+        <span class="mono">邀请码与配对码均为 SHA-256 摘要存储</span>
+      </footer>
+    </section>
+  </div>
+
+  <!-- ========================================================================
+       SCENE 3 OVERLAY: Ctrl+K FLOATING COMMAND PALETTE
+       ======================================================================== -->
+  <div id="overlay-palette" class="overlay-scrim" role="dialog" aria-modal="true" aria-label="全局快速命令面板" hidden>
+    <div class="palette-card">
+      <div class="palette-search">
+        <svg class="icon icon-lg"><use href="#i-search"></use></svg>
+        <input type="text" value="studio" aria-label="搜索被控机或命令">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="palette-body">
+        <div class="palette-group-title">跨组织被控机直连</div>
+        <button type="button" class="palette-item" data-active="true" data-goto="session-compact">
+          <div class="palette-item-left">
+            <span class="dot dot-online"></span>
+            <div>
+              <div class="palette-item-title">Studio-Linux</div>
+              <div class="palette-item-sub">设计工作站组 · Linux Wayland · 120 FPS · 无人值守</div>
+            </div>
+          </div>
+          <kbd>↵ 立即连接</kbd>
+        </button>
+
+        <button type="button" class="palette-item" data-goto="session-expanded">
+          <div class="palette-item-left">
+            <span class="dot dot-online"></span>
+            <div>
+              <div class="palette-item-title">Studio-Homelab-Ubuntu</div>
+              <div class="palette-item-sub">家庭实验室 · 自动切换组织并发起控制会话</div>
+            </div>
+          </div>
+          <span class="badge badge-online">在线 · 空闲</span>
+        </button>
+
+        <button type="button" class="palette-item" disabled>
+          <div class="palette-item-left">
+            <span class="dot dot-warning"></span>
+            <div>
+              <div class="palette-item-title">Render-Node-01</div>
+              <div class="palette-item-sub">设计工作站组 · linus 正在连接</div>
+            </div>
+          </div>
+          <span class="badge badge-warning">控制会话占用中</span>
+        </button>
+
+        <div class="palette-group-title">组织与本机快捷操作</div>
+        <button type="button" class="palette-item" data-goto="pairing">
+          <div class="palette-item-left">
+            <svg class="icon"><use href="#i-plus"></use></svg>
+            <div>
+              <div class="palette-item-title">添加设备 — 签发一次性配对码</div>
+              <div class="palette-item-sub">向「设计工作站组」登记新被控机（10 分钟有效）</div>
+            </div>
+          </div>
+          <kbd>Ctrl N</kbd>
+        </button>
+
+        <button type="button" class="palette-item" data-goto="gpui-floating-host">
+          <div class="palette-item-left">
+            <svg class="icon"><use href="#i-share"></use></svg>
+            <div>
+              <div class="palette-item-title">打开本机共享与精致浮窗预览</div>
+              <div class="palette-item-sub">配置帧率上限、当次无人值守与本机收件箱</div>
+            </div>
+          </div>
+          <kbd>Ctrl H</kbd>
+        </button>
+      </div>
+      <div class="palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 移动选择 · <kbd>↵</kbd> 执行操作</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-goto="hub">关闭面板</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       SCENE 4 OVERLAY: GUIDED 配对码 GLASS MODAL (PRESERVES HUB CONTEXT!)
+       ======================================================================== -->
+  <div id="overlay-pairing" class="overlay-scrim" role="dialog" aria-modal="true" aria-labelledby="pairing-title" hidden>
+    <div class="modal-card">
+      <div class="modal-top">
+        <div>
+          <h2 id="pairing-title">添加被控机</h2>
+          <p>在被控电脑的「本机共享」中填入以下一次性配对码完成登记。</p>
+        </div>
+        <button type="button" class="icon-btn" aria-label="关闭弹窗" data-goto="hub">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+
+      <div class="pairing-org-bar">
+        <span>登记目标组织：<strong>设计工作站组</strong></span>
+        <span class="badge badge-warning mono">09:42 内有效</span>
+      </div>
+
+      <div class="pairing-code-box">
+        <div class="pairing-code-label">一次性配对码（单台被控机使用一次即失效）</div>
+        <div class="pairing-code-value mono" id="pair-code-display">K9M4 - P7X2 - V8Q6</div>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-lg w-full">
+        <svg class="icon"><use href="#i-copy"></use></svg>
+        <span>复制配对码 (Ctrl+C)</span>
+      </button>
+
+      <div class="cli-snippet">
+        <div class="cli-snippet-label">无图形界面或命令行登记（提示后输入配对码，避免留在命令历史）：</div>
+        <code class="mono">raydesk-host pair --server https://desk.studio.internal --name Studio-02</code>
+      </div>
+
+      <div class="auth-footer-note">
+        <span>配对仅登记被控机，开始本机共享后方可连接</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-goto="hub">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       SCENES 6 & 7: 100% ZERO-CHROME REMOTE SESSION + MAGNETIC FLOATING HUD
+       ======================================================================== -->
+  <main id="view-session" class="session-stage" hidden>
+    <!-- Simulated 1080p/120Hz Remote Linux Workstation Canvas (Dark IDE + Pure White Spec Sheet) -->
+    <div class="remote-desktop-sim" aria-label="远端被控机 Studio-Linux 实时画面">
+      <div class="sim-window-code">
+        <div class="sim-win-bar">
+          <div class="sim-win-dots"><i></i><i></i><i></i></div>
+          <span class="mono">raydesk/crates/client/src/viewer/video.rs — Studio-Linux</span>
+          <span class="mono">UTF-8 · Rust</span>
+        </div>
+        <div class="sim-code-content"><span class="tok-cm">// Zero-delay hardware H.264 decode &amp; direct shared presentation</span>
+<span class="tok-kw">pub struct</span> <span class="tok-ty">SessionStats</span> {
+    <span class="tok-kw">pub</span> decoder: &amp;<span class="tok-kw">'static</span> <span class="tok-ty">str</span>,
+    <span class="tok-kw">pub</span> width: <span class="tok-ty">u32</span>,
+    <span class="tok-kw">pub</span> height: <span class="tok-ty">u32</span>,
+    <span class="tok-kw">pub</span> fps: <span class="tok-ty">u32</span>,
+    <span class="tok-kw">pub</span> decode_ms: <span class="tok-ty">f32</span>,
+    <span class="tok-kw">pub</span> bitrate_kbps: <span class="tok-ty">u32</span>,
+}
+
+<span class="tok-kw">impl</span> <span class="tok-ty">VideoPipeline</span> {
+    <span class="tok-kw">pub fn</span> <span class="tok-fn">present_zero_copy</span>(&amp;<span class="tok-kw">mut self</span>, unit: <span class="tok-ty">AccessUnit</span>) -&gt; <span class="tok-ty">Result</span>&lt;<span class="tok-ty">Frame</span>&gt; {
+        <span class="tok-kw">let</span> started = <span class="tok-ty">Instant</span>::<span class="tok-fn">now</span>();
+        <span class="tok-kw">let</span> frame = <span class="tok-kw">self</span>.nvdec.<span class="tok-fn">decode_immediate</span>(unit)?;
+        <span class="tok-kw">self</span>.metrics.<span class="tok-fn">record</span>(started.<span class="tok-fn">elapsed</span>(), <span class="tok-num">120</span>);
+        <span class="tok-ty">Ok</span>(frame)
+    }
+}</div>
+      </div>
+
+      <div class="sim-window-doc">
+        <div class="sim-win-bar-light">
+          <span class="mono">~/Raydesk/工作站操作说明.txt — 文档预览</span>
+          <span class="mono">已保存 · 100%</span>
+        </div>
+        <div class="sim-doc-body">
+          <h3>Studio-Linux 远程工作站交接说明</h3>
+          <p>当前画面采用 <strong>100% 零边框画布（Zero-Chrome Canvas）</strong> 呈现：无论顶部悬浮胶囊压在深色代码编辑器还是纯白文档背景之上，双描边光学材质均保持锐利可读，且打开右侧「文件与收件箱」悬浮抽屉时远端画面尺寸零缩放、零挤压。</p>
+          <div class="sim-doc-grid">
+            <div class="sim-doc-metric">
+              <span>端到端按键至画面 P50</span>
+              <strong class="mono">5.24 ms</strong>
+            </div>
+            <div class="sim-doc-metric">
+              <span>硬件编解码流水线</span>
+              <strong class="mono">NVENC → NVDEC 120Hz</strong>
+            </div>
+          </div>
+          <p><strong>剪贴板与收件箱约定：</strong>在远端画面直接按 <code>Ctrl+V</code> 自动同步并粘贴本机剪贴板；拖入画面的文件直接送达远端专用<strong>收件箱</strong>，上传期间由 SRTCP 媒体反馈实时补发键鼠输入，打字丝滑不卡顿。</p>
+        </div>
+      </div>
+
+      <div class="sim-remote-dock mono">
+        <span>Applications</span>
+        <span>·</span>
+        <span>Terminal</span>
+        <span>·</span>
+        <span>Rust Analyzer: Ready</span>
+        <span>·</span>
+        <span>1920×1080 @ 120Hz</span>
+      </div>
+    </div>
+
+    <!-- Magnetic Floating Capsule HUD (Compact in scene 6, Expanded in scene 7) -->
+    <header id="session-hud" class="floating-hud" data-dock="top-center">
+      <button type="button" id="btn-cycle-dock" class="hud-grip" title="点击切换四向磁吸停靠位置" aria-label="切换悬浮胶囊停靠位置">
+        <svg class="icon icon-sm"><use href="#i-grip"></use></svg>
+      </button>
+
+      <div class="hud-host">
+        <span class="dot dot-online"></span>
+        <span id="device-title">Studio-Linux</span>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <button type="button" id="btn-toggle-diag" class="hud-telemetry-chip mono" aria-expanded="false">
+        <svg class="icon icon-sm"><use href="#i-bolt"></use></svg>
+        <span id="route">直连 5.2 ms</span>
+        <span>·</span>
+        <span>120 FPS</span>
+        <span>·</span>
+        <span>NVDEC</span>
+      </button>
+
+      <!-- Compact-only expand trigger -->
+      <button type="button" id="btn-expand-hud" class="hud-pill-btn" data-goto="session-expanded" aria-label="展开完整控制舱">
+        <span>控制舱</span>
+        <svg class="icon icon-sm"><use href="#i-chevron"></use></svg>
+      </button>
+
+      <!-- Expanded controls (shown in scene 7) -->
+      <div id="hud-expanded-tools" class="row-gap-4" hidden>
+        <div class="hud-divider"></div>
+        <button type="button" class="hud-pill-btn">
+          <svg class="icon icon-sm"><use href="#i-keyboard"></use></svg>
+          <span>按键</span>
+        </button>
+        <button type="button" class="hud-pill-btn">
+          <svg class="icon icon-sm"><use href="#i-clipboard"></use></svg>
+          <span>剪贴板</span>
+        </button>
+        <button type="button" id="btn-hud-files" class="hud-pill-btn" aria-expanded="true">
+          <svg class="icon icon-sm"><use href="#i-folder"></use></svg>
+          <span>文件 · 68%</span>
+        </button>
+        <button type="button" class="hud-pill-btn">
+          <svg class="icon icon-sm"><use href="#i-maximize"></use></svg>
+          <span>全屏</span>
+        </button>
+      </div>
+
+      <div class="hud-divider"></div>
+
+      <button type="button" id="end" class="hud-disconnect-btn" data-goto="hub">
+        <svg class="icon icon-sm"><use href="#i-power"></use></svg>
+        <span>断开</span>
+      </button>
+    </header>
+
+    <!-- Scene 7 Popover A: Live Telemetry & Codec Diagnostics Card -->
+    <section id="session-diagnostics" class="diagnostics-popover" aria-label="实时链路与媒体诊断" hidden>
+      <div class="diag-header">
+        <span>链路与媒体实时遥测</span>
+        <span class="badge badge-online mono">ICE P2P 直连</span>
+      </div>
+      <div class="diag-grid mono">
+        <div class="diag-cell">
+          <div class="diag-label">往返延迟 (RTT)</div>
+          <div class="diag-val">5.2 ms</div>
+          <div class="diag-sub">P95 8.4 ms</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">实时帧率 / 上限</div>
+          <div class="diag-val">120 FPS</div>
+          <div class="diag-sub">上限 120 FPS</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">远端画面分辨率</div>
+          <div class="diag-val">1920 × 1080</div>
+          <div class="diag-sub">1:1 原始清晰度</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">解码器与耗时</div>
+          <div class="diag-val">H.264 · NVDEC</div>
+          <div class="diag-sub">单帧解码 0.6 ms</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">实时视频码率</div>
+          <div class="diag-val">18.4 Mbps</div>
+          <div class="diag-sub">动态预算 30 Mbps</div>
+        </div>
+        <div class="diag-cell">
+          <div class="diag-label">丢包修复与输入</div>
+          <div class="diag-val">丢包 0.0%</div>
+          <div class="diag-sub">repair-v1 + 输入补发</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scene 7 Overlay B: Non-Squeezing Right Floating File & 收件箱 Glass Drawer -->
+    <aside id="session-drawer" class="floating-drawer" aria-label="文件与远端收件箱抽屉" hidden>
+      <div class="drawer-header">
+        <div class="drawer-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected="true">文件与收件箱</button>
+          <button type="button" role="tab" aria-selected="false">剪贴板同步</button>
+        </div>
+        <button type="button" class="icon-btn" aria-label="关闭工具面板" data-goto="session-compact">
+          <svg class="icon"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="dropzone-box">
+          <svg class="icon icon-lg text-blue"><use href="#i-upload"></use></svg>
+          <p>将文件直接拖入远端画面或此处，安全送达远端<strong>收件箱</strong>（单文件最高 8 GiB）</p>
+          <button type="button" class="btn btn-primary btn-sm">
+            <svg class="icon icon-sm"><use href="#i-plus"></use></svg>
+            <span>发送文件</span>
+          </button>
+        </div>
+
+        <div class="transfer-progress-card">
+          <div class="transfer-progress-top">
+            <span class="mono">release-linux-x64.tar.zst</span>
+            <span class="mono">68%</span>
+          </div>
+          <div class="transfer-progress-meta mono">
+            <span>142.8 MB / 210.0 MB</span>
+            <span>74.2 MB/s · 输入零停顿</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill-68"></div>
+          </div>
+        </div>
+
+        <div class="inbox-header">
+          <span>远端收件箱 (3)</span>
+          <button type="button" class="btn btn-ghost btn-sm">
+            <svg class="icon icon-sm"><use href="#i-refresh"></use></svg>
+            <span>刷新</span>
+          </button>
+        </div>
+
+        <div class="inbox-list">
+          <div class="inbox-item">
+            <div class="inbox-item-meta">
+              <div class="inbox-item-name">工作站操作说明.txt</div>
+              <div class="inbox-item-size mono">434 B</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" aria-label="下载 工作站操作说明.txt">
+              <svg class="icon icon-sm"><use href="#i-download"></use></svg>
+              <span>下载</span>
+            </button>
+          </div>
+
+          <div class="inbox-item">
+            <div class="inbox-item-meta">
+              <div class="inbox-item-name">perf-120fps-nvenc.json</div>
+              <div class="inbox-item-size mono">18.4 KB</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" aria-label="下载 perf-120fps-nvenc.json">
+              <svg class="icon icon-sm"><use href="#i-download"></use></svg>
+              <span>下载</span>
+            </button>
+          </div>
+
+          <div class="inbox-item">
+            <div class="inbox-item-meta">
+              <div class="inbox-item-name">wayland-portal-notes.md</div>
+              <div class="inbox-item-size mono">4.2 KB</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" aria-label="下载 wayland-portal-notes.md">
+              <svg class="icon icon-sm"><use href="#i-download"></use></svg>
+              <span>下载</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-footer">
+        <span class="mono">本机收件箱: ~/Downloads/Raydesk</span>
+        <button type="button" class="btn btn-ghost btn-sm">打开目录</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ========================================================================
+       SCENE 8: GPUI NATIVE HOST DESKTOP — DELICATE FLOATING WINDOWS FAMILY
+       ======================================================================== -->
+  <main id="view-gpui-host" class="host-desktop-sim" hidden>
+    <div class="host-os-panel mono">
+      <span>Wayland Desktop · Studio-Linux (被控机本地桌面视角)</span>
+      <span>GPUI 0.3.0 原生无边框置顶浮窗体系展示</span>
+      <span>PipeWire Capture Ready · 14:28</span>
+    </div>
+
+    <!-- Surface 1 (Left): Redesigned Compact Standby Setup Card -->
+    <div class="host-caption-tag floating-label-standby">形态 A · 待机配置紧凑面板（告别旧版 1040×712 海报大窗）</div>
+    <section class="gpui-standby-window" aria-label="本机共享待机设置">
+      <div class="gpui-win-titlebar">
+        <span class="org-item-left">
+          <svg class="icon icon-sm"><use href="#i-logo"></use></svg>
+          <strong>Raydesk — 本机共享</strong>
+        </span>
+        <button type="button" class="btn btn-ghost btn-sm" data-goto="hub">返回主控端</button>
+      </div>
+
+      <div class="gpui-standby-body">
+        <div class="machine-id-card">
+          <div>
+            <div class="machine-title">Studio-Linux</div>
+            <div class="mono machine-sub">已登记至：设计工作站组 · desk.studio.internal</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm">
+            <svg class="icon icon-sm"><use href="#i-folder"></use></svg>
+            <span>打开收件箱</span>
+          </button>
+        </div>
+
+        <div>
+          <div class="field-label-row mb-7">
+            <span>画面帧率与目标码率上限</span>
+            <span class="field-hint mono">静止画面自动降频省流</span>
+          </div>
+          <div class="fps-selector" role="radiogroup" aria-label="帧率上限">
+            <button type="button" class="fps-option mono" aria-checked="false">
+              <strong>30 FPS</strong>
+              <span>5 Mbit/s</span>
+            </button>
+            <button type="button" class="fps-option mono" aria-checked="false">
+              <strong>60 FPS</strong>
+              <span>15 Mbit/s</span>
+            </button>
+            <button type="button" class="fps-option mono" aria-checked="true">
+              <strong>120 FPS</strong>
+              <span>30 Mbit/s</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="unattended-box">
+          <div class="unattended-row">
+            <span class="org-item-left">
+              <svg class="icon"><use href="#i-shield"></use></svg>
+              <span>无人值守（本次共享已开启）</span>
+            </span>
+            <div class="switch-pill" role="switch" aria-checked="true"></div>
+          </div>
+          <p class="unattended-guardrail">
+            仅对当次共享有效：「设计工作站组」内的所有成员无需本机确认即可发起控制会话。停止共享后自动复位为逐次确认。
+          </p>
+        </div>
+
+        <button type="button" class="btn btn-primary btn-lg w-full">
+          <svg class="icon"><use href="#i-share"></use></svg>
+          <span>开始本机共享 (Enter)</span>
+        </button>
+
+        <div class="row-between-muted">
+          <span>关闭窗口或停止共享立即切断接入</span>
+          <button type="button" class="btn btn-ghost btn-sm text-danger-soft">解除配对...</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Surface 2 (Top-Right): Active Sharing Frameless Floating Mini-Pill ("Raydesk 共享") -->
+    <div class="host-caption-tag floating-label-sharing">形态 B · 置顶「正在共享」无边框迷你胶囊浮窗（Window: "Raydesk 共享"）</div>
+    <section class="gpui-floating-sharing-pill" aria-label="正在共享悬浮胶囊">
+      <div class="sharing-pill-left">
+        <svg class="icon icon-sm text-muted-icon"><use href="#i-grip"></use></svg>
+        <span class="dot dot-online"></span>
+        <div>
+          <div class="sharing-pill-title">
+            <span>alice 正在控制本机</span>
+          </div>
+          <div class="sharing-pill-sub mono">设计工作站组 · 120 FPS · 已连接 04:18</div>
+        </div>
+      </div>
+      <div class="row-gap-6">
+        <button type="button" class="btn btn-secondary btn-sm">主窗口</button>
+        <button type="button" class="btn btn-danger btn-sm">停止共享 Esc</button>
+      </div>
+    </section>
+
+    <!-- Host File Received Toast Pill anchored beneath Sharing Mini-Pill -->
+    <div class="sharing-file-arrival">
+      <span class="org-item-left">
+        <svg class="icon icon-sm text-blue"><use href="#i-folder"></use></svg>
+        <span>收件箱已收到 <strong class="mono">release-linux-x64.tar.zst</strong> (210 MB)</span>
+      </span>
+      <button type="button" class="btn btn-ghost btn-sm text-blue-soft">打开收件箱</button>
+    </div>
+
+    <!-- Surface 3 (Right-Lower): High-Trust Incoming Consent Floating Card ("Raydesk 授权") -->
+    <div class="host-caption-tag floating-label-consent">形态 C · 置顶「来访连接确认」高信任独立浮卡（Window: "Raydesk 授权"）</div>
+    <section class="gpui-floating-consent-card" role="dialog" aria-label="收到远程控制会话请求">
+      <div class="consent-top">
+        <div class="consent-top-left">
+          <div class="shield-badge">
+            <svg class="icon icon-lg"><use href="#i-shield"></use></svg>
+          </div>
+          <span>收到远程控制会话请求</span>
+        </div>
+        <span class="badge badge-warning mono">54s 自动拒绝</span>
+      </div>
+
+      <div class="consent-requester-box">
+        <div>
+          <div class="consent-field-label">来访成员账号</div>
+          <div class="consent-field-val">linus</div>
+        </div>
+        <div>
+          <div class="consent-field-label">所属授权组织</div>
+          <div class="consent-field-val">设计工作站组</div>
+        </div>
+      </div>
+
+      <ul class="consent-perms">
+        <li>查看当前桌面屏幕画面并控制键盘与鼠标输入</li>
+        <li>读写系统剪贴板及向本机专用「收件箱」收发文件</li>
+      </ul>
+
+      <div class="consent-guard-note">
+        防抢焦盲批保护已启用：首秒忽略回车键误触 · 随时按 <kbd>Esc</kbd> 安全拒绝
+      </div>
+
+      <div class="consent-actions">
+        <button type="button" class="btn btn-secondary btn-lg">拒绝 (Esc)</button>
+        <button type="button" class="btn btn-primary btn-lg">允许本次连接</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Interactive Prototype Switcher Bar (automatically hidden under headless Playwright or ?clean=1) -->
+  <nav id="proto-switcher" class="proto-switcher" aria-label="原型场景切换器" hidden>
+    <button type="button" id="proto-prev" class="btn btn-ghost btn-sm" aria-label="上一场景">←</button>
+    <span id="proto-label" class="mono">1/8</span>
+    <button type="button" id="proto-next" class="btn btn-ghost btn-sm" aria-label="下一场景">→</button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
