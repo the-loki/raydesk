@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         def window():
             assert app.poll() is None
             try:
-                return xdo("search", "--onlyvisible", "--name", "Raydesk").splitlines()[0]
+                return xdo("search", "--onlyvisible", "--name", "^Raydesk$").splitlines()[0]
             except (sp.CalledProcessError, IndexError):
                 return None
 
@@ -54,41 +54,46 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         xdo("key", "Return")
         time.sleep(.9)
         screenshot("home")
-        click(945, 50)
+        xdo("key", "ctrl+k")
+        time.sleep(.35)
+        screenshot("command-palette")
+        xdo("key", "Escape")
+        time.sleep(.25)
+        click(958, 44)
         screenshot("pairing-code")
         code = read_code()
         assert owner.post("/api/pair", data={"name":"Laptop","code":code}).ok
         time.sleep(3.3)
         screenshot("managed")
-        click(806, 184)
+        click(810, 116)
         xdo("key", "ctrl+a")
         xdo("type", "Library")
         xdo("key", "Return")
         wait_for(lambda: orgs()[0]["devices"][0]["name"] == "Library", 3)
-        click(885, 184)
+        click(882, 116)
         screenshot("forget")
-        click(681, 413)
+        click(674, 406)
         wait_for(lambda: not orgs()[0]["devices"], 3)
         print("Native pairing code, rename and removal passed.")
-        click(105, 547)
+        click(118, 562)
         screenshot("organization")
-        click(825, 50)
+        click(860, 44)
         xdo("type", "Graphics")
         xdo("key", "Return")
         wait_for(lambda: len(orgs()) == 2, 3)
         time.sleep(.4)
         screenshot("created")
-        click(942, 122)
+        click(944, 114)
         invite = read_code()
         assert member.post("/api/join", data={"code":invite}).ok
         time.sleep(3.4)
         screenshot("members")
-        click(950, 272)
-        click(681, 413)
+        click(964, 250)
+        click(674, 406)
         wait_for(lambda: len(orgs()[1]["members"]) == 1, 4)
         print("Native organization, invitation and revocation passed.")
         code = member.post("/api/orgs/2/invites").json()["code"]
-        click(949, 50)
+        click(964, 44)
         xdo("type", "--delay", "3", "--", code)
         xdo("key", "Return")
         wait_for(lambda: len(orgs()) == 3, 5)
@@ -96,11 +101,17 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         print("Native join passed.")
 
         def signed_out():
-            rgb=ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((79,210))
-            return rgb[0]<50 and rgb[1]<60 and rgb[2]>70
+            geo = dict(s.split("=", 1) for s in xdo("getwindowgeometry", "--shell", wid).splitlines() if "=" in s)
+            wx, wy = int(geo["X"]), int(geo["Y"])
+            snap = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+            for dy in range(380, 580, 6):
+                rgb = snap.getpixel((wx + 520, wy + dy))
+                if rgb[0] < 65 and 75 < rgb[1] < 130 and rgb[2] > 205:
+                    return True
+            return False
 
         time.sleep(.4)
-        click(132,668)
+        click(138, 676)
         screenshot("change-password")
         new=" new passphrase for alice "
         xdo("type", "test-passphrase-long")

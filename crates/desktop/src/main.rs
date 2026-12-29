@@ -6,6 +6,7 @@ mod remote;
 #[cfg(target_os = "linux")]
 mod selection;
 mod sharing;
+mod theme;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(target_os = "linux")]
@@ -17,17 +18,14 @@ use raydesk_client::api::{Server, User};
 use raydesk_shared::Profile;
 use remote::Remote;
 use std::{borrow::Cow, time::Duration};
-
-const BLUE: u32 = 0x2859e5;
-const INK: u32 = 0x142442;
-const MUTED: u32 = 0x62718c;
-const LINE: u32 = 0xdfe5f0;
-const WASH: u32 = 0xf4f7fc;
-const WHITE: u32 = 0xffffff;
+use theme::*;
 
 struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = theme::svg_asset(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         let bytes: &[u8] = match path {
             "logo.svg" => include_bytes!("../../../web/logo.svg"),
             "desks.svg" => include_bytes!("../../../web/desks.svg"),
@@ -40,89 +38,151 @@ impl AssetSource for Assets {
     }
 }
 
-fn row() -> Div {
-    div().flex().items_center().gap_2()
-}
-fn col() -> Div {
-    div().flex().flex_col()
-}
-fn label(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(14.))
-        .text_color(rgb(MUTED))
-        .child(text.into())
-}
-fn heading(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(26.))
-        .font_weight(FontWeight::BOLD)
-        .child(text.into())
-}
-fn brand() -> Div {
-    row().gap_3().child(img("logo.svg").size(px(35.))).child(
-        div()
-            .text_size(px(24.))
-            .font_weight(FontWeight::BOLD)
-            .child("Raydesk"),
-    )
+#[derive(Clone, Copy)]
+pub(crate) enum BtnKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+    DangerSubtle,
 }
 
-fn button(
+pub(crate) fn row() -> Div {
+    div().flex().items_center().gap_2()
+}
+
+pub(crate) fn col() -> Div {
+    div().flex().flex_col()
+}
+
+pub(crate) fn label(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(TEXT_SECONDARY))
+        .child(text.into())
+}
+
+pub(crate) fn heading(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(text.into())
+}
+
+pub(crate) fn brand_mark() -> Div {
+    row()
+        .gap(px(9.))
+        .child(
+            div()
+                .size(px(28.))
+                .rounded(px(7.))
+                .bg(rgb(ACCENT_PRIMARY))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("icon/logo.svg", 16., TEXT_PRIMARY)),
+        )
+        .child(
+            div()
+                .text_size(px(17.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child("Raydesk"),
+        )
+}
+
+pub(crate) fn studio_button(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
-    primary: bool,
+    svg_icon: Option<&'static str>,
+    kind: BtnKind,
     cx: &Context<Desk>,
     action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
 ) -> Stateful<Div> {
+    let text_shared: SharedString = text.into();
+    let (bg_color, hover_bg, fg_color, border_opt) = match kind {
+        BtnKind::Primary => (ACCENT_PRIMARY, ACCENT_HOVER, TEXT_PRIMARY, None),
+        BtnKind::Secondary => (
+            BG_SURFACE_2,
+            BG_SURFACE_3,
+            TEXT_PRIMARY,
+            Some(BORDER_SUBTLE),
+        ),
+        BtnKind::Ghost => (BG_APP, BG_SURFACE_2, TEXT_SECONDARY, None),
+        BtnKind::Danger => (STATUS_DANGER, STATUS_DANGER_HOVER, TEXT_PRIMARY, None),
+        BtnKind::DangerSubtle => (
+            STATUS_DANGER_BG,
+            0x4c1624,
+            STATUS_DANGER_TEXT,
+            Some(0x6b1d31),
+        ),
+    };
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(text_shared.clone())
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .px_4()
-        .h(px(39.))
-        .rounded_lg()
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .gap(px(6.))
+        .px(px(12.))
+        .h(px(36.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .bg(rgb(if primary { BLUE } else { 0xeaf0ff }))
-        .text_color(rgb(if primary { WHITE } else { 0x234cc6 }))
-        .hover(move |s| s.bg(rgb(if primary { 0x1b46c2 } else { 0xdbe6ff })))
-        .child(text.into())
+        .bg(rgb(bg_color))
+        .text_color(rgb(fg_color))
+        .when_some(border_opt, |el, b| el.border_1().border_color(rgb(b)))
+        .hover(move |s| s.bg(rgb(hover_bg)).text_color(rgb(TEXT_PRIMARY)))
+        .when_some(svg_icon, |el, ic| el.child(icon(ic, 14., fg_color)))
+        .child(text_shared)
         .on_click(cx.listener(move |s, _, w, cx| {
             action(s, w, cx);
             cx.notify()
         }))
 }
 
-struct Desk {
-    focus: FocusHandle,
-    server: Entity<Field>,
-    user: Entity<Field>,
-    password: Entity<Field>,
-    signup: Entity<Field>,
-    registering: bool,
-    busy: bool,
-    status: String,
-    account: Option<(User, Profile)>,
-    org: usize,
-    management: bool,
-    dialog: Option<management::Dialog>,
-    revision: u64,
-    remote: Option<Remote>,
+pub(crate) struct Desk {
+    pub(crate) main_window: AnyWindowHandle,
+    pub(crate) focus: FocusHandle,
+    pub(crate) server: Entity<Field>,
+    pub(crate) user: Entity<Field>,
+    pub(crate) password: Entity<Field>,
+    pub(crate) signup: Entity<Field>,
+    pub(crate) registering: bool,
+    pub(crate) busy: bool,
+    pub(crate) status: String,
+    pub(crate) account: Option<(User, Profile)>,
+    pub(crate) org: usize,
+    pub(crate) management: bool,
+    pub(crate) dialog: Option<management::Dialog>,
+    pub(crate) palette: Option<management::CommandPalette>,
+    pub(crate) revision: u64,
+    pub(crate) remote: Option<Remote>,
     #[cfg(target_os = "linux")]
-    video: Option<Box<dyn remote::Output>>,
+    pub(crate) video: Option<Box<dyn remote::Output>>,
     #[cfg(target_os = "linux")]
-    selection: Option<selection::Selection>,
-    sharing: Option<sharing::Sharing>,
+    pub(crate) selection: Option<selection::Selection>,
+    pub(crate) sharing: sharing::Sharing,
+    pub(crate) view_sharing: bool,
 }
 
 impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>, _platform: std::rc::Rc<dyn Platform>) -> Self {
         let endpoint =
             std::env::var("RAYDESK_SERVER").unwrap_or_else(|_| "http://127.0.0.1:9120".into());
-        let user = Field::new("用户名", String::new(), false, cx);
+        let user = Field::new_styled(
+            "用户名",
+            "输入账号用户名",
+            String::new(),
+            false,
+            false,
+            false,
+            cx,
+        );
         user.read(cx).focus_handle().focus(w, cx);
         cx.observe_window_activation(w, |s, w, cx| {
             if !w.is_window_active()
@@ -141,7 +201,7 @@ impl Desk {
                     if let Some(selection) = &mut s.selection {
                         selection.dispatch();
                     }
-                    if s.busy || s.remote.is_some() || s.dialog.is_some() {
+                    if s.busy || s.remote.is_some() || s.dialog.is_some() || s.palette.is_some() {
                         return None;
                     }
                     s.account
@@ -158,7 +218,11 @@ impl Desk {
                         if s.revision == revision {
                             if let Some(data) = data {
                                 s.update_profile(data, None);
-                            } else if !s.busy && s.sharing.is_none() && s.remote.is_none() {
+                            } else if !s.busy
+                                && !s.view_sharing
+                                && !s.sharing.is_active()
+                                && s.remote.is_none()
+                            {
                                 s.signed_out("登录已失效，请重新登录", w, cx);
                             }
                             cx.notify()
@@ -168,12 +232,38 @@ impl Desk {
             }
         })
         .detach();
+        let sharing = sharing::Sharing::new(cx);
         Self {
+            main_window: w.window_handle(),
             focus: cx.focus_handle(),
             user,
-            server: Field::new("服务器地址", endpoint, false, cx),
-            password: Field::new("密码", String::new(), true, cx),
-            signup: Field::new("注册密钥（服务端启用时填写）", String::new(), true, cx),
+            server: Field::new_styled(
+                "服务器地址",
+                "http://127.0.0.1:9120",
+                endpoint,
+                false,
+                true,
+                true,
+                cx,
+            ),
+            password: Field::new_styled(
+                "密码",
+                "输入登录密码（至少 12 位）",
+                String::new(),
+                true,
+                false,
+                false,
+                cx,
+            ),
+            signup: Field::new_styled(
+                "注册码",
+                "若服务端未启用注册限制可留空",
+                String::new(),
+                true,
+                true,
+                false,
+                cx,
+            ),
             registering: false,
             busy: false,
             status: String::new(),
@@ -181,13 +271,15 @@ impl Desk {
             org: 0,
             management: false,
             dialog: None,
+            palette: None,
             revision: 0,
             remote: None,
             #[cfg(target_os = "linux")]
             video: None,
             #[cfg(target_os = "linux")]
             selection: selection::Selection::new(w, _platform).ok().flatten(),
-            sharing: None,
+            sharing,
+            view_sharing: false,
         }
     }
 
@@ -195,7 +287,7 @@ impl Desk {
         if self.busy {
             return;
         }
-        let url = self.server.read(cx).value.clone();
+        let url = self.server.read(cx).value.trim().to_owned();
         let name = self.user.read(cx).value.trim().to_owned();
         let password = self.password.read(cx).value.clone();
         let key = self.registering.then(|| self.signup.read(cx).value.clone());
@@ -231,7 +323,7 @@ impl Desk {
         .detach();
     }
 
-    fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some((user, _)) = self.account.take() {
             tokio::spawn(async move {
                 let _ = user.logout().await;
@@ -240,12 +332,13 @@ impl Desk {
         self.signed_out("", w, cx);
     }
 
-    fn signed_out(&mut self, message: &str, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn signed_out(&mut self, message: &str, w: &mut Window, cx: &mut Context<Self>) {
         self.account = None;
         self.status = message.into();
         self.org = 0;
         self.management = false;
         self.dialog = None;
+        self.palette = None;
         self.revision += 1;
         self.registering = false;
         let focus = if message.is_empty() {
@@ -256,7 +349,12 @@ impl Desk {
         focus.read(cx).focus_handle().focus(w, cx);
     }
 
-    fn tab(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn tab(
+        fields: &[&Entity<Field>],
+        reverse: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let here = fields
             .iter()
             .position(|f| f.read(cx).active(w))
@@ -274,6 +372,10 @@ impl Desk {
                     || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
             {
                 self.disconnect(w, cx);
+            } else if k.key == "escape" && (remote.popover.is_some() || remote.panel) {
+                remote.popover = None;
+                remote.panel = false;
+                cx.notify();
             } else if remote.local_paste(k) {
                 if !e.is_held {
                     self.push_clipboard(true);
@@ -284,9 +386,15 @@ impl Desk {
             }
             return;
         }
-        if self.sharing.is_some() {
+        if self.view_sharing {
             if !e.is_held {
                 self.sharing_key(k, w, cx)
+            }
+            return;
+        }
+        if self.palette.is_some() {
+            if !e.is_held {
+                self.palette_key(k, w, cx);
             }
             return;
         }
@@ -294,6 +402,16 @@ impl Desk {
             if !e.is_held {
                 self.dialog_key(k, w, cx)
             }
+            return;
+        }
+        if self.account.is_some()
+            && !e.is_held
+            && (k.modifiers.control || k.modifiers.platform)
+            && k.key == "k"
+        {
+            self.open_palette(w, cx);
+            w.prevent_default();
+            cx.notify();
             return;
         }
         match (&self.account, k.key.as_str()) {
@@ -306,16 +424,12 @@ impl Desk {
             }
             (None, "enter") => self.auth(w, cx),
             (Some((_, p)), "enter") if !e.is_held && !self.management => {
-                if let Some(device) =
-                    p.orgs
-                        .get(self.org)
-                        .and_then(|o| match o.devices.as_slice() {
-                            // A single saved machine can be back before the next status poll.
-                            [only] => Some(only),
-                            devices => devices.iter().find(|d| d.online),
-                        })
+                if let Some(device) = p
+                    .orgs
+                    .get(self.org)
+                    .and_then(|o| management::first_available_device(&o.devices))
                 {
-                    self.connect(device.clone(), w, cx)
+                    self.connect(device, w, cx)
                 }
             }
             _ => return,
@@ -325,62 +439,94 @@ impl Desk {
 
     fn login(&self, cx: &Context<Self>) -> Div {
         let sign = self.registering;
-        let art = col()
-            .bg(rgb(0x16295e))
-            .text_color(white())
-            .w(relative(0.46))
-            .h_full()
-            .px_8()
-            .py_10()
+        let sharing_live = self.sharing.is_active();
+        let top_bar = row()
+            .w_full()
+            .h(px(56.))
+            .px(px(24.))
             .justify_between()
-            .child(brand())
+            .border_b_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .bg(rgb(BG_APP))
             .child(
-                img("desks.svg")
-                    .w_full()
-                    .h(px(375.))
-                    .min_h_0()
-                    .object_fit(ObjectFit::Contain),
+                row()
+                    .gap(px(16.))
+                    .child(brand_mark())
+                    .child(div().w(px(1.)).h(px(18.)).bg(rgb(BORDER_SUBTLE)))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("服务器"),
+                            )
+                            .child(div().w(px(276.)).child(self.server.clone())),
+                    ),
             )
             .child(
-                col()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(21.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("连接你的工作空间"),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(0xc6d6ff))
-                            .text_size(px(14.))
-                            .child("远程控制   ·   文件传输   ·   剪贴板共享"),
-                    ),
+                studio_button(
+                    "host",
+                    if sharing_live {
+                        "本机共享中"
+                    } else {
+                        "本机共享"
+                    },
+                    Some("icon/monitor.svg"),
+                    BtnKind::Secondary,
+                    cx,
+                    Self::open_sharing,
+                )
+                .w(px(108.))
+                .h(px(34.)),
             );
-        let form = col()
-            .w(px(342.))
-            .gap_4()
-            .child(heading(if sign { "创建账号" } else { "欢迎回来" }))
-            .child(label(if sign {
-                "使用至少 12 位密码保护你的设备"
-            } else {
-                "登录 Raydesk，访问已保存的设备"
-            }))
-            .child(self.server.clone())
+
+        let card = col()
+            .w(px(420.))
+            .p(px(28.))
+            .gap(px(16.))
+            .rounded(px(14.))
+            .bg(rgb(BG_SURFACE_1))
+            .border_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .shadow(hud_shadow())
+            .child(
+                col()
+                    .gap(px(6.))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .child(icon("icon/shield.svg", 18., ACCENT_HOVER))
+                            .child(heading(if sign {
+                                "创建 Raydesk 账号"
+                            } else {
+                                "登录 Raydesk"
+                            })),
+                    )
+                    .child(label("连接并操作已授权组织内的被控机")),
+            )
             .child(self.user.clone())
             .child(self.password.clone())
             .when(sign, |el| el.child(self.signup.clone()))
             .when(!self.status.is_empty(), |el| {
                 el.child(
                     div()
-                        .text_sm()
-                        .text_color(rgb(0xbb3344))
+                        .id("auth-alert")
+                        .role(Role::Alert)
+                        .px(px(12.))
+                        .py(px(9.))
+                        .rounded(px(6.))
+                        .bg(rgb(STATUS_DANGER_BG))
+                        .border_1()
+                        .border_color(rgb(STATUS_DANGER))
+                        .text_size(px(13.))
+                        .text_color(rgb(STATUS_DANGER_TEXT))
                         .child(self.status.clone()),
                 )
             })
             .child(
-                button(
+                studio_button(
                     "auth",
                     if self.busy {
                         "正在连接…"
@@ -389,21 +535,20 @@ impl Desk {
                     } else {
                         "登录"
                     },
-                    true,
+                    None,
+                    BtnKind::Primary,
                     cx,
                     Self::auth,
                 )
-                .h(px(46.)),
+                .w_full()
+                .h(px(42.)),
             )
             .child(
-                button(
+                studio_button(
                     "switch",
-                    if sign {
-                        "已有账号，返回登录"
-                    } else {
-                        "注册账号"
-                    },
-                    false,
+                    if sign { "返回登录" } else { "注册账号" },
+                    None,
+                    BtnKind::Secondary,
                     cx,
                     |s, _, _| {
                         if !s.busy {
@@ -412,29 +557,25 @@ impl Desk {
                         }
                     },
                 )
-                .bg(white()),
+                .w_full()
+                .h(px(38.)),
             );
-        row().size_full().child(art).child(
-            col()
-                .relative()
+
+        col().size_full().bg(rgb(BG_APP)).child(top_bar).child(
+            div()
+                .flex()
                 .flex_1()
-                .h_full()
+                .w_full()
                 .items_center()
                 .justify_center()
-                .child(form)
-                .child(div().absolute().top_6().right_8().child(button(
-                    "host",
-                    "本机共享",
-                    false,
-                    cx,
-                    Self::open_sharing,
-                ))),
+                .child(card),
         )
     }
 }
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let in_hub = self.remote.is_none() && !self.view_sharing && self.account.is_some();
         let body = if let Some(remote) = &mut self.remote {
             remote.render(
                 w,
@@ -442,25 +583,43 @@ impl Render for Desk {
                 #[cfg(target_os = "linux")]
                 &mut self.video,
             )
-        } else if let Some(share) = &self.sharing {
-            share.render(&self.server, self.busy, cx)
-        } else if let Some(dialog) = &self.dialog {
-            dialog.render(&self.status, self.busy, cx)
+        } else if self.view_sharing {
+            self.sharing.render(&self.server, self.busy, cx)
         } else if let Some((_, p)) = &self.account {
             self.devices(p, cx)
         } else {
             self.login(cx)
         };
+
+        let modal_overlay = if in_hub {
+            self.dialog.as_ref().map(|dialog| {
+                let org_name = self
+                    .account
+                    .as_ref()
+                    .and_then(|(_, p)| p.orgs.get(self.org))
+                    .map(|o| o.name.as_str())
+                    .unwrap_or("当前组织");
+                let server_url = self.server.read(cx).value.trim().to_owned();
+                deferred(dialog.render(&self.status, self.busy, org_name, &server_url, cx))
+                    .with_priority(100)
+            })
+        } else {
+            None
+        };
+
+        let palette_overlay = if in_hub && self.palette.is_some() {
+            Some(deferred(self.render_palette(cx)).with_priority(110))
+        } else {
+            None
+        };
+
         div()
             .size_full()
-            .bg(white())
-            .text_color(rgb(INK))
-            .text_size(px(15.))
-            .font_family(if cfg!(windows) {
-                "Microsoft YaHei UI"
-            } else {
-                "Noto Sans CJK SC"
-            })
+            .relative()
+            .bg(rgb(BG_APP))
+            .text_color(rgb(TEXT_PRIMARY))
+            .text_size(px(14.))
+            .font_family(FONT_UI)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, _| {
@@ -474,6 +633,8 @@ impl Render for Desk {
                 }
             }))
             .child(body)
+            .children(modal_overlay)
+            .children(palette_overlay)
     }
 }
 
@@ -509,20 +670,23 @@ fn main() {
     Application::with_platform(platform.clone())
         .with_assets(Assets)
         .run(move |cx| {
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            let bounds = Bounds::centered(None, size(px(1040.), px(712.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(800.), px(628.))),
+                app_id: Some("org.raydesk.Raydesk".into()),
+                ..Default::default()
+            };
+            let main_id = std::rc::Rc::new(std::cell::Cell::new(None));
+            let main_id_closed = main_id.clone();
+            cx.on_window_closed(move |cx, closed| {
+                if Some(closed) == main_id_closed.get() || cx.windows().is_empty() {
                     cx.quit()
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1040.), px(712.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(800.), px(650.))),
-                app_id: Some("org.raydesk.Raydesk".into()),
-                ..Default::default()
-            };
             cx.open_window(options, move |w, cx| {
+                main_id.set(Some(w.window_handle().window_id()));
                 w.set_window_title("Raydesk");
                 cx.new(|cx| Desk::new(w, cx, platform))
             })

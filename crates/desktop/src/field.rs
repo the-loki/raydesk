@@ -1,10 +1,16 @@
+use crate::theme::{
+    BG_SURFACE_2, BORDER_SUBTLE, FONT_MONO, RING_FOCUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
 pub struct Field {
     focus: FocusHandle,
     label: &'static str,
+    placeholder: &'static str,
     secret: bool,
+    monospace: bool,
+    compact: bool,
     pub value: String,
     anchor: usize,
     caret: usize,
@@ -13,11 +19,22 @@ pub struct Field {
 }
 
 impl Field {
-    pub fn new(label: &'static str, value: String, secret: bool, cx: &mut App) -> Entity<Self> {
+    pub fn new_styled(
+        label: &'static str,
+        placeholder: &'static str,
+        value: String,
+        secret: bool,
+        monospace: bool,
+        compact: bool,
+        cx: &mut App,
+    ) -> Entity<Self> {
         cx.new(|cx| Self {
             focus: cx.focus_handle(),
             label,
+            placeholder,
             secret,
+            monospace,
+            compact,
             anchor: value.len(),
             caret: value.len(),
             value,
@@ -38,12 +55,15 @@ impl Field {
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
+
     pub fn active(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
+
     fn range(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
     }
+
     fn byte(&self, units: usize) -> usize {
         let mut n = 0;
         for (i, c) in self.value.char_indices() {
@@ -54,12 +74,15 @@ impl Field {
         }
         self.value.len()
     }
+
     fn units(&self, b: usize) -> usize {
         self.value[..b].encode_utf16().count()
     }
+
     fn utf16(&self, r: Range<usize>) -> Range<usize> {
         self.units(r.start)..self.units(r.end)
     }
+
     fn index(&self, i: usize) -> usize {
         if self.secret {
             self.value[..i].chars().count() * '•'.len_utf8()
@@ -67,7 +90,11 @@ impl Field {
             i
         }
     }
+
     fn cursor_at(&self, x: Pixels) -> usize {
+        if self.value.is_empty() {
+            return 0;
+        }
         let Some((left, line)) = &self.layout else {
             return self.value.len();
         };
@@ -86,6 +113,7 @@ impl Field {
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
+        let cmd = m.control || m.platform;
         let left = self.value[..self.caret]
             .char_indices()
             .next_back()
@@ -94,7 +122,7 @@ impl Field {
             .chars()
             .next()
             .map_or(self.caret, |c| self.caret + c.len_utf8());
-        match (m.control, key) {
+        match (cmd, key) {
             (true, "a") => {
                 self.anchor = 0;
                 self.caret = self.value.len();
@@ -174,6 +202,7 @@ impl EntityInputHandler for Field {
         }
         self.value.get(bytes).map(String::from)
     }
+
     fn selected_text_range(
         &mut self,
         _: bool,
@@ -185,14 +214,17 @@ impl EntityInputHandler for Field {
             reversed: self.caret < self.anchor,
         })
     }
+
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         self.marked.clone().map(|r| self.utf16(r))
     }
+
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
         w.notify_text_input_changed(&self.focus);
         cx.notify();
     }
+
     fn replace_text_in_range(
         &mut self,
         r: Option<Range<usize>>,
@@ -204,6 +236,7 @@ impl EntityInputHandler for Field {
         w.notify_text_input_changed(&self.focus);
         cx.notify();
     }
+
     fn replace_and_mark_text_in_range(
         &mut self,
         r: Option<Range<usize>>,
@@ -224,6 +257,7 @@ impl EntityInputHandler for Field {
         w.notify_text_input_changed(&self.focus);
         cx.notify();
     }
+
     fn bounds_for_range(
         &mut self,
         r: Range<usize>,
@@ -236,6 +270,7 @@ impl EntityInputHandler for Field {
         bounds.size.width = px(1.);
         Some(bounds)
     }
+
     fn character_index_for_point(
         &mut self,
         p: Point<Pixels>,
@@ -250,40 +285,61 @@ impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let active = self.active(window);
-        let content: SharedString = if self.secret {
-            "•".repeat(self.value.chars().count())
+        let is_empty = self.value.is_empty();
+        let placeholder = self.placeholder;
+        let mono = self.monospace;
+        let font_size = if self.compact { px(13.) } else { px(14.) };
+        let content: SharedString = if is_empty {
+            placeholder.into()
+        } else if self.secret {
+            "•".repeat(self.value.chars().count()).into()
         } else {
-            self.value.clone()
-        }
-        .into();
+            self.value.clone().into()
+        };
         let selection = self.range();
-        let (a, b) = (self.index(selection.start), self.index(selection.end));
+        let (a, b) = if is_empty {
+            (0, 0)
+        } else {
+            (self.index(selection.start), self.index(selection.end))
+        };
         let field = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
                 let focus = entity.read(cx).focus.clone();
                 w.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
                 let style = w.text_style();
+                let mut font = style.font();
+                if mono {
+                    font.family = FONT_MONO.into();
+                }
+                let color = if is_empty {
+                    rgb(TEXT_MUTED).into()
+                } else {
+                    rgb(TEXT_PRIMARY).into()
+                };
                 let run = TextRun {
                     len: content.len(),
-                    font: style.font(),
-                    color: style.color,
+                    font,
+                    color,
                     background_color: None,
                     underline: None,
                     strikethrough: None,
                 };
-                let line = w.text_system().shape_line(content, px(15.), &[run], None);
-                let left =
-                    bounds.left() - (line.x_for_index(b) + px(3.) - bounds.size.width).max(px(0.));
+                let line = w.text_system().shape_line(content, font_size, &[run], None);
+                let left = if is_empty {
+                    bounds.left()
+                } else {
+                    bounds.left() - (line.x_for_index(b) + px(3.) - bounds.size.width).max(px(0.))
+                };
                 if active {
                     let x = left + line.x_for_index(a);
                     let width = (line.x_for_index(b) - line.x_for_index(a)).max(px(1.5));
                     w.paint_quad(fill(
                         Bounds::new(point(x, bounds.top()), size(width, bounds.size.height)),
                         if a == b {
-                            rgb(super::BLUE)
+                            rgba(0x3b82f6ff)
                         } else {
-                            rgb(0xcddfff)
+                            rgba(0x2563eb66)
                         },
                     ));
                 }
@@ -299,48 +355,71 @@ impl Render for Field {
             },
         )
         .w_full()
-        .h(px(24.));
-        div()
+        .h(if self.compact { px(18.) } else { px(20.) });
+
+        let box_el = div()
+            .id(self.label)
+            .role(Role::TextInput)
+            .aria_label(self.label)
+            .track_focus(&self.focus)
             .flex()
-            .flex_col()
-            .gap_1()
+            .items_center()
             .w_full()
-            .text_size(px(13.))
-            .child(self.label)
-            .child(
-                div()
-                    .track_focus(&self.focus)
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .h(px(44.))
-                    .border_1()
-                    .border_color(rgb(if active { super::BLUE } else { 0xcbd5e5 }))
-                    .rounded_lg()
-                    .bg(white())
-                    .cursor_text()
-                    .overflow_hidden()
-                    .on_key_down(cx.listener(Self::key))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, e: &MouseDownEvent, w, cx| {
-                            s.focus.focus(w, cx);
-                            s.caret = s.cursor_at(e.position.x);
-                            s.anchor = s.caret;
-                            if e.click_count > 1 {
-                                s.anchor = 0;
-                                s.caret = s.value.len()
-                            }
-                            cx.notify()
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                        if e.pressed_button == Some(MouseButton::Left) && s.active(w) {
-                            s.caret = s.cursor_at(e.position.x);
-                            cx.notify()
-                        }
-                    }))
-                    .child(field),
+            .px(if self.compact { px(10.) } else { px(12.) })
+            .h(if self.compact { px(32.) } else { px(40.) })
+            .border_1()
+            .border_color(rgb(if active { RING_FOCUS } else { BORDER_SUBTLE }))
+            .rounded(px(6.))
+            .bg(rgb(BG_SURFACE_2))
+            .when(active, |el| {
+                el.shadow(vec![BoxShadow {
+                    color: rgba(0x3b82f638).into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: false,
+                }])
+            })
+            .cursor_text()
+            .overflow_hidden()
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    s.focus.focus(w, cx);
+                    s.caret = s.cursor_at(e.position.x);
+                    s.anchor = s.caret;
+                    if e.click_count > 1 {
+                        s.anchor = 0;
+                        s.caret = s.value.len()
+                    }
+                    cx.notify()
+                }),
             )
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if e.pressed_button == Some(MouseButton::Left) && s.active(w) {
+                    s.caret = s.cursor_at(e.position.x);
+                    cx.notify()
+                }
+            }))
+            .child(field);
+
+        if self.compact {
+            div().w_full().child(box_el)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .w_full()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(self.label),
+                )
+                .child(box_el)
+        }
     }
 }
