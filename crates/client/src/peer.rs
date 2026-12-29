@@ -1,6 +1,10 @@
-use crate::{codec::VideoFormat, input_wire::feedback, signal::Signal};
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use crate::{
+    codec::VideoFormat,
+    input_wire::feedback,
+    signal::{Signal, StartConfig},
+};
+use anyhow::{Context, Result, bail};
+use raydesk_shared::signal::{IceCandidate, SessionCapabilities, SignalMessage};
 use std::sync::Arc;
 use tokio::sync::watch;
 use webrtc::{
@@ -31,6 +35,8 @@ use webrtc::{
     },
 };
 
+const EARLY_CANDIDATE_LIMIT: usize = 64;
+
 pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
     let (mime, parameters) = match format {
         VideoFormat::H264 => (
@@ -53,37 +59,61 @@ pub(crate) async fn uses_relay(transport: &RTCIceTransport) -> Option<bool> {
     Some([pair.local.typ, pair.remote.typ].contains(&RTCIceCandidateType::Relay))
 }
 
-pub(crate) struct Remote {
-    sdp: RTCSessionDescription,
-    pending: Vec<Value>,
-    input: InputCapabilities,
+fn to_rtc_candidate(candidate: IceCandidate) -> RTCIceCandidateInit {
+    RTCIceCandidateInit {
+        candidate: candidate.candidate,
+        sdp_mid: candidate.sdp_mid,
+        sdp_mline_index: candidate.sdp_mline_index,
+        username_fragment: candidate.username_fragment,
+    }
 }
 
-pub(crate) struct InputCapabilities {
-    pub ordered_motion: bool,
-    pub positioned_wheel: bool,
-    pub input_feedback: bool,
+pub(crate) struct Remote {
+    sdp: RTCSessionDescription,
+    pending: Vec<IceCandidate>,
+    capabilities: SessionCapabilities,
 }
 
 impl Remote {
-    pub async fn receive(link: &mut Signal, kind: &str) -> Result<Self> {
+    pub async fn receive_offer(link: &mut Signal) -> Result<Self> {
         let mut pending = Vec::new();
         loop {
-            let msg = link.incoming.recv().await.context("信令已断开")?;
-            if msg["type"] == "candidate" && pending.len() < 64 {
-                pending.push(msg);
-                continue;
+            match link.recv().await.context("信令已断开")? {
+                SignalMessage::Candidate { candidate } => {
+                    if pending.len() < EARLY_CANDIDATE_LIMIT {
+                        pending.push(candidate);
+                    }
+                }
+                SignalMessage::Offer { sdp, capabilities } => {
+                    return Ok(Self {
+                        sdp: RTCSessionDescription::offer(sdp)?,
+                        pending,
+                        capabilities,
+                    });
+                }
+                _ => bail!("视频协商失败"),
             }
-            ensure!(msg["type"] == kind, "视频协商失败");
-            return Ok(Self {
-                input: InputCapabilities {
-                    ordered_motion: msg["orderedMotion"] == true,
-                    positioned_wheel: msg["positionedWheel"] == true,
-                    input_feedback: msg["inputFeedback"] == 1,
-                },
-                sdp: serde_json::from_value(msg)?,
-                pending,
-            });
+        }
+    }
+
+    pub async fn receive_answer(link: &mut Signal) -> Result<Self> {
+        let mut pending = Vec::new();
+        loop {
+            match link.recv().await.context("信令已断开")? {
+                SignalMessage::Candidate { candidate } => {
+                    if pending.len() < EARLY_CANDIDATE_LIMIT {
+                        pending.push(candidate);
+                    }
+                }
+                SignalMessage::Answer { sdp, capabilities } => {
+                    return Ok(Self {
+                        sdp: RTCSessionDescription::answer(sdp)?,
+                        pending,
+                        capabilities,
+                    });
+                }
+                _ => bail!("视频协商失败"),
+            }
         }
     }
 
@@ -115,7 +145,7 @@ pub(crate) struct Peer {
 
 impl Peer {
     pub async fn new(
-        start: Value,
+        start: StartConfig,
         link: &Signal,
         format: VideoFormat,
         retries: Option<feedback::Pending>,
@@ -160,15 +190,16 @@ impl Peer {
         registry.add(Box::new(ReceiverReport::builder().with_interval(reports)));
         registry.add(Box::new(SenderReport::builder().with_interval(interval)));
         let registry = configure_twcc_receiver_only(registry, &mut media)?;
-        let mut ice_servers = vec![];
-        for entry in start["iceServers"].as_array().context("无效的网络配置")? {
-            ice_servers.push(RTCIceServer {
-                urls: serde_json::from_value(entry["urls"].clone())?,
-                username: entry["username"].as_str().unwrap_or_default().to_owned(),
-                credential: entry["credential"].as_str().unwrap_or_default().to_owned(),
-            });
-        }
-        let relay_only = start["relay"] == true;
+        let ice_servers = start
+            .ice_servers
+            .into_iter()
+            .map(|entry| RTCIceServer {
+                urls: entry.urls,
+                username: entry.username.unwrap_or_default(),
+                credential: entry.credential.unwrap_or_default(),
+            })
+            .collect();
+        let relay_only = start.relay;
         let config = RTCConfiguration {
             ice_servers,
             ice_transport_policy: if relay_only {
@@ -191,18 +222,21 @@ impl Peer {
             .with_interceptor_registry(registry)
             .build();
         let pc = Arc::new(api.new_peer_connection(config).await?);
-        let outgoing = link.outgoing.clone();
+        let outgoing = link.sender();
         pc.on_ice_candidate(Box::new(move |candidate| {
             let output = outgoing.clone();
             Box::pin(async move {
                 if let Some(c) = candidate
-                    && let Ok(mut init) = c.to_json()
+                    && let Ok(init) = c.to_json()
                 {
                     // The bundled video m-line is first. An empty mid is invalid in browsers.
-                    init.sdp_mid = None;
-                    let _ = output
-                        .send(json!({"type":"candidate","candidate":init}))
-                        .await;
+                    let candidate = IceCandidate {
+                        candidate: init.candidate,
+                        sdp_mid: None,
+                        sdp_mline_index: init.sdp_mline_index,
+                        username_fragment: init.username_fragment,
+                    };
+                    let _ = output.send(SignalMessage::Candidate { candidate }).await;
                 }
             })
         }));
@@ -218,43 +252,47 @@ impl Peer {
         &self,
         link: &mut Signal,
         offer: Option<Remote>,
-    ) -> Result<InputCapabilities> {
+    ) -> Result<SessionCapabilities> {
         let offerer = offer.is_none();
         let pc = &self.pc;
         if offerer {
-            let offer = pc.create_offer(None).await?;
-            pc.set_local_description(offer.clone()).await?;
-            let mut message = serde_json::to_value(offer)?;
-            message["inputFeedback"] = json!(1);
-            link.outgoing.send(message).await?;
+            let created = pc.create_offer(None).await?;
+            let sdp = created.sdp.clone();
+            pc.set_local_description(created).await?;
+            link.send(SignalMessage::Offer {
+                sdp,
+                capabilities: SessionCapabilities::viewer_offer(),
+            })
+            .await?;
         }
         let remote = match offer {
             Some(offer) => offer,
-            None => Remote::receive(link, "answer").await?,
+            None => Remote::receive_answer(link).await?,
         };
         pc.set_remote_description(remote.sdp).await?;
         for candidate in remote.pending {
-            self.add(candidate).await?;
+            pc.add_ice_candidate(to_rtc_candidate(candidate)).await?;
         }
         if !offerer {
             let answer = pc.create_answer(None).await?;
-            pc.set_local_description(answer.clone()).await?;
-            let mut message = serde_json::to_value(answer)?;
-            message["orderedMotion"] = json!(true);
-            message["positionedWheel"] = json!(true);
-            message["refreshVideo"] = json!(true);
-            if remote.input.input_feedback {
-                message["inputFeedback"] = json!(1);
-            }
-            link.outgoing.send(message).await?;
+            let sdp = answer.sdp.clone();
+            pc.set_local_description(answer).await?;
+            link.send(SignalMessage::Answer {
+                sdp,
+                capabilities: SessionCapabilities::host_answer(remote.capabilities),
+            })
+            .await?;
         }
-        Ok(remote.input)
+        Ok(remote.capabilities)
     }
 
-    async fn add(&self, msg: Value) -> Result<()> {
-        ensure!(msg["type"] == "candidate", "不支持重新协商");
-        let candidate: RTCIceCandidateInit = serde_json::from_value(msg["candidate"].clone())?;
-        self.pc.add_ice_candidate(candidate).await?;
+    async fn add(&self, msg: SignalMessage) -> Result<()> {
+        let SignalMessage::Candidate { candidate } = msg else {
+            bail!("不支持重新协商");
+        };
+        self.pc
+            .add_ice_candidate(to_rtc_candidate(candidate))
+            .await?;
         Ok(())
     }
 
@@ -280,7 +318,7 @@ impl Peer {
             tokio::select! {
                 _=&mut deadline, if ready.is_some()=>bail!("媒体连接超时，请检查中继配置"),
                 result=self.state.changed()=>result?,
-                msg=link.incoming.recv()=>match msg {
+                msg=link.recv()=>match msg {
                     Some(v)=>self.add(v).await?,
                     None=>return Ok(()),
                 },
@@ -295,5 +333,142 @@ impl Drop for Peer {
         tokio::spawn(async move {
             let _ = pc.close().await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn early_candidates_buffer_up_to_limit_and_peers_connect_over_memory_signal() {
+        // 1) Early trickle-ICE candidates arriving before Offer are capped at 64, and browser-style
+        // offers without input_feedback keep input_feedback disabled in host_answer.
+        let (mut host_sig, viewer_sig) = Signal::memory_pair();
+        for i in 0..70 {
+            viewer_sig
+                .send(SignalMessage::Candidate {
+                    candidate: IceCandidate {
+                        candidate: format!(
+                            "candidate:{i} 1 UDP 2122252543 127.0.0.1 50000 typ host"
+                        ),
+                        sdp_mid: None,
+                        sdp_mline_index: Some(0),
+                        username_fragment: None,
+                    },
+                })
+                .await
+                .unwrap();
+        }
+
+        // Build a minimal real WebRTC offer SDP via Peer over another memory pair.
+        let (mut viewer_link, mut host_link) = Signal::memory_pair();
+        let mut viewer_peer = Peer::new(
+            StartConfig {
+                ice_servers: vec![],
+                relay: false,
+            },
+            &viewer_link,
+            VideoFormat::H264,
+            None,
+        )
+        .await
+        .unwrap();
+        let mut host_peer = Peer::new(
+            StartConfig {
+                ice_servers: vec![],
+                relay: false,
+            },
+            &host_link,
+            VideoFormat::H264,
+            None,
+        )
+        .await
+        .unwrap();
+        viewer_peer
+            .pc
+            .add_transceiver_from_kind(
+                RTPCodecType::Video,
+                Some(webrtc::rtp_transceiver::RTCRtpTransceiverInit {
+                    direction: webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection::Recvonly,
+                    send_encodings: vec![],
+                }),
+            )
+            .await
+            .unwrap();
+        let _dc = viewer_peer
+            .pc
+            .create_data_channel("control", None)
+            .await
+            .unwrap();
+
+        let (v_caps, h_caps) =
+            tokio::try_join!(viewer_peer.negotiate(&mut viewer_link, None), async {
+                let offer = Remote::receive_offer(&mut host_link).await?;
+                assert!(matches!(offer.video()?, VideoFormat::H264));
+                host_peer.negotiate(&mut host_link, Some(offer)).await
+            })
+            .unwrap();
+        assert_eq!(
+            v_caps,
+            SessionCapabilities {
+                ordered_motion: true,
+                positioned_wheel: true,
+                refresh_video: true,
+                input_feedback: true,
+            }
+        );
+        assert!(h_caps.input_feedback);
+
+        // Reuse the valid SDP to verify the 64-candidate cap and browser capability negotiation.
+        let sdp = viewer_peer.pc.local_description().await.unwrap().sdp;
+        viewer_sig
+            .send(SignalMessage::Offer {
+                sdp,
+                capabilities: SessionCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        let buffered = Remote::receive_offer(&mut host_sig).await.unwrap();
+        assert_eq!(buffered.pending.len(), EARLY_CANDIDATE_LIMIT);
+        let browser_answer = SessionCapabilities::host_answer(buffered.capabilities);
+        assert!(
+            browser_answer.ordered_motion
+                && browser_answer.positioned_wheel
+                && browser_answer.refresh_video
+                && !browser_answer.input_feedback
+        );
+
+        // 2) Full monitor reaches Connected over memory signaling, then rejects mid-session renegotiation.
+        let (v_ready_tx, v_ready_rx) = oneshot::channel();
+        let (h_ready_tx, h_ready_rx) = oneshot::channel();
+        let v_sender = viewer_link.sender();
+        let monitor_host =
+            tokio::spawn(async move { host_peer.monitor(&mut host_link, h_ready_tx).await });
+        let monitor_viewer =
+            tokio::spawn(async move { viewer_peer.monitor(&mut viewer_link, v_ready_tx).await });
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let _ = tokio::join!(v_ready_rx, h_ready_rx);
+        })
+        .await
+        .unwrap();
+
+        v_sender
+            .send(SignalMessage::Offer {
+                sdp: String::new(),
+                capabilities: SessionCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        let host_err = tokio::time::timeout(Duration::from_secs(2), monitor_host)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(host_err.to_string().contains("不支持重新协商"));
+        monitor_viewer.abort();
     }
 }

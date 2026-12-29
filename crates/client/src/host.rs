@@ -1,14 +1,13 @@
 use crate::{
-    api::{Machine, Server},
-    codec::{Acceleration, Captured, Encoder, VideoFormat},
-    input_wire::{Message, Sequence, feedback},
+    api::{Machine, Server, default_inbox_dir},
+    codec::{Acceleration, Encoder, VideoFormat},
+    input_wire::{self, InboundFrame, Message, Receiver},
     peer::{self, Peer},
     platform::{self, Capture},
     repair,
     signal::Signal,
 };
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::json;
+use anyhow::{Context, Result, bail};
 use std::{
     path::PathBuf,
     sync::{
@@ -45,10 +44,7 @@ impl Default for HostOptions {
             fps: 60,
             mbps: 15,
             cpu: false,
-            inbox: dirs::download_dir()
-                .or_else(dirs::home_dir)
-                .unwrap_or_default()
-                .join("Raydesk"),
+            inbox: default_inbox_dir(),
         }
     }
 }
@@ -74,9 +70,8 @@ pub async fn serve_once(
     events: mpsc::UnboundedSender<HostEvent>,
 ) -> Result<()> {
     let server = Server::new(&machine.server)?;
-    let token = format!("Bearer {}", machine.enrollment.token);
-    let mut link = Signal::connect(&server, "/api/host", "authorization", &token).await?;
-    link.expect("ready").await?;
+    let mut link = Signal::connect_host(&server, &machine.enrollment.token).await?;
+    link.wait_host_ready().await?;
     // By the time we re-register, both the capture worker and the previous
     // media connection have had a chance to release their large buffers.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -85,12 +80,10 @@ pub async fn serve_once(
         .send(HostEvent::Ready)
         .ok()
         .context("本地窗口已关闭")?;
-    let request = link.expect("request").await?;
-    let user = request["user"]
-        .as_str()
-        .context("缺少主控账号")?
-        .to_string();
-    if !options.unattended {
+    let user = link.wait_host_request().await?;
+    let start = if options.unattended {
+        link.accept_unattended().await?
+    } else {
         let (reply, rx) = oneshot::channel();
         events
             .send(HostEvent::Request {
@@ -99,19 +92,14 @@ pub async fn serve_once(
             })
             .ok()
             .context("本地窗口已关闭")?;
-        let allow = tokio::select! {
-            result=rx=>result.unwrap_or(false),
-            _=link.incoming.recv()=>false,
-        };
-        if !allow {
+        let Some(start) = link.resolve_host_consent(rx).await? else {
             return Ok(());
-        }
-    }
-    link.outgoing.send(json!({"type":"accept"})).await?;
-    let start = link.expect("start").await?;
+        };
+        start
+    };
     let offer = tokio::time::timeout(
         Duration::from_secs(30),
-        peer::Remote::receive(&mut link, "offer"),
+        peer::Remote::receive_offer(&mut link),
     )
     .await??;
     let format = offer.video()?;
@@ -147,31 +135,34 @@ pub async fn serve_once(
             }
             let reply = Arc::downgrade(&dc);
             dc.on_message(Box::new(move |msg| {
-                if pointer && msg.is_string && msg.data.as_ref() == br#"{"type":"refresh"}"# {
-                    let _ = refresh_tx.try_send(());
+                let Some(decoded) = Receiver::decode_frame(pointer, msg.is_string, &msg.data)
+                else {
                     return Box::pin(async {});
-                }
-                let tx = tx.clone();
-                let reply = reply.clone();
-                Box::pin(async move {
-                    if let Some(event) = Message::parse(pointer, &msg.data) {
-                        if pointer {
-                            let ack = match &event {
-                                Message::Early(copy) => Some(copy.order),
-                                _ => None,
-                            };
-                            if tx.try_send(event).is_ok()
-                                && let Some(id) = ack
-                                && let Some(reply) = reply.upgrade()
-                                && reply.buffered_amount().await <= 8192
-                            {
-                                let _ = reply.send_text(id.to_string()).await;
-                            }
-                        } else {
-                            let _ = tx.send(event).await;
-                        }
+                };
+                match decoded {
+                    InboundFrame::RefreshVideo => {
+                        let _ = refresh_tx.try_send(());
+                        Box::pin(async {})
                     }
-                })
+                    InboundFrame::Event { message, ack } => {
+                        let tx = tx.clone();
+                        let reply = reply.clone();
+                        Box::pin(async move {
+                            if pointer {
+                                if tx.try_send(message).is_ok()
+                                    && let Some(ack) = ack
+                                    && let Some(reply) = reply.upgrade()
+                                    && reply.buffered_amount().await
+                                        <= input_wire::POINTER_BUFFER_LIMIT
+                                {
+                                    let _ = reply.send_text(ack).await;
+                                }
+                            } else {
+                                let _ = tx.send(message).await;
+                            }
+                        })
+                    }
+                }
             }));
         })
     }));
@@ -198,7 +189,7 @@ pub async fn serve_once(
         let (redraw, wake) = std::sync::mpsc::sync_channel(1);
         let mut inputs = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
-            let mut order = Sequence::default();
+            let mut receiver = Receiver::default();
             while let Some(message) = runtime.block_on(async {
                 tokio::select! {
                     biased;
@@ -206,7 +197,7 @@ pub async fn serve_once(
                     event=input.recv()=>event,
                 }
             }) {
-                order.deliver(message, |event| {
+                receiver.deliver(message, |event| {
                     if controls.apply(event)? {
                         let _ = redraw.try_send(Instant::now());
                     }
@@ -219,7 +210,14 @@ pub async fn serve_once(
         let host_events = events.clone();
         let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let wire = file_rx.recv().await.context("文件通道已关闭")?;
-            wire.serve(inbox, desktop.clipboard, host_events).await
+            wire.serve(inbox, desktop.clipboard, move |received| {
+                let _ = host_events.send(HostEvent::FileReceived {
+                    name: received.name,
+                    bytes: received.bytes,
+                    path: received.path,
+                });
+            })
+            .await
         }));
         let stream = stream(
             desktop.capture,
@@ -262,8 +260,7 @@ async fn stream(
     mut feedback: Feedback,
     format: VideoFormat,
 ) -> Result<()> {
-    let mut repair_until = Instant::now();
-    let mut allow_refresh = Instant::now();
+    let mut pacer = crate::rate::SendPacer::default();
     let mut repair_channel = None;
     let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
@@ -288,22 +285,17 @@ async fn stream(
         tokio::select! {
             result=&mut worker=>return result?,
             Some(())=feedback.refresh.recv()=>{
-                let now = Instant::now();
-                if now >= allow_refresh {
+                if pacer.allow_browser_refresh(Instant::now()) {
                     keyframe.store(true, Ordering::Relaxed);
-                    allow_refresh = now + Duration::from_millis(250);
                 }
             }
             incoming=sender.read_rtcp()=>{
                 let (packets,_)=incoming?;
-                if let Some(tx)=&feedback.input
-                    && let [rr,app]=packets.as_slice()
-                    && let Some(rr)=rr.as_any().downcast_ref::<ReceiverReport>()
-                    && let Some(app)=app.as_any().downcast_ref::<webrtc::rtcp::raw_packet::RawPacket>()
-                    && let Some(events)=feedback::recover(app,rr.ssrc)
+                if let Some(tx) = &feedback.input
+                    && let Some(events) = Receiver::recover_rtcp(&packets)
                 {
                     for event in events {
-                        let _=tx.try_send(event);
+                        let _ = tx.try_send(event);
                     }
                 }
                 for p in &packets {
@@ -313,7 +305,7 @@ async fn stream(
                     }
                 }
                 if packets.iter().any(|p|p.as_any().is::<TransportLayerNack>()) {
-                    repair_until = Instant::now() + Duration::from_secs(5);
+                    pacer.on_nack(Instant::now());
                 }
                 if packets.iter().any(|p|p.as_any().is::<PictureLossIndication>()) {
                     keyframe.store(true,Ordering::Relaxed);
@@ -329,24 +321,32 @@ async fn stream(
                 if repair_channel.is_none() {
                     repair_channel = feedback.repair.try_recv().ok();
                 }
-                let repair = repair_channel.as_ref().filter(|_| Instant::now() < repair_until);
-                // Large bursts can overflow a native viewer or TURN server's UDP buffer.
-                // Only check the active ICE path for multi-batch browser frames.
-                const BATCH: usize = 2 * repair::BLOCK;
+                let now = Instant::now();
+                let repair = repair_channel.as_ref().filter(|_| pacer.repair_active(now));
                 let picture = packets.packetize(&sample.data, 0)?;
-                let pace = picture.len() > BATCH && (repair_channel.is_some()
-                    || peer::uses_relay(sender.transport().ice_transport()).await.unwrap_or(true));
-                let mut next_burst = Instant::now();
-                for burst in picture.chunks(BATCH) {
-                    if pace && Instant::now() < next_burst {
-                        tokio::time::sleep_until(next_burst.into()).await;
+                let uses_relay = if crate::rate::SendPacer::needs_relay_check(picture.len(), repair_channel.is_some()) {
+                    peer::uses_relay(sender.transport().ice_transport()).await
+                } else {
+                    None
+                };
+                let mut bursts = crate::rate::SendPacer::plan_bursts(
+                    Instant::now(),
+                    picture.len(),
+                    repair_channel.is_some(),
+                    uses_relay,
+                );
+                for burst in picture.chunks(crate::rate::BURST_PACKETS) {
+                    if let Some(until) = bursts.wait_until(Instant::now()) {
+                        tokio::time::sleep_until(until.into()).await;
                     }
-                    next_burst = Instant::now() + Duration::from_millis(1);
+                    bursts.mark_batch_started(Instant::now());
                     for group in burst.chunks(repair::BLOCK) {
                         for packet in group {
                             track.write_rtp_with_extensions(packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
                         }
-                        if let Some(dc) = repair && dc.buffered_amount().await < 16*1024 {
+                        if let Some(dc) = repair
+                            && pacer.can_send_repair(Instant::now(), dc.buffered_amount().await)
+                        {
                             let _ = dc.send(&repair::encode(group)).await;
                         }
                     }
@@ -354,15 +354,6 @@ async fn stream(
             }
         }
     }
-}
-
-// A sparse comparison decides whether to spend extra frames on fine detail.
-// Never suppress an update based on this estimate.
-fn large_change(frame: &Captured, previous: &Captured) -> bool {
-    const STEP: usize = 4 * 997;
-    let samples = frame.bgra.chunks(STEP).zip(previous.bgra.chunks(STEP));
-    let count = samples.len();
-    samples.filter(|(a, b)| a[..3] != b[..3]).count() * 64 > count
 }
 
 fn produce(
@@ -374,175 +365,112 @@ fn produce(
     target: Arc<AtomicU32>,
     format: VideoFormat,
 ) -> Result<()> {
-    ensure!(
-        (1..=120).contains(&options.fps) && (1..=100).contains(&options.mbps),
-        "无效的视频参数"
-    );
-    let period = Duration::from_secs_f64(1. / f64::from(options.fps));
-    let mut next = Instant::now();
-    let mut video_budget = crate::rate::VideoBudget::new(next, period);
-    let mut scale = crate::rate::PictureScale::default();
-    let mut last = next - period;
-    let mut encoder: Option<Encoder> = None;
-    let mut bitrate = target.load(Ordering::Relaxed);
-    let initial_rate = bitrate;
-    let probe_until = next + Duration::from_secs(2);
-    let mut last_change = next;
-    let mut previous = None;
-    let mut refine = 0u32;
     let mut start = Instant::now();
+    let mut scheduler = crate::rate::CaptureScheduler::new(
+        start,
+        options.fps,
+        options.mbps,
+        target.load(Ordering::Relaxed),
+    )?;
+    let mut encoder: Option<Encoder> = None;
     let mut samples = 0;
     let (mut read, mut updates) = (0u32, 0u32);
     let mut encoded = 0u64;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
     let runtime = tokio::runtime::Handle::current();
     while !tx.is_closed() {
-        let wait = next.saturating_duration_since(Instant::now());
-        // Give applications time to repaint after input. Borrow at most half a frame
-        // and keep the next deadline on the original clock to avoid an FPS burst.
+        let wait = scheduler.wait_duration(Instant::now());
         if let Ok(input) = wake.recv_timeout(wait) {
-            let before = next.min(
-                (input + Duration::from_micros(850))
-                    .max(next - period / 2)
-                    .max(last + period / 2),
-            );
+            let before = scheduler.borrow_for_input(input);
             std::thread::sleep(before.saturating_duration_since(Instant::now()));
         }
-        // A slow grab can consume a whole interval. Resume as soon as the sender
-        // takes the previous picture so we don't skip another interval.
         let Ok(slot) = runtime.block_on(tx.reserve()) else {
             break;
         };
         let now = Instant::now();
-        next = (next + period).max(now);
-        // A display refreshing near our frame rate may repaint just after the timer.
-        // Wait up to one interval before repeating the previous picture.
-        let refining = refine > 0 && now - last_change >= Duration::from_millis(500);
-        let frame = capture.frame_timeout(if refining { Duration::ZERO } else { period })?;
-        read += u32::from(frame.is_some());
-        let frame = frame.filter(|f| Some(f) != previous.as_ref());
-        let repaint = frame
-            .as_ref()
-            .zip(previous.as_ref())
-            .is_some_and(|(new, old)| large_change(new, old));
+        let timeout = scheduler.begin_capture(now);
+        let raw = capture.frame_timeout(timeout)?;
+        read += u32::from(raw.is_some());
         let grabbed = Instant::now();
-        let desired = target.load(Ordering::Relaxed);
-        let restore = scale.restore(now - last_change, desired);
-        let moving = now - last_change < (period * 2).max(Duration::from_millis(125));
-        if frame.is_some() {
-            updates += 1;
-            last_change = now;
-        }
-        // Do not discard a sharp idle image to probe a higher bitrate.
-        if frame.is_some() && desired != bitrate && (moving || desired < bitrate) {
-            bitrate = desired;
-            if let Some(enc) = encoder.as_mut()
-                && !enc.bitrate(bitrate)
-            {
-                encoder = None;
-            }
-            force.store(true, Ordering::Relaxed);
-        }
-        // Keep comparing full captures. The last full frame lets a stationary
-        // desktop recover text detail without waiting for another repaint.
-        let source = frame
-            .as_ref()
-            .or(if restore { previous.as_ref() } else { None });
-        let reduced = source
-            .filter(|f| scale.reduced() && f.width.min(f.height) >= 540)
-            .map(Captured::half);
-        let picture = reduced.as_ref().or(source);
-        if let Some(frame) = picture
-            && encoder
-                .as_ref()
-                .is_none_or(|e| e.size() != (frame.width, frame.height))
-        {
-            let acc = if options.cpu {
-                Acceleration::Software
-            } else {
-                Acceleration::Auto
-            };
-            let enc = Encoder::reopen(
-                &mut encoder,
-                (frame.width, frame.height),
-                options.fps,
-                bitrate,
-                acc,
-                format,
-            )?;
-            eprintln!(
-                "{} {} {}x{} {}fps",
-                format.name(),
-                enc.backend,
-                frame.width,
-                frame.height,
-                options.fps
-            );
-            force.store(true, Ordering::Relaxed);
-        }
-        let Some(enc) = encoder.as_mut() else {
+        if raw.is_none() && !scheduler.has_picture() {
             if start.elapsed() > Duration::from_secs(10) {
                 bail!("桌面未返回画面")
             }
             continue;
-        };
-        // Each session has one receiver. Let it request a recovery point
-        // instead of periodically blurring a clean, moving desktop.
-        let keyframe = force.swap(false, Ordering::Relaxed);
-        // A single empty interval is common while waiting for a compositor.
-        // Save the extra detail frames for a screen that has actually stopped.
-        let refine_due = refine > 0 && now - last_change >= period + period / 2;
-        let data = match picture {
-            Some(frame) => enc.encode(frame, keyframe)?,
-            None if keyframe || refine_due || now - last >= Duration::from_secs(1) => {
-                enc.refresh(keyframe)?
+        }
+        let desired = target.load(Ordering::Relaxed);
+        let forced = force.swap(false, Ordering::Relaxed);
+        let (data, keyframe, ticket) = match scheduler.plan(now, raw, desired, forced) {
+            crate::rate::CapturePlan::WaitInitialPicture | crate::rate::CapturePlan::Idle => {
+                continue;
             }
-            None => continue,
-        };
-        let changed = frame.is_some();
-        let probing =
-            now < probe_until && bitrate == initial_rate && initial_rate < options.mbps * 1_000_000;
-        if let Some(f) = &frame
-            && !keyframe
-            && !probing
-        {
-            let pixels = if repaint { f.width * f.height } else { 0 };
-            scale.observe(data.len(), bitrate, options.fps, pixels);
-        }
-        if changed {
-            previous = frame;
-        }
-        if data.is_empty() {
-            // OpenH264 can skip a picture to meet the bitrate. Retry the newest
-            // screen on the next tick and keep the gap in the next RTP timestamp.
-            if keyframe {
-                force.store(true, Ordering::Relaxed);
+            crate::rate::CapturePlan::Refresh { keyframe, ticket } => {
+                let Some(enc) = encoder.as_mut() else {
+                    continue;
+                };
+                (enc.refresh(keyframe)?, keyframe, ticket)
             }
-            refine = refine.max(2);
-            continue;
-        }
-        // A single low-delay keyframe cannot carry a full desktop of small text.
-        // Reuse the last input briefly, then return to the one-second heartbeat.
-        let budget = (bitrate / (8 * options.fps)) as usize;
-        refine = if keyframe && data.len() < budget / 2 {
-            1
-        } else if (keyframe || repaint) && bitrate < 2_000_000 {
-            options.fps * 4
-        } else if keyframe || repaint {
-            options.fps * 3 / 2
-        } else if changed {
-            refine.saturating_sub(1).max(2)
-        } else {
-            refine.saturating_sub(1)
+            crate::rate::CapturePlan::Encode {
+                picture,
+                bitrate,
+                bitrate_changed,
+                mut keyframe,
+                ticket,
+            } => {
+                updates += u32::from(ticket.changed);
+                if bitrate_changed
+                    && let Some(enc) = encoder.as_mut()
+                    && !enc.bitrate(bitrate)
+                {
+                    encoder = None;
+                }
+                if encoder
+                    .as_ref()
+                    .is_none_or(|e| e.size() != (picture.width, picture.height))
+                {
+                    let acc = if options.cpu {
+                        Acceleration::Software
+                    } else {
+                        Acceleration::Auto
+                    };
+                    let enc = Encoder::reopen(
+                        &mut encoder,
+                        (picture.width, picture.height),
+                        options.fps,
+                        bitrate,
+                        acc,
+                        format,
+                    )?;
+                    eprintln!(
+                        "{} {} {}x{} {}fps",
+                        format.name(),
+                        enc.backend,
+                        picture.width,
+                        picture.height,
+                        options.fps
+                    );
+                    keyframe = true;
+                }
+                let enc = encoder.as_mut().unwrap();
+                (enc.encode(&picture, keyframe)?, keyframe, ticket)
+            }
         };
-        encoded += data.len() as u64;
-        next = next.max(video_budget.after_frame(now, data.len(), bitrate));
-        slot.send(Sample {
-            data,
-            duration: now - last,
-            ..Default::default()
-        });
-        last = now;
+        match scheduler.complete_encode(now, ticket, keyframe, data.len()) {
+            crate::rate::EncodeOutcome::Skipped { retry_keyframe } => {
+                if retry_keyframe {
+                    force.store(true, Ordering::Relaxed);
+                }
+                continue;
+            }
+            crate::rate::EncodeOutcome::Ready { duration } => {
+                encoded += data.len() as u64;
+                slot.send(Sample {
+                    data,
+                    duration,
+                    ..Default::default()
+                });
+            }
+        }
         samples += 1;
         grab += grabbed - now;
         codec += grabbed.elapsed();

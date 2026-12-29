@@ -11,9 +11,98 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub const CHUNK: usize = 16 * 1024;
+pub const INBOX_LIMIT: usize = 1024;
+pub const INBOX_PAGE: usize = 48;
 const FILE_MAX: u64 = 8 * 1024 * 1024 * 1024;
 const TEXT_MAX: u64 = 1024 * 1024;
 const PNG_MAX: u64 = 16 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingFile {
+    pub name: String,
+    pub bytes: u64,
+    pub path: PathBuf,
+}
+
+#[derive(Debug)]
+pub enum Transfer {
+    Upload(PathBuf),
+    Download(String),
+    List,
+    Push,
+    Paste(u64),
+    #[cfg(target_os = "linux")]
+    Selection {
+        paste: Option<u64>,
+        kind: Kind,
+        fd: std::os::fd::OwnedFd,
+    },
+    Pull,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferEvent {
+    Progress {
+        name: String,
+        transferred: u64,
+        total: u64,
+        upload: bool,
+    },
+    Complete(String),
+    ClipboardReady(u64),
+    Items(Vec<FileInfo>),
+    Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Inbox(PathBuf);
+
+impl Inbox {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self(root.into())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn begin(&self, offer: Offer) -> Result<Incoming> {
+        Incoming::begin(&self.0, offer)
+    }
+
+    pub fn open(&self, name: &str) -> Result<Outgoing> {
+        Outgoing::inbox(&self.0, name)
+    }
+
+    pub fn list(&self) -> Result<Vec<FileInfo>> {
+        let mut entries = Vec::new();
+        if self.0.try_exists()? {
+            ensure!(
+                !fs::symlink_metadata(&self.0)?.is_symlink(),
+                "收件箱不能是链接"
+            );
+            for file in fs::read_dir(&self.0)?.take(INBOX_LIMIT) {
+                let entry = file?;
+                let Some(name) = entry.file_name().to_str().map(String::from) else {
+                    continue;
+                };
+                if check_name(&name).is_ok() && entry.file_type()?.is_file() {
+                    entries.push(FileInfo {
+                        name,
+                        size: entry.metadata()?.len(),
+                    });
+                }
+            }
+        }
+        Ok(entries)
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -246,5 +335,47 @@ impl Outgoing {
         self.reader.read_exact(&mut buf)?;
         self.left -= buf.len() as u64;
         Ok(Some(buf.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inbox_listing_keeps_only_safe_regular_files_and_rejects_symlinked_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = Inbox::new(dir.path().join("nonexistent"));
+        assert!(missing.list().unwrap().is_empty());
+
+        let root = dir.path().join("inbox");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("report.pdf"), b"12345").unwrap();
+        fs::write(root.join(".hidden"), b"secret").unwrap();
+        fs::write(root.join("CON.txt"), b"reserved").unwrap();
+        fs::create_dir(root.join("nested")).unwrap();
+
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.txt");
+            fs::write(&outside, b"outside").unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("shortcut.txt")).unwrap();
+        }
+
+        let items = Inbox::new(&root).list().unwrap();
+        assert_eq!(
+            items,
+            vec![FileInfo {
+                name: "report.pdf".into(),
+                size: 5,
+            }]
+        );
+
+        #[cfg(unix)]
+        {
+            let linked_root = dir.path().join("linked_inbox");
+            std::os::unix::fs::symlink(&root, &linked_root).unwrap();
+            assert!(Inbox::new(linked_root).list().is_err());
+        }
     }
 }

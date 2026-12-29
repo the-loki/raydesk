@@ -2,11 +2,26 @@ use super::*;
 use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
 use std::io::Cursor;
 
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct FakeClipboard(std::sync::Arc<std::sync::Mutex<FakeClipboardData>>);
+
+#[cfg(test)]
+#[derive(Default)]
+enum FakeClipboardData {
+    #[default]
+    Empty,
+    Memory(Kind, Vec<u8>),
+    Files(Vec<PathBuf>),
+}
+
 #[derive(Default)]
 pub struct Clipboard {
     local: Option<arboard::Clipboard>,
     #[cfg(target_os = "linux")]
     access: portal::Access,
+    #[cfg(test)]
+    fake: Option<FakeClipboard>,
 }
 
 #[cfg(target_os = "linux")]
@@ -24,6 +39,28 @@ impl Clipboard {
             local: None,
             #[cfg(target_os = "linux")]
             access: portal::Access::Controller,
+            #[cfg(test)]
+            fake: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn memory() -> Self {
+        Self {
+            local: None,
+            #[cfg(target_os = "linux")]
+            access: portal::Access::Local,
+            fake: Some(FakeClipboard::default()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn share_memory(&self) -> Self {
+        Self {
+            local: None,
+            #[cfg(target_os = "linux")]
+            access: portal::Access::Local,
+            fake: self.fake.clone(),
         }
     }
 
@@ -39,6 +76,11 @@ impl Clipboard {
             !paths.is_empty() && paths.len() <= 32,
             "一次最多复制 32 个文件"
         );
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            *fake.0.lock().unwrap() = FakeClipboardData::Files(paths.to_vec());
+            return Ok(());
+        }
         #[cfg(target_os = "linux")]
         if let Some(selection) = self.selection()? {
             return selection.set_files(paths).await;
@@ -53,6 +95,12 @@ impl Clipboard {
                 ensure!(data.len() as u64 <= TEXT_MAX, "文本过长");
                 let text = String::from_utf8(data)?;
                 ensure!(!text.contains('\0'), "文本包含空字符");
+                #[cfg(test)]
+                if let Some(fake) = &self.fake {
+                    *fake.0.lock().unwrap() =
+                        FakeClipboardData::Memory(Kind::Text, text.into_bytes());
+                    return Ok(());
+                }
                 #[cfg(target_os = "linux")]
                 if let Some(selection) = self.selection()? {
                     return selection.set(kind, text.into_bytes()).await;
@@ -69,6 +117,11 @@ impl Clipboard {
                 );
                 let rgba =
                     image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
+                #[cfg(test)]
+                if let Some(fake) = &self.fake {
+                    *fake.0.lock().unwrap() = FakeClipboardData::Memory(Kind::Png, data);
+                    return Ok(());
+                }
                 #[cfg(target_os = "linux")]
                 if let Some(selection) = self.selection()? {
                     return selection.set(kind, data).await;
@@ -85,6 +138,18 @@ impl Clipboard {
     }
 
     pub async fn read(&mut self) -> Result<Vec<Outgoing>> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            let snapshot = match &*fake.0.lock().unwrap() {
+                FakeClipboardData::Empty => bail!("剪贴板中没有文本、图片或文件"),
+                FakeClipboardData::Memory(kind, bytes) => Ok((*kind, bytes.clone())),
+                FakeClipboardData::Files(paths) => Err(paths.clone()),
+            };
+            return match snapshot {
+                Ok((kind, bytes)) => memory(kind, bytes),
+                Err(paths) => files(paths),
+            };
+        }
         #[cfg(target_os = "linux")]
         if let Some(selection) = self.selection()? {
             return selection.read().await;

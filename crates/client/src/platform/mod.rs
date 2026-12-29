@@ -222,9 +222,9 @@ impl Drop for Controls {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn pixel(coord: u16, dimension: u32) -> u32 {
-    (u32::from(coord) * (dimension - 1) + 32767) / 65535
+    (u32::from(coord) * dimension.saturating_sub(1) + 32767) / 65535
 }
 
 // DOM physical codes map to Linux evdev, independent of the local text layout.
@@ -302,5 +302,219 @@ mod tests {
         assert_eq!(scan("MetaLeft"), Some((0x5b, true)));
         assert_eq!(scan("F12"), Some((0x58, false)));
         assert_eq!(scan_code(0), None);
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Recorded {
+        Motion(u16, u16),
+        Button(u8, bool),
+        Key(u16, bool),
+        Scroll(i16, i16),
+    }
+
+    #[derive(Clone, Default)]
+    struct MemoryInject(std::sync::Arc<std::sync::Mutex<Vec<Recorded>>>);
+
+    impl MemoryInject {
+        fn take(&self) -> Vec<Recorded> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    impl Inject for MemoryInject {
+        fn motion(&mut self, x: u16, y: u16) -> Result<()> {
+            self.0.lock().unwrap().push(Recorded::Motion(x, y));
+            Ok(())
+        }
+
+        fn button(&mut self, button: u8, down: bool) -> Result<()> {
+            self.0.lock().unwrap().push(Recorded::Button(button, down));
+            Ok(())
+        }
+
+        fn key(&mut self, code: u16, down: bool) -> Result<()> {
+            self.0.lock().unwrap().push(Recorded::Key(code, down));
+            Ok(())
+        }
+
+        fn scroll(&mut self, dx: i16, dy: i16) -> Result<()> {
+            self.0.lock().unwrap().push(Recorded::Scroll(dx, dy));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn controls_release_held_modifiers_and_buttons_on_reset_or_drop_and_map_coordinates() {
+        // Normalized coordinate mapping covers zero/unit dimensions, odd sizes, and 4K without overflow.
+        assert_eq!(pixel(0, 0), 0);
+        assert_eq!(pixel(65535, 1), 0);
+        assert_eq!(pixel(0, 800), 0);
+        assert_eq!(pixel(32768, 800), 400);
+        assert_eq!(pixel(65535, 800), 799);
+        assert_eq!(pixel(32768, 789), 394);
+        assert_eq!(pixel(65535, 3840), 3839);
+
+        let log = MemoryInject::default();
+        let ctrl = keycode("ControlLeft").unwrap();
+        let shift = keycode("ShiftLeft").unwrap();
+        let v_key = keycode("KeyV").unwrap();
+
+        {
+            let mut controls = Controls::new(log.clone());
+
+            // Sequence wraparound across u32::MAX gates motion and positioned wheel/button placement.
+            assert!(
+                controls
+                    .apply(Input::Move {
+                        x: 100,
+                        y: 200,
+                        seq: u32::MAX
+                    })
+                    .unwrap()
+            );
+            assert!(
+                !controls
+                    .apply(Input::Move {
+                        x: 50,
+                        y: 50,
+                        seq: u32::MAX - 1
+                    })
+                    .unwrap()
+            );
+            assert!(
+                controls
+                    .apply(Input::WheelAt {
+                        x: 300,
+                        y: 400,
+                        seq: 1,
+                        dx: 20,
+                        dy: -15
+                    })
+                    .unwrap()
+            );
+            assert_eq!(
+                log.take(),
+                vec![
+                    Recorded::Motion(100, 200),
+                    Recorded::Motion(300, 400),
+                    Recorded::Scroll(8, -8),
+                ]
+            );
+
+            // Smart paste chord preceded by Reset clears previously held modifiers before Ctrl+V.
+            assert!(
+                controls
+                    .apply(Input::Key {
+                        code: "ControlLeft".into(),
+                        down: true
+                    })
+                    .unwrap()
+            );
+            assert!(
+                controls
+                    .apply(Input::Key {
+                        code: "ShiftLeft".into(),
+                        down: true
+                    })
+                    .unwrap()
+            );
+            let _ = log.take();
+
+            for event in [
+                Input::Reset,
+                Input::Key {
+                    code: "ControlLeft".into(),
+                    down: true,
+                },
+                Input::Key {
+                    code: "KeyV".into(),
+                    down: true,
+                },
+                Input::Key {
+                    code: "KeyV".into(),
+                    down: false,
+                },
+                Input::Key {
+                    code: "ControlLeft".into(),
+                    down: false,
+                },
+            ] {
+                controls.apply(event).unwrap();
+            }
+            // Stale ShiftLeft release after Reset is ignored instead of sending a duplicate key-up.
+            assert!(
+                !controls
+                    .apply(Input::Key {
+                        code: "ShiftLeft".into(),
+                        down: false
+                    })
+                    .unwrap()
+            );
+            assert_eq!(
+                log.take(),
+                vec![
+                    Recorded::Key(ctrl, false),
+                    Recorded::Key(shift, false),
+                    Recorded::Key(ctrl, true),
+                    Recorded::Key(v_key, true),
+                    Recorded::Key(v_key, false),
+                    Recorded::Key(ctrl, false),
+                ]
+            );
+
+            // Hold modifier + mouse buttons, reject out-of-range button, then drop Controls on disconnect.
+            assert!(
+                controls
+                    .apply(Input::Button {
+                        x: 500,
+                        y: 600,
+                        seq: 2,
+                        button: 3,
+                        down: true
+                    })
+                    .is_err()
+            );
+            assert!(
+                controls
+                    .apply(Input::Key {
+                        code: "ControlLeft".into(),
+                        down: true
+                    })
+                    .unwrap()
+            );
+            assert!(
+                controls
+                    .apply(Input::Button {
+                        x: 500,
+                        y: 600,
+                        seq: 2,
+                        button: 0,
+                        down: true
+                    })
+                    .unwrap()
+            );
+            assert!(
+                controls
+                    .apply(Input::Button {
+                        x: 500,
+                        y: 600,
+                        seq: 2,
+                        button: 2,
+                        down: true
+                    })
+                    .unwrap()
+            );
+            let _ = log.take();
+        }
+
+        // Dropping Controls on session end automatically releases remaining keys and mouse buttons.
+        assert_eq!(
+            log.take(),
+            vec![
+                Recorded::Key(ctrl, false),
+                Recorded::Button(0, false),
+                Recorded::Button(2, false),
+            ]
+        );
     }
 }

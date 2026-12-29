@@ -1,24 +1,24 @@
-mod reorder;
+mod assembler;
 mod video;
 
-use crate::input_wire;
+pub use crate::transfer::{FileInfo, Transfer};
 use crate::{
     api::User,
     codec::Captured,
+    input_wire,
     peer::{self, Peer},
     platform::Input,
     signal::Signal,
-    transfer::wire::Wire,
+    transfer::{TransferEvent, wire::Wire},
 };
 use anyhow::{Context, Result};
-use serde::Deserialize;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, timeout};
+use tokio::time::timeout;
 use tokio_util::task::AbortOnDropHandle;
 use webrtc::{
     data_channel::{RTCDataChannel, data_channel_init::RTCDataChannelInit},
@@ -27,28 +27,6 @@ use webrtc::{
         rtp_transceiver_direction::RTCRtpTransceiverDirection,
     },
 };
-
-#[derive(Debug)]
-pub enum Transfer {
-    Upload(PathBuf),
-    Download(String),
-    List,
-    Push,
-    Paste(u64),
-    #[cfg(target_os = "linux")]
-    Selection {
-        paste: Option<u64>,
-        kind: crate::transfer::Kind,
-        fd: std::os::fd::OwnedFd,
-    },
-    Pull,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FileInfo {
-    pub name: String,
-    pub size: u64,
-}
 
 #[derive(Debug)]
 pub enum Event {
@@ -113,15 +91,6 @@ struct Session {
     frame: Arc<Mutex<Picture>>,
 }
 
-struct Retry {
-    next: Instant,
-    created: Instant,
-    text: String,
-}
-
-const RETRY_PERIOD: Duration = Duration::from_millis(90);
-const RETRY_LIFETIME: Duration = Duration::from_millis(900);
-
 pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
     let (input, keys) = mpsc::channel(256);
     let (files, commands) = mpsc::channel(32);
@@ -164,21 +133,16 @@ fn opened(dc: &RTCDataChannel) -> oneshot::Receiver<()> {
 
 impl Session {
     async fn run(mut self, user: User, device: i64, inbox: PathBuf) -> Result<()> {
-        let mut signal = Signal::connect(
-            &user.server,
-            &format!("/api/control/{device}"),
-            "cookie",
-            &user.cookie,
-        )
-        .await
-        .context("无法连接设备，可能已离线或正在使用")?;
-        let start = signal.expect("start").await.context("远端未接受连接")?;
-        let feedback = input_wire::feedback::Pending::default();
+        let mut signal = Signal::connect_viewer(&user, device)
+            .await
+            .context("无法连接设备，可能已离线或正在使用")?;
+        let start = signal.wait_viewer_start().await.context("远端未接受连接")?;
+        let mut inputs = input_wire::Sender::new();
         let mut peer = Peer::new(
             start,
             &signal,
             crate::codec::VideoFormat::H264,
-            Some(feedback.clone()),
+            Some(inputs.feedback()),
         )
         .await?;
         let pc = peer.pc.clone();
@@ -210,11 +174,7 @@ impl Session {
             .await?;
         let (acks, mut confirmed) = mpsc::channel(input_wire::COPY_LIMIT);
         pointer.on_message(Box::new(move |msg| {
-            if msg.is_string
-                && msg.data.len() <= 20
-                && let Ok(text) = std::str::from_utf8(&msg.data)
-                && let Ok(id) = text.parse::<u64>()
-            {
+            if let Some(id) = input_wire::Sender::parse_ack(msg.is_string, &msg.data) {
                 let _ = acks.try_send(id);
             }
             Box::pin(async {})
@@ -240,6 +200,7 @@ impl Session {
         let ready = (opened(&control), opened(&pointer), opened(&dc));
         let wire = Wire::open(dc).await;
         let caps = timeout(Duration::from_secs(30), peer.negotiate(&mut signal, None)).await??;
+        inputs.set_capabilities(caps);
         let (connected, live) = oneshot::channel();
         let stream = async {
             let (track, receiver) = timeout(Duration::from_secs(90), tracks.recv())
@@ -261,96 +222,57 @@ impl Session {
                 .await
                 .context("没有可用的连接路径")?;
             let _ = self.events.send(Event::Ready { relay });
+            let transfer_events = self.events.clone();
             let mut files = AbortOnDropHandle::new(tokio::spawn(wire.client(
                 inbox,
                 self.files,
-                self.events.clone(),
+                move |event| {
+                    let mapped = match event {
+                        TransferEvent::Progress {
+                            name,
+                            transferred,
+                            total,
+                            upload,
+                        } => Event::Progress {
+                            name,
+                            transferred,
+                            total,
+                            upload,
+                        },
+                        TransferEvent::Complete(msg) => Event::Complete(msg),
+                        TransferEvent::ClipboardReady(id) => Event::ClipboardReady(id),
+                        TransferEvent::Items(items) => Event::Items(items),
+                        TransferEvent::Error(err) => Event::Error(err),
+                    };
+                    transfer_events.send(mapped).is_ok()
+                },
             )));
-            let mut order = 0u64;
-            let mut after_pointer = 0;
-            let mut copies = std::collections::BTreeMap::<u64, Retry>::new();
-            // Ordered actions start at one. Slot zero is superseded by every new position.
-            const MOTION: u64 = 0;
-            let mut gaps: &[u64] = &[];
             loop {
-                let (id, deadline) = copies
-                    .iter()
-                    .map(|(&id, retry)| (id, retry.next))
-                    .min_by_key(|(_, next)| *next)
-                    .unwrap_or_else(|| (0, Instant::now()));
+                let deadline = inputs.next_deadline();
                 tokio::select! {
                     result=&mut files=>return result?,
                     Some(id)=confirmed.recv()=>{
-                        copies.remove(&id);
-                        feedback.cancel(id);
+                        let _ = inputs.ack(id, Instant::now());
                     }
-                    _=tokio::time::sleep_until(deadline), if !copies.is_empty()=> {
-                        let now=Instant::now();
-                        let copy=copies.get_mut(&id).unwrap();
-                        let age=now.duration_since(copy.created);
-                        if age >= RETRY_LIFETIME {
-                            copies.remove(&id);
-                        } else {
-                            // Bulk transfer can stall every stream on the SCTP association.
-                            // Only repeat late actions and the last stationary pointer position.
-                            if caps.input_feedback {
-                                feedback.retry(id,&copy.text,copy.created+Duration::from_millis(20),copy.created+RETRY_LIFETIME);
-                            }
-                            if pointer.buffered_amount().await <= 8192 {
-                                let _ = pointer.send_text(copy.text.clone()).await;
-                            }
-                            if id != MOTION {
-                                copy.next=now+RETRY_PERIOD;
-                            } else if let Some((&delay, rest))=gaps.split_first() {
-                                gaps=rest;
-                                copy.next=now+Duration::from_millis(delay);
-                            } else {
-                                copies.remove(&id);
+                    _=async {
+                        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline.unwrap())).await
+                    }, if deadline.is_some()=> {
+                        for copy in inputs.poll(Instant::now()) {
+                            if pointer.buffered_amount().await <= input_wire::POINTER_BUFFER_LIMIT {
+                                let _ = pointer.send_text(copy).await;
                             }
                         }
                     }
                     event=self.input.recv()=> {
                         let Some(event)=event else {return Ok(())};
-                        if matches!(&event,Input::Move{..}) {
-                            feedback.cancel(MOTION);
-                            let text = if after_pointer == 0 {
-                                serde_json::to_string(&event)?
-                            } else {
-                                serde_json::to_string(&input_wire::Copy { order:after_pointer, input:event })?
-                            };
-                            if pointer.buffered_amount().await<=8192 {
-                                pointer.send_text(text.clone()).await?;
-                            }
-                            let now = Instant::now();
-                            gaps=&[80,450];
-                            copies.insert(MOTION,Retry {
-                                next:now+Duration::from_millis(20),
-                                created:now,
-                                text
-                            });
-                        } else {
-                            if matches!(&event, Input::Button{..} | Input::WheelAt{..} | Input::Reset) {
-                                copies.remove(&MOTION);
-                                feedback.cancel(MOTION);
-                            }
-                            let event = match event {
-                                Input::WheelAt { dx, dy, .. } if !caps.positioned_wheel => Input::Wheel { dx, dy },
-                                event => event,
-                            };
-                            control.send_text(serde_json::to_string(&event)?).await?;
-                            order+=1;
-                            if caps.ordered_motion && matches!(&event, Input::Button{..} | Input::WheelAt{..}) {
-                                after_pointer=order;
-                            }
-                            if copies.len()<input_wire::COPY_LIMIT {
-                                let text = serde_json::to_string(&input_wire::Copy {order,input:event})?;
-                                let now = Instant::now();
-                                copies.insert(order,Retry {
-                                    next:now+Duration::from_millis(4),
-                                    created:now,
-                                    text
-                                });
-                            }
+                        let outbound = inputs.send(event, Instant::now())?;
+                        if let Some(text) = outbound.control {
+                            control.send_text(text).await?;
+                        }
+                        if let Some(text) = outbound.pointer
+                            && pointer.buffered_amount().await <= input_wire::POINTER_BUFFER_LIMIT
+                        {
+                            pointer.send_text(text).await?;
                         }
                     }
                 }

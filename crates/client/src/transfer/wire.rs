@@ -1,12 +1,11 @@
 use super::*;
+use async_trait::async_trait;
+use bytes::Bytes;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
-use webrtc::data_channel::{
-    RTCDataChannel, data_channel_message::DataChannelMessage,
-    data_channel_state::RTCDataChannelState,
-};
+use webrtc::data_channel::{RTCDataChannel, data_channel_state::RTCDataChannelState};
 
 const TIMEOUT: Duration = Duration::from_secs(40);
 
@@ -19,13 +18,76 @@ impl std::fmt::Display for Cancelled {
     }
 }
 
-pub(crate) struct Wire {
-    dc: Arc<RTCDataChannel>,
-    rx: mpsc::Receiver<DataChannelMessage>,
+#[derive(Debug, Clone)]
+pub(crate) struct WirePacket {
+    pub is_string: bool,
+    pub data: Bytes,
 }
 
-pub(crate) struct Receiver {
-    root: PathBuf,
+#[async_trait]
+pub(crate) trait WireChannel: Send {
+    fn is_open(&self) -> bool;
+    async fn arm_backpressure(&mut self);
+    async fn buffered_amount(&mut self) -> usize;
+    async fn wait_buffered_low(&mut self) -> Result<()>;
+    async fn send_text(&mut self, text: String) -> Result<()>;
+    async fn send_binary(&mut self, data: Bytes) -> Result<()>;
+    async fn recv(&mut self) -> Option<WirePacket>;
+}
+
+struct RtcChannel {
+    dc: Arc<RTCDataChannel>,
+    rx: mpsc::Receiver<WirePacket>,
+    low: Arc<Notify>,
+}
+
+#[async_trait]
+impl WireChannel for RtcChannel {
+    fn is_open(&self) -> bool {
+        self.dc.ready_state() == RTCDataChannelState::Open
+    }
+
+    async fn arm_backpressure(&mut self) {
+        let signal = self.low.clone();
+        self.dc.set_buffered_amount_low_threshold(CHUNK).await;
+        self.dc
+            .on_buffered_amount_low(Box::new(move || {
+                signal.notify_one();
+                Box::pin(async {})
+            }))
+            .await;
+    }
+
+    async fn buffered_amount(&mut self) -> usize {
+        self.dc.buffered_amount().await
+    }
+
+    async fn wait_buffered_low(&mut self) -> Result<()> {
+        timeout(TIMEOUT, self.low.notified()).await?;
+        Ok(())
+    }
+
+    async fn send_text(&mut self, text: String) -> Result<()> {
+        self.dc.send_text(text).await?;
+        Ok(())
+    }
+
+    async fn send_binary(&mut self, data: Bytes) -> Result<()> {
+        self.dc.send(&data).await?;
+        Ok(())
+    }
+
+    async fn recv(&mut self) -> Option<WirePacket> {
+        self.rx.recv().await
+    }
+}
+
+pub(crate) struct Wire {
+    channel: Box<dyn WireChannel>,
+}
+
+struct Receiver {
+    inbox: Inbox,
     clipboard: Clipboard,
     batch: Vec<PathBuf>,
 }
@@ -33,11 +95,12 @@ pub(crate) struct Receiver {
 impl Receiver {
     fn new(root: PathBuf, clipboard: Clipboard) -> Self {
         Self {
-            root,
+            inbox: Inbox::new(root),
             clipboard,
             batch: vec![],
         }
     }
+
     async fn publish(
         &mut self,
         offer: &Offer,
@@ -70,21 +133,35 @@ impl Wire {
         dc.on_message(Box::new(move |msg| {
             let tx = tx.clone();
             Box::pin(async move {
-                let _ = tx.send(msg).await;
+                let _ = tx
+                    .send(WirePacket {
+                        is_string: msg.is_string,
+                        data: msg.data,
+                    })
+                    .await;
             })
         }));
-        Self { dc, rx }
+        Self::from_channel(RtcChannel {
+            dc,
+            rx,
+            low: Arc::new(Notify::new()),
+        })
     }
 
-    async fn message(&self, value: Value) -> Result<()> {
+    pub(crate) fn from_channel(channel: impl WireChannel + 'static) -> Self {
+        Self {
+            channel: Box::new(channel),
+        }
+    }
+
+    async fn message(&mut self, value: Value) -> Result<()> {
         let text = value.to_string();
         ensure!(text.len() <= CHUNK, "文件消息过大");
-        self.dc.send_text(text).await?;
-        Ok(())
+        self.channel.send_text(text).await
     }
 
-    async fn read(&mut self) -> Result<DataChannelMessage> {
-        let data = timeout(TIMEOUT, self.rx.recv())
+    async fn read(&mut self) -> Result<WirePacket> {
+        let data = timeout(TIMEOUT, self.channel.recv())
             .await?
             .context("文件通道已断开")?;
         ensure!(data.data.len() <= CHUNK, "数据分片过大");
@@ -110,21 +187,13 @@ impl Wire {
         self.message(header).await?;
         let flush = self.reply("ready").await?["flush"] == true;
         // Remote channels attach their SCTP stream after the data-channel callback.
-        let low = Arc::new(Notify::new());
-        let signal = low.clone();
-        self.dc.set_buffered_amount_low_threshold(CHUNK).await;
-        self.dc
-            .on_buffered_amount_low(Box::new(move || {
-                signal.notify_one();
-                Box::pin(async {})
-            }))
-            .await;
+        self.channel.arm_backpressure().await;
         let mut written = 0;
         while let Some(block) = source.next_chunk()? {
-            while self.dc.buffered_amount().await + block.len() > CHUNK * 2 {
-                timeout(TIMEOUT, low.notified()).await?;
+            while self.channel.buffered_amount().await + block.len() > CHUNK * 2 {
+                self.channel.wait_buffered_low().await?;
             }
-            self.dc.send(&block).await?;
+            self.channel.send_binary(block).await?;
             let sent = source.offer.size - source.left;
             progress(sent, source.offer.size);
             // A browser may drain SCTP long before a writable stream reaches disk.
@@ -152,7 +221,7 @@ impl Wire {
             receiver.batch.len() < 32 && (receiver.batch.is_empty() || offer.kind == Kind::Copy),
             "一次最多复制 32 个文件"
         );
-        let mut target = Incoming::begin(&receiver.root, offer.clone())?;
+        let mut target = receiver.inbox.begin(offer.clone())?;
         self.message(json!({"type":"ready","sync":true})).await?;
         let mut written = 0;
         loop {
@@ -182,47 +251,36 @@ impl Wire {
         &mut self,
         receiver: &mut Receiver,
         request: Value,
-        events: &mpsc::UnboundedSender<crate::host::HostEvent>,
+        on_file: &mut impl FnMut(IncomingFile),
     ) -> Result<()> {
+        if request["type"].as_str() != Some("send") {
+            ensure!(receiver.batch.is_empty(), "无效的文件批次");
+        }
         match request["type"].as_str() {
             Some("send") => {
                 let offer: Offer = serde_json::from_value(request)?;
                 let bytes = offer.size;
                 let (name, saved) = self.receive(receiver, offer, |_, _| {}).await?;
                 if let Some(path) = saved {
-                    let _ = events.send(crate::host::HostEvent::FileReceived { name, bytes, path });
+                    on_file(IncomingFile { name, bytes, path });
                 }
             }
             Some("get") => {
-                let file = Outgoing::inbox(
-                    &receiver.root,
-                    request["name"].as_str().context("缺少文件名")?,
-                )?;
+                let file = receiver
+                    .inbox
+                    .open(request["name"].as_str().context("缺少文件名")?)?;
                 self.send(file, |_, _| {}).await?;
             }
             Some("list") => {
-                let mut entries = vec![];
-                if receiver.root.try_exists()? {
-                    ensure!(
-                        !fs::symlink_metadata(&receiver.root)?.is_symlink(),
-                        "收件箱不能是链接"
-                    );
-                    for file in fs::read_dir(&receiver.root)?.take(1024) {
-                        let entry = file?;
-                        let Some(name) = entry.file_name().to_str().map(String::from) else {
-                            continue;
-                        };
-                        if check_name(&name).is_ok() && entry.file_type()?.is_file() {
-                            entries.push(json!({"name":name,"size":entry.metadata()?.len()}));
-                        }
-                        if entries.len() == 48 {
-                            self.message(json!({"type":"items","entries":entries,"more":true}))
-                                .await?;
-                            entries.clear();
-                        }
-                    }
+                let all = receiver.inbox.list()?;
+                let mut rest = all.as_slice();
+                while rest.len() > INBOX_PAGE {
+                    let (page, tail) = rest.split_at(INBOX_PAGE);
+                    self.message(json!({"type":"items","entries":page,"more":true}))
+                        .await?;
+                    rest = tail;
                 }
-                self.message(json!({"type":"items","entries":entries,"more":false}))
+                self.message(json!({"type":"items","entries":rest,"more":false}))
                     .await?;
             }
             Some("pull") => {
@@ -239,10 +297,10 @@ impl Wire {
         mut self,
         root: PathBuf,
         clipboard: Clipboard,
-        events: mpsc::UnboundedSender<crate::host::HostEvent>,
+        mut on_file: impl FnMut(IncomingFile),
     ) -> Result<()> {
         let mut receiver = Receiver::new(root, clipboard);
-        while let Some(request) = self.rx.recv().await {
+        while let Some(request) = self.channel.recv().await {
             if !request.is_string || request.data.len() > CHUNK {
                 continue;
             }
@@ -251,29 +309,28 @@ impl Wire {
             };
             if matches!(
                 value["type"].as_str(),
-                Some("error" | "end" | "saved" | "ready")
+                Some("error" | "end" | "saved" | "ready" | "sync" | "written")
             ) {
                 continue;
             }
-            if let Err(error) = self.handle(&mut receiver, value, &events).await {
+            if let Err(error) = self.handle(&mut receiver, value, &mut on_file).await {
                 receiver.batch.clear();
                 // The peer has already finished this exchange. A second error
                 // would be interpreted as a response to its next request.
                 if error.is::<Cancelled>() {
                     continue;
                 }
-                if self.dc.ready_state() != RTCDataChannelState::Open {
+                if !self.channel.is_open() {
                     return Ok(());
                 }
                 eprintln!("内容交换失败，{error}");
-                self.message(json!({"type":"error","message":"内容交换失败，请确认文件名、大小、收件箱权限或剪贴板格式"})).await?;
+                self.message(json!({"type":"error","message":"内容交换失败，请确认文件名、大小、收件箱权限或剪贴板格式"}))
+                    .await?;
             }
         }
         Ok(())
     }
 }
-
-use crate::viewer::{Event, FileInfo, Transfer};
 
 struct Progress {
     name: String,
@@ -292,7 +349,7 @@ impl Progress {
         }
     }
 
-    fn step(&mut self, transferred: u64, total: u64) -> Option<Event> {
+    fn step(&mut self, transferred: u64, total: u64) -> Option<TransferEvent> {
         let next = ((u128::from(transferred) * 100) / u128::from(total.max(1))).min(100) as u8;
         if self.percent == Some(next)
             && transferred < total
@@ -302,7 +359,7 @@ impl Progress {
         }
         self.percent = Some(next);
         self.reported = transferred;
-        Some(Event::Progress {
+        Some(TransferEvent::Progress {
             name: self.name.clone(),
             transferred,
             total,
@@ -313,25 +370,38 @@ impl Progress {
 
 impl Wire {
     pub async fn client(
+        self,
+        root: PathBuf,
+        commands: mpsc::Receiver<Transfer>,
+        on_event: impl FnMut(TransferEvent) -> bool,
+    ) -> Result<()> {
+        self.client_with_clipboard(root, Clipboard::for_viewer(), commands, on_event)
+            .await
+    }
+
+    async fn client_with_clipboard(
         mut self,
         root: PathBuf,
+        clipboard: Clipboard,
         mut commands: mpsc::Receiver<Transfer>,
-        events: mpsc::UnboundedSender<Event>,
+        mut on_event: impl FnMut(TransferEvent) -> bool,
     ) -> Result<()> {
-        let mut receiver = Receiver::new(root, Clipboard::for_viewer());
+        let mut receiver = Receiver::new(root, clipboard);
         while let Some(cmd) = commands.recv().await {
-            let event = match self.run(&mut receiver, cmd, &events).await {
+            let event = match self.run(&mut receiver, cmd, &mut on_event).await {
                 Ok(event) => event,
                 Err(err) => {
                     receiver.batch.clear();
-                    if self.dc.ready_state() != RTCDataChannelState::Open {
+                    if !self.channel.is_open() {
                         return Err(err);
                     }
-                    let _ = self.message(json!({"type":"error"})).await;
-                    Event::Error(err.to_string())
+                    if !err.is::<Cancelled>() {
+                        let _ = self.message(json!({"type":"error"})).await;
+                    }
+                    TransferEvent::Error(err.to_string())
                 }
             };
-            if events.send(event).is_err() {
+            if !on_event(event) {
                 break;
             }
         }
@@ -342,8 +412,8 @@ impl Wire {
         &mut self,
         receiver: &mut Receiver,
         cmd: Transfer,
-        events: &mpsc::UnboundedSender<Event>,
-    ) -> Result<Event> {
+        on_event: &mut impl FnMut(TransferEvent) -> bool,
+    ) -> Result<TransferEvent> {
         let result = match cmd {
             Transfer::List => {
                 self.message(json!({"type":"list"})).await?;
@@ -352,16 +422,16 @@ impl Wire {
                     let data = self.reply("items").await?;
                     let entries: Vec<FileInfo> = serde_json::from_value(data["entries"].clone())?;
                     for file in &entries {
-                        check_name(&file.name)?
+                        check_name(&file.name)?;
                     }
-                    ensure!(list.len() + entries.len() <= 1024, "收件箱过大");
+                    ensure!(list.len() + entries.len() <= INBOX_LIMIT, "收件箱过大");
                     ensure!(data["more"] != true || !entries.is_empty(), "无效收件箱");
                     list.extend(entries);
                     if data["more"] != true {
                         break;
                     }
                 }
-                return Ok(Event::Items(list));
+                return Ok(TransferEvent::Items(list));
             }
             Transfer::Upload(path) => {
                 let source = Outgoing::local(&path, Kind::File)?;
@@ -369,7 +439,7 @@ impl Wire {
                 let mut progress = Progress::new(name.clone(), true);
                 self.send(source, |sent, total| {
                     if let Some(ev) = progress.step(sent, total) {
-                        let _ = events.send(ev);
+                        let _ = on_event(ev);
                     }
                 })
                 .await?;
@@ -387,11 +457,11 @@ impl Wire {
                 let (saved, _) = self
                     .receive(receiver, offer, |received, total| {
                         if let Some(ev) = progress.step(received, total) {
-                            let _ = events.send(ev);
+                            let _ = on_event(ev);
                         }
                     })
                     .await?;
-                format!("已保存到 {}", receiver.root.join(saved).display())
+                format!("已保存到 {}", receiver.inbox.path().join(saved).display())
             }
             Transfer::Pull => {
                 self.message(json!({"type":"pull"})).await?;
@@ -402,7 +472,7 @@ impl Wire {
                     let mut progress = Progress::new(offer.name.clone(), false);
                     self.receive(receiver, offer, |received, total| {
                         if let Some(ev) = progress.step(received, total) {
-                            let _ = events.send(ev);
+                            let _ = on_event(ev);
                         }
                     })
                     .await?;
@@ -419,37 +489,37 @@ impl Wire {
                     None
                 };
                 return self
-                    .push(receiver.clipboard.read().await?, paste, events)
+                    .push(receiver.clipboard.read().await?, paste, on_event)
                     .await;
             }
             #[cfg(target_os = "linux")]
             Transfer::Selection { fd, kind, paste } => {
                 return self
-                    .push(Clipboard::receive(kind, fd).await?, paste, events)
+                    .push(Clipboard::receive(kind, fd).await?, paste, on_event)
                     .await;
             }
         };
-        Ok(Event::Complete(result))
+        Ok(TransferEvent::Complete(result))
     }
 
     async fn push(
         &mut self,
         sources: Vec<Outgoing>,
         paste: Option<u64>,
-        events: &mpsc::UnboundedSender<Event>,
-    ) -> Result<Event> {
+        on_event: &mut impl FnMut(TransferEvent) -> bool,
+    ) -> Result<TransferEvent> {
         for source in sources {
             let mut progress = Progress::new(source.offer.name.clone(), true);
             self.send(source, |sent, total| {
                 if let Some(ev) = progress.step(sent, total) {
-                    let _ = events.send(ev);
+                    let _ = on_event(ev);
                 }
             })
             .await?;
         }
         Ok(match paste {
-            Some(id) => Event::ClipboardReady(id),
-            None => Event::Complete("已发送到远端剪贴板".into()),
+            Some(id) => TransferEvent::ClipboardReady(id),
+            None => TransferEvent::Complete("已发送到远端剪贴板".into()),
         })
     }
 }
@@ -457,9 +527,478 @@ impl Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::HostEvent;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
     use tokio::sync::oneshot;
     use webrtc::{api::APIBuilder, peer_connection::configuration::RTCConfiguration};
+
+    #[derive(Clone)]
+    struct MemoryLink {
+        open: Arc<AtomicBool>,
+        buffered: Arc<Mutex<usize>>,
+        low: Arc<Notify>,
+    }
+
+    impl MemoryLink {
+        fn drain_to(&self, remaining: usize) {
+            *self.buffered.lock().unwrap() = remaining;
+            if remaining <= CHUNK {
+                self.low.notify_waiters();
+            }
+        }
+    }
+
+    struct MemoryChannel {
+        tx: mpsc::UnboundedSender<WirePacket>,
+        rx: mpsc::UnboundedReceiver<WirePacket>,
+        link: MemoryLink,
+        hold_binary: bool,
+    }
+
+    #[async_trait]
+    impl WireChannel for MemoryChannel {
+        fn is_open(&self) -> bool {
+            self.link.open.load(Ordering::Relaxed)
+        }
+
+        async fn arm_backpressure(&mut self) {}
+
+        async fn buffered_amount(&mut self) -> usize {
+            if self.hold_binary {
+                *self.link.buffered.lock().unwrap()
+            } else {
+                0
+            }
+        }
+
+        async fn wait_buffered_low(&mut self) -> Result<()> {
+            timeout(TIMEOUT, self.link.low.notified()).await?;
+            Ok(())
+        }
+
+        async fn send_text(&mut self, text: String) -> Result<()> {
+            ensure!(self.is_open(), "文件通道已关闭");
+            self.tx
+                .send(WirePacket {
+                    is_string: true,
+                    data: Bytes::from(text),
+                })
+                .map_err(|_| anyhow::anyhow!("文件通道已断开"))
+        }
+
+        async fn send_binary(&mut self, data: Bytes) -> Result<()> {
+            ensure!(self.is_open(), "文件通道已关闭");
+            if self.hold_binary {
+                *self.link.buffered.lock().unwrap() += data.len();
+            }
+            self.tx
+                .send(WirePacket {
+                    is_string: false,
+                    data,
+                })
+                .map_err(|_| anyhow::anyhow!("文件通道已断开"))
+        }
+
+        async fn recv(&mut self) -> Option<WirePacket> {
+            self.rx.recv().await
+        }
+    }
+
+    fn memory_pair(hold_left_binary: bool) -> (MemoryChannel, MemoryChannel, MemoryLink) {
+        let (a_tx, b_rx) = mpsc::unbounded_channel();
+        let (b_tx, a_rx) = mpsc::unbounded_channel();
+        let link = MemoryLink {
+            open: Arc::new(AtomicBool::new(true)),
+            buffered: Arc::new(Mutex::new(0)),
+            low: Arc::new(Notify::new()),
+        };
+        let left = MemoryChannel {
+            tx: a_tx,
+            rx: a_rx,
+            link: link.clone(),
+            hold_binary: hold_left_binary,
+        };
+        let right = MemoryChannel {
+            tx: b_tx,
+            rx: b_rx,
+            link: link.clone(),
+            hold_binary: false,
+        };
+        (left, right, link)
+    }
+
+    #[tokio::test]
+    async fn three_window_sync_checkpoints_and_send_buffer_backpressure_gate_transfers() {
+        let dir = tempfile::tempdir().unwrap();
+        let host_inbox = dir.path().join("host");
+        let viewer_inbox = dir.path().join("viewer");
+
+        // 1) Exercise 3-window sync/written upload flow directly against Wire::serve.
+        let (mut raw_peer, host_ch, _) = memory_pair(false);
+        let (files_tx, mut files_rx) = mpsc::unbounded_channel();
+        let host_dir = host_inbox.clone();
+        let serve_task = tokio::spawn(async move {
+            Wire::from_channel(host_ch)
+                .serve(host_dir, Clipboard::memory(), move |file| {
+                    let _ = files_tx.send(file);
+                })
+                .await
+        });
+
+        let chunk = Bytes::from(vec![0x5a; CHUNK]);
+        let total = (CHUNK * 4) as u64;
+        raw_peer
+            .send_text(
+                json!({"type":"send","kind":"file","name":"streamed.bin","size":total}).to_string(),
+            )
+            .await
+            .unwrap();
+        let ready: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(ready, json!({"type":"ready","sync":true}));
+
+        // Pipeline 3 chunks with 3 sync checkpoints in flight before reading acknowledgements.
+        for _ in 0..3 {
+            raw_peer.send_binary(chunk.clone()).await.unwrap();
+            raw_peer
+                .send_text(json!({"type":"sync"}).to_string())
+                .await
+                .unwrap();
+        }
+        for i in 1..=3u64 {
+            let ack: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+            assert_eq!(ack, json!({"type":"written","bytes": i * CHUNK as u64}));
+        }
+        raw_peer.send_binary(chunk).await.unwrap();
+        raw_peer
+            .send_text(json!({"type":"end"}).to_string())
+            .await
+            .unwrap();
+        let saved: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(saved, json!({"type":"saved","name":"streamed.bin"}));
+        let landed = files_rx.recv().await.unwrap();
+        assert_eq!(landed.bytes, total);
+        drop(raw_peer);
+        serve_task.await.unwrap().unwrap();
+
+        // 2) Exercise 2-chunk send buffer ceiling stalling Wire::send until low-watermark drain.
+        let source_file = dir.path().join("buffered.bin");
+        fs::write(&source_file, vec![0x33; CHUNK * 3]).unwrap();
+        let (client_ch, mut peer_ch, link) = memory_pair(true);
+        let (cmd_tx, cmd_rx) = mpsc::channel(4);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let client_task = tokio::spawn(async move {
+            Wire::from_channel(client_ch)
+                .client_with_clipboard(viewer_inbox, Clipboard::memory(), cmd_rx, move |ev| {
+                    ev_tx.send(ev).is_ok()
+                })
+                .await
+        });
+
+        cmd_tx.send(Transfer::Upload(source_file)).await.unwrap();
+        let send_hdr: Value = serde_json::from_slice(&peer_ch.recv().await.unwrap().data).unwrap();
+        assert_eq!(send_hdr["type"], "send");
+        peer_ch
+            .send_text(json!({"type":"ready","sync":true}).to_string())
+            .await
+            .unwrap();
+
+        // Two 16 KiB chunks fill the 32 KiB send window; the third chunk must wait for drain.
+        let first = peer_ch.recv().await.unwrap();
+        let second = peer_ch.recv().await.unwrap();
+        assert!(!first.is_string && !second.is_string);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), peer_ch.recv())
+                .await
+                .is_err(),
+            "third chunk bypassed 2-chunk send buffer ceiling"
+        );
+
+        link.drain_to(CHUNK);
+        let third = peer_ch.recv().await.unwrap();
+        assert!(!third.is_string && third.data.len() == CHUNK);
+        let end: Value = serde_json::from_slice(&peer_ch.recv().await.unwrap().data).unwrap();
+        assert_eq!(end["type"], "end");
+        peer_ch
+            .send_text(json!({"type":"saved","name":"buffered.bin"}).to_string())
+            .await
+            .unwrap();
+
+        while let Some(ev) = ev_rx.recv().await {
+            if matches!(ev, TransferEvent::Complete(_)) {
+                break;
+            }
+        }
+        drop(cmd_tx);
+        client_task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn write_errors_and_aborted_pipelined_uploads_keep_channel_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_inbox = dir.path().join("real_inbox");
+        fs::create_dir(&real_inbox).unwrap();
+        let viewer_inbox = dir.path().join("viewer_inbox");
+
+        // 1) Symlinked destination inbox rejects write cleanly and allows subsequent recovery.
+        #[cfg(unix)]
+        {
+            let linked_inbox = dir.path().join("linked_inbox");
+            std::os::unix::fs::symlink(&real_inbox, &linked_inbox).unwrap();
+            let src = dir.path().join("note.txt");
+            fs::write(&src, b"hello").unwrap();
+
+            let (client_ch, host_ch, _) = memory_pair(false);
+            let (cmd_tx, cmd_rx) = mpsc::channel(4);
+            let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+            let host_task = tokio::spawn(async move {
+                Wire::from_channel(host_ch)
+                    .serve(linked_inbox, Clipboard::memory(), |_| {})
+                    .await
+            });
+            let v_dir = viewer_inbox.clone();
+            let client_task = tokio::spawn(async move {
+                Wire::from_channel(client_ch)
+                    .client_with_clipboard(v_dir, Clipboard::memory(), cmd_rx, move |ev| {
+                        ev_tx.send(ev).is_ok()
+                    })
+                    .await
+            });
+            cmd_tx.send(Transfer::Upload(src)).await.unwrap();
+            let ev = ev_rx.recv().await.unwrap();
+            assert!(matches!(ev, TransferEvent::Error(_)), "got {ev:?}");
+            assert!(fs::read_dir(&real_inbox).unwrap().next().is_none());
+            drop(cmd_tx);
+            client_task.await.unwrap().unwrap();
+            host_task.await.unwrap().unwrap();
+        }
+
+        // 2) An oversized/invalid chunk followed by pipelined sync frames must not emit extra
+        // error replies that poison the next list request on the same channel.
+        let (mut raw_peer, host_ch, _) = memory_pair(false);
+        let host_dir = real_inbox.clone();
+        let serve_task = tokio::spawn(async move {
+            Wire::from_channel(host_ch)
+                .serve(host_dir, Clipboard::memory(), |_| {})
+                .await
+        });
+        raw_peer
+            .send_text(
+                json!({"type":"send","kind":"file","name":"broken.bin","size":4}).to_string(),
+            )
+            .await
+            .unwrap();
+        let ready: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(ready["type"], "ready");
+
+        // Overflow declared 4-byte size while two pipelined sync frames are already in flight.
+        raw_peer
+            .send_binary(Bytes::from_static(b"01234567"))
+            .await
+            .unwrap();
+        raw_peer
+            .send_text(json!({"type":"sync"}).to_string())
+            .await
+            .unwrap();
+        raw_peer
+            .send_text(json!({"type":"sync"}).to_string())
+            .await
+            .unwrap();
+        raw_peer
+            .send_text(json!({"type":"end"}).to_string())
+            .await
+            .unwrap();
+
+        let err_reply: Value =
+            serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(err_reply["type"], "error");
+        assert!(fs::read_dir(&real_inbox).unwrap().next().is_none());
+
+        fs::write(real_inbox.join("clean.txt"), b"ok").unwrap();
+        raw_peer
+            .send_text(json!({"type":"list"}).to_string())
+            .await
+            .unwrap();
+        let items: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(
+            items,
+            json!({"type":"items","entries":[{"name":"clean.txt","size":2}],"more":false})
+        );
+        drop(raw_peer);
+        serve_task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_across_focus_loss()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let src_dir = dir.path().join("src");
+        let host_inbox = dir.path().join("host_inbox");
+        let viewer_inbox = dir.path().join("viewer_inbox");
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let mut paths: Vec<PathBuf> = (0..33)
+            .map(|i| {
+                let p = src_dir.join(format!("clip_{i:02}.txt"));
+                fs::write(&p, format!("item-{i}").repeat(2048)).unwrap();
+                p
+            })
+            .collect();
+
+        let mut viewer_clip = Clipboard::memory();
+        assert!(viewer_clip.set_files(&paths).await.is_err());
+        paths.pop();
+        assert_eq!(paths.len(), 32);
+        viewer_clip.set_files(&paths).await.unwrap();
+
+        // 1) Delayed Paste(1) held by send backpressure while focus loss advances active paste_id
+        // to 2: remote clipboard still receives all 32 files, and ClipboardReady(1) identifies the
+        // stale token so paste synthesis is skipped until Paste(2) completes.
+        let (client_ch, host_ch, link) = memory_pair(true);
+        let (cmd_tx, cmd_rx) = mpsc::channel(4);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let host_clip = Clipboard::memory();
+        let host_clip_verify = host_clip.share_memory();
+        let host_dir = host_inbox.clone();
+        let host_task = tokio::spawn(async move {
+            Wire::from_channel(host_ch)
+                .serve(host_dir, host_clip, |_| {})
+                .await
+        });
+        let v_dir = viewer_inbox.clone();
+        let client_task = tokio::spawn(async move {
+            Wire::from_channel(client_ch)
+                .client_with_clipboard(v_dir, viewer_clip, cmd_rx, move |ev| ev_tx.send(ev).is_ok())
+                .await
+        });
+
+        let mut active_paste_id = 1u64;
+        cmd_tx.send(Transfer::Paste(active_paste_id)).await.unwrap();
+
+        // Wait until the first progress event proves the paste transfer is mid-flight, then
+        // simulate window focus loss advancing active_paste_id before draining the channel.
+        let first_ev = ev_rx.recv().await.unwrap();
+        assert!(matches!(
+            first_ev,
+            TransferEvent::Progress { upload: true, .. }
+        ));
+        active_paste_id = active_paste_id.wrapping_add(1);
+        link.drain_to(0);
+
+        let completed_token = loop {
+            match ev_rx.recv().await.unwrap() {
+                TransferEvent::Progress { .. } => link.drain_to(0),
+                TransferEvent::ClipboardReady(token) => break token,
+                other => panic!("unexpected paste event: {other:?}"),
+            }
+        };
+        assert_eq!(completed_token, 1);
+        assert_ne!(completed_token, active_paste_id);
+
+        let mut mirrored = host_clip_verify;
+        assert_eq!(mirrored.read().await.unwrap().len(), 32);
+
+        // Uninterrupted Paste(2) matches active_paste_id, and Push emits Complete without a token.
+        cmd_tx.send(Transfer::Paste(active_paste_id)).await.unwrap();
+        let second_token = loop {
+            match ev_rx.recv().await.unwrap() {
+                TransferEvent::Progress { .. } => link.drain_to(0),
+                TransferEvent::ClipboardReady(token) => break token,
+                other => panic!("unexpected second paste event: {other:?}"),
+            }
+        };
+        assert_eq!(second_token, active_paste_id);
+
+        cmd_tx.send(Transfer::Push).await.unwrap();
+        loop {
+            match ev_rx.recv().await.unwrap() {
+                TransferEvent::Progress { .. } => link.drain_to(0),
+                TransferEvent::Complete(msg) => {
+                    assert_eq!(msg, "已发送到远端剪贴板");
+                    break;
+                }
+                other => panic!("unexpected push event: {other:?}"),
+            }
+        }
+        drop(cmd_tx);
+        client_task.await.unwrap().unwrap();
+        host_task.await.unwrap().unwrap();
+
+        // 2) Inbound peer streaming > 32 Kind::Copy items or abandoning a multi-file batch mid-way
+        // is rejected and clears the batch cleanly.
+        let (mut raw_peer, host_ch, _) = memory_pair(false);
+        let serve_inbox = dir.path().join("batch_guard_inbox");
+        let serve_task = tokio::spawn(async move {
+            Wire::from_channel(host_ch)
+                .serve(serve_inbox, Clipboard::memory(), |_| {})
+                .await
+        });
+
+        for i in 0..32 {
+            raw_peer
+                .send_text(
+                    json!({"type":"send","kind":"copy","name":format!("f{i}.txt"),"size":1,"more":true})
+                        .to_string(),
+                )
+                .await
+                .unwrap();
+            let ready: Value =
+                serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+            assert_eq!(ready["type"], "ready");
+            raw_peer
+                .send_binary(Bytes::from_static(b"x"))
+                .await
+                .unwrap();
+            raw_peer
+                .send_text(json!({"type":"end"}).to_string())
+                .await
+                .unwrap();
+            let saved: Value =
+                serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+            assert_eq!(saved["type"], "saved");
+        }
+        // 33rd item must be rejected and clear the batch.
+        raw_peer
+            .send_text(
+                json!({"type":"send","kind":"copy","name":"f32.txt","size":1,"more":false})
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let err: Value = serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(err["type"], "error");
+
+        // Starting a new incomplete batch (more: true) and switching to list must also fail and reset.
+        raw_peer
+            .send_text(
+                json!({"type":"send","kind":"copy","name":"dangling.txt","size":1,"more":true})
+                    .to_string(),
+            )
+            .await
+            .unwrap();
+        let _ = raw_peer.recv().await.unwrap();
+        raw_peer
+            .send_binary(Bytes::from_static(b"y"))
+            .await
+            .unwrap();
+        raw_peer
+            .send_text(json!({"type":"end"}).to_string())
+            .await
+            .unwrap();
+        let _ = raw_peer.recv().await.unwrap();
+
+        raw_peer
+            .send_text(json!({"type":"list"}).to_string())
+            .await
+            .unwrap();
+        let batch_err: Value =
+            serde_json::from_slice(&raw_peer.recv().await.unwrap().data).unwrap();
+        assert_eq!(batch_err["type"], "error");
+
+        drop(raw_peer);
+        serve_task.await.unwrap().unwrap();
+    }
 
     async fn channel_pair() -> (
         Arc<webrtc::peer_connection::RTCPeerConnection>,
@@ -541,12 +1080,17 @@ mod tests {
         let host_dir = host_inbox.clone();
         let host_task = tokio::spawn(async move {
             host_wire
-                .serve(host_dir, Clipboard::for_viewer(), host_ev_tx)
+                .serve(host_dir, Clipboard::for_viewer(), move |file| {
+                    let _ = host_ev_tx.send(file);
+                })
                 .await
         });
         let viewer_dir = viewer_inbox.clone();
-        let viewer_task =
-            tokio::spawn(async move { viewer_wire.client(viewer_dir, cmd_rx, viewer_ev_tx).await });
+        let viewer_task = tokio::spawn(async move {
+            viewer_wire
+                .client(viewer_dir, cmd_rx, move |ev| viewer_ev_tx.send(ev).is_ok())
+                .await
+        });
 
         cmd_tx.send(Transfer::Upload(source_path)).await.unwrap();
         let mut upload_progress = Vec::new();
@@ -556,7 +1100,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
             {
-                Event::Progress {
+                TransferEvent::Progress {
                     name,
                     transferred,
                     total,
@@ -567,7 +1111,7 @@ mod tests {
                     assert!(upload);
                     upload_progress.push(transferred);
                 }
-                Event::Complete(msg) => {
+                TransferEvent::Complete(msg) => {
                     assert_eq!(msg, "已发送 季度报告.pdf");
                     break;
                 }
@@ -582,13 +1126,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let HostEvent::FileReceived { name, bytes, path } = received else {
-            panic!("expected FileReceived, got {received:?}");
-        };
-        assert_eq!(name, "季度报告 (1).pdf");
-        assert_eq!(bytes, payload.len() as u64);
-        assert_eq!(path, host_inbox.join("季度报告 (1).pdf"));
-        assert_eq!(fs::read(&path).unwrap(), payload);
+        assert_eq!(received.name, "季度报告 (1).pdf");
+        assert_eq!(received.bytes, payload.len() as u64);
+        assert_eq!(received.path, host_inbox.join("季度报告 (1).pdf"));
+        assert_eq!(fs::read(&received.path).unwrap(), payload);
 
         cmd_tx
             .send(Transfer::Download("季度报告 (1).pdf".into()))
@@ -601,7 +1142,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
             {
-                Event::Progress {
+                TransferEvent::Progress {
                     name,
                     transferred,
                     total,
@@ -612,7 +1153,7 @@ mod tests {
                     assert!(!upload);
                     download_progress.push(transferred);
                 }
-                Event::Complete(_) => break,
+                TransferEvent::Complete(_) => break,
                 other => panic!("unexpected download event: {other:?}"),
             }
         }
@@ -636,7 +1177,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(2), viewer_ev_rx.recv())
                 .await
                 .unwrap(),
-            Some(Event::Error(_))
+            Some(TransferEvent::Error(_))
         ));
         assert!(host_ev_rx.try_recv().is_err());
 
@@ -652,7 +1193,7 @@ mod tests {
         let total = 500 * 1024 * 1024;
         let mut progress = Progress::new("archive.tar", true);
 
-        let Some(Event::Progress {
+        let Some(TransferEvent::Progress {
             name,
             transferred,
             total: reported_total,
@@ -667,12 +1208,13 @@ mod tests {
         assert!(upload);
 
         assert!(progress.step(512 * 1024, total).is_none());
-        let Some(Event::Progress { transferred, .. }) = progress.step(1040 * 1024, total) else {
+        let Some(TransferEvent::Progress { transferred, .. }) = progress.step(1040 * 1024, total)
+        else {
             panic!("expected 1 MiB step progress within same percent bucket");
         };
         assert_eq!(transferred, 1040 * 1024);
 
-        let Some(Event::Progress { transferred, .. }) = progress.step(total, total) else {
+        let Some(TransferEvent::Progress { transferred, .. }) = progress.step(total, total) else {
             panic!("expected final completion progress");
         };
         assert_eq!(transferred, total);

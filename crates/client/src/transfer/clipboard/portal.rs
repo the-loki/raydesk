@@ -74,6 +74,8 @@ impl Clipboard {
         Self {
             local: None,
             access,
+            #[cfg(test)]
+            fake: None,
         }
     }
 
