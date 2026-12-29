@@ -561,10 +561,7 @@ impl<C: AccountClient> DesktopHub<C> {
     }
 
     fn gate_device_connection(&mut self, device: &Device) -> Option<Device> {
-        if !device.online {
-            self.status = "该被控机离线".into();
-            None
-        } else if device.busy {
+        if device.busy {
             self.status = "该被控机占用中".into();
             None
         } else {
@@ -592,7 +589,7 @@ impl<C: AccountClient> DesktopHub<C> {
             org.devices
                 .iter()
                 .find(|d| d.online && !d.busy)
-                .or_else(|| org.devices.iter().find(|d| d.online))
+                .or_else(|| org.devices.iter().find(|d| !d.busy))
                 .or_else(|| org.devices.first())
                 .cloned()?
         };
@@ -1918,7 +1915,7 @@ impl Desk {
                                 .child(
                                     studio_button(
                                         ("connect", d.id as usize),
-                                        "连接",
+                                        if d.online { "连接" } else { "重试" },
                                         None,
                                         if connectable {
                                             BtnKind::Primary
@@ -2639,7 +2636,7 @@ mod tests {
 
     #[test]
     fn quick_enter_device_row_and_command_palette_share_unified_connection_gating() {
-        let solo_offline = Profile {
+        let solo_cached_offline = Profile {
             id: 1,
             name: "alice".into(),
             orgs: vec![Org {
@@ -2650,39 +2647,68 @@ mod tests {
                 members: vec![],
             }],
         };
-        let client = MemoryAccountClient::new(solo_offline.clone(), "secret-pass-12");
+        let client = MemoryAccountClient::new(solo_cached_offline.clone(), "secret-pass-12");
         let mut hub = DesktopHub::new();
-        hub.sign_in(client, solo_offline.clone());
+        hub.sign_in(client, solo_cached_offline.clone());
 
-        assert!(hub.request_quick_connect().is_none());
-        assert_eq!(hub.status(), "该被控机离线");
-
-        hub.clear_status();
-        assert!(
-            hub.request_connect(&solo_offline.orgs[0].devices[0])
-                .is_none()
+        // Cached-offline unallocated hosts pass through all three entry points so
+        // authoritative server signaling can honor its reconnect wait window.
+        assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(5));
+        assert_eq!(
+            hub.request_connect(&solo_cached_offline.orgs[0].devices[0])
+                .map(|d| d.id),
+            Some(5)
         );
-        assert_eq!(hub.status(), "该被控机离线");
 
-        let rich = sample_profile();
+        let rich = Profile {
+            id: 10,
+            name: "alice".into(),
+            orgs: vec![
+                Org {
+                    id: 1,
+                    name: "研发组".into(),
+                    role: Role::Member,
+                    devices: vec![
+                        dev(10, "Cached Offline", false, false),
+                        dev(11, "Studio Linux", true, false),
+                    ],
+                    members: vec![],
+                },
+                Org {
+                    id: 2,
+                    name: "渲染集群".into(),
+                    role: Role::Owner,
+                    devices: vec![dev(22, "Render Node", true, true)],
+                    members: vec![],
+                },
+            ],
+        };
         let client2 = MemoryAccountClient::new(rich.clone(), "secret-pass-12");
         hub.sign_in(client2, rich.clone());
-        hub.select_org(1);
 
+        // Quick connect prefers online-idle hosts over cached-offline ones.
+        assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(11));
+
+        // Busy hosts are blocked consistently across workspace Enter, device row, and command palette.
+        hub.select_org(1);
         assert!(hub.request_quick_connect().is_none());
         assert_eq!(hub.status(), "该被控机占用中");
-        assert!(hub.request_connect(&rich.orgs[1].devices[1]).is_none());
+
+        hub.clear_status();
+        assert!(hub.request_connect(&rich.orgs[1].devices[0]).is_none());
         assert_eq!(hub.status(), "该被控机占用中");
 
+        hub.clear_status();
         hub.open_palette();
-        hub.set_palette_query("Archive");
+        hub.set_palette_query("Render Node");
         assert!(hub.execute_palette_selection().is_none());
-        assert_eq!(hub.status(), "该被控机离线");
+        assert_eq!(hub.status(), "该被控机占用中");
 
+        // Command palette permits cached-offline retry and online-idle connection alike.
         hub.open_palette();
-        hub.set_palette_query("Studio Linux");
-        let cmd = hub.execute_palette_selection();
-        assert!(matches!(cmd, Some(PaletteCommand::Connect(d)) if d.id == 11));
+        hub.set_palette_query("Cached Offline");
+        let retry_cmd = hub.execute_palette_selection();
+        assert!(matches!(retry_cmd, Some(PaletteCommand::Connect(d)) if d.id == 10));
         assert_eq!(hub.active_org_index(), 0);
         assert_eq!(hub.tab(), HubTab::Devices);
         assert_eq!(hub.status(), "");
