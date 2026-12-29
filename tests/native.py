@@ -46,7 +46,7 @@ def clipboard(wid,work,endpoint):
                 stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=2).stdout
     text="桌面端发往被控端".encode()
     put(controller,"UTF8_STRING",text)
-    xdo("mousemove","--window",wid,643,18,"click",1)
+    xdo("mousemove","--window",wid,489,13,"click",1)
     wait_for(lambda:has(":91","UTF8_STRING",text))
     pasted = work / "pasted"
     local = "Ctrl+V 等待远端确认".encode()
@@ -93,7 +93,7 @@ def clipboard(wid,work,endpoint):
     png=BytesIO()
     Image.new("RGB",(43,27),(220,55,118)).save(png,"PNG")
     put(":91","image/png",png.getvalue())
-    xdo("mousemove","--window",wid,745,18,"click",1)
+    xdo("mousemove","--window",wid,565,13,"click",1)
     wait_for(lambda:has(controller,"image/png",b"PNG"))
     image=sp.check_output(["xclip","-selection","clipboard","-out","-target","image/png"])
     assert Image.open(BytesIO(image)).getpixel((15,8))[:3]==(220,55,118)
@@ -101,18 +101,18 @@ def clipboard(wid,work,endpoint):
     for n,f in enumerate(paths):
         f.write_bytes(bytes(range(256))*(700+n))
     put(controller,"text/uri-list",("\r\n".join(f.as_uri() for f in paths)+"\r\n").encode())
-    xdo("mousemove","--window",wid,643,18,"click",1)
+    xdo("mousemove","--window",wid,489,13,"click",1)
     wait_for(lambda:has(":91","text/uri-list",b"/inbox/localB.txt"))
     for f in paths:
         assert (work/"inbox"/f.name).read_bytes()==f.read_bytes()
     print("Native text, PNG and batch clipboard between isolated desktops passed.")
-    xdo("mousemove","--window",wid,831,18,"click",1)
+    xdo("mousemove","--window",wid,630,13,"click",1)
     time.sleep(0.5)
     screenshot("files")
-    xdo("mousemove","--window",wid,973,248,"click",1)
+    xdo("mousemove","--window",wid,734,126,"click",1)
     downloaded=wait_for(lambda:next((work/"Raydesk").glob("*.txt"),None))
     assert downloaded.read_bytes()==(work/"inbox"/downloaded.name).read_bytes()
-    xdo("mousemove","--window",wid,831,18,"click",1)
+    xdo("mousemove","--window",wid,630,13,"click",1)
 
 @contextmanager
 def login(work,url,connect=True):
@@ -148,7 +148,7 @@ def resize_video(wid,work):
     from Xlib.error import BadDrawable
     display = Display()
     window = display.create_resource_object('window', int(wid))
-    def direct(bounds=(0,36,800,600)):
+    def direct(bounds=(0,26,800,600)):
         for child in window.query_tree().children:
             try:
                 g = child.get_geometry()
@@ -157,17 +157,17 @@ def resize_video(wid,work):
             if (g.x, g.y, g.width, g.height) == bounds:
                 return child
         return False
-    xdo("windowsize","--sync",wid,800,636)
+    xdo("windowsize","--sync",wid,800,626)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
-    xdo("mousemove","--window",wid,400,336,"click",1)
+    xdo("mousemove","--window",wid,400,326,"click",1)
     wait_for(lambda:pixel(1))
     pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
     assert "x:400 y:300" in pos,pos
     (work/"buttons").write_text("")
-    xdo("mousemove","--window",wid,200,336,"mousedown",1,
-        "mousemove","--window",wid,400,336,"mouseup",1,
-        "mousemove","--window",wid,600,336)
+    xdo("mousemove","--window",wid,200,326,"mousedown",1,
+        "mousemove","--window",wid,400,326,"mouseup",1,
+        "mousemove","--window",wid,600,326)
     check_drag(work,":91")
     (work/"buttons").write_text("")
     sp.run(["xdotool","mousemove","120","120"],env={**os.environ,"DISPLAY":":91"},check=True)
@@ -194,10 +194,10 @@ def resize_video(wid,work):
         if os.getenv("EXPECT_DIRECT_DECODE"):
             assert "X11 direct decode 800x600" in (work/"viewer.log").read_text(), "No direct decode to shared pixels"
         print("Clipboard completion and expose kept shared video active.")
-    xdo("windowsize","--sync",wid,800,628)
+    xdo("windowsize","--sync",wid,800,618)
     if os.getenv("EXPECT_XSHM"):
-        wait_for(lambda:direct((6,36,789,592)),5)
-    xdo("mousemove","--window",wid,400,332,"click",1)
+        wait_for(lambda:direct((6,26,789,592)),5)
+    xdo("mousemove","--window",wid,400,322,"click",1)
     wait_for(lambda:pixel(1))
     pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
     assert "x:400 y:300" in pos,pos
@@ -207,9 +207,9 @@ def resize_video(wid,work):
         wait_for(lambda:"X11 direct decode 789x592" in (work/"viewer.log").read_text(),4)
     print("Downscaled video with odd pixel width preserved pointer alignment.")
     if os.getenv("EXPECT_XSHM"):
-        xdo("windowsize","--sync",wid,1600,1236)
-        wait_for(lambda:direct((0,36,1600,1200)),4)
-        xdo("mousemove","--window",wid,800,636,"click",1)
+        xdo("windowsize","--sync",wid,1600,1226)
+        wait_for(lambda:direct((0,26,1600,1200)),4)
+        xdo("mousemove","--window",wid,800,626,"click",1)
         wait_for(lambda:pixel(1))
         pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
         assert "x:400 y:300" in pos,pos
@@ -218,8 +218,10 @@ def resize_video(wid,work):
         print("A half-resolution image stayed on the shared surface with correct input.")
     xdo("windowsize","--sync",wid,1040,712)
     wait_for(lambda:not window.query_tree().children)
-    xdo("mousemove","--window",wid,520,374,"click",1)
+    xdo("mousemove","--window",wid,520,369,"click",1)
     wait_for(lambda:pixel(1))
+    xdo("windowsize","--sync",wid,780,520)
+    time.sleep(.25)
     display.close()
     print("Native 1:1 and scaled views kept pointer alignment and live updates.")
 
@@ -238,9 +240,9 @@ def app(work,url,endpoint):
         wait_for(lambda:pixel(0))
         resize_video(wid,work)
         clipboard(wid,work,endpoint)
-        xdo("windowsize","--sync",wid,904,674)
+        xdo("windowsize","--sync",wid,904,664)
         time.sleep(.4)
-        xdo("mousemove","--window",wid,452,355,"click",1)
+        xdo("mousemove","--window",wid,452,345,"click",1)
         wait_for(lambda:pixel(1))
         pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
         assert "x:400 y:300" in pos,pos
@@ -250,7 +252,7 @@ def app(work,url,endpoint):
             return d.screen().root.query_pointer().mask & 256
         xdo("mousedown",1)
         wait_for(dragging)
-        xdo("mousemove","--window",wid,12,24,"mouseup",1)
+        xdo("mousemove","--window",wid,12,18,"mouseup",1)
         wait_for(lambda:not dragging(),2)
         d.close()
         xdo("keydown","a")
@@ -274,7 +276,7 @@ def fullscreen(work,url):
         return ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).getpixel((340, 20))
     with process("openbox","--sm-disable"), login(work,url) as wid:
         wait_for(lambda:pixel(2), 15)
-        xdo("mousemove","--window",wid,911,18,"click",1)
+        xdo("mousemove","--window",wid,685,13,"click",1)
         try:
             wait_for(lambda:"1152x800" in xdo("getwindowgeometry",wid), 4)
             wait_for(lambda:top()[0]<100 and top()[2]>170, 5)
@@ -283,10 +285,10 @@ def fullscreen(work,url):
             pos=sp.check_output(["xdotool","getmouselocation"],env={**os.environ,"DISPLAY":":91"}).decode()
             assert "x:576 y:400" in pos,pos
             xdo("mousemove",576,1)
-            wait_for(lambda:top()[0]<45 and top()[2]<65, 5)
+            wait_for(lambda:(top()[0]>200 and top()[2]>200) or (top()[0]<45 and top()[1]<80), 5)
             screenshot("overlay")
-            xdo("mousemove",873,28,"click",1)
-            wait_for(lambda:"1040x712" in xdo("getwindowgeometry",wid), 4)
+            xdo("mousemove",819,20,"click",1)
+            wait_for(lambda:"780x520" in xdo("getwindowgeometry",wid), 4)
             xdo("key","ctrl+alt+Escape")
         except Exception:
             screenshot("fullscreen-error")

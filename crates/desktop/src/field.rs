@@ -1,6 +1,4 @@
-use crate::theme::{
-    BG_SURFACE_2, BORDER_SUBTLE, FONT_MONO, RING_FOCUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{FONT_MONO, ThemeState, palette};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -28,18 +26,22 @@ impl Field {
         compact: bool,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| Self {
-            focus: cx.focus_handle(),
-            label,
-            placeholder,
-            secret,
-            monospace,
-            compact,
-            anchor: value.len(),
-            caret: value.len(),
-            value,
-            marked: None,
-            layout: None,
+        cx.new(|cx| {
+            cx.observe_global::<ThemeState>(|_, cx| cx.notify())
+                .detach();
+            Self {
+                focus: cx.focus_handle(),
+                label,
+                placeholder,
+                secret,
+                monospace,
+                compact,
+                anchor: value.len(),
+                caret: value.len(),
+                value,
+                marked: None,
+                layout: None,
+            }
         })
     }
 
@@ -283,12 +285,13 @@ impl EntityInputHandler for Field {
 
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = palette(cx);
         let entity = cx.entity();
         let active = self.active(window);
         let is_empty = self.value.is_empty();
         let placeholder = self.placeholder;
         let mono = self.monospace;
-        let font_size = if self.compact { px(13.) } else { px(14.) };
+        let font_size = if self.compact { px(11.5) } else { px(12.5) };
         let content: SharedString = if is_empty {
             placeholder.into()
         } else if self.secret {
@@ -302,6 +305,9 @@ impl Render for Field {
         } else {
             (self.index(selection.start), self.index(selection.end))
         };
+        let text_muted = pal.text_muted;
+        let text_primary = pal.text_primary;
+        let caret_color = (pal.ring_focus << 8) | 0xff;
         let field = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
@@ -313,9 +319,9 @@ impl Render for Field {
                     font.family = FONT_MONO.into();
                 }
                 let color = if is_empty {
-                    rgb(TEXT_MUTED).into()
+                    rgb(text_muted).into()
                 } else {
-                    rgb(TEXT_PRIMARY).into()
+                    rgb(text_primary).into()
                 };
                 let run = TextRun {
                     len: content.len(),
@@ -337,9 +343,9 @@ impl Render for Field {
                     w.paint_quad(fill(
                         Bounds::new(point(x, bounds.top()), size(width, bounds.size.height)),
                         if a == b {
-                            rgba(0x3b82f6ff)
+                            rgba(caret_color)
                         } else {
-                            rgba(0x2563eb66)
+                            rgba(0x2563eb4d)
                         },
                     ));
                 }
@@ -355,7 +361,7 @@ impl Render for Field {
             },
         )
         .w_full()
-        .h(if self.compact { px(18.) } else { px(20.) });
+        .h(if self.compact { px(16.) } else { px(18.) });
 
         let box_el = div()
             .id(self.label)
@@ -365,15 +371,23 @@ impl Render for Field {
             .flex()
             .items_center()
             .w_full()
-            .px(if self.compact { px(10.) } else { px(12.) })
-            .h(if self.compact { px(32.) } else { px(40.) })
+            .px(if self.compact { px(8.) } else { px(9.) })
+            .h(if self.compact { px(24.) } else { px(30.) })
             .border_1()
-            .border_color(rgb(if active { RING_FOCUS } else { BORDER_SUBTLE }))
-            .rounded(px(6.))
-            .bg(rgb(BG_SURFACE_2))
+            .border_color(rgb(if active {
+                pal.ring_focus
+            } else {
+                pal.border_strong
+            }))
+            .rounded(px(if self.compact { 5. } else { 6. }))
+            .bg(rgb(if active {
+                pal.bg_surface_1
+            } else {
+                pal.bg_surface_2
+            }))
             .when(active, |el| {
                 el.shadow(vec![BoxShadow {
-                    color: rgba(0x3b82f638).into(),
+                    color: rgba(pal.ring_focus_alpha).into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),
@@ -410,13 +424,13 @@ impl Render for Field {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(5.))
+                .gap(px(4.))
                 .w_full()
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_SECONDARY))
+                        .text_color(rgb(pal.text_secondary))
                         .child(self.label),
                 )
                 .child(box_el)

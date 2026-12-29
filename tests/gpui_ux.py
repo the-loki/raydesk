@@ -1,8 +1,7 @@
-"""Verify GPUI Obsidian Precision Studio surfaces, zero-copy overlays, and Wayland LayerShell floating windows."""
+"""Verify compact GPUI Porcelain Light & Graphite Dark surfaces, zero-copy overlays, and Wayland LayerShell floating windows."""
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-import json
 import os
 import subprocess as sp
 import sys
@@ -11,7 +10,7 @@ import time
 from PIL import Image, ImageDraw, ImageFont
 from browser import ART, BIN, expect, host, network, process, server, sync_playwright, wait_for
 
-LIVE_DIR = ART / "gpui-live"
+LIVE_DIR = ART / "gpui-v2"
 
 
 def xdo(display, *args):
@@ -32,78 +31,95 @@ def grim(env, dest=None):
     return img
 
 
-def make_remote_wallpaper(width=1040, height=676):
+def make_remote_wallpaper(width=780, height=494):
     """Render a crisp synthetic workstation desktop on :91 for realistic live session capture."""
-    img = Image.new("RGB", (width, height), (15, 23, 42))
+    img = Image.new("RGB", (width, height), (14, 20, 34))
     draw = ImageDraw.Draw(img)
-    # Subtle grid
-    for gx in range(0, width, 40):
-        draw.line([(gx, 0), (gx, height)], fill=(23, 33, 54), width=1)
-    for gy in range(0, height, 40):
-        draw.line([(0, gy), (width, gy)], fill=(23, 33, 54), width=1)
-    # Simulated terminal / code editor window on remote workstation
-    draw.rounded_rectangle((56, 48, 720, 560), radius=12, fill=(11, 16, 27), outline=(51, 65, 85), width=2)
-    draw.rectangle((58, 50, 718, 84), fill=(22, 31, 48))
-    draw.ellipse((74, 62, 84, 72), fill=(239, 68, 68))
-    draw.ellipse((92, 62, 102, 72), fill=(245, 158, 11))
-    draw.ellipse((110, 62, 120, 72), fill=(34, 197, 94))
+    for gx in range(0, width, 36):
+        draw.line([(gx, 0), (gx, height)], fill=(21, 30, 48), width=1)
+    for gy in range(0, height, 36):
+        draw.line([(0, gy), (width, gy)], fill=(21, 30, 48), width=1)
+    draw.rounded_rectangle((36, 30, 520, 444), radius=10, fill=(10, 14, 24), outline=(48, 62, 86), width=2)
+    draw.rectangle((38, 32, 518, 60), fill=(19, 27, 42))
+    draw.ellipse((52, 41, 60, 49), fill=(239, 68, 68))
+    draw.ellipse((68, 41, 76, 49), fill=(245, 158, 11))
+    draw.ellipse((84, 41, 92, 49), fill=(34, 197, 94))
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 14)
-        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 12)
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 12)
+        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 11)
     except Exception:
         font = ImageFont.load_default()
         small = font
-    draw.text((138, 59), "studio-workstation: ~/raydesk/crates/client", fill=(203, 213, 225), font=small)
+    draw.text((108, 40), "studio-workstation: ~/raydesk/crates/client", fill=(203, 213, 225), font=small)
     lines = [
         ("$ cargo test --workspace --locked", (56, 189, 248)),
         ("   Compiling raydesk-client v0.1.0", (148, 163, 184)),
-        ("    Finished `test` profile in 0.42s", (34, 197, 94)),
+        ("    Finished `test` profile in 0.38s", (34, 197, 94)),
         ("", (148, 163, 184)),
         ("fn decode_zero_copy(frame: &Captured) -> Result<()> {", (192, 132, 252)),
-        ("    // Direct SHM & WlSubsurface presentation", (100, 116, 139)),
         ("    let target = pool.acquire_writable()?;", (248, 250, 252)),
         ("    decoder.decode_into(frame, target)?;", (248, 250, 252)),
         ("    Ok(())", (52, 211, 153)),
         ("}", (192, 132, 252)),
         ("", (148, 163, 184)),
-        ("P50 input-to-photon: 5.24 ms @ 120 Hz", (250, 204, 21)),
+        ("P50 input-to-photon: 4.82 ms @ 120 Hz", (250, 204, 21)),
     ]
-    y = 104
+    y = 78
     for text, color in lines:
-        draw.text((80, y), text, fill=color, font=font)
-        y += 28
-    # Right status monitor card on remote desktop
-    draw.rounded_rectangle((754, 48, 984, 300), radius=12, fill=(13, 20, 34), outline=(45, 60, 86), width=2)
-    draw.text((774, 68), "GPU TELEMETRY", fill=(148, 163, 184), font=small)
-    draw.text((774, 102), "H.264 4:2:0", fill=(248, 250, 252), font=font)
-    draw.text((774, 134), "1040 x 676  60 FPS", fill=(34, 197, 94), font=small)
-    draw.rounded_rectangle((774, 174, 964, 192), radius=5, fill=(30, 41, 59))
-    draw.rounded_rectangle((774, 174, 912, 192), radius=5, fill=(37, 99, 235))
-    draw.text((774, 212), "Frame Budget: 1.4 ms", fill=(148, 163, 184), font=small)
+        draw.text((56, y), text, fill=color, font=font)
+        y += 24
+    draw.rounded_rectangle((544, 30, 744, 244), radius=10, fill=(13, 19, 32), outline=(45, 60, 86), width=2)
+    draw.text((560, 48), "MEDIA PIPELINE", fill=(148, 163, 184), font=small)
+    draw.text((560, 76), "H.264 4:2:0", fill=(248, 250, 252), font=font)
+    draw.text((560, 102), "780 x 494  60 FPS", fill=(34, 197, 94), font=small)
+    draw.rounded_rectangle((560, 136, 726, 150), radius=4, fill=(30, 41, 59))
+    draw.rounded_rectangle((560, 136, 684, 150), radius=4, fill=(37, 99, 235))
+    draw.text((560, 170), "Frame Budget: 1.2 ms", fill=(148, 163, 184), font=small)
     return img
 
 
-def make_host_desktop_backdrop(path, width=1280, height=820):
-    """Create a realistic dark developer desktop wallpaper for the host floating-window showcase."""
-    img = Image.new("RGB", (width, height), (18, 26, 41))
+def make_controller_backdrop(path, width=1280, height=800):
+    """Create a calm architectural slate desktop wallpaper that frames both Porcelain Light and Graphite Dark 780x520 windows."""
+    img = Image.new("RGB", (width, height))
     draw = ImageDraw.Draw(img)
-    for gx in range(0, width, 48):
-        draw.line([(gx, 0), (gx, height)], fill=(25, 35, 54), width=1)
-    for gy in range(0, height, 48):
-        draw.line([(0, gy), (width, gy)], fill=(25, 35, 54), width=1)
-    # Simulated local work window on the left of the host desktop so the top-right floating windows shine in context
-    draw.rounded_rectangle((48, 54, 790, 740), radius=14, fill=(11, 16, 26), outline=(45, 58, 82), width=2)
-    draw.rectangle((50, 56, 788, 92), fill=(20, 28, 44))
-    draw.ellipse((68, 69, 78, 79), fill=(239, 68, 68))
-    draw.ellipse((86, 69, 96, 79), fill=(245, 158, 11))
-    draw.ellipse((104, 69, 114, 79), fill=(34, 197, 94))
+    for y in range(height):
+        t = y / max(1, height - 1)
+        r = int(56 * (1 - t) + 33 * t)
+        g = int(72 * (1 - t) + 45 * t)
+        b = int(98 * (1 - t) + 65 * t)
+        draw.line([(0, y), (width, y)], fill=(r, g, b))
+    for gx in range(0, width, 64):
+        draw.line([(gx, 0), (gx, height)], fill=(62, 78, 104), width=1)
+    # Subtle macOS-like top desktop menu bar for authentic scale reference
+    draw.rectangle((0, 0, width, 24), fill=(24, 33, 48))
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 14)
-        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 12)
+        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 11)
+    except Exception:
+        small = ImageFont.load_default()
+    draw.text((16, 5), "Workstation Desktop  ·  1280×800", fill=(186, 198, 216), font=small)
+    draw.text((width - 132, 5), "Wayland  ·  120Hz", fill=(148, 163, 184), font=small)
+    img.save(path)
+
+
+def make_host_desktop_backdrop(path, width=1280, height=800):
+    """Create a realistic host developer desktop so the top-right 276x36 pill and 308x172 consent card shine in context."""
+    img = Image.new("RGB", (width, height), (34, 46, 66))
+    draw = ImageDraw.Draw(img)
+    for y in range(height):
+        t = y / max(1, height - 1)
+        draw.line([(0, y), (width, y)], fill=(int(48 * (1 - t) + 28 * t), int(62 * (1 - t) + 38 * t), int(86 * (1 - t) + 56 * t)))
+    draw.rounded_rectangle((44, 52, 820, 736), radius=12, fill=(15, 21, 33), outline=(56, 72, 98), width=2)
+    draw.rectangle((46, 54, 818, 86), fill=(24, 33, 50))
+    draw.ellipse((64, 65, 73, 74), fill=(239, 68, 68))
+    draw.ellipse((80, 65, 89, 74), fill=(245, 158, 11))
+    draw.ellipse((96, 65, 105, 74), fill=(34, 197, 94))
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 13)
+        small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 11)
     except Exception:
         font = ImageFont.load_default()
         small = font
-    draw.text((134, 67), "local-workstation — nvim src/pipeline.rs", fill=(203, 213, 225), font=small)
+    draw.text((124, 64), "local-workstation — nvim src/pipeline.rs", fill=(203, 213, 225), font=small)
     code_lines = [
         ("pub struct FramePipeline {", (192, 132, 252)),
         ("    encoder: HardwareEncoder,", (226, 232, 240)),
@@ -113,24 +129,21 @@ def make_host_desktop_backdrop(path, width=1280, height=820):
         ("", (148, 163, 184)),
         ("impl FramePipeline {", (192, 132, 252)),
         ("    pub fn dispatch_next(&mut self, ts: Instant) -> Sample {", (56, 189, 248)),
-        ("        // Local host remains unobstructed while sharing pill floats top-right", (100, 116, 139)),
         ("        self.encoder.submit_low_latency(ts)", (226, 232, 240)),
         ("    }", (56, 189, 248)),
         ("}", (192, 132, 252)),
     ]
-    cy = 120
+    cy = 114
     for text, color in code_lines:
-        draw.text((78, cy), text, fill=color, font=font)
-        cy += 28
+        draw.text((72, cy), text, fill=color, font=font)
+        cy += 26
     img.save(path)
 
 
 @contextmanager
-def remote_x11_workstation(display_name=":91", width=1040, height=676):
+def remote_x11_workstation(display_name=":91", width=780, height=494):
     script = f"""
-import time
 from Xlib import X, display
-from PIL import Image
 d = display.Display("{display_name}")
 s = d.screen()
 w = s.root.create_window(0, 0, {width}, {height}, 0, s.root_depth, X.InputOutput, X.CopyFromParent,
@@ -150,7 +163,6 @@ while True:
 """
     with tempfile.TemporaryDirectory() as td:
         img = make_remote_wallpaper(width, height)
-        # Convert RGB -> BGRX for 24-depth 32bpp X11 ZPixmap
         r, g, b = img.split()
         a = Image.new("L", img.size, 255)
         bgrx = Image.merge("RGBA", (b, g, r, a)).tobytes()
@@ -166,9 +178,9 @@ while True:
 
 
 @contextmanager
-def sway_desktop(work, outer_display, width=1160, height=780, bg_png=None, float_main=True):
+def sway_desktop(work, outer_display, width=1280, height=800, bg_png=None, float_main=True):
     cfg = work / "sway.cfg"
-    bg_rule = f"bg {bg_png} fill" if bg_png else "bg #162032 solid_color"
+    bg_rule = f"bg {bg_png} fill" if bg_png else "bg #223046 solid_color"
     float_rule = 'for_window [app_id="org.raydesk.Raydesk"] floating enable, move position center' if float_main else ""
     cfg.write_text(f"""xwayland disable
 default_border none
@@ -216,45 +228,39 @@ def main():
             api_bobby = pw.request.new_context(base_url=url)
             assert api_bobby.post("/api/register", data={"name": "bobby", "password": "test-passphrase-long"}).ok
 
-            # Second org + member bobby
             org2 = api_alice.post("/api/orgs", data={"name": "4K 渲染集群"}).json()["id"]
             inv = api_alice.post(f"/api/orgs/{org2}/invites", data={}).json()["code"]
             assert api_bobby.post("/api/join", data={"code": inv}).ok
             inv_main = api_alice.post("/api/orgs/1/invites", data={}).json()["code"]
             assert api_bobby.post("/api/join", data={"code": inv_main}).ok
 
-            # Three machines in org 1: Idle Online, Busy Online, and Offline!
             code_idle = api_alice.post("/api/orgs/1/pairings", data={}).json()["code"]
             code_busy = api_alice.post("/api/orgs/1/pairings", data={}).json()["code"]
             code_off = api_alice.post("/api/orgs/1/pairings", data={}).json()["code"]
             assert api_alice.post("/api/pair", data={"name": "Archive Linux 备份机", "code": code_off}).ok
 
-            # Prepare inbox files on the idle workstation
             inbox = work / "inbox"
             inbox.mkdir(exist_ok=True)
             (inbox / "架构规范说明.pdf").write_bytes(b"%PDF-1.7 sample" * 4096)
-            (inbox / "benchmark-120hz.json").write_bytes(b'{"p50_ms": 5.24}\n' * 128)
+            (inbox / "benchmark-120hz.json").write_bytes(b'{"p50_ms": 4.82}\n' * 128)
 
-            with remote_x11_workstation(":91", 1040, 676), remote_x11_workstation(":93", 800, 600):
-                # Start idle host on :91 and busy host on :93
+            with remote_x11_workstation(":91", 780, 494), remote_x11_workstation(":93", 800, 600):
                 prev_disp = os.environ["DISPLAY"]
                 os.environ["DISPLAY"] = ":91"
                 host_idle_cm = host(work, url, code_idle)
-                host_idle = host_idle_cm.__enter__()
+                host_idle_cm.__enter__()
                 busy_dir = work / "busy_host"
                 busy_dir.mkdir()
                 os.environ["DISPLAY"] = ":93"
                 host_busy_cm = host(busy_dir, url, code_busy)
-                host_busy = host_busy_cm.__enter__()
+                host_busy_cm.__enter__()
                 os.environ["DISPLAY"] = prev_disp
                 try:
-                    # Rename devices cleanly via owner API: id 1 = Archive (offline), id 2 = Studio Workstation (idle), id 3 = 4K Render Node (busy)
                     me = api_alice.get("/api/me").json()
                     devs = me["orgs"][0]["devices"]
                     assert api_alice.post(f"/api/devices/{devs[1]['id']}", data={"name": "Studio Linux 工作站"}).ok
                     assert api_alice.post(f"/api/devices/{devs[2]['id']}", data={"name": "RTX 渲染节点"}).ok
 
-                    # Occupy RTX 渲染节点 with a headless browser control session so Device.busy == True!
                     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
                     bobby_page = browser.new_page()
                     bobby_page.goto(url)
@@ -268,13 +274,15 @@ def main():
                     bobby_page.wait_for_function("() => document.querySelector('video').videoWidth === 800", timeout=10000)
                     wait_for(lambda: any(d["busy"] for d in api_alice.get("/api/me").json()["orgs"][0]["devices"]), 5)
 
-                    # Part 1: Controller UX & Live Session in Wayland Sway (1160x780, centered floating 1040x712 Raydesk window -> offset (+60, +34))
+                    # Part 1: Controller UX (780x520 centered on 1280x800 -> origin (250, 140))
                     sway_work = work / "sway_ctrl"
                     sway_work.mkdir()
-                    with sway_desktop(sway_work, outer_display, 1160, 780, float_main=True) as wl_env:
+                    ctrl_backdrop = work / "ctrl_backdrop.png"
+                    make_controller_backdrop(ctrl_backdrop, 1280, 800)
+                    with sway_desktop(sway_work, outer_display, 1280, 800, bg_png=ctrl_backdrop, float_main=True) as wl_env:
                         from Xlib.display import Display
                         xd = Display(outer_display)
-                        sway_xwin = next(w.id for w in xd.screen().root.query_tree().children if w.get_geometry().width >= 1160)
+                        sway_xwin = next(w.id for w in xd.screen().root.query_tree().children if w.get_geometry().width >= 1280)
                         xd.close()
                         xdo(outer_display, "windowfocus", "--sync", sway_xwin)
 
@@ -286,78 +294,83 @@ def main():
                             env={**wl_env, "HOME": str(ctrl_home), "RAYDESK_SERVER": url, "RAYDESK_RENDER_LOG": "1"},
                             stderr=clog,
                         ) as app:
-                            # Window origin inside 1160x780 Sway output when 1040x712 is centered: (60, 34)
-                            ox, oy = 60, 34
+                            ox, oy = 250, 140
                             def click_win(wx, wy, pause=0.45):
                                 xdo(outer_display, "mousemove", ox + wx, oy + wy, "click", 1)
                                 time.sleep(pause)
 
                             time.sleep(2.0)
                             assert app.poll() is None
-                            # Shot 01: Studio Auth Surface
                             xdo(outer_display, "type", "alice")
                             time.sleep(0.25)
-                            grim(wl_env, LIVE_DIR / "01-gpui-auth.png")
+                            # Shot 01: Porcelain Light Auth
+                            shot01 = grim(wl_env, LIVE_DIR / "01-gpui-light-auth.png")
+                            bg_px = shot01.getpixel((ox + 60, oy + 260))[:3]
+                            assert bg_px[0] > 235 and bg_px[1] > 235 and bg_px[2] > 235, f"Expected Porcelain Light default, got {bg_px}"
 
-                            # Complete login via Tab -> password -> Enter
                             xdo(outer_display, "key", "Tab")
                             xdo(outer_display, "type", "test-passphrase-long")
                             xdo(outer_display, "key", "Return")
                             time.sleep(1.1)
 
-                            # Shot 02: Control Hub with Idle Online, Busy Occupied, and Offline machines!
-                            grim(wl_env, LIVE_DIR / "02-gpui-hub-devices.png")
+                            # Shot 02: Porcelain Light Control Hub (52px icon rail + 42px hairline machine rows)
+                            grim(wl_env, LIVE_DIR / "02-gpui-light-hub.png")
 
-                            # Shot 03: Ctrl+K Command Palette
+                            # Toggle to Parsec Graphite Dark via 52px rail Sun/Moon button (26, 397), capture Shot 11, and toggle back!
+                            click_win(26, 397, pause=0.4)
+                            shot11 = grim(wl_env, LIVE_DIR / "11-gpui-dark-hub.png")
+                            dark_px = shot11.getpixel((ox + 400, oy + 420))[:3]
+                            assert dark_px[0] < 35 and dark_px[1] < 35 and dark_px[2] < 40, f"Expected Graphite Dark toggle, got {dark_px}"
+                            click_win(26, 397, pause=0.35)
+                            restored_px = grim(wl_env).getpixel((ox + 400, oy + 420))[:3]
+                            assert restored_px[0] > 235, f"Expected Porcelain Light restore, got {restored_px}"
+
+                            # Shot 03: Ctrl+K Command Palette (420px wide, 28px rows)
                             xdo(outer_display, "key", "ctrl+k")
                             time.sleep(0.35)
-                            xdo(outer_display, "type", " Linux")
-                            time.sleep(0.15)
-                            xdo(outer_display, "key", "ctrl+a", "BackSpace")
-                            time.sleep(0.25)
-                            grim(wl_env, LIVE_DIR / "03-gpui-command-palette.png")
+                            grim(wl_env, LIVE_DIR / "03-gpui-light-palette.png")
                             xdo(outer_display, "key", "Escape")
                             time.sleep(0.3)
 
-                            # Shot 04: Non-destructive Guided Pairing Glass Modal over live Hub
-                            click_win(958, 44, pause=0.6)
-                            grim(wl_env, LIVE_DIR / "04-gpui-pairing-modal.png")
+                            # Shot 04: Petite Pairing Code Modal (356px wide)
+                            click_win(722, 31, pause=0.6)
+                            grim(wl_env, LIVE_DIR / "04-gpui-light-pairing.png")
                             xdo(outer_display, "key", "Escape")
                             time.sleep(0.3)
 
                             # Shot 05: Organization Management view
-                            click_win(118, 562, pause=0.5)
-                            grim(wl_env, LIVE_DIR / "05-gpui-org-management.png")
+                            click_win(26, 98, pause=0.45)
+                            grim(wl_env, LIVE_DIR / "05-gpui-light-org.png")
 
-                            # Return to My Devices & press Enter -> skips offline #1 and connects to idle #2 (Studio Linux 工作站)!
-                            click_win(118, 520, pause=0.4)
+                            # Return to My Devices & press Enter -> connects to idle Studio Linux 工作站
+                            click_win(26, 60, pause=0.35)
                             xdo(outer_display, "key", "Return")
                             wait_for(lambda: "Wayland direct decode" in ctrl_log.read_text(), 12)
-                            time.sleep(1.2)  # Wait for 1Hz Event::Stats telemetry to populate decoder/FPS/bitrate
+                            time.sleep(1.2)
 
-                            # Shot 06: Active Live Control Session + Telemetry Diagnostics Popover
-                            click_win(210, 18, pause=0.45)  # Click live telemetry chip in 36px stealth bar
-                            grim(wl_env, LIVE_DIR / "06-gpui-session-telemetry.png")
+                            # Shot 06: Active Session (26px featherweight strip + 228px Telemetry Popover)
+                            click_win(190, 13, pause=0.45)
+                            grim(wl_env, LIVE_DIR / "06-gpui-light-session-telemetry.png")
 
-                            # Close telemetry popover, open Special Keys popover, then open Non-Squeezing Floating File Drawer
-                            click_win(210, 18, pause=0.25)
-                            click_win(831, 18, pause=0.6)  # Click [文件] -> 340px floating drawer over live remote IDE
-                            grim(wl_env, LIVE_DIR / "07-gpui-session-floating-drawer.png")
+                            # Close telemetry popover, open 268px Floating File & Inbox Drawer
+                            click_win(190, 13, pause=0.25)
+                            click_win(630, 13, pause=0.6)
+                            # Shot 07: Active Session + 268px Floating File Drawer
+                            grim(wl_env, LIVE_DIR / "07-gpui-light-session-drawer.png")
 
-                            # Close drawer and verify Wayland zero-copy memfd mapping is active (3 buffers)
-                            click_win(831, 18, pause=0.35)
+                            # Close drawer and verify Wayland zero-copy 3x memfd buffers
+                            click_win(630, 13, pause=0.35)
                             wait_for(lambda: Path(f"/proc/{app.pid}/maps").read_text().count("/memfd:raydesk-video") == 3, 4)
 
-                            # Disconnect back to Control Hub, then open Host Sharing Standby Card
                             xdo(outer_display, "key", "ctrl+alt+Escape")
                             time.sleep(0.5)
 
-                    # Part 2: Host Sharing Standby Card + Two Frameless LayerShell Floating Windows ("Raydesk 共享" & "Raydesk 授权") over Desktop Wallpaper!
+                    # Part 2: Host Sharing (348px Standby Card + 276x36 "Raydesk 共享" + 308x172 "Raydesk 授权" in Light & Dark!)
                     sway_host_dir = work / "sway_host"
                     sway_host_dir.mkdir()
                     backdrop_png = work / "host_backdrop.png"
-                    make_host_desktop_backdrop(backdrop_png, 1280, 820)
-                    with sway_desktop(sway_host_dir, outer_display, 1280, 820, bg_png=backdrop_png, float_main=True) as wl_host_env:
+                    make_host_desktop_backdrop(backdrop_png, 1280, 800)
+                    with sway_desktop(sway_host_dir, outer_display, 1280, 800, bg_png=backdrop_png, float_main=True) as wl_host_env:
                         from Xlib.display import Display
                         xd = Display(outer_display)
                         sway_xwin = next(w.id for w in xd.screen().root.query_tree().children if w.get_geometry().width >= 1280)
@@ -371,16 +384,16 @@ def main():
                             BIN / "raydesk",
                             env={**wl_host_env, "HOME": str(host_home), "RAYDESK_SERVER": url},
                         ) as host_app:
-                            # Centered 1040x712 inside 1280x820 -> origin (120, 54)
-                            hx, hy = 120, 54
+                            # Centered 780x520 inside 1280x800 -> origin (250, 140)
+                            hx, hy = 250, 140
                             def hclick(wx, wy, pause=0.4):
                                 xdo(outer_display, "mousemove", hx + wx, hy + wy, "click", 1)
                                 time.sleep(pause)
 
                             time.sleep(2.0)
                             assert host_app.poll() is None
-                            # Switch to Host Sharing, enroll "Wayland Studio"
-                            hclick(962, 28, pause=0.45)
+                            # Open Host Sharing, enroll "Wayland Studio"
+                            hclick(727, 16, pause=0.45)
                             xdo(outer_display, "type", "Wayland Studio")
                             xdo(outer_display, "key", "Tab")
                             xdo(outer_display, "type", "--delay", "2", "--", pair_code)
@@ -388,26 +401,20 @@ def main():
                             wait_for(lambda: (host_home / ".config/raydesk/machine.json").exists(), 5)
                             time.sleep(0.5)
 
-                            # Select 120 FPS & toggle Unattended ON to capture the amber security guardrail card!
-                            hclick(660, 304, pause=0.3)
-                            hclick(520, 364, pause=0.35)
-                            # Shot 08: Standby Host Sharing Setup Card (120 FPS + Unattended amber guardrail)
-                            grim(wl_host_env, LIVE_DIR / "08-gpui-sharing-standby.png")
+                            # Select 120 FPS & toggle Unattended ON for Shot 08
+                            hclick(497, 171, pause=0.3)
+                            hclick(390, 208, pause=0.35)
+                            # Shot 08: Porcelain Light Host Sharing Standby Card (348px wide)
+                            grim(wl_host_env, LIVE_DIR / "08-gpui-light-sharing-standby.png")
 
-                            # Toggle Unattended BACK OFF so incoming connection pops up "Raydesk 授权" Floating Consent Card!
-                            hclick(520, 364, pause=0.25)
-                            # Start sharing! Opens LayerShell "Raydesk 共享" (388x58) at TOP|RIGHT (16, 16)
-                            hclick(520, 426, pause=0.6)
+                            # Toggle Unattended OFF and click [开始本机共享] (390, 247)
+                            hclick(390, 208, pause=0.25)
+                            hclick(390, 247, pause=0.6)
 
-                            # Hide the main 1040x712 Raydesk window to Sway scratchpad so ONLY the frameless LayerShell floating windows hover over the desktop wallpaper!
-                            sp.run(
-                                ["swaymsg", '[title="^Raydesk$"]', "move", "scratchpad"],
-                                env=wl_host_env,
-                                check=True,
-                            )
+                            # Hide main window to Sway scratchpad so ONLY LayerShell floating windows hover over desktop!
+                            sp.run(["swaymsg", '[title="^Raydesk$"]', "move", "scratchpad"], env=wl_host_env, check=True)
                             time.sleep(0.3)
 
-                            # Initiate connection from Alice's browser -> triggers LayerShell "Raydesk 授权" (408x264) at TOP|RIGHT (86, 16)!
                             alice_page = browser.new_page()
                             alice_page.goto(url)
                             alice_page.get_by_label("用户名", exact=True).fill("alice")
@@ -419,22 +426,44 @@ def main():
                             target_connect.click()
                             time.sleep(0.35)
 
-                            # Verify 1000ms anti-focus-steal Enter cooldown: pressing Return at ~350ms MUST NOT approve!
+                            # Verify 1000ms anti-focus-steal Enter cooldown
                             xdo(outer_display, "key", "Return")
                             time.sleep(0.2)
                             assert alice_page.locator("video").evaluate("v => v.videoWidth") == 0, "Enter during 1000ms cooldown must be ignored"
 
-                            # Shot 09: Desktop Wallpaper + Frameless "Raydesk 共享" Mini-Pill + Frameless "Raydesk 授权" Incoming Consent Card!
-                            grim(wl_host_env, LIVE_DIR / "09-gpui-floating-pill-and-consent.png")
+                            # Shot 09: Porcelain Light "Raydesk 共享" (276x36) + "Raydesk 授权" (308x172) over desktop!
+                            shot09 = grim(wl_host_env, LIVE_DIR / "09-gpui-light-floating-pill-consent.png")
+                            # Consent card at (1280-12-308, 56) = (960, 56); sample background pixel (975, 72)
+                            c_light = shot09.getpixel((975, 130))[:3]
+                            assert c_light[0] > 215 and c_light[1] > 215, f"Expected Porcelain Light consent card, got {c_light}"
 
-                            # Approve by clicking [允许本次连接] on the top-right LayerShell "Raydesk 授权" card!
-                            # On 1280x820 output: card is 408x264 at right=16, top=86 -> origin (1280-16-408, 86) = (856, 86)
-                            # Approve button center inside card is (299, 225) -> screen (856+299, 86+225) = (1155, 311)
-                            time.sleep(0.6)
-                            xdo(outer_display, "mousemove", 1155, 311, "click", 1)
+                            # Live Multi-Window Theme Sync verification: show main window, click [切换主题] (679, 16), hide main window -> both floating windows turn Dark!
+                            sp.run(["swaymsg", "scratchpad", "show"], env=wl_host_env, check=True)
+                            sp.run(["swaymsg", '[title="^Raydesk$"]', "move", "position", "center"], env=wl_host_env, check=True)
+                            time.sleep(0.25)
+                            # sharing-theme button in 32px top bar: right=12, back=74, gap=6, theme=24 -> x=[780-12-74-6-24..780-92]=[664..688], center (676, 16)
+                            hclick(676, 16, pause=0.35)
+                            sp.run(["swaymsg", '[title="^Raydesk$"]', "move", "scratchpad"], env=wl_host_env, check=True)
+                            time.sleep(0.3)
+
+                            # Shot 12: Parsec Graphite Dark "Raydesk 共享" + "Raydesk 授权" live-synced!
+                            shot12 = grim(wl_host_env, LIVE_DIR / "12-gpui-dark-floating-pill-consent.png")
+                            c_dark = shot12.getpixel((975, 130))[:3]
+                            assert c_dark[0] < 45 and c_dark[1] < 45, f"Expected live-synced Graphite Dark consent card, got {c_dark}"
+
+                            # Toggle back to Porcelain Light for Shot 10!
+                            sp.run(["swaymsg", "scratchpad", "show"], env=wl_host_env, check=True)
+                            sp.run(["swaymsg", '[title="^Raydesk$"]', "move", "position", "center"], env=wl_host_env, check=True)
+                            time.sleep(0.25)
+                            hclick(676, 16, pause=0.3)
+                            sp.run(["swaymsg", '[title="^Raydesk$"]', "move", "scratchpad"], env=wl_host_env, check=True)
+                            time.sleep(0.25)
+
+                            # Approve connection by clicking [允许 Enter] on "Raydesk 授权" ((960+227, 56+147) = (1187, 203))
+                            xdo(outer_display, "mousemove", 1187, 203, "click", 1)
                             alice_page.wait_for_function("() => document.querySelector('video').videoWidth === 1280", timeout=10000)
 
-                            # Upload a file from Alice's browser to trigger HostEvent::FileReceived banner expansion on "Raydesk 共享" pill!
+                            # Upload file from browser to trigger 276x58 FileReceived expansion on "Raydesk 共享"!
                             alice_page.get_by_role("button", name="文件", exact=True).click()
                             alice_page.get_by_label("发送文件", exact=True).set_input_files({
                                 "name": "设计交付清单.pdf",
@@ -444,15 +473,15 @@ def main():
                             wait_for(lambda: (host_home / "Raydesk" / "设计交付清单.pdf").exists(), 6)
                             time.sleep(0.4)
 
-                            # Shot 10: Active green "alice 正在控制本机" + expanded FileReceived notification banner on "Raydesk 共享" pill!
-                            grim(wl_host_env, LIVE_DIR / "10-gpui-floating-pill-active-file.png")
+                            # Shot 10: Porcelain Light "Raydesk 共享" expanded (276x58) with active green "alice 控制中" & file toast!
+                            grim(wl_host_env, LIVE_DIR / "10-gpui-light-floating-pill-file.png")
 
-                            # Click [停止共享] on "Raydesk 共享" pill (388x58/90 at right=16, top=16 -> origin (876, 16), stop button at ~(876+335, 16+25) = (1211, 41))
-                            xdo(outer_display, "mousemove", 1211, 41, "click", 1)
+                            # Click [停止] on "Raydesk 共享" ((992+245, 12+18) = (1237, 30))
+                            xdo(outer_display, "mousemove", 1237, 30, "click", 1)
                             expect(alice_page.locator("#session")).to_be_hidden(timeout=5000)
 
                     browser.close()
-                    print("GPUI UX redesign E2E and all 10 live Wayland screenshots succeeded.")
+                    print("GPUI Parsec V2 Light/Dark E2E and all 12 live Wayland screenshots succeeded.")
                 finally:
                     host_busy_cm.__exit__(None, None, None)
                     host_idle_cm.__exit__(None, None, None)

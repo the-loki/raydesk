@@ -83,11 +83,11 @@ class BackgroundFile:
 
     def desktop(self,xdo,env):
         if self.download:
-            xdo("mousemove",WIDTH-209,18,"click",1)
+            xdo("mousemove",WIDTH-150,13,"click",1)
             time.sleep(.5)
             self.started=time.time()
-            xdo("mousemove",WIDTH-67,248,"mousedown",1,"mouseup",1)
-            xdo("mousemove",WIDTH-209,18,"mousedown",1,"mouseup",1)
+            xdo("mousemove",WIDTH-46,126,"mousedown",1,"mouseup",1)
+            xdo("mousemove",WIDTH-150,13,"mousedown",1,"mouseup",1)
         else:
             sp.run(["xclip","-selection","clipboard","-in","-target","text/uri-list"],
                 input=(self.source.as_uri()+"\r\n").encode(),env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True)
@@ -212,7 +212,7 @@ def controller_desktop(work,env):
     config=work/"sway.conf"
     config.write_text(f"""xwayland disable
 default_border none
-output * mode {WIDTH}x{HEIGHT+36}
+output * mode {WIDTH}x{HEIGHT+26}
 seat seat0 hide_cursor 0
 focus_follows_mouse no
 """)
@@ -229,7 +229,7 @@ def native(url,work,transfer):
     env={**os.environ,"DISPLAY":":92","XDG_RUNTIME_DIR":str(work),"RAYDESK_SERVER":url,"HOME":str(work),"RAYDESK_RENDER_LOG":"1"}
     if "--vulkan" not in sys.argv and not SWAY_VIEWER:
         env["VK_ICD_FILENAMES"]="/dev/null"
-    with viewer_screen(env,36) as screen:
+    with viewer_screen(env,26) as screen:
         log=work/"viewer.log"
         with controller_desktop(work,env) as desktop,log.open("w") as stream,process(BIN/"raydesk",env=desktop,stderr=stream) as controller:
             def xdo(*args):
@@ -243,13 +243,13 @@ def native(url,work,transfer):
                                      if w.get_geometry().width==WIDTH),None)
                 return xdo("search","--onlyvisible","--name","^Raydesk$")
             wid=wait_for(window,15)
-            xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+36,"windowfocus",wid)
+            xdo("windowmove",wid,0,0,"windowsize",wid,WIDTH,HEIGHT+26,"windowfocus",wid)
             time.sleep(1.4 if SWAY_VIEWER else .5)
             if SWAY_VIEWER:
                 socket,=work.glob("sway-ipc.*.sock")
                 output,=json.loads(sp.check_output(["swaymsg","-s",socket,"-r","-t","get_outputs"],env=env))
                 mode=output["current_mode"]
-                assert (mode["width"],mode["height"])==(WIDTH,HEIGHT+36)
+                assert (mode["width"],mode["height"])==(WIDTH,HEIGHT+26)
             xdo("type","alice")
             xdo("key","Tab")
             xdo("type","test-passphrase-long")
@@ -258,7 +258,7 @@ def native(url,work,transfer):
             from Xlib import X, display
             d=display.Display(":92")
             def can_connect():
-                p=d.screen().root.get_image(WIDTH-52,116,1,1,X.ZPixmap,0xffffffff).data
+                p=d.screen().root.get_image(WIDTH-54,80,1,1,X.ZPixmap,0xffffffff).data
                 return p[0]>190 and p[1]<125 and p[2]<80
             try:
                 wait_for(can_connect,15)
@@ -361,7 +361,7 @@ def observe(name,pid=None,begin=None,measured_page=None):
         for y in range(500):
             run=run+1 if data[y*4+2]>180 and data[y*4+1]<75 else 0
             if run==128:return y-run+1
-    top=82 if WINDOW else 62 if SCALED else 36 if pid else wait_for(browser_top)
+    top=77 if WINDOW else 57 if SCALED else 26 if pid else wait_for(browser_top)
     line=top+52//divisor
     pos=52//divisor*4
     stamp_offsets=[(216+i*48)//divisor*4+1 for i in range(12)]

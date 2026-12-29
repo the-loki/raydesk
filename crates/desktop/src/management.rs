@@ -32,11 +32,17 @@ pub(super) enum PaletteItem {
         org_name: String,
         device: Device,
     },
+    SwitchOrg {
+        org_index: usize,
+        org_name: String,
+        role: String,
+    },
     PairCurrentOrg,
     InviteCurrentOrg,
     CreateOrg,
     JoinOrg,
     OpenSharing,
+    ToggleTheme,
     ChangePassword,
 }
 
@@ -66,33 +72,45 @@ pub(super) fn palette_entries(
             }
         }
     }
+    if profile.orgs.len() > 1 {
+        for (org_index, org) in profile.orgs.iter().enumerate() {
+            if org_index == active_org {
+                continue;
+            }
+            let haystack = format!("切换组织 {} org", org.name);
+            if fuzzy_match(query, &haystack) {
+                items.push(PaletteItem::SwitchOrg {
+                    org_index,
+                    org_name: org.name.clone(),
+                    role: org.role.clone(),
+                });
+            }
+        }
+    }
     let is_owner = profile
         .orgs
         .get(active_org)
         .is_some_and(|o| o.role == "owner");
     let actions: &[(&str, PaletteItem, bool)] = &[
         (
-            "添加设备 签发一次性配对码 pair",
+            "添加设备 配对码 pair",
             PaletteItem::PairCurrentOrg,
             is_owner,
         ),
         (
-            "邀请成员 签发邀请码 invite",
+            "邀请成员 邀请码 invite",
             PaletteItem::InviteCurrentOrg,
             is_owner,
         ),
         ("创建组织 新建 create org", PaletteItem::CreateOrg, true),
         ("加入组织 邀请码 join org", PaletteItem::JoinOrg, true),
+        ("本机共享 被控机 host share", PaletteItem::OpenSharing, true),
         (
-            "本机共享设置 被控机 host share",
-            PaletteItem::OpenSharing,
+            "切换主题 浅色 深色 light dark theme",
+            PaletteItem::ToggleTheme,
             true,
         ),
-        (
-            "修改密码 账号安全 password",
-            PaletteItem::ChangePassword,
-            true,
-        ),
+        ("修改密码 账号 password", PaletteItem::ChangePassword, true),
     ];
     for (keywords, item, allowed) in actions {
         if *allowed && fuzzy_match(query, keywords) {
@@ -120,7 +138,7 @@ impl Desk {
     pub(crate) fn open_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let query = Field::new_styled(
             "命令搜索",
-            "搜索跨组织被控机或快捷命令…",
+            "搜索设备、组织或命令…",
             String::new(),
             false,
             false,
@@ -184,10 +202,14 @@ impl Desk {
                 if device.online && !device.busy {
                     self.connect(device, w, cx);
                 } else if device.busy {
-                    self.status = "该被控机当前正处于控制会话占用中".into();
+                    self.status = "该被控机占用中".into();
                 } else {
-                    self.status = "该被控机当前离线".into();
+                    self.status = "该被控机离线".into();
                 }
+            }
+            PaletteItem::SwitchOrg { org_index, .. } => {
+                self.org = org_index;
+                self.status.clear();
             }
             PaletteItem::PairCurrentOrg => {
                 if let Some(id) = active_org_id {
@@ -202,33 +224,218 @@ impl Desk {
             PaletteItem::CreateOrg => self.edit(Action::Create, w, cx),
             PaletteItem::JoinOrg => self.edit(Action::Join, w, cx),
             PaletteItem::OpenSharing => self.open_sharing(w, cx),
+            PaletteItem::ToggleTheme => {
+                toggle_theme(cx);
+            }
             PaletteItem::ChangePassword => self.edit(Action::Password, w, cx),
         }
     }
 
+    pub(crate) fn render_org_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let pal = palette(cx);
+        let Some((_, profile)) = &self.account else {
+            return div().id("org-menu-empty");
+        };
+        let mut menu = col()
+            .id("org-menu-card")
+            .role(Role::Menu)
+            .aria_label("切换组织")
+            .occlude()
+            .absolute()
+            .top(px(44.))
+            .left(px(126.))
+            .w(px(212.))
+            .p(px(5.))
+            .gap(px(2.))
+            .rounded(px(8.))
+            .bg(rgb(pal.bg_hud_solid))
+            .border_1()
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (i, org) in profile.orgs.iter().enumerate() {
+            let active = i == self.org;
+            let available = org.devices.iter().filter(|d| d.online && !d.busy).count();
+            let total = org.devices.len();
+            let hover_bg = if active {
+                pal.bg_surface_3
+            } else {
+                pal.bg_surface_2
+            };
+            menu = menu.child(
+                div()
+                    .id(("org-opt", i))
+                    .role(Role::MenuItem)
+                    .aria_label(org.name.clone())
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .bg(rgb(if active {
+                        pal.bg_surface_3
+                    } else {
+                        pal.bg_hud_solid
+                    }))
+                    .hover(move |s| s.bg(rgb(hover_bg)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.org = i;
+                        s.org_menu = false;
+                        s.status.clear();
+                        cx.notify();
+                    }))
+                    .child(
+                        row()
+                            .min_w_0()
+                            .flex_1()
+                            .gap(px(6.))
+                            .child(icon(
+                                if active {
+                                    "icon/check.svg"
+                                } else {
+                                    "icon/org.svg"
+                                },
+                                12.,
+                                if active {
+                                    pal.accent_primary
+                                } else {
+                                    pal.text_muted
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(rgb(pal.text_primary))
+                                    .truncate()
+                                    .child(org.name.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(px(10.5))
+                            .text_color(rgb(if available > 0 {
+                                pal.status_online_fg
+                            } else {
+                                pal.text_muted
+                            }))
+                            .child(format!("{available}/{total}")),
+                    ),
+            );
+        }
+
+        let hover_item = pal.bg_surface_2;
+        menu = menu
+            .child(
+                div()
+                    .my(px(2.))
+                    .w_full()
+                    .h(px(1.))
+                    .bg(rgb(pal.border_subtle)),
+            )
+            .child(
+                div()
+                    .id("org-menu-create")
+                    .role(Role::MenuItem)
+                    .aria_label("创建组织")
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(hover_item)))
+                    .child(icon("icon/plus.svg", 12., pal.accent_primary))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(pal.text_secondary))
+                            .child("创建组织"),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.org_menu = false;
+                        s.edit(Action::Create, w, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("org-menu-join")
+                    .role(Role::MenuItem)
+                    .aria_label("加入组织")
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(hover_item)))
+                    .child(icon("icon/key.svg", 12., pal.text_secondary))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(pal.text_secondary))
+                            .child("加入组织"),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.org_menu = false;
+                        s.edit(Action::Join, w, cx);
+                        cx.notify();
+                    })),
+            );
+
+        div()
+            .id("org-menu-backdrop")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    s.org_menu = false;
+                    cx.notify();
+                }),
+            )
+            .child(menu)
+    }
+
     pub(crate) fn render_palette(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let (Some(pal), Some((_, profile))) = (&self.palette, &self.account) else {
+        let pal = palette(cx);
+        let (Some(cpal), Some((_, profile))) = (&self.palette, &self.account) else {
             return div().id("palette-empty");
         };
-        let query = pal.query.read(cx).value.clone();
+        let query = cpal.query.read(cx).value.clone();
         let entries = palette_entries(profile, self.org, &query);
-        let selected = pal.selected.min(entries.len().saturating_sub(1));
+        let selected = cpal.selected.min(entries.len().saturating_sub(1));
 
         let mut list = col()
             .id("palette-list")
-            .max_h(px(340.))
+            .max_h(px(248.))
             .overflow_y_scroll()
-            .gap(px(4.));
+            .gap(px(2.));
 
         if entries.is_empty() {
             list = list.child(
                 div()
-                    .py(px(24.))
+                    .py(px(14.))
                     .flex()
                     .justify_center()
-                    .text_size(px(13.))
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("未找到匹配的被控机或命令"),
+                    .text_size(px(11.5))
+                    .text_color(rgb(pal.text_muted))
+                    .child("无匹配项"),
             );
         }
 
@@ -239,112 +446,154 @@ impl Desk {
                 PaletteItem::Connect {
                     org_name, device, ..
                 } => {
-                    let (badge, dot_color, badge_bg) = device_status(device.online, device.busy);
+                    let (badge, fg_col, bg_col, border_col) =
+                        device_status_for(&pal, device.online, device.busy);
                     row()
                         .justify_between()
                         .w_full()
                         .child(
                             row()
-                                .gap(px(10.))
+                                .gap(px(7.))
                                 .min_w_0()
                                 .child(icon(
                                     "icon/monitor.svg",
-                                    15.,
+                                    13.,
                                     if device.online && !device.busy {
-                                        STATUS_ONLINE
+                                        pal.status_online_fg
                                     } else {
-                                        TEXT_MUTED
+                                        pal.text_muted
                                     },
                                 ))
                                 .child(
                                     div()
+                                        .text_size(px(12.))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .text_color(rgb(pal.text_primary))
                                         .truncate()
                                         .child(device.name.clone()),
                                 )
                                 .child(
                                     div()
                                         .font_family(FONT_MONO)
-                                        .text_size(px(11.))
-                                        .text_color(rgb(TEXT_MUTED))
+                                        .text_size(px(10.5))
+                                        .text_color(rgb(pal.text_muted))
                                         .child(format!("#{}", device.id)),
                                 ),
                         )
                         .child(
                             row()
-                                .gap(px(8.))
+                                .gap(px(6.))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(pal.text_muted))
                                         .child(org_name),
                                 )
                                 .child(
                                     row()
-                                        .gap(px(5.))
-                                        .px(px(8.))
-                                        .py(px(2.))
+                                        .gap(px(4.))
+                                        .h(px(18.))
+                                        .px(px(6.))
                                         .rounded_full()
-                                        .bg(rgb(badge_bg))
-                                        .child(div().size(px(6.)).rounded_full().bg(rgb(dot_color)))
+                                        .bg(rgb(bg_col))
+                                        .border_1()
+                                        .border_color(rgb(border_col))
+                                        .child(div().size(px(4.5)).rounded_full().bg(rgb(fg_col)))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
-                                                .text_color(rgb(dot_color))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(fg_col))
                                                 .child(badge),
                                         ),
                                 ),
                         )
                 }
+                PaletteItem::SwitchOrg { org_name, role, .. } => row()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        row()
+                            .gap(px(7.))
+                            .child(icon("icon/org.svg", 13., pal.accent_primary))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(pal.text_primary))
+                                    .child(format!("切换至 {org_name}")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(rgb(pal.text_muted))
+                            .child(if role == "owner" {
+                                "所有者"
+                            } else {
+                                "成员"
+                            }),
+                    ),
                 other => {
-                    let (ic, title, hint) = match other {
-                        PaletteItem::PairCurrentOrg => {
-                            ("icon/plus.svg", "添加设备（签发一次性配对码）", "当前组织")
+                    let (ic, title, tag) = match other {
+                        PaletteItem::PairCurrentOrg => ("icon/plus.svg", "添加设备", "配对码"),
+                        PaletteItem::InviteCurrentOrg => ("icon/users.svg", "邀请成员", "邀请码"),
+                        PaletteItem::CreateOrg => ("icon/org.svg", "创建组织", "新建"),
+                        PaletteItem::JoinOrg => ("icon/key.svg", "加入组织", "邀请码"),
+                        PaletteItem::OpenSharing => ("icon/cast.svg", "本机共享", "被控机"),
+                        PaletteItem::ToggleTheme => (
+                            pal.mode.toggle_icon(),
+                            "切换主题",
+                            if pal.mode == ThemeMode::Light {
+                                "深色"
+                            } else {
+                                "浅色"
+                            },
+                        ),
+                        PaletteItem::ChangePassword => ("icon/shield.svg", "修改密码", "账号"),
+                        PaletteItem::Connect { .. } | PaletteItem::SwitchOrg { .. } => {
+                            unreachable!()
                         }
-                        PaletteItem::InviteCurrentOrg => {
-                            ("icon/users.svg", "邀请成员加入当前组织", "10 分钟有效")
-                        }
-                        PaletteItem::CreateOrg => ("icon/org.svg", "创建新组织", "新建工作空间"),
-                        PaletteItem::JoinOrg => ("icon/key.svg", "凭邀请码加入组织", "成员接入"),
-                        PaletteItem::OpenSharing => {
-                            ("icon/monitor.svg", "本机共享设置", "被控机待机与浮窗")
-                        }
-                        PaletteItem::ChangePassword => {
-                            ("icon/shield.svg", "修改账号密码", "安全吊销全部会话")
-                        }
-                        PaletteItem::Connect { .. } => unreachable!(),
                     };
                     row()
                         .justify_between()
                         .w_full()
                         .child(
                             row()
-                                .gap(px(10.))
-                                .child(icon(ic, 15., ACCENT_HOVER))
-                                .child(div().text_color(rgb(TEXT_PRIMARY)).child(title)),
+                                .gap(px(7.))
+                                .child(icon(ic, 13., pal.accent_primary))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(pal.text_primary))
+                                        .child(title),
+                                ),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(hint),
+                                .text_size(px(10.5))
+                                .text_color(rgb(pal.text_muted))
+                                .child(tag),
                         )
                 }
             };
 
+            let sel_bg = pal.bg_surface_3;
+            let row_bg = if is_sel {
+                pal.bg_surface_3
+            } else {
+                pal.bg_hud_solid
+            };
             list = list.child(
                 div()
                     .id(("pal-item", idx))
                     .role(Role::ListBoxOption)
-                    .px(px(12.))
-                    .h(px(38.))
-                    .rounded(px(8.))
+                    .px(px(8.))
+                    .h(px(28.))
+                    .rounded(px(5.))
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .bg(rgb(if is_sel { BG_SURFACE_3 } else { BG_SURFACE_1 }))
-                    .hover(|s| s.bg(rgb(BG_SURFACE_3)))
+                    .bg(rgb(row_bg))
+                    .hover(move |s| s.bg(rgb(sel_bg)))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.execute_palette_item(choice.clone(), w, cx);
                         cx.notify();
@@ -357,35 +606,36 @@ impl Desk {
             .id("palette-card")
             .role(Role::Dialog)
             .aria_label("快速命令面板")
-            .w(px(560.))
-            .p(px(14.))
-            .gap(px(10.))
-            .rounded(px(14.))
-            .bg(rgb(BG_SURFACE_1))
+            .w(px(420.))
+            .p(px(8.))
+            .gap(px(6.))
+            .rounded(px(10.))
+            .bg(rgb(pal.bg_hud_solid))
             .border_1()
-            .border_color(rgb(BORDER_HUD))
-            .shadow(hud_shadow())
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 row()
-                    .gap(px(10.))
-                    .child(icon("icon/search.svg", 16., TEXT_SECONDARY))
-                    .child(div().flex_1().child(pal.query.clone()))
+                    .px(px(4.))
+                    .gap(px(6.))
+                    .child(icon("icon/search.svg", 13., pal.text_secondary))
+                    .child(div().flex_1().child(cpal.query.clone()))
                     .child(
                         div()
-                            .px(px(6.))
-                            .py(px(2.))
+                            .px(px(5.))
+                            .py(px(1.))
                             .rounded(px(4.))
-                            .bg(rgb(BG_SURFACE_2))
+                            .bg(rgb(pal.bg_surface_2))
                             .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .border_color(rgb(pal.border_subtle))
                             .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .text_size(px(10.))
+                            .text_color(rgb(pal.text_muted))
                             .child("ESC"),
                     ),
             )
-            .child(div().w_full().h(px(1.)).bg(rgb(BORDER_SUBTLE)))
+            .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
             .child(list);
 
         div()
@@ -395,11 +645,11 @@ impl Desk {
             .top_0()
             .left_0()
             .size_full()
-            .pt(px(88.))
+            .pt(px(52.))
             .flex()
             .items_start()
             .justify_center()
-            .bg(rgba(BG_SCRIM))
+            .bg(rgba(pal.bg_scrim))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| {
@@ -411,17 +661,18 @@ impl Desk {
     }
 
     fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+        self.org_menu = false;
         let fields = match &action {
             Action::Password => [
-                ("当前密码", "输入当前登录密码"),
-                ("新密码", "至少 12 个字符"),
-                ("确认新密码", "再次输入新密码"),
+                ("当前密码", "当前密码"),
+                ("新密码", "至少 12 位"),
+                ("确认新密码", "再次输入"),
             ]
             .map(|(lbl, ph)| Field::new_styled(lbl, ph, String::new(), true, false, false, cx))
             .into(),
             Action::Create => vec![Field::new_styled(
                 "组织名称",
-                "例如：渲染工作组",
+                "组织名称",
                 String::new(),
                 false,
                 false,
@@ -430,7 +681,7 @@ impl Desk {
             )],
             Action::Join => vec![Field::new_styled(
                 "邀请码",
-                "粘贴组织所有者提供的一次性邀请码",
+                "一次性邀请码",
                 String::new(),
                 false,
                 true,
@@ -439,7 +690,7 @@ impl Desk {
             )],
             Action::Rename(device) => vec![Field::new_styled(
                 "设备名称",
-                "输入被控机名称",
+                "设备名称",
                 device.name.clone(),
                 false,
                 false,
@@ -478,7 +729,7 @@ impl Desk {
     pub(crate) fn copy_code(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(code) = self.dialog.as_ref().and_then(|d| d.code.as_ref()) {
             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-            self.status = "已复制到本机剪贴板".into();
+            self.status = "已复制".into();
         }
     }
 
@@ -598,7 +849,7 @@ impl Desk {
                             if let Some(profile) = profile {
                                 s.update_profile(profile, response["id"].as_i64());
                             } else {
-                                s.status = "操作已完成，等待更新设备列表".into()
+                                s.status = "操作已完成".into()
                             }
                         }
                     }
@@ -616,83 +867,8 @@ impl Desk {
     }
 
     pub(super) fn devices(&self, p: &Profile, cx: &Context<Self>) -> Div {
-        let mut orgs = col().id("orgs").flex_1().overflow_y_scroll().gap(px(4.));
-        for (i, org) in p.orgs.iter().enumerate() {
-            let active = i == self.org;
-            let available = org.devices.iter().filter(|d| d.online && !d.busy).count();
-            let total = org.devices.len();
-            let role_tag = if org.role == "owner" {
-                "所有者"
-            } else {
-                "成员"
-            };
-            orgs = orgs.child(
-                div()
-                    .id(("org", i))
-                    .role(Role::Button)
-                    .aria_label(org.name.clone())
-                    .h(px(42.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .bg(rgb(if active { BG_SURFACE_3 } else { BG_APP }))
-                    .when(active, |el| el.border_1().border_color(rgb(BORDER_HUD)))
-                    .hover(move |s| s.bg(rgb(if active { BG_SURFACE_3 } else { BG_SURFACE_2 })))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.org = i;
-                        s.status.clear();
-                        cx.notify();
-                    }))
-                    .child(
-                        col()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(rgb(if active {
-                                        TEXT_PRIMARY
-                                    } else {
-                                        TEXT_SECONDARY
-                                    }))
-                                    .truncate()
-                                    .child(org.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(role_tag),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded_full()
-                            .bg(rgb(BG_SURFACE_2))
-                            .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(if available > 0 {
-                                STATUS_ONLINE
-                            } else {
-                                TEXT_MUTED
-                            }))
-                            .child(format!("{available}/{total}")),
-                    ),
-            );
-        }
-
-        let (share_dot, share_title, share_sub) = self.sharing.rail_summary();
+        let pal = palette(cx);
+        let share_dot = self.sharing.rail_dot(&pal);
         let avatar_char = p
             .name
             .chars()
@@ -700,326 +876,322 @@ impl Desk {
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "R".into());
 
-        let nav_btn = |id: &'static str,
-                       title: &'static str,
-                       ic: &'static str,
-                       active: bool,
-                       to_mgmt: bool| {
-            div()
-                .id(id)
-                .role(Role::Tab)
-                .aria_label(title)
-                .h(px(36.))
-                .px(px(10.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .cursor_pointer()
-                .bg(rgb(if active { BG_SURFACE_2 } else { BG_APP }))
-                .when(active, |el| el.border_1().border_color(rgb(BORDER_SUBTLE)))
-                .hover(|s| s.bg(rgb(BG_SURFACE_2)))
-                .child(icon(
-                    ic,
-                    15.,
-                    if active { ACCENT_HOVER } else { TEXT_SECONDARY },
-                ))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                        .child(title),
-                )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.management = to_mgmt;
-                    s.status.clear();
-                    cx.notify();
-                }))
-        };
-
-        let side = col()
-            .w(px(236.))
-            .h_full()
-            .p(px(16.))
-            .border_r_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            .bg(rgb(BG_APP))
-            .child(div().h(px(32.)).flex().items_center().child(brand_mark()))
-            .child(
+        let rail_icon_btn =
+            |id: &'static str,
+             label_str: &'static str,
+             ic: &'static str,
+             active: bool,
+             dot: Option<u32>,
+             action: fn(&mut Desk, &mut Window, &mut Context<Desk>)| {
+                let hover_bg = pal.bg_surface_2_hover;
                 div()
-                    .id("palette-trigger")
+                    .id(id)
                     .role(Role::Button)
-                    .aria_label("搜索被控机或命令")
-                    .mt(px(12.))
-                    .h(px(34.))
-                    .px(px(10.))
+                    .aria_label(label_str)
+                    .relative()
+                    .size(px(32.))
                     .rounded(px(7.))
-                    .bg(rgb(BG_SURFACE_1))
-                    .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(BG_SURFACE_2)))
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.open_palette(w, cx);
+                    .when(active, |el| {
+                        el.bg(rgb(pal.bg_surface_1))
+                            .border_1()
+                            .border_color(rgb(pal.border_strong))
+                    })
+                    .when(!active, |el| el.hover(move |s| s.bg(rgb(hover_bg))))
+                    .child(icon(
+                        ic,
+                        13.,
+                        if active {
+                            pal.accent_primary
+                        } else {
+                            pal.text_secondary
+                        },
+                    ))
+                    .when_some(dot, |el, dot_col| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(5.))
+                                .right(px(5.))
+                                .size(px(5.))
+                                .rounded_full()
+                                .bg(rgb(dot_col)),
+                        )
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.org_menu = false;
+                        action(s, w, cx);
                         cx.notify();
                     }))
-                    .child(
-                        row()
-                            .gap(px(7.))
-                            .child(icon("icon/search.svg", 13., TEXT_MUTED))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child("搜索被控机…"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px(px(5.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .bg(rgb(BG_SURFACE_2))
-                            .font_family(FONT_MONO)
-                            .text_size(px(10.))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("Ctrl+K"),
-                    ),
-            )
-            .child(
+            };
+
+        let bottom_icon_btn =
+            |id: &'static str,
+             label_str: &'static str,
+             ic: &'static str,
+             h_px: f32,
+             action: fn(&mut Desk, &mut Window, &mut Context<Desk>)| {
+                let hover_bg = pal.bg_surface_2_hover;
                 div()
-                    .mt(px(16.))
-                    .mb(px(6.))
-                    .px(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("组织"),
-            )
-            .child(orgs)
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label(label_str)
+                    .w(px(30.))
+                    .h(px(h_px))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(hover_bg)))
+                    .child(icon(ic, 13., pal.text_secondary))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.org_menu = false;
+                        action(s, w, cx);
+                        cx.notify();
+                    }))
+            };
+
+        let side = col()
+            .w(px(RAIL_WIDTH))
+            .h_full()
+            .py(px(10.))
+            .border_r_1()
+            .border_color(rgb(pal.border_subtle))
+            .bg(rgb(pal.bg_rail))
+            .items_center()
+            .justify_between()
             .child(
                 col()
-                    .gap(px(10.))
-                    .pt(px(10.))
-                    .child(
-                        col()
-                            .gap(px(6.))
-                            .child(nav_btn(
-                                "devices-tab",
-                                "我的设备",
-                                "icon/monitor.svg",
-                                !self.management,
-                                false,
-                            ))
-                            .child(nav_btn(
-                                "org-tab",
-                                "组织管理",
-                                "icon/users.svg",
-                                self.management,
-                                true,
-                            )),
-                    )
+                    .items_center()
+                    .gap(px(6.))
                     .child(
                         div()
-                            .id("host-rail")
-                            .role(Role::Button)
-                            .aria_label("本机共享")
-                            .h(px(56.))
-                            .px(px(10.))
-                            .rounded(px(9.))
-                            .bg(rgb(BG_SURFACE_1))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
+                            .mb(px(4.))
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(rgb(pal.accent_primary))
                             .flex()
-                            .flex_col()
+                            .items_center()
                             .justify_center()
-                            .gap(px(3.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BG_SURFACE_2)))
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                s.open_sharing(w, cx);
-                                cx.notify();
-                            }))
-                            .child(
-                                row()
-                                    .gap(px(7.))
-                                    .child(div().size(px(7.)).rounded_full().bg(rgb(share_dot)))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .truncate()
-                                            .child(share_title),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .pl(px(14.))
-                                    .text_size(px(11.))
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .truncate()
-                                    .child(share_sub),
-                            ),
+                            .child(icon("icon/logo.svg", 13., pal.text_on_accent)),
                     )
+                    .child(rail_icon_btn(
+                        "devices-tab",
+                        "我的设备",
+                        "icon/monitor.svg",
+                        !self.management,
+                        None,
+                        |s, _, _| {
+                            s.management = false;
+                            s.status.clear();
+                        },
+                    ))
+                    .child(rail_icon_btn(
+                        "org-tab",
+                        "组织管理",
+                        "icon/users.svg",
+                        self.management,
+                        None,
+                        |s, _, _| {
+                            s.management = true;
+                            s.status.clear();
+                        },
+                    ))
+                    .child(rail_icon_btn(
+                        "host-rail",
+                        "本机共享",
+                        "icon/cast.svg",
+                        false,
+                        share_dot,
+                        Self::open_sharing,
+                    ))
+                    .child(rail_icon_btn(
+                        "palette-trigger",
+                        "快速命令",
+                        "icon/search.svg",
+                        false,
+                        None,
+                        Self::open_palette,
+                    )),
+            )
+            .child(
+                col()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(bottom_icon_btn(
+                        "rail-theme",
+                        "切换主题",
+                        pal.mode.toggle_icon(),
+                        30.,
+                        |_, _, cx| {
+                            toggle_theme(cx);
+                        },
+                    ))
+                    .child(bottom_icon_btn(
+                        "password",
+                        "修改密码",
+                        "icon/key.svg",
+                        30.,
+                        |s, w, cx| s.edit(Action::Password, w, cx),
+                    ))
                     .child(
-                        row()
-                            .h(px(40.))
-                            .pt(px(4.))
-                            .border_t_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .justify_between()
-                            .gap(px(6.))
-                            .child(
-                                row()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .gap(px(7.))
-                                    .child(
-                                        div()
-                                            .size(px(24.))
-                                            .rounded_full()
-                                            .bg(rgb(BG_SURFACE_3))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(11.))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(ACCENT_HOVER))
-                                            .child(avatar_char),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .truncate()
-                                            .child(p.name.clone()),
-                                    ),
-                            )
-                            .child(
-                                studio_button(
-                                    "password",
-                                    "修改密码",
-                                    None,
-                                    BtnKind::Ghost,
-                                    cx,
-                                    |s, w, cx| s.edit(Action::Password, w, cx),
-                                )
-                                .w(px(64.))
-                                .h(px(28.))
-                                .px(px(4.))
-                                .text_size(px(12.)),
-                            )
-                            .child(
-                                studio_button(
-                                    "logout",
-                                    "退出",
-                                    None,
-                                    BtnKind::Ghost,
-                                    cx,
-                                    Self::logout,
-                                )
-                                .w(px(44.))
-                                .h(px(28.))
-                                .px(px(4.))
-                                .text_size(px(12.)),
-                            ),
-                    ),
+                        div()
+                            .id("account-avatar")
+                            .aria_label(p.name.clone())
+                            .size(px(22.))
+                            .rounded_full()
+                            .bg(rgb(pal.bg_surface_3))
+                            .border_1()
+                            .border_color(rgb(pal.border_strong))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(pal.accent_text))
+                            .child(avatar_char),
+                    )
+                    .child(bottom_icon_btn(
+                        "logout",
+                        "退出",
+                        "icon/logout.svg",
+                        28.,
+                        Self::logout,
+                    )),
             );
 
         let mut content = col()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(px(28.))
-            .py(px(24.))
-            .bg(rgb(BG_APP));
+            .px(px(16.))
+            .py(px(12.))
+            .bg(rgb(pal.bg_app));
         if let Some(org) = p.orgs.get(self.org) {
             content = if self.management {
-                self.members(content, org, cx)
+                self.members(content, org, &pal, cx)
             } else {
-                self.machines(content, org, cx)
+                self.machines(content, org, &pal, cx)
             };
         }
         if !self.status.is_empty() && self.dialog.is_none() {
             content = content.child(
                 div()
-                    .mt(px(8.))
-                    .text_size(px(12.))
-                    .text_color(rgb(TEXT_SECONDARY))
+                    .mt(px(6.))
+                    .text_size(px(11.5))
+                    .text_color(rgb(pal.text_secondary))
                     .child(self.status.clone()),
             );
         }
         row()
             .size_full()
             .gap(px(0.))
-            .bg(rgb(BG_APP))
+            .bg(rgb(pal.bg_app))
             .child(side)
             .child(content)
     }
 
-    fn machines(&self, content: Div, org: &Org, cx: &Context<Self>) -> Div {
+    fn org_switcher_pill(
+        &self,
+        org_name: &str,
+        pal: &Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let hover_bg = pal.bg_surface_2;
+        div()
+            .id("org-switcher")
+            .role(Role::Button)
+            .aria_label("切换组织")
+            .h(px(24.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgb(if self.org_menu {
+                pal.accent_primary
+            } else {
+                pal.border_strong
+            }))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(hover_bg)))
+            .on_click(cx.listener(|s, _, _, cx| {
+                s.org_menu = !s.org_menu;
+                cx.notify();
+            }))
+            .child(icon("icon/org.svg", 12., pal.accent_text))
+            .child(
+                div()
+                    .max_w(px(136.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(pal.text_primary))
+                    .truncate()
+                    .child(org_name.to_owned()),
+            )
+            .child(icon("icon/chevron-down.svg", 10., pal.text_muted))
+    }
+
+    fn machines(&self, content: Div, org: &Org, pal: &Palette, cx: &Context<Self>) -> Div {
         let owner = org.role == "owner";
         let id = org.id;
         let idle_count = org.devices.iter().filter(|d| d.online && !d.busy).count();
         let busy_count = org.devices.iter().filter(|d| d.online && d.busy).count();
         let offline_count = org.devices.iter().filter(|d| !d.online).count();
 
-        let stat_pill = |label_str: &'static str, count: usize, dot: u32, bg_col: u32| {
+        let count_pill = |text: String, fg: u32, bg: u32, border: u32| {
             row()
-                .gap(px(6.))
-                .px(px(9.))
-                .h(px(24.))
+                .gap(px(4.))
+                .px(px(6.))
+                .h(px(19.))
                 .rounded_full()
-                .bg(rgb(bg_col))
+                .bg(rgb(bg))
                 .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .child(div().size(px(6.)).rounded_full().bg(rgb(dot)))
+                .border_color(rgb(border))
+                .child(div().size(px(4.5)).rounded_full().bg(rgb(fg)))
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(label_str),
-                )
-                .child(
-                    div()
-                        .font_family(FONT_MONO)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(count.to_string()),
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(fg))
+                        .child(text),
                 )
         };
 
         let header = row()
-            .h(px(40.))
+            .h(px(38.))
             .justify_between()
             .child(
                 row()
-                    .gap(px(14.))
-                    .child(heading("我的设备"))
-                    .child(stat_pill(
-                        "在线 · 空闲",
-                        idle_count,
-                        STATUS_ONLINE,
-                        STATUS_ONLINE_BG,
+                    .gap(px(8.))
+                    .child(heading("我的设备", pal))
+                    .child(self.org_switcher_pill(&org.name, pal, cx))
+                    .child(count_pill(
+                        format!("{idle_count} 空闲"),
+                        pal.status_online_fg,
+                        pal.status_online_bg,
+                        pal.status_online_border,
                     ))
                     .when(busy_count > 0, |el| {
-                        el.child(stat_pill(
-                            "控制会话占用中",
-                            busy_count,
-                            STATUS_WARNING,
-                            STATUS_WARNING_BG,
+                        el.child(count_pill(
+                            format!("{busy_count} 占用"),
+                            pal.status_warn_fg,
+                            pal.status_warn_bg,
+                            pal.status_warn_border,
                         ))
                     })
-                    .child(stat_pill("离线", offline_count, TEXT_MUTED, BG_SURFACE_1)),
+                    .child(count_pill(
+                        format!("{offline_count} 离线"),
+                        pal.status_offline_fg,
+                        pal.status_offline_bg,
+                        pal.status_offline_border,
+                    )),
             )
             .when(owner, |e| {
                 e.child(
@@ -1031,210 +1203,212 @@ impl Desk {
                         cx,
                         move |s, w, cx| s.edit(Action::Pair(id), w, cx),
                     )
-                    .w(px(108.))
-                    .h(px(36.)),
+                    .w(px(84.))
+                    .h(px(26.))
+                    .rounded(px(6.)),
                 )
             });
 
-        let mut list = col()
-            .id("devices")
-            .mt(px(20.))
-            .overflow_y_scroll()
-            .flex_1()
-            .gap(px(10.));
+        if org.devices.is_empty() {
+            let empty = row()
+                .id("devices")
+                .mt(px(8.))
+                .h(px(64.))
+                .rounded(px(8.))
+                .bg(rgb(pal.bg_surface_1))
+                .border_1()
+                .border_color(rgb(pal.border_subtle))
+                .justify_center()
+                .gap(px(8.))
+                .child(icon("icon/monitor.svg", 14., pal.text_muted))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(pal.text_muted))
+                        .child("暂无被控机"),
+                );
+            return content.child(header).child(empty);
+        }
 
-        for device in &org.devices {
+        let mut sheet = col()
+            .id("devices")
+            .mt(px(8.))
+            .rounded(px(8.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgb(pal.border_subtle))
+            .overflow_y_scroll();
+
+        for (idx, device) in org.devices.iter().enumerate() {
             let d = device.clone();
             let rename = d.clone();
             let forget = d.clone();
             let connectable = d.online && !d.busy;
-            let (status_text, status_dot, status_bg) = device_status(d.online, d.busy);
+            let (status_text, status_fg, status_bg, status_border) =
+                device_status_for(pal, d.online, d.busy);
+            let row_hover = pal.bg_surface_2;
             let tile = row()
-                .h(px(64.))
-                .px(px(16.))
-                .rounded(px(10.))
-                .bg(rgb(BG_SURFACE_1))
-                .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
+                .h(px(42.))
+                .px(px(10.))
+                .when(idx > 0, |el| {
+                    el.border_t_1().border_color(rgb(pal.border_subtle))
+                })
+                .hover(move |s| s.bg(rgb(row_hover)))
                 .justify_between()
-                .gap(px(12.))
+                .gap(px(8.))
                 .child(
                     row()
                         .min_w_0()
                         .flex_1()
-                        .gap(px(12.))
+                        .gap(px(9.))
                         .child(
                             div()
-                                .size(px(36.))
-                                .rounded(px(8.))
+                                .size(px(24.))
+                                .rounded(px(5.))
                                 .bg(rgb(if connectable {
-                                    STATUS_ONLINE_BG
+                                    pal.status_online_bg
+                                } else if d.online {
+                                    pal.status_warn_bg
                                 } else {
-                                    BG_SURFACE_2
+                                    pal.bg_surface_2
                                 }))
                                 .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
+                                .border_color(rgb(if connectable {
+                                    pal.status_online_border
+                                } else if d.online {
+                                    pal.status_warn_border
+                                } else {
+                                    pal.border_subtle
+                                }))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .child(icon(
                                     "icon/monitor.svg",
-                                    18.,
+                                    13.,
                                     if connectable {
-                                        STATUS_ONLINE
+                                        pal.status_online_fg
                                     } else if d.online {
-                                        STATUS_WARNING
+                                        pal.status_warn_fg
                                     } else {
-                                        TEXT_MUTED
+                                        pal.text_muted
                                     },
                                 )),
                         )
                         .child(
-                            col()
-                                .min_w_0()
-                                .gap(px(3.))
-                                .child(
-                                    row()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .text_size(px(15.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .truncate()
-                                                .child(d.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .font_family(FONT_MONO)
-                                                .text_size(px(11.))
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(format!("#{}", d.id)),
-                                        ),
-                                )
-                                .child(
-                                    row().child(
-                                        row()
-                                            .gap(px(5.))
-                                            .px(px(8.))
-                                            .py(px(1.))
-                                            .rounded_full()
-                                            .bg(rgb(status_bg))
-                                            .child(
-                                                div()
-                                                    .size(px(6.))
-                                                    .rounded_full()
-                                                    .bg(rgb(status_dot)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rgb(status_dot))
-                                                    .child(status_text),
-                                            ),
-                                    ),
-                                ),
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(pal.text_primary))
+                                .truncate()
+                                .child(d.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .text_color(rgb(pal.text_muted))
+                                .child(format!("#{}", d.id)),
                         ),
                 )
                 .child(
                     row()
                         .gap(px(8.))
-                        .when(owner, |e| {
-                            e.child(
-                                studio_button(
-                                    ("rename", d.id as usize),
-                                    "重命名",
-                                    None,
-                                    BtnKind::Secondary,
-                                    cx,
-                                    move |s, w, cx| s.edit(Action::Rename(rename.clone()), w, cx),
-                                )
-                                .w(px(68.))
-                                .h(px(34.)),
-                            )
-                            .child(
-                                studio_button(
-                                    ("forget", d.id as usize),
-                                    "忘记",
-                                    None,
-                                    BtnKind::DangerSubtle,
-                                    cx,
-                                    move |s, w, cx| s.edit(Action::Forget(forget.clone()), w, cx),
-                                )
-                                .w(px(60.))
-                                .h(px(34.)),
-                            )
-                        })
                         .child(
-                            studio_button(
-                                ("connect", d.id as usize),
-                                if d.online { "连接" } else { "重试" },
-                                None,
-                                if connectable {
-                                    BtnKind::Primary
-                                } else {
-                                    BtnKind::Secondary
-                                },
-                                cx,
-                                move |s, w, cx| s.connect(d.clone(), w, cx),
-                            )
-                            .w(px(76.))
-                            .h(px(34.)),
+                            row()
+                                .gap(px(4.))
+                                .h(px(19.))
+                                .px(px(7.))
+                                .rounded_full()
+                                .bg(rgb(status_bg))
+                                .border_1()
+                                .border_color(rgb(status_border))
+                                .child(div().size(px(4.5)).rounded_full().bg(rgb(status_fg)))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(status_fg))
+                                        .child(status_text),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .gap(px(5.))
+                                .when(owner, |e| {
+                                    e.child(
+                                        studio_button(
+                                            ("rename", d.id as usize),
+                                            "重命名",
+                                            None,
+                                            BtnKind::Secondary,
+                                            cx,
+                                            move |s, w, cx| {
+                                                s.edit(Action::Rename(rename.clone()), w, cx)
+                                            },
+                                        )
+                                        .w(px(52.))
+                                        .h(px(24.))
+                                        .px(px(6.))
+                                        .text_size(px(11.)),
+                                    )
+                                    .child(
+                                        studio_button(
+                                            ("forget", d.id as usize),
+                                            "忘记",
+                                            None,
+                                            BtnKind::DangerSubtle,
+                                            cx,
+                                            move |s, w, cx| {
+                                                s.edit(Action::Forget(forget.clone()), w, cx)
+                                            },
+                                        )
+                                        .w(px(46.))
+                                        .h(px(24.))
+                                        .px(px(6.))
+                                        .text_size(px(11.)),
+                                    )
+                                })
+                                .child(
+                                    studio_button(
+                                        ("connect", d.id as usize),
+                                        if d.online { "连接" } else { "重试" },
+                                        None,
+                                        if connectable {
+                                            BtnKind::Primary
+                                        } else {
+                                            BtnKind::Secondary
+                                        },
+                                        cx,
+                                        move |s, w, cx| s.connect(d.clone(), w, cx),
+                                    )
+                                    .w(px(54.))
+                                    .h(px(25.))
+                                    .px(px(6.)),
+                                ),
                         ),
                 );
-            list = list.child(tile);
+            sheet = sheet.child(tile);
         }
 
-        if org.devices.is_empty() {
-            list = list.child(
-                col()
-                    .mt(px(32.))
-                    .p(px(36.))
-                    .rounded(px(12.))
-                    .bg(rgb(BG_SURFACE_1))
-                    .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .size(px(48.))
-                            .rounded(px(12.))
-                            .bg(rgb(BG_SURFACE_2))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("icon/monitor.svg", 24., ACCENT_HOVER)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child("当前组织尚无已登记的被控机"),
-                    )
-                    .child(label(if owner {
-                        "点击右上角「添加设备」签发一次性配对码，在被控机的「本机共享」中输入即可完成登记"
-                    } else {
-                        "请联系本组织所有者添加被控机"
-                    })),
-            );
-        }
-
-        content.child(header).child(list)
+        content.child(header).child(sheet)
     }
 
-    fn members(&self, content: Div, org: &Org, cx: &Context<Self>) -> Div {
+    fn members(&self, content: Div, org: &Org, pal: &Palette, cx: &Context<Self>) -> Div {
         let id = org.id;
         let owner = org.role == "owner";
         let header = row()
-            .h(px(40.))
+            .h(px(38.))
             .justify_between()
-            .child(heading("组织管理"))
             .child(
                 row()
                     .gap(px(8.))
+                    .child(heading("组织管理", pal))
+                    .child(self.org_switcher_pill(&org.name, pal, cx)),
+            )
+            .child(
+                row()
+                    .gap(px(6.))
                     .child(
                         studio_button(
                             "create",
@@ -1244,8 +1418,8 @@ impl Desk {
                             cx,
                             |s, w, cx| s.edit(Action::Create, w, cx),
                         )
-                        .w(px(96.))
-                        .h(px(36.)),
+                        .w(px(82.))
+                        .h(px(26.)),
                     )
                     .child(
                         studio_button(
@@ -1256,56 +1430,53 @@ impl Desk {
                             cx,
                             |s, w, cx| s.edit(Action::Join, w, cx),
                         )
-                        .w(px(96.))
-                        .h(px(36.)),
+                        .w(px(82.))
+                        .h(px(26.)),
                     ),
             );
 
         let org_card = row()
-            .mt(px(16.))
-            .h(px(68.))
-            .px(px(16.))
-            .rounded(px(10.))
-            .bg(rgb(BG_SURFACE_1))
+            .mt(px(8.))
+            .h(px(48.))
+            .px(px(12.))
+            .rounded(px(8.))
+            .bg(rgb(pal.bg_surface_1))
             .border_1()
-            .border_color(rgb(BORDER_SUBTLE))
+            .border_color(rgb(pal.border_subtle))
             .justify_between()
             .child(
-                col()
-                    .gap(px(4.))
+                row()
+                    .gap(px(8.))
                     .min_w_0()
                     .child(
-                        row()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .text_size(px(17.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .truncate()
-                                    .child(org.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .px(px(8.))
-                                    .py(px(2.))
-                                    .rounded_full()
-                                    .bg(rgb(if owner { BG_SURFACE_3 } else { BG_SURFACE_2 }))
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(if owner {
-                                        ACCENT_HOVER
-                                    } else {
-                                        TEXT_SECONDARY
-                                    }))
-                                    .child(if owner { "所有者" } else { "成员" }),
-                            ),
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(pal.text_primary))
+                            .truncate()
+                            .child(org.name.clone()),
                     )
-                    .child(label(if owner {
-                        "您拥有此组织的完整管理权限，可签发配对码、管理被控机与邀请成员"
-                    } else {
-                        "您已加入此组织，可连接并操作组织内全部空闲在线的被控机"
-                    })),
+                    .child(
+                        div()
+                            .h(px(19.))
+                            .px(px(7.))
+                            .rounded_full()
+                            .bg(rgb(if owner {
+                                pal.bg_surface_3
+                            } else {
+                                pal.bg_surface_2
+                            }))
+                            .flex()
+                            .items_center()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if owner {
+                                pal.accent_text
+                            } else {
+                                pal.text_secondary
+                            }))
+                            .child(if owner { "所有者" } else { "成员" }),
+                    ),
             )
             .when(owner, |el| {
                 el.child(
@@ -1317,47 +1488,41 @@ impl Desk {
                         cx,
                         move |s, w, cx| s.edit(Action::Invite(id), w, cx),
                     )
-                    .w(px(104.))
-                    .h(px(36.)),
+                    .w(px(82.))
+                    .h(px(26.)),
                 )
             });
 
         if !owner {
-            let boundary = col()
-                .mt(px(16.))
-                .p(px(20.))
-                .rounded(px(10.))
-                .bg(rgb(BG_SURFACE_1))
+            let boundary = row()
+                .mt(px(8.))
+                .h(px(40.))
+                .px(px(12.))
+                .rounded(px(8.))
+                .bg(rgb(pal.bg_surface_1))
                 .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .gap(px(8.))
+                .border_color(rgb(pal.border_subtle))
+                .gap(px(7.))
+                .child(icon("icon/shield.svg", 13., pal.accent_text))
                 .child(
-                    row()
-                        .gap(px(8.))
-                        .child(icon("icon/shield.svg", 16., ACCENT_HOVER))
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child("成员权限说明"),
-                        ),
-                )
-                .child(label(format!(
-                    "您是「{}」的成员。您可以查看并请求连接本组织内的全部在线被控机；成员名单管理与配对码签发仅限组织所有者操作。",
-                    org.name
-                )));
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(pal.text_secondary))
+                        .child("普通成员 · 可连接本组织在线被控机"),
+                );
             return content.child(header).child(org_card).child(boundary);
         }
 
-        let mut list = col()
+        let mut sheet = col()
             .id("members")
-            .mt(px(16.))
-            .overflow_y_scroll()
-            .flex_1()
-            .gap(px(8.));
+            .mt(px(8.))
+            .rounded(px(8.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgb(pal.border_subtle))
+            .overflow_y_scroll();
 
-        for member in &org.members {
+        for (idx, member) in org.members.iter().enumerate() {
             let name = member.name.clone();
             let member_id = member.id;
             let is_member_owner = member.role == "owner";
@@ -1367,55 +1532,57 @@ impl Desk {
                 .next()
                 .map(|c| c.to_uppercase().to_string())
                 .unwrap_or_else(|| "U".into());
-            list = list.child(
+            sheet = sheet.child(
                 row()
-                    .h(px(52.))
-                    .px(px(16.))
-                    .rounded(px(10.))
-                    .bg(rgb(BG_SURFACE_1))
-                    .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .h(px(38.))
+                    .px(px(10.))
+                    .when(idx > 0, |el| {
+                        el.border_t_1().border_color(rgb(pal.border_subtle))
+                    })
                     .justify_between()
                     .child(
                         row()
-                            .gap(px(10.))
+                            .gap(px(8.))
                             .min_w_0()
                             .flex_1()
                             .child(
                                 div()
-                                    .size(px(28.))
+                                    .size(px(22.))
                                     .rounded_full()
-                                    .bg(rgb(BG_SURFACE_3))
+                                    .bg(rgb(pal.bg_surface_3))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(12.))
+                                    .text_size(px(10.5))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(pal.accent_text))
                                     .child(initial),
                             )
                             .child(
                                 div()
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(pal.text_primary))
                                     .truncate()
                                     .child(name.clone()),
                             ),
                     )
                     .child(
                         row()
-                            .gap(px(12.))
+                            .gap(px(8.))
                             .child(
                                 div()
-                                    .px(px(8.))
-                                    .py(px(2.))
+                                    .h(px(18.))
+                                    .px(px(6.))
                                     .rounded_full()
-                                    .bg(rgb(BG_SURFACE_2))
-                                    .text_size(px(11.))
+                                    .bg(rgb(pal.bg_surface_2))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(10.5))
                                     .text_color(rgb(if is_member_owner {
-                                        ACCENT_HOVER
+                                        pal.accent_text
                                     } else {
-                                        TEXT_SECONDARY
+                                        pal.text_secondary
                                     }))
                                     .child(if is_member_owner {
                                         "所有者"
@@ -1443,15 +1610,17 @@ impl Desk {
                                             )
                                         },
                                     )
-                                    .w(px(64.))
-                                    .h(px(32.)),
+                                    .w(px(48.))
+                                    .h(px(24.))
+                                    .px(px(6.))
+                                    .text_size(px(11.)),
                                 )
                             }),
                     ),
             );
         }
 
-        content.child(header).child(org_card).child(list)
+        content.child(header).child(org_card).child(sheet)
     }
 }
 
@@ -1461,104 +1630,94 @@ impl Dialog {
         status: &str,
         busy: bool,
         org_name: &str,
-        server_url: &str,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
+        let pal = palette(cx);
         let is_destructive = matches!(self.action, Action::Remove { .. } | Action::Forget(_));
-        let (title, hint, confirm) = match &self.action {
-            Action::Password => (
-                "修改密码",
-                "保存后，此账号的全部主控端将立即退出登录，活动控制会话会断开；已登记的被控机将保留。"
-                    .into(),
-                "保存并退出",
-            ),
-            Action::Create => (
-                "创建组织",
-                "为一组团队成员与被控机创建独立的组织空间。".into(),
-                "创建",
-            ),
-            Action::Join => ("加入组织", "输入组织所有者签发的一次性邀请码。".into(), "加入"),
-            Action::Rename(_) => (
-                "重命名设备",
-                "新名称将实时同步给本组织内的全部成员。".into(),
-                "保存",
-            ),
+        let (title, destructive_target, confirm) = match &self.action {
+            Action::Password => ("修改密码", None, "保存"),
+            Action::Create => ("创建组织", None, "创建"),
+            Action::Join => ("加入组织", None, "加入"),
+            Action::Rename(_) => ("重命名设备", None, "保存"),
             Action::Forget(d) => (
                 "忘记设备",
-                format!("确定从本组织移除被控机「{}」吗？现有控制会话将立即断开。", d.name),
-                "忘记设备",
+                Some(format!("确定移除「{}」？", d.name)),
+                "忘记",
             ),
             Action::Remove { name, .. } => (
                 "移除成员",
-                format!("确定移除成员「{name}」吗？其活动控制会话将立即终止。"),
-                "移除成员",
+                Some(format!("确定移除成员「{name}」？")),
+                "移除",
             ),
-            Action::Invite(_) => (
-                "邀请成员",
-                "一次性邀请码在 10 分钟内有效，仅可消费一次。".into(),
-                "重新生成",
-            ),
-            Action::Pair(_) => (
-                "添加设备（一次性配对码）",
-                "在被控机的「本机共享」面板输入下方配对码完成登记。".into(),
-                "重新生成",
-            ),
+            Action::Invite(_) => ("邀请成员", None, "重新生成"),
+            Action::Pair(_) => ("添加设备", None, "重新生成"),
         };
 
         let mut card = col()
             .id("modal-card")
             .role(Role::Dialog)
             .aria_label(title)
-            .w(px(460.))
-            .p(px(24.))
-            .gap(px(16.))
-            .rounded(px(14.))
-            .bg(rgb(BG_SURFACE_1))
+            .w(px(356.))
+            .p(px(14.))
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(rgb(pal.bg_hud_solid))
             .border_1()
-            .border_color(rgb(BORDER_HUD))
-            .shadow(hud_shadow())
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().h(px(24.)).flex().items_center().child(heading(title)));
-
-        if matches!(self.action, Action::Pair(_) | Action::Invite(_)) {
-            card = card.child(
+            .child(
                 row()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded_full()
-                            .bg(rgb(BG_SURFACE_2))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .text_size(px(11.))
-                            .text_color(rgb(ACCENT_HOVER))
-                            .child(format!("目标组织：{org_name}")),
-                    )
-                    .child(
-                        div()
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded_full()
-                            .bg(rgb(STATUS_WARNING_BG))
-                            .text_size(px(11.))
-                            .text_color(rgb(STATUS_WARNING))
-                            .child("10 分钟内有效 · 一次性凭证"),
+                    .h(px(20.))
+                    .justify_between()
+                    .child(heading(title, &pal))
+                    .when(
+                        matches!(self.action, Action::Pair(_) | Action::Invite(_)),
+                        |el| {
+                            el.child(
+                                row()
+                                    .gap(px(5.))
+                                    .child(
+                                        div()
+                                            .h(px(18.))
+                                            .px(px(6.))
+                                            .rounded_full()
+                                            .bg(rgb(pal.bg_surface_3))
+                                            .flex()
+                                            .items_center()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(pal.accent_text))
+                                            .child(org_name.to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .h(px(18.))
+                                            .px(px(6.))
+                                            .rounded_full()
+                                            .bg(rgb(pal.status_warn_bg))
+                                            .border_1()
+                                            .border_color(rgb(pal.status_warn_border))
+                                            .flex()
+                                            .items_center()
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(pal.status_warn_fg))
+                                            .child("10m 有效"),
+                                    ),
+                            )
+                        },
                     ),
             );
-        }
 
-        if is_destructive {
+        if let Some(target_text) = destructive_target {
             card = card.child(
                 div()
-                    .h(px(44.))
-                    .text_size(px(13.))
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(hint),
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.))
+                    .text_color(rgb(pal.text_secondary))
+                    .child(target_text),
             );
-        } else {
-            card = card.child(label(hint));
         }
 
         for input in &self.fields {
@@ -1567,47 +1726,19 @@ impl Dialog {
 
         if let Some(code) = &self.code {
             card = card.child(
-                col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child(if matches!(self.action, Action::Pair(_)) {
-                                "配对码（按 Ctrl+C 复制）"
-                            } else {
-                                "邀请码（按 Ctrl+C 复制）"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .px(px(12.))
-                            .py(px(13.))
-                            .rounded(px(8.))
-                            .bg(rgb(BG_APP))
-                            .border_1()
-                            .border_color(rgb(BORDER_HUD))
-                            .font_family(FONT_MONO)
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(code.clone()),
-                    ),
+                div()
+                    .px(px(8.))
+                    .py(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgb(pal.bg_surface_2))
+                    .border_1()
+                    .border_color(rgb(pal.border_strong))
+                    .font_family(FONT_MONO)
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(pal.text_primary))
+                    .child(code.clone()),
             );
-            if matches!(self.action, Action::Pair(_)) {
-                card = card.child(
-                    div()
-                        .p(px(10.))
-                        .rounded(px(6.))
-                        .bg(rgb(BG_SURFACE_2))
-                        .font_family(FONT_MONO)
-                        .text_size(px(11.))
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(format!(
-                            "CLI 登记：raydesk-host pair --server {server_url} --name <本机名>"
-                        )),
-                );
-            }
         }
 
         if !status.is_empty() {
@@ -1616,28 +1747,34 @@ impl Dialog {
                 div()
                     .id("modal-alert")
                     .role(Role::Alert)
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(6.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(px(5.))
                     .bg(rgb(if copied {
-                        STATUS_ONLINE_BG
+                        pal.status_online_bg
                     } else {
-                        STATUS_DANGER_BG
+                        pal.danger_ghost_bg
                     }))
-                    .text_size(px(12.))
-                    .text_color(rgb(if copied {
-                        STATUS_ONLINE
+                    .border_1()
+                    .border_color(rgb(if copied {
+                        pal.status_online_border
                     } else {
-                        STATUS_DANGER_TEXT
+                        pal.danger_ghost_border
+                    }))
+                    .text_size(px(11.5))
+                    .text_color(rgb(if copied {
+                        pal.status_online_fg
+                    } else {
+                        pal.danger_ghost_fg
                     }))
                     .child(status.to_owned()),
             );
         }
 
         let buttons = row()
-            .h(px(38.))
+            .h(px(26.))
             .justify_end()
-            .gap(px(10.))
+            .gap(px(6.))
             .child(
                 studio_button(
                     "dismiss",
@@ -1651,20 +1788,20 @@ impl Dialog {
                     cx,
                     Desk::dismiss,
                 )
-                .w(px(76.))
-                .h(px(38.)),
+                .w(px(56.))
+                .h(px(26.)),
             )
             .child(if self.code.is_some() {
                 studio_button(
                     "copy",
-                    "复制凭证",
+                    "复制",
                     Some("icon/clipboard.svg"),
                     BtnKind::Primary,
                     cx,
                     Desk::copy_code,
                 )
-                .w(px(108.))
-                .h(px(38.))
+                .w(px(68.))
+                .h(px(26.))
             } else {
                 studio_button(
                     "submit",
@@ -1678,8 +1815,8 @@ impl Dialog {
                     cx,
                     Desk::submit,
                 )
-                .w(px(104.))
-                .h(px(38.))
+                .w(px(64.))
+                .h(px(26.))
             });
 
         div()
@@ -1692,7 +1829,7 @@ impl Dialog {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(BG_SCRIM))
+            .bg(rgba(pal.bg_scrim))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| {
@@ -1738,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn command_palette_matches_machines_across_organizations_and_filters_owner_actions() {
+    fn command_palette_matches_machines_org_switches_theme_and_owner_actions() {
         let profile = Profile {
             id: 10,
             name: "alice".into(),
@@ -1774,7 +1911,12 @@ mod tests {
         assert!(
             member_all
                 .iter()
-                .any(|i| matches!(i, PaletteItem::CreateOrg))
+                .any(|i| matches!(i, PaletteItem::ToggleTheme))
+        );
+        assert!(
+            member_all
+                .iter()
+                .any(|i| matches!(i, PaletteItem::SwitchOrg { org_index: 1, .. }))
         );
 
         let owner_all = palette_entries(&profile, 1, "");

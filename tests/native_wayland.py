@@ -55,9 +55,9 @@ def clipboard(work):
         image=np.asarray(screen())[:,:,:3]
         return int(((image[:,:,0]>170)&(image[:,:,1]<90)&(image[:,:,2]<90)).sum())
     original=red_area()
-    click(167)
+    click(116)
     wait_for(lambda:original*.2 < red_area() < original*.88)
-    click(167)
+    click(116)
     wait_for(lambda:red_area()>.96*original)
     xdo("mousemove",520,374,"click",1)
     wait_for(lambda:pixel(1))
@@ -67,7 +67,7 @@ def clipboard(work):
     text = "Wayland 主控输入".encode()
     sp.run(["wl-copy","--type","text/plain;charset=utf-8"], input=text, check=True, timeout=4)
     wait_for(lambda: text in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
-    click(355)
+    click(257)
     def pasted():
         return text in sp.run(["xclip", "-display", ":91", "-selection", "clipboard", "-o"],
                               capture_output=True, timeout=2).stdout
@@ -78,19 +78,19 @@ def clipboard(work):
     reply = "远端正在回复".encode()
     sp.run(["xclip", "-display", ":91", "-selection", "clipboard", "-in"],
            input=reply, stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
-    click(253)
+    click(181)
     wait_for(lambda: reply in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
     png = BytesIO()
     Image.new("RGB", (50, 28), (168, 82, 43)).save(png, "PNG")
     sp.run(["wl-copy", "--type", "image/png"], input=png.getvalue(), check=True)
-    click(355)
+    click(257)
     def same_image():
         reply = sp.run(["xclip", "-display", ":91", "-selection", "clipboard", "-t", "image/png", "-o"],
                        capture_output=True, timeout=2)
         return reply.stdout and Image.open(BytesIO(reply.stdout)).getpixel((4, 7))[:3] == (168, 82, 43)
     wait_for(same_image)
     sp.run(["wl-copy","--type","text/plain"],input=b"clear",check=True)
-    click(253)
+    click(181)
     def local_png():
         data=sp.run(["wl-paste","-t","image/png"],capture_output=True,timeout=2).stdout
         return data and Image.open(BytesIO(data)).getpixel((4,7))[:3]==(168,82,43)
@@ -98,7 +98,7 @@ def clipboard(work):
     local=work/"发送到 X11.txt"
     local.write_bytes(b"from-wayland"*5000)
     sp.run(["wl-copy","--type","text/uri-list"],input=(local.as_uri()+"\r\n").encode(),check=True)
-    click(355)
+    click(257)
     dest=work/"inbox"/local.name
     wait_for(dest.exists)
     assert dest.read_bytes()==local.read_bytes()
@@ -106,7 +106,7 @@ def clipboard(work):
     item.write_bytes(b"cross-desktop" * 2048)
     sp.run(["xclip", "-display", ":91", "-selection", "clipboard", "-t", "text/uri-list", "-in"],
            input=(item.as_uri()+"\r\n").encode(), stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
-    click(253)
+    click(181)
     dest = work / "Raydesk" / item.name
     wait_for(lambda: dest.as_uri().encode() in sp.run(["wl-paste", "-t", "text/uri-list"],
                                                      capture_output=True, timeout=2).stdout)
@@ -118,7 +118,7 @@ def exercise(app, work):
     assert "DISPLAY" not in os.environ
     from Xlib.display import Display
     d = Display(os.environ["OUTER_DISPLAY"])
-    wid = next(w.id for w in d.screen().root.query_tree().children if w.get_geometry().width >= 1040)
+    wid = next(w.id for w in d.screen().root.query_tree().children if w.get_geometry().width >= 780)
     d.close()
     xdo("windowfocus", "--sync", wid)
     print(xdo("getwindowgeometry", wid))
@@ -159,7 +159,7 @@ def exercise(app, work):
         xdo("key","ctrl+shift+F12" if desktop == "GNOME" else "ctrl+alt+Escape")
         def hub_returned():
             rgb = screen().getpixel((352,320))[:3]
-            return rgb[0] < 55 and rgb[2] >= rgb[0]
+            return (rgb[0] > 220 and rgb[1] > 220 and rgb[2] > 220) or (rgb[0] < 55 and rgb[2] >= rgb[0])
         wait_for(hub_returned,3)
         try:
             wait_for(lambda:buffers()==0,3)

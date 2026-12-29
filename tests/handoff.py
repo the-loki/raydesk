@@ -61,17 +61,17 @@ def resume(url, work, note, desktop):
     local = ":92"
     original = os.environ.copy()
     try:
-        with process("Xvfb",local,"-screen","0","1572x936x24","-nolisten","tcp"):
+        with process("Xvfb",local,"-screen","0","1572x926x24","-nolisten","tcp"):
             wait_for(lambda:Path("/tmp/.X11-unix/X92").exists())
             os.environ.update(DISPLAY=local, VK_ICD_FILENAMES="/dev/null", EXPECT_XSHM="pixmap",
                               XDG_CONFIG_HOME=str(profile/"config"), XDG_CACHE_HOME=str(profile/"cache"))
             with login(profile,url,connect=False) as wid:
-                xdo("windowmove",wid,0,0,"windowsize","--sync",wid,1572,936)
+                xdo("windowmove",wid,0,0,"windowsize","--sync",wid,1572,926)
                 xdo("key","Return")
                 wait_for(lambda:"X11 direct decode 1280x900" in (profile/"viewer.log").read_text(),15)
-                xdo("mousemove","--window",wid,1363,18,"click",1)
+                xdo("mousemove","--window",wid,1422,13,"click",1)
                 time.sleep(1)
-                xdo("mousemove","--window",wid,1505,248,"click",1)
+                xdo("mousemove","--window",wid,1526,126,"click",1)
                 received = profile/"Raydesk"/name
                 wait_for(received.exists)
                 assert received.read_bytes()==notes.encode()

@@ -129,13 +129,13 @@ def desktop_sessions(work,url):
     def session(n):
         started = time.monotonic()
         if "--relay" in sys.argv:
-            xdo("mousemove","--sync","--window",wid,718,116,"click",1)
+            xdo("mousemove","--sync","--window",wid,746,80,"click",1)
         else:
             xdo("key","Return")
         try:
             first_picture(0 if n else 2)
             first_ms = round(1000*(time.monotonic()-started),2)
-            xdo("mousemove","--window",wid,400,336,"click",1)
+            xdo("mousemove","--window",wid,400,326,"click",1)
             wait_for(lambda:pixel(1))
         except TimeoutError:
             screenshot("reconnect-failed")
@@ -150,7 +150,7 @@ def desktop_sessions(work,url):
             if window.query_tree().children:
                 return False
             bgr = window.get_image(400,350,1,1,X.ZPixmap,0xffffffff).data[:3]
-            return bgr[2] < 60 and bgr[0] >= bgr[2]
+            return (bgr[0] >= 225 and bgr[1] >= 225 and bgr[2] >= 225) or (bgr[2] < 60 and bgr[0] >= bgr[2])
         wait_for(devices_visible,1)
         return first_ms
 
@@ -165,7 +165,7 @@ def desktop_sessions(work,url):
         # The saved device is offline at login. Start it just before pressing Enter,
         # before the next background poll can refresh the list.
         with process(sys.executable,"tests/surface.py",env=env), login(work,url,connect=False) as wid:
-            xdo("windowsize","--sync",wid,800,636)
+            xdo("windowsize","--sync",wid,800,626)
             display=Display()
             window=display.create_resource_object('window',int(wid))
             pid,=named("raydesk")

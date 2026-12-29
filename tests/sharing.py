@@ -1,7 +1,6 @@
 """Start a GPUI host from a private home and connect from a headless browser."""
 from pathlib import Path
 import json
-import os
 import tempfile
 import time
 from browser import BIN, ART, expect, process, server, sync_playwright, wait_for
@@ -34,7 +33,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             wid = wait_for(visible, 20)
             xdo("windowfocus", "--sync", wid)
             time.sleep(1.2)
-            click(962, 28)
+            click(727, 16)
 
         def aux_window(title, expected_size=None):
             from Xlib import X
@@ -78,13 +77,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert json.loads(machine.read_text())["enrollment"]["id"] == 1
             assert machine.stat().st_mode & 0o077 == 0
             print("GPUI enrolled the local desktop.")
-            click(660, 304)
+            click(497, 171)
             screenshot("high-rate")
             xdo("key", "Return")
-            wait_for(lambda: aux_window("Raydesk 共享", (388, 58)), 5)
+            wait_for(lambda: aux_window("Raydesk 共享", (276, 36)), 5)
             expect(connect).to_be_enabled(timeout=10000)
             connect.click()
-            consent_wid = wait_for(lambda: aux_window("Raydesk 授权", (408, 264)), 5)
+            consent_wid = wait_for(lambda: aux_window("Raydesk 授权", (308, 172)), 5)
             time.sleep(.4)
             screenshot("request")
             assert page.locator("video").evaluate("v=>v.videoWidth") == 0
@@ -97,7 +96,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             connect.click()
             consent_wid = wait_for(lambda: aux_window("Raydesk 授权"), 5)
             time.sleep(.4)
-            xdo("mousemove", "--window", consent_wid, 299, 225, "click", 1)
+            xdo("mousemove", "--window", consent_wid, 227, 147, "click", 1)
             wait_for(lambda: not aux_window("Raydesk 授权"), 4)
             page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
             assert "1152x800 120fps" in host_log.read_text(), "High frame rate was not applied"
@@ -111,7 +110,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as p:
             window(p)
             screenshot("remembered")
-            click(520, 364)
+            click(390, 208)
             xdo("key", "Return")
             connect.click(timeout=12000)
             page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
@@ -122,9 +121,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             xdo("key", "Escape")
             print("Saved pairing and explicit unattended mode passed.")
             time.sleep(.3)
-            click(520, 481)
+            click(390, 284)
             screenshot("unpair")
-            click(520, 340)
+            click(390, 203)
             wait_for(lambda: not machine.exists(), 4)
             expect(page.get_by_text("Study",exact=True)).to_have_count(0,timeout=8000)
             print("Unpair removed the device from the server and local disk.")

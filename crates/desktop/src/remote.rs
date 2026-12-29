@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 #[cfg(target_os = "linux")]
 use {bytes::Bytes, raydesk_client::codec::DisplayBuffer};
 
-pub(crate) const BAR_HEIGHT: f32 = 36.0;
+pub(crate) const BAR_HEIGHT: f32 = 26.0;
 
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -104,6 +104,7 @@ impl Desk {
         }
         self.dialog = None;
         self.palette = None;
+        self.org_menu = false;
         #[cfg(target_os = "linux")]
         if self.video.is_none() {
             self.video = self
@@ -199,11 +200,7 @@ impl Desk {
                                 upload,
                             } => {
                                 let pct = u128::from(transferred) * 100 / u128::from(total.max(1));
-                                let verb = if upload {
-                                    "正在上传"
-                                } else {
-                                    "正在下载"
-                                };
+                                let verb = if upload { "上传" } else { "下载" };
                                 r.progress = Some(TransferProgress {
                                     name,
                                     transferred,
@@ -221,7 +218,7 @@ impl Desk {
                             }
                             Event::Items(items) => {
                                 r.items = items;
-                                if r.message() == Some("正在处理…") {
+                                if r.message() == Some("处理中…") {
                                     r.status = None
                                 }
                             }
@@ -236,8 +233,6 @@ impl Desk {
                 {
                     break;
                 }
-                // A frame can arrive while a slow display is still presenting
-                // the previous one. Let the window process input before the next.
                 if !view.events.is_empty() {
                     tokio::task::yield_now().await;
                 }
@@ -300,7 +295,7 @@ impl Desk {
             if let Some(old) = r.image.take() {
                 cx.drop_image(old, Some(w))
             }
-            self.status = "控制会话已断开".into();
+            self.status.clear();
             self.focus.focus(w, cx);
             cx.notify();
         }
@@ -327,7 +322,7 @@ impl Desk {
             _ => {
                 let _ = this.update(cx, |s, cx| {
                     if let Some(r) = &mut s.remote {
-                        r.notice("打开文件选择器失败，可直接拖放文件到画面".into());
+                        r.notice("无法打开文件选择器".into());
                         cx.notify()
                     }
                 });
@@ -377,7 +372,7 @@ impl Remote {
         }
         let needed = 1 + codes.len() * 2;
         let Ok(mut slots) = self.input.try_reserve_many(needed) else {
-            self.notice("输入队列繁忙".into());
+            self.notice("队列繁忙".into());
             return;
         };
         if let Some(slot) = slots.next() {
@@ -540,47 +535,52 @@ impl Remote {
             return;
         }
         self.notice(if self.files.try_send(op).is_ok() {
-            "正在处理…".into()
+            "处理中…".into()
         } else {
             "传输队列已满".into()
         });
     }
 
-    fn floating_drawer(&self, full: bool, cx: &Context<Desk>) -> Stateful<Div> {
+    fn floating_drawer(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
         let inbox_dir = HostOptions::default().inbox;
         let reveal_dir = inbox_dir.clone();
-        let top_px = if full { 56.0 } else { 44.0 };
-        let mut list = col().id("inbox").flex_1().gap(px(8.)).overflow_y_scroll();
+        let top_px = if full { 38.0 } else { 32.0 };
+        let hover_close = pal.bg_surface_2_hover;
+        let mut list = col().id("inbox").flex_1().gap(px(5.)).overflow_y_scroll();
         for (i, file) in self.items.iter().enumerate() {
             let name = file.name.clone();
             let short = format_bytes(file.size);
             list = list.child(
                 row()
-                    .h(px(48.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgb(BG_SURFACE_2))
+                    .h(px(30.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .bg(rgb(pal.bg_surface_2))
                     .border_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .border_color(rgb(pal.border_subtle))
                     .justify_between()
+                    .gap(px(6.))
                     .child(
-                        col()
+                        row()
                             .min_w_0()
                             .flex_1()
-                            .gap(px(2.))
+                            .gap(px(5.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(pal.text_primary))
                                     .truncate()
                                     .child(name.clone()),
                             )
                             .child(
                                 div()
+                                    .flex_none()
                                     .font_family(FONT_MONO)
-                                    .text_size(px(11.))
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(pal.text_muted))
                                     .child(short),
                             ),
                     )
@@ -597,8 +597,11 @@ impl Remote {
                                 }
                             },
                         )
-                        .w(px(58.))
-                        .h(px(28.)),
+                        .w(px(42.))
+                        .h(px(20.))
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .text_size(px(10.5)),
                     ),
             );
         }
@@ -608,117 +611,97 @@ impl Remote {
             .occlude()
             .absolute()
             .top(px(top_px))
-            .right(px(12.))
-            .bottom(px(12.))
-            .w(px(340.))
-            .p(px(16.))
-            .gap(px(12.))
-            .rounded(px(14.))
-            .bg(rgb(BG_HUD_SOLID))
+            .right(px(8.))
+            .bottom(px(8.))
+            .w(px(268.))
+            .p(px(10.))
+            .gap(px(8.))
+            .rounded(px(9.))
+            .bg(rgb(pal.bg_hud_solid))
             .border_1()
-            .border_color(rgb(BORDER_HUD))
-            .shadow(hud_shadow())
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode))
             .child(
                 row()
-                    .h(px(28.))
+                    .h(px(20.))
                     .justify_between()
                     .child(
                         row()
-                            .gap(px(8.))
-                            .child(icon("icon/folder.svg", 16., ACCENT_HOVER))
+                            .gap(px(6.))
+                            .child(icon("icon/folder.svg", 13., pal.accent_primary))
                             .child(
                                 div()
-                                    .text_size(px(15.))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(pal.text_primary))
                                     .child("文件与收件箱"),
                             ),
                     )
                     .child(
-                        div()
-                            .id("close-drawer")
-                            .role(Role::Button)
-                            .aria_label("关闭文件面板")
-                            .size(px(28.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BG_SURFACE_2)))
-                            .child(icon("icon/close.svg", 14., TEXT_SECONDARY))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(r) = &mut s.remote {
-                                    r.panel = false;
-                                }
-                                cx.notify();
-                            })),
+                        row()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .id("list")
+                                    .role(Role::Button)
+                                    .aria_label("刷新收件箱")
+                                    .size(px(20.))
+                                    .rounded(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(hover_close)))
+                                    .child(icon("icon/refresh.svg", 11.5, pal.text_secondary))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        if let Some(r) = &mut s.remote {
+                                            r.request(Transfer::List);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("close-drawer")
+                                    .role(Role::Button)
+                                    .aria_label("关闭文件面板")
+                                    .size(px(20.))
+                                    .rounded(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(hover_close)))
+                                    .child(icon("icon/close.svg", 11.5, pal.text_secondary))
+                                    .on_click(cx.listener(|s, _, _, cx| {
+                                        if let Some(r) = &mut s.remote {
+                                            r.panel = false;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .child(
-                col()
-                    .h(px(76.))
-                    .p(px(10.))
-                    .rounded(px(9.))
-                    .bg(rgb(BG_SURFACE_1))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rgb(BORDER_HUD))
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("拖放本机文件至画面，或点击选择发送"),
-                    )
-                    .child(
-                        studio_button(
-                            "upload",
-                            "选择本机文件",
-                            Some("icon/upload.svg"),
-                            BtnKind::Primary,
-                            cx,
-                            Desk::upload,
-                        )
-                        .w_full()
-                        .h(px(32.)),
-                    ),
+                studio_button(
+                    "upload",
+                    "选择本机文件",
+                    Some("icon/upload.svg"),
+                    BtnKind::Primary,
+                    cx,
+                    Desk::upload,
+                )
+                .w_full()
+                .h(px(24.)),
             )
-            .child(
-                row()
-                    .h(px(28.))
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child("远端收件箱"),
-                    )
-                    .child(
-                        studio_button(
-                            "list",
-                            "刷新",
-                            Some("icon/refresh.svg"),
-                            BtnKind::Secondary,
-                            cx,
-                            |s, _, _| {
-                                if let Some(r) = &mut s.remote {
-                                    r.request(Transfer::List)
-                                }
-                            },
-                        )
-                        .h(px(28.)),
-                    ),
-            )
+            .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
             .when(self.items.is_empty(), |el| {
                 el.child(
                     div()
-                        .py(px(16.))
-                        .text_size(px(12.))
-                        .text_color(rgb(TEXT_MUTED))
-                        .child("远端收件箱暂无文件"),
+                        .py(px(10.))
+                        .text_size(px(11.))
+                        .text_color(rgb(pal.text_muted))
+                        .child("收件箱为空"),
                 )
             })
             .child(list)
@@ -726,12 +709,12 @@ impl Remote {
                 let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0., 1.);
                 el.child(
                     col()
-                        .gap(px(5.))
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .bg(rgb(BG_SURFACE_1))
+                        .gap(px(4.))
+                        .p(px(7.))
+                        .rounded(px(6.))
+                        .bg(rgb(pal.bg_surface_2))
                         .border_1()
-                        .border_color(rgb(BORDER_SUBTLE))
+                        .border_color(rgb(pal.border_subtle))
                         .child(
                             row()
                                 .justify_between()
@@ -739,52 +722,53 @@ impl Remote {
                                     div()
                                         .min_w_0()
                                         .flex_1()
-                                        .text_size(px(12.))
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(pal.text_primary))
                                         .truncate()
                                         .child(format!(
-                                            "{} · {}",
-                                            if prog.upload { "上传" } else { "下载" },
+                                            "{} {}",
+                                            if prog.upload { "↑" } else { "↓" },
                                             prog.name
                                         )),
                                 )
                                 .child(
                                     div()
                                         .font_family(FONT_MONO)
-                                        .text_size(px(11.))
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child(format!(
-                                            "{} / {}",
-                                            format_bytes(prog.transferred),
-                                            format_bytes(prog.total)
-                                        )),
+                                        .text_size(px(10.))
+                                        .text_color(rgb(pal.text_secondary))
+                                        .child(format_bytes(prog.transferred)),
                                 ),
                         )
                         .child(
                             div()
                                 .w_full()
-                                .h(px(5.))
+                                .h(px(4.))
                                 .rounded_full()
-                                .bg(rgb(BG_SURFACE_2))
+                                .bg(rgb(pal.border_subtle))
                                 .overflow_hidden()
-                                .child(div().w(relative(ratio)).h_full().bg(rgb(ACCENT_PRIMARY))),
+                                .child(
+                                    div()
+                                        .w(relative(ratio))
+                                        .h_full()
+                                        .bg(rgb(pal.accent_primary)),
+                                ),
                         ),
                 )
             })
             .child(
                 row()
-                    .pt(px(8.))
+                    .pt(px(6.))
                     .border_t_1()
-                    .border_color(rgb(BORDER_SUBTLE))
+                    .border_color(rgb(pal.border_subtle))
                     .justify_between()
-                    .gap(px(8.))
+                    .gap(px(6.))
                     .child(
                         div()
                             .min_w_0()
                             .flex_1()
                             .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(TEXT_MUTED))
+                            .text_size(px(10.))
+                            .text_color(rgb(pal.text_muted))
                             .truncate()
                             .child(inbox_dir.display().to_string()),
                     )
@@ -799,28 +783,31 @@ impl Remote {
                                 cx.reveal_path(&reveal_dir);
                             },
                         )
-                        .h(px(28.)),
+                        .h(px(22.))
+                        .px(px(7.))
+                        .text_size(px(10.5)),
                     ),
             )
     }
 
-    fn telemetry_popover(&self, full: bool, cx: &Context<Desk>) -> Stateful<Div> {
-        let top_px = if full { 56.0 } else { 44.0 };
+    fn telemetry_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
+        let top_px = if full { 38.0 } else { 30.0 };
+        let hover_close = pal.bg_surface_2_hover;
         let metric_row = |k: &'static str, v: String| {
             row()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(rgb(TEXT_SECONDARY))
+                        .text_size(px(11.))
+                        .text_color(rgb(pal.text_secondary))
                         .child(k),
                 )
                 .child(
                     div()
                         .font_family(FONT_MONO)
-                        .text_size(px(12.))
+                        .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
+                        .text_color(rgb(pal.text_primary))
                         .child(v),
                 )
         };
@@ -829,28 +816,29 @@ impl Remote {
             .occlude()
             .absolute()
             .top(px(top_px))
-            .left(px(12.))
-            .w(px(296.))
-            .p(px(14.))
-            .gap(px(10.))
-            .rounded(px(12.))
-            .bg(rgb(BG_HUD_SOLID))
+            .left(px(8.))
+            .w(px(228.))
+            .p(px(10.))
+            .gap(px(6.))
+            .rounded(px(9.))
+            .bg(rgb(pal.bg_hud_solid))
             .border_1()
-            .border_color(rgb(BORDER_HUD))
-            .shadow(hud_shadow())
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode))
             .child(
                 row()
+                    .h(px(18.))
                     .justify_between()
                     .child(
                         row()
-                            .gap(px(7.))
-                            .child(icon("icon/gauge.svg", 15., ACCENT_HOVER))
+                            .gap(px(5.))
+                            .child(icon("icon/gauge.svg", 13., pal.accent_primary))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child("链路与媒体实时遥测"),
+                                    .text_color(rgb(pal.text_primary))
+                                    .child("实时遥测"),
                             ),
                     )
                     .child(
@@ -858,14 +846,14 @@ impl Remote {
                             .id("close-telemetry")
                             .role(Role::Button)
                             .aria_label("关闭遥测卡片")
-                            .size(px(24.))
-                            .rounded(px(5.))
+                            .size(px(18.))
+                            .rounded(px(4.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BG_SURFACE_2)))
-                            .child(icon("icon/close.svg", 12., TEXT_SECONDARY))
+                            .hover(move |s| s.bg(rgb(hover_close)))
+                            .child(icon("icon/close.svg", 11., pal.text_secondary))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if let Some(r) = &mut s.remote {
                                     r.popover = None;
@@ -874,37 +862,35 @@ impl Remote {
                             })),
                     ),
             )
-            .child(div().w_full().h(px(1.)).bg(rgb(BORDER_SUBTLE)))
+            .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
             .child(metric_row(
                 "传输路径",
                 if self.relay {
-                    "TURN 中继转发".into()
+                    "TURN 中继".into()
                 } else {
-                    "ICE 点对点直连".into()
+                    "ICE 直连".into()
                 },
             ))
             .child(metric_row(
-                "远端分辨率",
-                format!("{} × {}", self.dimensions.0, self.dimensions.1),
+                "分辨率",
+                format!("{}×{}", self.dimensions.0, self.dimensions.1),
             ))
             .child(metric_row("实时帧率", format!("{} FPS", self.fps)))
             .child(metric_row(
-                "解码器后端",
+                "解码后端",
                 if self.decoder.is_empty() {
                     "—".into()
                 } else {
                     self.decoder.into()
                 },
             ))
-            .child(metric_row(
-                "单帧解码耗时",
-                format!("{:.2} ms", self.decode_ms),
-            ))
-            .child(metric_row("实时媒体码率", format_mbps(self.bitrate_kbps)))
+            .child(metric_row("解码耗时", format!("{:.2} ms", self.decode_ms)))
+            .child(metric_row("媒体码率", format_mbps(self.bitrate_kbps)))
     }
 
-    fn keys_popover(&self, full: bool, cx: &Context<Desk>) -> Stateful<Div> {
-        let top_px = if full { 56.0 } else { 44.0 };
+    fn keys_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
+        let top_px = if full { 38.0 } else { 30.0 };
+        let hover_bg = pal.bg_surface_2_hover;
         let combos: &[(&'static str, &'static str, &'static [&'static str])] = &[
             (
                 "key-cad",
@@ -920,24 +906,15 @@ impl Remote {
             .occlude()
             .absolute()
             .top(px(top_px))
-            .right(px(280.))
-            .w(px(220.))
-            .p(px(10.))
-            .gap(px(4.))
-            .rounded(px(12.))
-            .bg(rgb(BG_HUD_SOLID))
+            .right(px(210.))
+            .w(px(186.))
+            .p(px(6.))
+            .gap(px(2.))
+            .rounded(px(9.))
+            .bg(rgb(pal.bg_hud_solid))
             .border_1()
-            .border_color(rgb(BORDER_HUD))
-            .shadow(hud_shadow())
-            .child(
-                div()
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT_MUTED))
-                    .child("注入远端特殊按键"),
-            );
+            .border_color(rgb(pal.border_strong))
+            .shadow(hud_shadow_for(pal.mode));
 
         for &(id, title, seq) in combos {
             card = card.child(
@@ -945,22 +922,22 @@ impl Remote {
                     .id(id)
                     .role(Role::MenuItem)
                     .aria_label(title)
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(7.))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(5.))
                     .flex()
                     .items_center()
                     .justify_between()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(BG_SURFACE_2)))
+                    .hover(move |s| s.bg(rgb(hover_bg)))
                     .child(
                         div()
                             .font_family(FONT_MONO)
-                            .text_size(px(12.))
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.text_primary))
                             .child(title),
                     )
-                    .child(icon("icon/keyboard.svg", 13., TEXT_MUTED))
+                    .child(icon("icon/keyboard.svg", 11.5, pal.text_muted))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(r) = &mut s.remote {
                             r.send_combo(seq, title);
@@ -1014,50 +991,84 @@ impl Remote {
         })
     }
 
-    fn hud_controls(&self, full: bool, cx: &Context<Desk>) -> Div {
+    fn hud_controls(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Div {
         let hud_btn =
             |id: &'static str,
              text: &'static str,
+             aria: &'static str,
              ic: &'static str,
              width_px: f32,
              active: bool,
              action: fn(&mut Desk, &mut Window, &mut Context<Desk>)| {
+                let bg_col = if active {
+                    pal.accent_primary
+                } else {
+                    pal.bg_surface_2
+                };
+                let hover_col = if active {
+                    pal.accent_hover
+                } else {
+                    pal.bg_surface_2_hover
+                };
+                let fg_col = if active {
+                    pal.text_on_accent
+                } else {
+                    pal.text_primary
+                };
+                let border_col = if active {
+                    pal.accent_hover
+                } else {
+                    pal.border_subtle
+                };
                 div()
                     .id(id)
                     .role(Role::Button)
-                    .aria_label(text)
+                    .aria_label(aria)
                     .w(px(width_px))
-                    .h(px(26.))
-                    .rounded(px(6.))
+                    .h(px(20.))
+                    .rounded(px(4.))
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .gap(px(4.))
+                    .gap(px(3.))
                     .cursor_pointer()
-                    .bg(rgb(if active { ACCENT_PRIMARY } else { BG_SURFACE_2 }))
+                    .bg(rgb(bg_col))
                     .border_1()
-                    .border_color(rgb(if active { ACCENT_HOVER } else { BORDER_SUBTLE }))
-                    .text_size(px(12.))
+                    .border_color(rgb(border_col))
+                    .text_size(px(11.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .hover(move |s| s.bg(rgb(if active { ACCENT_HOVER } else { BG_SURFACE_3 })))
-                    .child(icon(ic, 12., TEXT_PRIMARY))
-                    .child(text)
+                    .text_color(rgb(fg_col))
+                    .hover(move |s| s.bg(rgb(hover_col)))
+                    .child(icon(ic, 11.5, fg_col))
+                    .when(!text.is_empty(), |el| el.child(text))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         action(s, w, cx);
                         cx.notify();
                     }))
             };
 
+        let danger_hover = pal.danger_solid_hover;
         row()
             .flex_none()
-            .gap(px(6.))
+            .gap(px(4.))
+            .child(hud_btn(
+                "session-theme",
+                "",
+                "切换主题",
+                pal.mode.toggle_icon(),
+                22.,
+                false,
+                |_, _, cx| {
+                    toggle_theme(cx);
+                },
+            ))
             .child(hud_btn(
                 "keys",
                 "按键",
+                "按键",
                 "icon/keyboard.svg",
-                64.,
+                50.,
                 self.popover == Some(Popover::Keys),
                 |s, _, _| {
                     if let Some(r) = &mut s.remote {
@@ -1071,17 +1082,19 @@ impl Remote {
             ))
             .child(hud_btn(
                 "push",
+                "发剪贴板",
                 "发送剪贴板",
                 "icon/upload.svg",
-                96.,
+                72.,
                 false,
                 |s, _, _| s.push_clipboard(false),
             ))
             .child(hud_btn(
                 "pull",
+                "取剪贴板",
                 "获取剪贴板",
                 "icon/download.svg",
-                96.,
+                72.,
                 false,
                 |s, _, _| {
                     if let Some(r) = &mut s.remote {
@@ -1092,8 +1105,9 @@ impl Remote {
             .child(hud_btn(
                 "files",
                 "文件",
+                "文件",
                 "icon/folder.svg",
-                64.,
+                50.,
                 self.panel,
                 |s, _, _| {
                     if let Some(r) = &mut s.remote {
@@ -1106,37 +1120,38 @@ impl Remote {
             ))
             .child(hud_btn(
                 "full",
+                if full { "退出" } else { "全屏" },
                 if full { "退出全屏" } else { "全屏" },
                 if full {
                     "icon/minimize.svg"
                 } else {
                     "icon/maximize.svg"
                 },
-                84.,
+                52.,
                 false,
                 |_, w, _| w.toggle_fullscreen(),
             ))
-            .child(div().w(px(1.)).h(px(16.)).bg(rgb(BORDER_SUBTLE)))
+            .child(div().w(px(1.)).h(px(12.)).bg(rgb(pal.border_subtle)))
             .child(
                 div()
                     .id("close")
                     .role(Role::Button)
                     .aria_label("断开")
-                    .w(px(64.))
-                    .h(px(26.))
-                    .rounded(px(6.))
+                    .w(px(52.))
+                    .h(px(20.))
+                    .rounded(px(4.))
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .gap(px(4.))
+                    .gap(px(3.))
                     .cursor_pointer()
                     .bg(rgb(STATUS_DANGER))
-                    .text_size(px(12.))
+                    .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .hover(|s| s.bg(rgb(STATUS_DANGER_HOVER)))
-                    .child(icon("icon/power.svg", 12., TEXT_PRIMARY))
+                    .text_color(rgb(pal.text_on_accent))
+                    .hover(move |s| s.bg(rgb(danger_hover)))
+                    .child(icon("icon/power.svg", 11.5, pal.text_on_accent))
                     .child("断开")
                     .on_click(cx.listener(|s, _, w, cx| {
                         s.disconnect(w, cx);
@@ -1144,7 +1159,7 @@ impl Remote {
             )
     }
 
-    fn hud_status_left(&self, message: Option<&str>, cx: &Context<Desk>) -> Div {
+    fn hud_status_left(&self, message: Option<&str>, pal: &Palette, cx: &Context<Desk>) -> Div {
         let telemetry = format_telemetry(
             self.ready,
             self.relay,
@@ -1154,26 +1169,27 @@ impl Remote {
             self.decoder,
         );
         let dot_color = if !self.ready {
-            TEXT_MUTED
+            pal.text_muted
         } else if self.relay {
-            STATUS_WARNING
+            pal.status_warn_fg
         } else {
-            STATUS_ONLINE
+            pal.status_online_fg
         };
         let diag_open = self.popover == Some(Popover::Telemetry);
+        let chip_hover = pal.bg_surface_2_hover;
 
         row()
             .min_w_0()
             .flex_1()
             .overflow_hidden()
-            .gap(px(8.))
-            .child(icon("icon/logo.svg", 15., ACCENT_HOVER))
+            .gap(px(6.))
+            .child(icon("icon/logo.svg", 13., pal.accent_primary))
             .child(
                 div()
-                    .max_w(px(140.))
-                    .text_size(px(13.))
+                    .max_w(px(108.))
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT_PRIMARY))
+                    .text_color(rgb(pal.text_primary))
                     .truncate()
                     .child(self.name.clone()),
             )
@@ -1181,26 +1197,26 @@ impl Remote {
                 div()
                     .id("telemetry-chip")
                     .role(Role::Button)
-                    .aria_label("链路与媒体实时遥测")
-                    .h(px(24.))
-                    .px(px(8.))
+                    .aria_label("实时遥测")
+                    .h(px(19.))
+                    .px(px(7.))
                     .rounded_full()
                     .bg(rgb(if diag_open {
-                        BG_SURFACE_3
+                        pal.bg_surface_3
                     } else {
-                        BG_SURFACE_1
+                        pal.bg_surface_1
                     }))
                     .border_1()
                     .border_color(rgb(if diag_open {
-                        ACCENT_HOVER
+                        pal.accent_primary
                     } else {
-                        BORDER_SUBTLE
+                        pal.border_subtle
                     }))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(5.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(BG_SURFACE_2)))
+                    .hover(move |s| s.bg(rgb(chip_hover)))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(r) = &mut s.remote {
                             r.popover = if r.popover == Some(Popover::Telemetry) {
@@ -1211,12 +1227,12 @@ impl Remote {
                         }
                         cx.notify();
                     }))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(dot_color)))
+                    .child(div().size(px(5.)).rounded_full().bg(rgb(dot_color)))
                     .child(
                         div()
                             .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .text_size(px(10.5))
+                            .text_color(rgb(pal.text_secondary))
                             .truncate()
                             .child(telemetry),
                     ),
@@ -1224,16 +1240,16 @@ impl Remote {
             .when_some(message, |el, msg| {
                 el.child(
                     div()
-                        .h(px(22.))
-                        .px(px(8.))
+                        .h(px(18.))
+                        .px(px(6.))
                         .rounded_full()
-                        .bg(rgb(BG_SURFACE_2))
+                        .bg(rgb(pal.bg_surface_2))
                         .border_1()
-                        .border_color(rgb(BORDER_HUD))
+                        .border_color(rgb(pal.border_strong))
                         .flex()
                         .items_center()
-                        .text_size(px(11.))
-                        .text_color(rgb(TEXT_PRIMARY))
+                        .text_size(px(10.5))
+                        .text_color(rgb(pal.text_primary))
                         .truncate()
                         .child(msg.to_owned()),
                 )
@@ -1246,6 +1262,7 @@ impl Remote {
         cx: &Context<Desk>,
         #[cfg(target_os = "linux")] video: &mut Option<Box<dyn Output>>,
     ) -> Div {
+        let pal = palette(cx);
         let full = w.is_fullscreen();
         self.overlay &= full;
         let picture = self.ready && self.dimensions.0 > 0;
@@ -1273,17 +1290,18 @@ impl Remote {
             .w_full()
             .flex_none()
             .h(px(BAR_HEIGHT))
-            .pl(px(12.))
-            .pr(px(10.))
+            .pl(px(8.))
+            .pr(px(8.))
             .justify_between()
-            .gap(px(8.))
-            .bg(rgb(BG_APP))
+            .gap(px(6.))
+            .bg(rgb(pal.bg_rail))
             .border_b_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            .child(self.hud_status_left(message.as_deref(), cx))
-            .child(self.hud_controls(full, cx));
+            .border_color(rgb(pal.border_subtle))
+            .child(self.hud_status_left(message.as_deref(), &pal, cx))
+            .child(self.hud_controls(full, &pal, cx));
 
         let area = self.area(w);
+        let accent_border = pal.accent_primary;
         let canvas_el = div()
             .size_full()
             .flex()
@@ -1291,12 +1309,9 @@ impl Remote {
             .min_w_0()
             .items_center()
             .justify_center()
-            .bg(rgb(BG_CANVAS))
-            .drag_over::<ExternalPaths>(|style, _, _, _| {
-                style
-                    .border_2()
-                    .border_color(rgb(ACCENT_HOVER))
-                    .bg(rgb(0x0b1528))
+            .bg(rgb(pal.bg_canvas))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                style.border_2().border_color(rgb(accent_border))
             })
             .when(picture, |el| {
                 el.child(
@@ -1363,35 +1378,36 @@ impl Remote {
             .when(!picture, |el| {
                 el.child(
                     col()
-                        .p(px(24.))
-                        .rounded(px(14.))
-                        .bg(rgb(BG_SURFACE_1))
+                        .p(px(16.))
+                        .rounded(px(10.))
+                        .bg(rgb(pal.bg_hud_solid))
                         .border_1()
-                        .border_color(rgb(BORDER_HUD))
+                        .border_color(rgb(pal.border_strong))
+                        .shadow(hud_shadow_for(pal.mode))
                         .items_center()
-                        .gap(px(12.))
-                        .child(icon("icon/monitor.svg", 24., ACCENT_HOVER))
+                        .gap(px(10.))
+                        .child(icon("icon/monitor.svg", 18., pal.accent_primary))
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .text_color(rgb(pal.text_primary))
                                 .child(if self.ready {
-                                    "正在等待远端桌面首帧画面…"
+                                    "等待远端首帧…"
                                 } else {
-                                    "正在发起控制会话请求，请等待被控机授权…"
+                                    "等待被控机授权…"
                                 }),
                         )
                         .child(
                             studio_button(
                                 "cancel-session",
-                                "取消连接",
+                                "取消",
                                 None,
                                 BtnKind::Secondary,
                                 cx,
                                 Desk::disconnect,
                             )
-                            .h(px(32.)),
+                            .h(px(26.)),
                         ),
                 )
             })
@@ -1408,7 +1424,7 @@ impl Remote {
         let mut view = col()
             .size_full()
             .relative()
-            .bg(rgb(BG_CANVAS))
+            .bg(rgb(pal.bg_canvas))
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 if w.is_fullscreen()
                     && let Some(r) = &mut s.remote
@@ -1416,7 +1432,7 @@ impl Remote {
                     let near_top = e.position.y <= px(3.)
                         && (e.position.x - w.viewport_size().width * 0.5).abs() < px(180.);
                     let visible =
-                        (near_top && r.held == 0) || (r.overlay && e.position.y < px(64.));
+                        (near_top && r.held == 0) || (r.overlay && e.position.y < px(48.));
                     if r.overlay != visible {
                         r.overlay = visible;
                         cx.notify();
@@ -1434,7 +1450,7 @@ impl Remote {
             let capsule = div()
                 .id("fullscreen-capsule-wrap")
                 .absolute()
-                .top(px(8.))
+                .top(px(6.))
                 .left_0()
                 .w_full()
                 .flex()
@@ -1443,32 +1459,32 @@ impl Remote {
                     row()
                         .id("fullscreen-capsule")
                         .occlude()
-                        .w(px(860.))
-                        .h(px(40.))
-                        .px(px(14.))
+                        .w(px(680.))
+                        .h(px(28.))
+                        .px(px(10.))
                         .rounded_full()
-                        .bg(rgb(BG_HUD_SOLID))
+                        .bg(rgb(pal.bg_hud_solid))
                         .border_1()
-                        .border_color(rgb(BORDER_HUD))
-                        .shadow(hud_shadow())
+                        .border_color(rgb(pal.border_strong))
+                        .shadow(hud_shadow_for(pal.mode))
                         .justify_between()
-                        .gap(px(10.))
-                        .child(self.hud_status_left(message.as_deref(), cx))
-                        .child(self.hud_controls(true, cx)),
+                        .gap(px(8.))
+                        .child(self.hud_status_left(message.as_deref(), &pal, cx))
+                        .child(self.hud_controls(true, &pal, cx)),
                 );
             view = view.child(deferred(capsule).with_priority(60));
         }
 
         if let Some(pop) = self.popover {
             let pop_el = match pop {
-                Popover::Telemetry => self.telemetry_popover(full, cx),
-                Popover::Keys => self.keys_popover(full, cx),
+                Popover::Telemetry => self.telemetry_popover(full, &pal, cx),
+                Popover::Keys => self.keys_popover(full, &pal, cx),
             };
             view = view.child(deferred(pop_el).with_priority(55));
         }
 
         if self.panel {
-            view = view.child(deferred(self.floating_drawer(full, cx)).with_priority(50));
+            view = view.child(deferred(self.floating_drawer(full, &pal, cx)).with_priority(50));
         }
 
         view.when_some(message.filter(|_| full && !self.overlay), |el, text| {
@@ -1477,17 +1493,17 @@ impl Remote {
                     div()
                         .occlude()
                         .absolute()
-                        .bottom(px(16.))
-                        .left(px(16.))
+                        .bottom(px(12.))
+                        .left(px(12.))
                         .rounded_full()
-                        .bg(rgb(BG_HUD_SOLID))
+                        .bg(rgb(pal.bg_hud_solid))
                         .border_1()
-                        .border_color(rgb(BORDER_HUD))
-                        .shadow(hud_shadow())
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .text_size(px(12.))
-                        .px(px(14.))
-                        .py(px(7.))
+                        .border_color(rgb(pal.border_strong))
+                        .shadow(hud_shadow_for(pal.mode))
+                        .text_color(rgb(pal.text_primary))
+                        .text_size(px(11.))
+                        .px(px(10.))
+                        .py(px(5.))
                         .child(text),
                 )
                 .with_priority(45),
@@ -1558,7 +1574,12 @@ fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{allows_direct_surface, key_code, wheel_steps};
+    use super::{BAR_HEIGHT, allows_direct_surface, key_code, wheel_steps};
+
+    #[test]
+    fn session_bar_height_uses_featherweight_twenty_six_pixel_strip() {
+        assert_eq!(BAR_HEIGHT, 26.0);
+    }
 
     #[test]
     fn fine_scroll_accumulates_into_wheel_ticks() {
