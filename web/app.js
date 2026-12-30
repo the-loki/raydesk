@@ -18,7 +18,11 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
         throw error.name === 'TimeoutError' ? new Error('服务器没有响应，请检查网络') : error
     })
     if (response.status === 204) return
-    const result = await response.json().catch(() => ({}))
+    const result = await response.json().catch(error => {
+        // Only an error page may lack JSON; half an answer must not pass for an empty profile.
+        if (response.ok) throw error
+        return {}
+    })
     if (!response.ok) {
         throw new Error(
             response.status === 401 && path === 'login'
