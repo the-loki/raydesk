@@ -275,6 +275,10 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
         method,
         headers: {'Content-Type': 'application/json'},
         body: data ? JSON.stringify(data) : undefined,
+        // Refreshes wait for one another, so one that the network swallowed has to end.
+        signal: path === 'session' ? AbortSignal.timeout(15000) : undefined,
+    }).catch(error => {
+        throw error.name === 'TimeoutError' ? new Error('服务器没有响应，请检查网络') : error
     })
     if (response.status === 204) return
     const result = await response.json().catch(() => ({}))
@@ -387,6 +391,7 @@ function startSession(device, orgId) {
         device,
         () => {
             $('desk').hidden = false
+            renderPending()
             refresh().catch(e => notice(e.message))
         },
         notice
@@ -655,6 +660,7 @@ function renderMembers(snap) {
 
 function renderWorkbench() {
     const snap = workbench.snapshot()
+    workbench.markRendered()
     $('entry').hidden = snap.authenticated
     $('desk').hidden = !snap.authenticated
     if (!snap.authenticated) {
@@ -696,12 +702,14 @@ function renderWorkbench() {
     else renderDevices(snap)
 }
 
+// A profile that arrives during a control session is drawn when the session ends.
+function renderPending() {
+    if (workbench.needsRender() && $('session').hidden) renderWorkbench()
+}
+
 async function refresh(select) {
-    const {changed} = await workbench.refresh(select, {
-        sessionOpen: !$('session').hidden,
-    })
-    if (!changed || !$('session').hidden) return
-    renderWorkbench()
+    await workbench.refresh(select)
+    renderPending()
 }
 
 for (const chip of document.querySelectorAll('.filter-chip')) {

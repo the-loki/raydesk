@@ -222,8 +222,7 @@ test('workbench preserves manual selection across refreshes and resets filters o
 
     // Subsequent poll with new busy flag on another machine keeps user's manual selection 102.
     current.orgs[1].devices[2].busy = true
-    const polled = await wb.refresh()
-    assert.equal(polled.changed, true)
+    await wb.refresh()
     assert.equal(wb.snapshot().selectedDeviceId, 102)
 
     const issued = await wb.issueCode(true)
@@ -293,45 +292,141 @@ test('workbench formats unified device status, monograms, art keys, and cross-or
     assert.equal(fuzzyMatch('zzz', 'Studio-Node'), false)
 })
 
-test('workbench ignores stale concurrent refreshes and projects member-role permissions', async () => {
-    const resolvers = []
+// A server whose session responses are answered by hand, so tests decide how requests overlap.
+function createSlowServer() {
+    const pending = []
+    return {
+        sessionRequests: 0,
+        request(path) {
+            if (path !== 'session') return Promise.resolve({})
+            this.sessionRequests++
+            return new Promise((resolve, reject) => pending.push({resolve, reject}))
+        },
+        waiting: () => pending.length,
+        async answer(profile) {
+            pending.shift().resolve(structuredClone(profile))
+            await settle()
+        },
+        async fail(message) {
+            pending.shift().reject(new Error(message))
+            await settle()
+        },
+    }
+}
+
+async function settle() {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+function profileWithNewOrg() {
+    const profile = sampleProfile()
+    profile.orgs.push({id: 30, name: '新组织', role: 'owner', members: [], devices: []})
+    return profile
+}
+
+test('workbench switches to a new organization even when a poll was already under way', async () => {
+    const server = createSlowServer()
+    const wb = createWorkbench({request: path => server.request(path)})
+    wb.setProfile(sampleProfile(), 10)
+
+    const poll = wb.refresh()
+    const afterCreate = wb.refresh(30)
+    const nextPoll = wb.refresh()
+    assert.equal(server.waiting(), 1, 'Expected a single session request at a time')
+
+    // The poll was answered before the organization existed; its answer must not end the switch.
+    await server.answer(sampleProfile())
+    await poll
+    assert.equal(wb.snapshot().activeOrg.id, 10)
+    assert.equal(server.waiting(), 1, 'Expected one shared follow-up request')
+
+    await server.answer(profileWithNewOrg())
+    await Promise.all([afterCreate, nextPoll])
+    assert.equal(wb.snapshot().activeOrg.id, 30)
+    assert.equal(server.sessionRequests, 2)
+})
+
+test('workbench retries the switch to a new organization after a failed refresh, unless another one is chosen', async () => {
+    const server = createSlowServer()
+    const wb = createWorkbench({request: path => server.request(path)})
+    wb.setProfile(sampleProfile(), 10)
+
+    const failed = wb.refresh(30)
+    await server.fail('网络中断')
+    await assert.rejects(() => failed, /网络中断/)
+    const retried = wb.refresh()
+    await server.answer(profileWithNewOrg())
+    await retried
+    assert.equal(wb.snapshot().activeOrg.id, 30)
+
+    const abandoned = wb.refresh(10)
+    wb.selectOrg(20)
+    await server.answer(profileWithNewOrg())
+    await abandoned
+    assert.equal(wb.snapshot().activeOrg.id, 20)
+})
+
+test('workbench applies every response when the server is slower than the polling interval', async () => {
+    const server = createSlowServer()
+    const wb = createWorkbench({request: path => server.request(path)})
+    wb.setProfile(sampleProfile(), 20)
+
+    for (const name of ['第一次', '第二次', '第三次']) {
+        // Two polls start before the answer to the current request arrives.
+        const polls = [wb.refresh(), wb.refresh()]
+        const profile = sampleProfile()
+        profile.orgs[1].devices[0].name = name
+        await server.answer(profile)
+        assert.equal(
+            wb.snapshot().devices.some(entry => entry.device.name === name),
+            true,
+            `Expected the answer "${name}" to be applied`
+        )
+        assert.ok(server.waiting() <= 1)
+        polls.forEach(poll => poll.catch(() => {}))
+    }
+})
+
+test('workbench keeps reporting an unrendered profile until the page has drawn it', async () => {
+    let current = sampleProfile()
+    const wb = createWorkbench({request: async () => structuredClone(current)})
+
+    await wb.refresh()
+    assert.equal(wb.needsRender(), true)
+    wb.markRendered()
+    await wb.refresh()
+    assert.equal(wb.needsRender(), false, 'An identical profile needs no redraw')
+
+    // The page leaves this change undrawn because a control session covers it.
+    current.orgs[0].name = '改名后的组织'
+    await wb.refresh()
+    await wb.refresh()
+    assert.equal(wb.needsRender(), true)
+    wb.markRendered()
+    assert.equal(wb.needsRender(), false)
+})
+
+test('workbench hides owner data from members and validates account forms before sending', async () => {
     const sent = []
     const wb = createWorkbench({
-        request(path, data, method) {
-            sent.push({path, data, method})
-            if (path === 'session') {
-                return new Promise(resolve => resolvers.push(resolve))
-            }
-            if (path === 'orgs') return Promise.resolve({id: 99})
-            return Promise.resolve()
+        async request(path, data) {
+            sent.push({path, data})
+            return path === 'orgs' ? {id: 99} : undefined
         },
     })
-
-    const first = wb.refresh()
-    const second = wb.refresh()
-    resolvers[1]({
+    wb.setProfile({
         id: 8,
         name: 'bobby',
         orgs: [{id: 20, name: '渲染集群', role: 'member', members: [], devices: []}],
     })
-    const secondRes = await second
-    assert.equal(secondRes.changed, true)
-    assert.equal(wb.snapshot().account.name, 'bobby')
     assert.equal(wb.snapshot().activeOrg.isOwner, false)
-
-    // Stale first poll resolves afterward and must be discarded.
-    resolvers[0](sampleProfile())
-    const firstRes = await first
-    assert.equal(firstRes.changed, false)
-    assert.equal(wb.snapshot().account.name, 'bobby')
-
-    wb.setView('team')
     assert.equal(wb.snapshot().activeOrg.summary.memberCount, null)
 
     await assert.rejects(
         () => wb.changePassword({currentPassword: 'old', newPassword: 'a', confirmPassword: 'b'}),
         /两次输入的新密码不一致/
     )
+    assert.equal(sent.length, 0)
     await wb.changePassword({currentPassword: 'old', newPassword: 'same', confirmPassword: 'same'})
     assert.equal((await wb.createOrg('  新团队 ')).id, 99)
     assert.equal(sent.at(-1).data.name, '新团队')
@@ -1110,16 +1205,18 @@ test('transfer protocol rejects mismatched written progress, unsolicited frames,
 })
 
 export async function runAllModuleTests() {
-    let passed = 0
+    const failures = []
     for (const {name, fn} of tests) {
         try {
             await fn()
-            passed++
         } catch (err) {
-            throw new Error(`[${name}] ${err.message}`, {cause: err})
+            failures.push(`[${name}] ${err.stack}`)
         }
     }
-    return passed
+    if (failures.length) {
+        throw new Error(`${failures.length} of ${tests.length} module tests failed\n${failures.join('\n')}`)
+    }
+    return tests.length
 }
 
 if (typeof process !== 'undefined' && process.versions?.node) {
