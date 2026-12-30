@@ -2,10 +2,11 @@ use crate::{
     api::{Machine, Server, default_inbox_dir},
     codec::{Acceleration, Encoder, VideoFormat},
     input_wire::{self, InboundFrame, Message, Receiver},
-    peer::{self, Peer},
-    platform::{self, Capture},
-    repair,
-    signal::Signal,
+    native::{self, EncodedFrame, HostNativeHooks},
+    peer::{self, Peer, RemoteOffer},
+    platform::{self, Capture, Input},
+    signal::{Signal, StartNative, StartSession, StartWebRtc},
+    transfer::wire::Wire,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -18,8 +19,6 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use webrtc::{
-    data_channel::RTCDataChannel,
-    media::Sample,
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
     rtcp::receiver_report::ReceiverReport,
     rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack,
@@ -97,13 +96,127 @@ pub async fn serve_once(
         };
         start
     };
-    let offer = tokio::time::timeout(
-        Duration::from_secs(30),
-        peer::Remote::receive_offer(&mut link),
-    )
-    .await??;
+    match start {
+        StartSession::Native(native_start) => {
+            serve_native(machine, options, events, link, user, native_start).await
+        }
+        StartSession::WebRtc(webrtc_start) => {
+            serve_webrtc(machine, options, events, link, user, webrtc_start).await
+        }
+    }
+}
+
+async fn serve_native(
+    machine: &Machine,
+    options: HostOptions,
+    events: mpsc::UnboundedSender<HostEvent>,
+    link: Signal,
+    user: String,
+    start: StartNative,
+) -> Result<()> {
+    let (stream_channel, stream_engine) = native::stream_pair();
+    let wire = Wire::from_channel(stream_channel);
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let (encoded_tx, encoded_rx) = mpsc::channel(1);
+    let (input_tx, mut input_rx) = mpsc::channel::<Input>(256);
+
+    let limit = options.mbps.clamp(1, 100) * 1_000_000;
+    let initial_bitrate = crate::rate::Rate::new(limit).initial();
+    let force_keyframe = Arc::new(AtomicBool::new(true));
+    let target_bitrate = Arc::new(AtomicU32::new(initial_bitrate));
+
+    let hooks = HostNativeHooks {
+        ready_tx: Some(ready_tx),
+        encoded_rx,
+        input_tx,
+        force_keyframe: force_keyframe.clone(),
+        target_bitrate: target_bitrate.clone(),
+        max_bitrate: limit,
+    };
+
+    let run = async {
+        ready_rx.await?;
+        let remember = options
+            .unattended
+            .then_some(machine.enrollment.token.as_str());
+        let desktop = platform::start(remember, options.fps).await?;
+        events
+            .send(HostEvent::Active(user))
+            .ok()
+            .context("本地窗口已关闭")?;
+
+        let mut controls = desktop.input;
+        let stop = tokio_util::sync::CancellationToken::new();
+        let _release = stop.clone().drop_guard();
+        let (redraw, wake) = std::sync::mpsc::sync_channel(1);
+        let mut inputs = tokio::task::spawn_blocking(move || {
+            let runtime = tokio::runtime::Handle::current();
+            while let Some(event) = runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => None,
+                    ev = input_rx.recv() => ev,
+                }
+            }) {
+                if controls.apply(event)? {
+                    let _ = redraw.try_send(Instant::now());
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        });
+
+        let inbox = options.inbox.clone();
+        let host_events = events.clone();
+        let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            wire.serve(inbox, desktop.clipboard, move |received| {
+                let _ = host_events.send(HostEvent::FileReceived {
+                    name: received.name,
+                    bytes: received.bytes,
+                    path: received.path,
+                });
+            })
+            .await
+        }));
+
+        let capture = desktop.capture;
+        let mut producer = tokio::task::spawn_blocking(move || {
+            produce(
+                capture,
+                options,
+                encoded_tx,
+                force_keyframe,
+                wake,
+                target_bitrate,
+                VideoFormat::H264,
+            )
+        });
+
+        tokio::select! {
+            result = &mut inputs => result?,
+            result = &mut producer => result?,
+            result = files => result?,
+        }
+    };
+
+    tokio::select! {
+        result = native::run_host(link, start, stream_engine, hooks) => result,
+        result = run => result,
+        _ = events.closed() => Ok(()),
+    }
+}
+
+async fn serve_webrtc(
+    machine: &Machine,
+    options: HostOptions,
+    events: mpsc::UnboundedSender<HostEvent>,
+    mut link: Signal,
+    user: String,
+    start: StartWebRtc,
+) -> Result<()> {
+    let offer =
+        tokio::time::timeout(Duration::from_secs(30), RemoteOffer::receive(&mut link)).await??;
     let format = offer.video()?;
-    let mut peer = Peer::new(start, &link, format, None).await?;
+    let mut peer = Peer::new(start, &link, format).await?;
     let track = Arc::new(TrackLocalStaticRTP::new(
         peer::video_codec(format),
         "screen".into(),
@@ -111,22 +224,15 @@ pub async fn serve_once(
     ));
     let sender = peer.pc.add_track(track.clone()).await?;
     let (tx, mut input) = mpsc::channel::<Message>(256);
-    let recovered = tx.clone();
     let (file_tx, mut file_rx) = mpsc::channel(1);
-    let (repair_tx, repair_rx) = mpsc::channel(1);
     let (refresh_tx, refresh_rx) = mpsc::channel(1);
     peer.pc.on_data_channel(Box::new(move |dc| {
-        let repair_tx = repair_tx.clone();
         let refresh_tx = refresh_tx.clone();
         let tx = tx.clone();
         let file_tx = file_tx.clone();
         Box::pin(async move {
-            if dc.label() == repair::CHANNEL {
-                let _ = repair_tx.try_send(dc);
-                return;
-            }
             if dc.label() == "files" {
-                let _ = file_tx.try_send(crate::transfer::wire::Wire::open(dc).await);
+                let _ = file_tx.try_send(Wire::open(dc).await);
                 return;
             }
             let pointer = dc.label() == "pointer";
@@ -166,11 +272,7 @@ pub async fn serve_once(
             }));
         })
     }));
-    let caps = tokio::time::timeout(
-        Duration::from_secs(30),
-        peer.negotiate(&mut link, Some(offer)),
-    )
-    .await??;
+    tokio::time::timeout(Duration::from_secs(30), peer.answer(&mut link, offer)).await??;
     let (connected, ready) = oneshot::channel();
     let run = async {
         ready.await?;
@@ -219,17 +321,13 @@ pub async fn serve_once(
             })
             .await
         }));
-        let stream = stream(
+        let stream = stream_webrtc(
             desktop.capture,
             options,
             track,
             sender,
             wake,
-            Feedback {
-                repair: repair_rx,
-                refresh: refresh_rx,
-                input: caps.input_feedback.then_some(recovered),
-            },
+            refresh_rx,
             format,
         );
         tokio::select! {
@@ -245,23 +343,16 @@ pub async fn serve_once(
     }
 }
 
-struct Feedback {
-    refresh: mpsc::Receiver<()>,
-    repair: mpsc::Receiver<Arc<RTCDataChannel>>,
-    input: Option<mpsc::Sender<Message>>,
-}
-
-async fn stream(
+async fn stream_webrtc(
     capture: Box<dyn Capture>,
     options: HostOptions,
     track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
     wake: std::sync::mpsc::Receiver<Instant>,
-    mut feedback: Feedback,
+    mut refresh: mpsc::Receiver<()>,
     format: VideoFormat,
 ) -> Result<()> {
     let mut pacer = crate::rate::SendPacer::default();
-    let mut repair_channel = None;
     let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
         1200,
@@ -284,20 +375,13 @@ async fn stream(
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
-            Some(())=feedback.refresh.recv()=>{
+            Some(())=refresh.recv()=>{
                 if pacer.allow_browser_refresh(Instant::now()) {
                     keyframe.store(true, Ordering::Relaxed);
                 }
             }
             incoming=sender.read_rtcp()=>{
                 let (packets,_)=incoming?;
-                if let Some(tx) = &feedback.input
-                    && let Some(events) = Receiver::recover_rtcp(&packets)
-                {
-                    for event in events {
-                        let _ = tx.try_send(event);
-                    }
-                }
                 for p in &packets {
                     if let Some(rr)=p.as_any().downcast_ref::<ReceiverReport>()
                         && let Some(report)=rr.reports.first() {
@@ -318,13 +402,8 @@ async fn stream(
                 }
                 // Timestamp this picture at capture time, including gaps between repaints.
                 packets.skip_samples((sample.duration.as_secs_f64()*f64::from(codec.clock_rate)).round() as u32);
-                if repair_channel.is_none() {
-                    repair_channel = feedback.repair.try_recv().ok();
-                }
-                let now = Instant::now();
-                let repair = repair_channel.as_ref().filter(|_| pacer.repair_active(now));
                 let picture = packets.packetize(&sample.data, 0)?;
-                let uses_relay = if crate::rate::SendPacer::needs_relay_check(picture.len(), repair_channel.is_some()) {
+                let uses_relay = if crate::rate::SendPacer::needs_relay_check(picture.len()) {
                     peer::uses_relay(sender.transport().ice_transport()).await
                 } else {
                     None
@@ -332,7 +411,7 @@ async fn stream(
                 let mut bursts = crate::rate::SendPacer::plan_bursts(
                     Instant::now(),
                     picture.len(),
-                    repair_channel.is_some(),
+                    false,
                     uses_relay,
                 );
                 for burst in picture.chunks(crate::rate::BURST_PACKETS) {
@@ -340,15 +419,13 @@ async fn stream(
                         tokio::time::sleep_until(until.into()).await;
                     }
                     bursts.mark_batch_started(Instant::now());
-                    for group in burst.chunks(repair::BLOCK) {
-                        for packet in group {
-                            track.write_rtp_with_extensions(packet,&[HeaderExtension::PlayoutDelay(Default::default())]).await?;
-                        }
-                        if let Some(dc) = repair
-                            && pacer.can_send_repair(Instant::now(), dc.buffered_amount().await)
-                        {
-                            let _ = dc.send(&repair::encode(group)).await;
-                        }
+                    for packet in burst {
+                        track
+                            .write_rtp_with_extensions(
+                                packet,
+                                &[HeaderExtension::PlayoutDelay(Default::default())],
+                            )
+                            .await?;
                     }
                 }
             }
@@ -359,7 +436,7 @@ async fn stream(
 fn produce(
     mut capture: Box<dyn Capture>,
     options: HostOptions,
-    tx: mpsc::Sender<Sample>,
+    tx: mpsc::Sender<EncodedFrame>,
     force: Arc<AtomicBool>,
     wake: std::sync::mpsc::Receiver<Instant>,
     target: Arc<AtomicU32>,
@@ -464,11 +541,7 @@ fn produce(
             }
             crate::rate::EncodeOutcome::Ready { duration } => {
                 encoded += data.len() as u64;
-                slot.send(Sample {
-                    data,
-                    duration,
-                    ..Default::default()
-                });
+                slot.send(EncodedFrame { data, duration });
             }
         }
         samples += 1;

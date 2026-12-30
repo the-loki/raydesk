@@ -649,7 +649,7 @@ mod tests {
 
         let offer = SignalMessage::Offer {
             sdp: "v=0".into(),
-            capabilities: SessionCapabilities::viewer_offer(),
+            capabilities: SessionCapabilities::default(),
         };
         let mut wrong_offer_sender = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(

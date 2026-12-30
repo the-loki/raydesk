@@ -11,15 +11,23 @@ portable-h264 = ["dep:openh264"]
 raydesk-shared.workspace = true
 anyhow.workspace = true
 async-trait = "0.1"
+base64.workspace = true
 bytes.workspace = true
+chacha20poly1305 = "0.10"
+crc32fast = "1.5"
+hmac = "0.12"
 memmap2 = "0.9"
 futures-util.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+socket2 = "0.6"
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 webrtc = "0.17.5"
+x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets"] }
 url = "2"
 dirs = "6"
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -37,7 +45,6 @@ wayland-protocols-wlr = { version="0.3", features=["client"] }
 wayland-protocols-misc = { version="0.3", features=["client"] }
 xkbcommon = "0.8"
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "remote_desktop", "screencast", "clipboard"] }
-sha2.workspace = true
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

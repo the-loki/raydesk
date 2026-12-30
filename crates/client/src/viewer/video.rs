@@ -4,25 +4,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
-use webrtc::{
-    peer_connection::RTCPeerConnection,
-    rtcp::{
-        payload_feedbacks::picture_loss_indication::PictureLossIndication,
-        transport_feedbacks::transport_layer_nack::{
-            TransportLayerNack, nack_pairs_from_sequence_numbers,
-        },
-    },
-    track::track_remote::TrackRemote,
-};
-
-async fn send_pli(pc: &RTCPeerConnection, media_ssrc: u32) -> Result<()> {
-    pc.write_rtcp(&[Box::new(PictureLossIndication {
-        sender_ssrc: 0,
-        media_ssrc,
-    })])
-    .await?;
-    Ok(())
-}
 
 struct Telemetry {
     started: Instant,
@@ -85,18 +66,20 @@ impl Telemetry {
     }
 }
 
-pub(super) async fn receive(
-    track: Arc<TrackRemote>,
-    pc: Arc<RTCPeerConnection>,
+pub(super) struct DecoderHandle {
+    pub frames: mpsc::Sender<(Vec<u8>, Instant)>,
+    pub lost: mpsc::Receiver<()>,
+    pub worker: tokio::task::JoinHandle<Result<()>>,
+}
+
+pub(super) fn spawn_decoder(
     frame: Arc<Mutex<Picture>>,
     events: mpsc::UnboundedSender<Event>,
-    mut blocks: mpsc::Receiver<bytes::Bytes>,
-) -> Result<()> {
+    wire_bytes: Arc<AtomicU64>,
+) -> DecoderHandle {
     let (tx, mut rx) = mpsc::channel::<(Vec<u8>, Instant)>(4);
-    let (loss, mut lost) = mpsc::channel(1);
-    let wire_bytes = Arc::new(AtomicU64::new(0));
-    let incoming_bytes = wire_bytes.clone();
-    let mut worker = tokio::task::spawn_blocking(move || {
+    let (loss, lost) = mpsc::channel(1);
+    let worker = tokio::task::spawn_blocking(move || {
         let mut decoder = Decoder::new()?;
         let log = std::env::var_os("RAYDESK_RENDER_LOG").is_some();
         let mut reported = "";
@@ -136,7 +119,7 @@ pub(super) async fn receive(
                         backend,
                         (image.width, image.height),
                         decode_time,
-                        &incoming_bytes,
+                        &wire_bytes,
                         log,
                         Instant::now(),
                     );
@@ -162,194 +145,41 @@ pub(super) async fn receive(
         raydesk_shared::release_idle_memory();
         Ok::<(), anyhow::Error>(())
     });
-    let mut assembler = super::assembler::VideoAssembler::default();
-    loop {
-        let deadline = assembler.deadline();
-        let step = tokio::select! {
-            result = &mut worker => return result?,
-            Some(()) = lost.recv() => {
-                if assembler.request_keyframe(Instant::now()) {
-                    send_pli(&pc, track.ssrc()).await?;
-                }
-                continue;
-            }
-            _ = async {
-                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline.unwrap())).await
-            }, if deadline.is_some() => {
-                assembler.on_timeout(Instant::now())
-            }
-            packet = track.read_rtp() => {
-                assembler.push_rtp(&packet?.0, Instant::now())
-            }
-            Some(block) = blocks.recv() => {
-                assembler.push_repair(&block, Instant::now())
-            }
-        };
-        if step.wire_bytes > 0 {
-            wire_bytes.fetch_add(step.wire_bytes, Ordering::Relaxed);
-        }
-        if !step.nack.is_empty() {
-            pc.write_rtcp(&[Box::new(TransportLayerNack {
-                sender_ssrc: 0,
-                media_ssrc: track.ssrc(),
-                nacks: nack_pairs_from_sequence_numbers(&step.nack),
-            })])
-            .await?;
-        }
-        let mut need_pli = step.send_pli;
-        for unit in step.frames {
-            let now = Instant::now();
-            if tx.try_send((unit, now)).is_err() {
-                need_pli |= assembler.request_keyframe(now);
-            }
-        }
-        if need_pli {
-            send_pli(&pc, track.ssrc()).await?;
-        }
+    DecoderHandle {
+        frames: tx,
+        lost,
+        worker,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        codec::{Acceleration, Encoder, VideoFormat},
-        peer::video_codec,
-    };
-    use webrtc::{
-        api::{APIBuilder, media_engine::MediaEngine},
-        peer_connection::configuration::RTCConfiguration,
-        rtp::{self, packetizer::Packetizer},
-        rtp_transceiver::{
-            RTCRtpTransceiverInit,
-            rtp_codec::{RTCRtpCodecParameters, RTPCodecType},
-            rtp_transceiver_direction::RTCRtpTransceiverDirection,
-        },
-        track::track_local::{
-            TrackLocal, TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP,
-        },
-    };
-
-    fn peer_api() -> webrtc::api::API {
-        let mut media = MediaEngine::default();
-        media
-            .register_codec(
-                RTCRtpCodecParameters {
-                    capability: video_codec(VideoFormat::H264),
-                    payload_type: 106,
-                    ..Default::default()
-                },
-                RTPCodecType::Video,
-            )
-            .unwrap();
-        APIBuilder::new().with_media_engine(media).build()
-    }
+    use crate::codec::{Acceleration, Encoder};
 
     #[tokio::test]
-    async fn video_receiver_emits_periodic_decode_and_bitrate_stats() {
-        let api = peer_api();
-        let sender = Arc::new(
-            api.new_peer_connection(RTCConfiguration::default())
-                .await
-                .unwrap(),
-        );
-        let viewer = Arc::new(
-            api.new_peer_connection(RTCConfiguration::default())
-                .await
-                .unwrap(),
-        );
-        let (tracks_tx, mut tracks_rx) = mpsc::channel(1);
-        viewer.on_track(Box::new(move |track, _, _| {
-            let _ = tracks_tx.try_send(track);
-            Box::pin(async {})
-        }));
-        viewer
-            .add_transceiver_from_kind(
-                RTPCodecType::Video,
-                Some(RTCRtpTransceiverInit {
-                    direction: RTCRtpTransceiverDirection::Recvonly,
-                    send_encodings: vec![],
-                }),
-            )
-            .await
-            .unwrap();
-
-        let codec = video_codec(VideoFormat::H264);
-        let local_track = Arc::new(TrackLocalStaticRTP::new(
-            codec.clone(),
-            "screen".into(),
-            "raydesk".into(),
-        ));
-        sender
-            .add_track(Arc::clone(&local_track) as Arc<dyn TrackLocal + Send + Sync>)
-            .await
-            .unwrap();
-        let (connected_tx, connected_rx) = tokio::sync::oneshot::channel();
-        let mut ready = Some(connected_tx);
-        sender.on_peer_connection_state_change(Box::new(move |state| {
-            if state
-                == webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState::Connected
-                && let Some(tx) = ready.take()
-            {
-                let _ = tx.send(());
-            }
-            Box::pin(async {})
-        }));
-
-        let offer = viewer.create_offer(None).await.unwrap();
-        let mut gather_viewer = viewer.gathering_complete_promise().await;
-        viewer.set_local_description(offer).await.unwrap();
-        let _ = gather_viewer.recv().await;
-        sender
-            .set_remote_description(viewer.local_description().await.unwrap())
-            .await
-            .unwrap();
-        let answer = sender.create_answer(None).await.unwrap();
-        let mut gather_sender = sender.gathering_complete_promise().await;
-        sender.set_local_description(answer).await.unwrap();
-        let _ = gather_sender.recv().await;
-        viewer
-            .set_remote_description(sender.local_description().await.unwrap())
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), connected_rx)
-            .await
-            .unwrap()
-            .unwrap();
-
+    async fn decoder_worker_emits_frames_and_periodic_decode_and_bitrate_stats() {
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-        let (_blocks_tx, blocks_rx) = mpsc::channel(8);
         let frame = Arc::new(Mutex::new(Picture::default()));
-        let viewer_pc = viewer.clone();
-        let frame_out = frame.clone();
-        let recv_task = tokio::spawn(async move {
-            let remote_track = tracks_rx.recv().await.unwrap();
-            receive(remote_track, viewer_pc, frame_out, events_tx, blocks_rx).await
-        });
+        let wire_bytes = Arc::new(AtomicU64::new(0));
+        let handle = spawn_decoder(frame.clone(), events_tx, wire_bytes.clone());
 
         let mut enc = Encoder::new(320, 240, 60, 2_000_000, Acceleration::Software).unwrap();
-        let mut packetizer = rtp::packetizer::new_packetizer(
-            1200,
-            106,
-            0x1234_5678,
-            codec.payloader_for_codec().unwrap(),
-            Box::new(rtp::sequence::new_random_sequencer()),
-            codec.clock_rate,
-        );
-        let bgra = bytes::Bytes::from(vec![200u8; 320 * 240 * 4]);
         let sample = Captured {
             width: 320,
             height: 240,
-            bgra,
+            bgra: bytes::Bytes::from(vec![200u8; 320 * 240 * 4]),
         };
 
         let mut got_stats = None;
         for i in 0..20 {
             let encoded = enc.encode(&sample, i == 0).unwrap();
-            packetizer.skip_samples(7200);
-            for pkt in packetizer.packetize(&encoded, 0).unwrap() {
-                local_track.write_rtp(&pkt).await.unwrap();
-            }
+            wire_bytes.fetch_add(encoded.len() as u64, Ordering::Relaxed);
+            handle
+                .frames
+                .send((encoded.to_vec(), Instant::now()))
+                .await
+                .unwrap();
             while let Ok(ev) = events_rx.try_recv() {
                 match ev {
                     Event::Frame => {
@@ -372,9 +202,8 @@ mod tests {
             got_stats = Some(ev);
         }
 
-        recv_task.abort();
-        let _ = sender.close().await;
-        let _ = viewer.close().await;
+        drop(handle.frames);
+        handle.worker.await.unwrap().unwrap();
 
         let Some(Event::Stats {
             decoder,

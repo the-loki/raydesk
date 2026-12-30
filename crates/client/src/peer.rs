@@ -1,7 +1,6 @@
 use crate::{
     codec::VideoFormat,
-    input_wire::feedback,
-    signal::{Signal, StartConfig},
+    signal::{Signal, StartWebRtc},
 };
 use anyhow::{Context, Result, bail};
 use raydesk_shared::signal::{IceCandidate, SessionCapabilities, SignalMessage};
@@ -29,9 +28,12 @@ use webrtc::{
         policy::ice_transport_policy::RTCIceTransportPolicy,
         sdp::session_description::RTCSessionDescription,
     },
-    rtp_transceiver::RTCPFeedback,
-    rtp_transceiver::rtp_codec::{
-        RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability, RTPCodecType,
+    rtp_transceiver::{
+        RTCPFeedback,
+        rtp_codec::{
+            RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability,
+            RTPCodecType,
+        },
     },
 };
 
@@ -68,14 +70,13 @@ fn to_rtc_candidate(candidate: IceCandidate) -> RTCIceCandidateInit {
     }
 }
 
-pub(crate) struct Remote {
+pub(crate) struct RemoteOffer {
     sdp: RTCSessionDescription,
     pending: Vec<IceCandidate>,
-    capabilities: SessionCapabilities,
 }
 
-impl Remote {
-    pub async fn receive_offer(link: &mut Signal) -> Result<Self> {
+impl RemoteOffer {
+    pub async fn receive(link: &mut Signal) -> Result<Self> {
         let mut pending = Vec::new();
         loop {
             match link.recv().await.context("信令已断开")? {
@@ -84,32 +85,10 @@ impl Remote {
                         pending.push(candidate);
                     }
                 }
-                SignalMessage::Offer { sdp, capabilities } => {
+                SignalMessage::Offer { sdp, .. } => {
                     return Ok(Self {
                         sdp: RTCSessionDescription::offer(sdp)?,
                         pending,
-                        capabilities,
-                    });
-                }
-                _ => bail!("视频协商失败"),
-            }
-        }
-    }
-
-    pub async fn receive_answer(link: &mut Signal) -> Result<Self> {
-        let mut pending = Vec::new();
-        loop {
-            match link.recv().await.context("信令已断开")? {
-                SignalMessage::Candidate { candidate } => {
-                    if pending.len() < EARLY_CANDIDATE_LIMIT {
-                        pending.push(candidate);
-                    }
-                }
-                SignalMessage::Answer { sdp, capabilities } => {
-                    return Ok(Self {
-                        sdp: RTCSessionDescription::answer(sdp)?,
-                        pending,
-                        capabilities,
                     });
                 }
                 _ => bail!("视频协商失败"),
@@ -144,12 +123,7 @@ pub(crate) struct Peer {
 }
 
 impl Peer {
-    pub async fn new(
-        start: StartConfig,
-        link: &Signal,
-        format: VideoFormat,
-        retries: Option<feedback::Pending>,
-    ) -> Result<Self> {
+    pub async fn new(start: StartWebRtc, link: &Signal, format: VideoFormat) -> Result<Self> {
         let mut media = MediaEngine::default();
         media.register_codec(
             RTCRtpCodecParameters {
@@ -166,8 +140,6 @@ impl Peer {
             RTPCodecType::Video,
             None,
         )?;
-        // The viewer requests a gap once, immediately. A second, periodic NACK
-        // generator would keep requesting expired frames during congestion.
         for parameter in ["", "pli"] {
             media.register_feedback(
                 RTCPFeedback {
@@ -180,14 +152,7 @@ impl Peer {
         let mut registry = Registry::new();
         registry.add(Box::new(Responder::builder().with_log2_size(9)));
         let interval = std::time::Duration::from_millis(250);
-        let reports = if let Some(pending) = retries {
-            // Wrap only outgoing feedback, before the report generator binds its writer.
-            registry.add(Box::new(pending));
-            feedback::SAMPLE_INTERVAL
-        } else {
-            interval
-        };
-        registry.add(Box::new(ReceiverReport::builder().with_interval(reports)));
+        registry.add(Box::new(ReceiverReport::builder().with_interval(interval)));
         registry.add(Box::new(SenderReport::builder().with_interval(interval)));
         let registry = configure_twcc_receiver_only(registry, &mut media)?;
         let ice_servers = start
@@ -209,11 +174,9 @@ impl Peer {
             },
             ..Default::default()
         };
-        // Keep authenticated late packets for the same interval as the RTP reorder queue.
         let mut settings = SettingEngine::default();
         settings.set_srtp_replay_protection_window(512);
         if relay_only {
-            // There are no direct candidates to wait for under a relay-only policy.
             settings.set_relay_acceptance_min_wait(Some(std::time::Duration::ZERO));
         }
         let api = APIBuilder::new()
@@ -229,7 +192,6 @@ impl Peer {
                 if let Some(c) = candidate
                     && let Ok(init) = c.to_json()
                 {
-                    // The bundled video m-line is first. An empty mid is invalid in browsers.
                     let candidate = IceCandidate {
                         candidate: init.candidate,
                         sdp_mid: None,
@@ -248,42 +210,21 @@ impl Peer {
         Ok(Self { pc, state })
     }
 
-    pub async fn negotiate(
-        &self,
-        link: &mut Signal,
-        offer: Option<Remote>,
-    ) -> Result<SessionCapabilities> {
-        let offerer = offer.is_none();
+    pub async fn answer(&self, link: &mut Signal, offer: RemoteOffer) -> Result<()> {
         let pc = &self.pc;
-        if offerer {
-            let created = pc.create_offer(None).await?;
-            let sdp = created.sdp.clone();
-            pc.set_local_description(created).await?;
-            link.send(SignalMessage::Offer {
-                sdp,
-                capabilities: SessionCapabilities::viewer_offer(),
-            })
-            .await?;
-        }
-        let remote = match offer {
-            Some(offer) => offer,
-            None => Remote::receive_answer(link).await?,
-        };
-        pc.set_remote_description(remote.sdp).await?;
-        for candidate in remote.pending {
+        pc.set_remote_description(offer.sdp).await?;
+        for candidate in offer.pending {
             pc.add_ice_candidate(to_rtc_candidate(candidate)).await?;
         }
-        if !offerer {
-            let answer = pc.create_answer(None).await?;
-            let sdp = answer.sdp.clone();
-            pc.set_local_description(answer).await?;
-            link.send(SignalMessage::Answer {
-                sdp,
-                capabilities: SessionCapabilities::host_answer(remote.capabilities),
-            })
-            .await?;
-        }
-        Ok(remote.capabilities)
+        let answer = pc.create_answer(None).await?;
+        let sdp = answer.sdp.clone();
+        pc.set_local_description(answer).await?;
+        link.send(SignalMessage::Answer {
+            sdp,
+            capabilities: SessionCapabilities::host_answer(),
+        })
+        .await?;
+        Ok(())
     }
 
     async fn add(&self, msg: SignalMessage) -> Result<()> {
@@ -341,14 +282,47 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use tokio::sync::oneshot;
+    use webrtc::rtp_transceiver::{
+        RTCRtpTransceiverInit, rtp_transceiver_direction::RTCRtpTransceiverDirection,
+    };
 
     #[tokio::test]
-    async fn early_candidates_buffer_up_to_limit_and_peers_connect_over_memory_signal() {
-        // 1) Early trickle-ICE candidates arriving before Offer are capped at 64, and browser-style
-        // offers without input_feedback keep input_feedback disabled in host_answer.
-        let (mut host_sig, viewer_sig) = Signal::memory_pair();
+    async fn browser_offer_buffers_candidates_connects_to_host_answerer_and_rejects_renegotiation()
+    {
+        let mut media = MediaEngine::default();
+        media
+            .register_codec(
+                RTCRtpCodecParameters {
+                    capability: video_codec(VideoFormat::H264),
+                    payload_type: 106,
+                    ..Default::default()
+                },
+                RTPCodecType::Video,
+            )
+            .unwrap();
+        let browser_api = APIBuilder::new().with_media_engine(media).build();
+        let browser = Arc::new(
+            browser_api
+                .new_peer_connection(RTCConfiguration::default())
+                .await
+                .unwrap(),
+        );
+        browser
+            .add_transceiver_from_kind(
+                RTPCodecType::Video,
+                Some(RTCRtpTransceiverInit {
+                    direction: RTCRtpTransceiverDirection::Recvonly,
+                    send_encodings: vec![],
+                }),
+            )
+            .await
+            .unwrap();
+        let _dc = browser.create_data_channel("control", None).await.unwrap();
+
+        // 1) Verify 64-candidate early buffering limit before Offer arrives.
+        let (mut early_host, early_browser) = Signal::memory_pair();
         for i in 0..70 {
-            viewer_sig
+            early_browser
                 .send(SignalMessage::Candidate {
                     candidate: IceCandidate {
                         candidate: format!(
@@ -362,101 +336,100 @@ mod tests {
                 .await
                 .unwrap();
         }
+        let offer = browser.create_offer(None).await.unwrap();
+        early_browser
+            .send(SignalMessage::Offer {
+                sdp: offer.sdp.clone(),
+                capabilities: SessionCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        let buffered = RemoteOffer::receive(&mut early_host).await.unwrap();
+        assert_eq!(buffered.pending.len(), EARLY_CANDIDATE_LIMIT);
 
-        // Build a minimal real WebRTC offer SDP via Peer over another memory pair.
-        let (mut viewer_link, mut host_link) = Signal::memory_pair();
-        let mut viewer_peer = Peer::new(
-            StartConfig {
-                ice_servers: vec![],
-                relay: false,
-            },
-            &viewer_link,
-            VideoFormat::H264,
-            None,
-        )
-        .await
-        .unwrap();
+        // 2) End-to-end Browser offer -> Host Peer answer -> Connected -> reject renegotiation.
+        let (mut browser_link, mut host_link) = Signal::memory_pair();
+        let b_out = browser_link.sender();
+        browser.on_ice_candidate(Box::new(move |cand| {
+            let out = b_out.clone();
+            Box::pin(async move {
+                if let Some(c) = cand
+                    && let Ok(init) = c.to_json()
+                {
+                    let _ = out
+                        .send(SignalMessage::Candidate {
+                            candidate: IceCandidate {
+                                candidate: init.candidate,
+                                sdp_mid: None,
+                                sdp_mline_index: init.sdp_mline_index,
+                                username_fragment: init.username_fragment,
+                            },
+                        })
+                        .await;
+                }
+            })
+        }));
+
+        browser.set_local_description(offer.clone()).await.unwrap();
+        browser_link
+            .send(SignalMessage::Offer {
+                sdp: offer.sdp,
+                capabilities: SessionCapabilities::default(),
+            })
+            .await
+            .unwrap();
+
+        let received = RemoteOffer::receive(&mut host_link).await.unwrap();
+        assert!(matches!(received.video().unwrap(), VideoFormat::H264));
         let mut host_peer = Peer::new(
-            StartConfig {
+            StartWebRtc {
                 ice_servers: vec![],
                 relay: false,
             },
             &host_link,
             VideoFormat::H264,
-            None,
         )
         .await
         .unwrap();
-        viewer_peer
-            .pc
-            .add_transceiver_from_kind(
-                RTPCodecType::Video,
-                Some(webrtc::rtp_transceiver::RTCRtpTransceiverInit {
-                    direction: webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection::Recvonly,
-                    send_encodings: vec![],
-                }),
-            )
-            .await
-            .unwrap();
-        let _dc = viewer_peer
-            .pc
-            .create_data_channel("control", None)
-            .await
-            .unwrap();
+        host_peer.answer(&mut host_link, received).await.unwrap();
 
-        let (v_caps, h_caps) =
-            tokio::try_join!(viewer_peer.negotiate(&mut viewer_link, None), async {
-                let offer = Remote::receive_offer(&mut host_link).await?;
-                assert!(matches!(offer.video()?, VideoFormat::H264));
-                host_peer.negotiate(&mut host_link, Some(offer)).await
-            })
-            .unwrap();
-        assert_eq!(
-            v_caps,
-            SessionCapabilities {
-                ordered_motion: true,
-                positioned_wheel: true,
-                refresh_video: true,
-                input_feedback: true,
-            }
-        );
-        assert!(h_caps.input_feedback);
-
-        // Reuse the valid SDP to verify the 64-candidate cap and browser capability negotiation.
-        let sdp = viewer_peer.pc.local_description().await.unwrap().sdp;
-        viewer_sig
-            .send(SignalMessage::Offer {
-                sdp,
-                capabilities: SessionCapabilities::default(),
-            })
-            .await
-            .unwrap();
-        let buffered = Remote::receive_offer(&mut host_sig).await.unwrap();
-        assert_eq!(buffered.pending.len(), EARLY_CANDIDATE_LIMIT);
-        let browser_answer = SessionCapabilities::host_answer(buffered.capabilities);
-        assert!(
-            browser_answer.ordered_motion
-                && browser_answer.positioned_wheel
-                && browser_answer.refresh_video
-                && !browser_answer.input_feedback
-        );
-
-        // 2) Full monitor reaches Connected over memory signaling, then rejects mid-session renegotiation.
-        let (v_ready_tx, v_ready_rx) = oneshot::channel();
         let (h_ready_tx, h_ready_rx) = oneshot::channel();
-        let v_sender = viewer_link.sender();
         let monitor_host =
             tokio::spawn(async move { host_peer.monitor(&mut host_link, h_ready_tx).await });
-        let monitor_viewer =
-            tokio::spawn(async move { viewer_peer.monitor(&mut viewer_link, v_ready_tx).await });
 
-        tokio::time::timeout(Duration::from_secs(5), async {
-            let _ = tokio::join!(v_ready_rx, h_ready_rx);
-        })
-        .await
-        .unwrap();
+        loop {
+            match browser_link.recv().await.unwrap() {
+                SignalMessage::Answer { sdp, capabilities } => {
+                    assert_eq!(capabilities, SessionCapabilities::host_answer());
+                    browser
+                        .set_remote_description(RTCSessionDescription::answer(sdp).unwrap())
+                        .await
+                        .unwrap();
+                    break;
+                }
+                SignalMessage::Candidate { candidate } => {
+                    browser
+                        .add_ice_candidate(to_rtc_candidate(candidate))
+                        .await
+                        .unwrap();
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let b_clone = browser.clone();
+        let b_sender = browser_link.sender();
+        let trickle = tokio::spawn(async move {
+            while let Some(SignalMessage::Candidate { candidate }) = browser_link.recv().await {
+                let _ = b_clone.add_ice_candidate(to_rtc_candidate(candidate)).await;
+            }
+        });
 
-        v_sender
+        tokio::time::timeout(Duration::from_secs(5), h_ready_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        b_sender
             .send(SignalMessage::Offer {
                 sdp: String::new(),
                 capabilities: SessionCapabilities::default(),
@@ -469,6 +442,7 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert!(host_err.to_string().contains("不支持重新协商"));
-        monitor_viewer.abort();
+        trickle.abort();
+        let _ = browser.close().await;
     }
 }

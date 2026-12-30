@@ -186,10 +186,11 @@ fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
 
     let browser_answer = SignalMessage::Answer {
         sdp: "v=0\r\na=answer".into(),
-        capabilities: SessionCapabilities::host_answer(SessionCapabilities::default()),
+        capabilities: SessionCapabilities::host_answer(),
     };
+    let browser_answer_json = serde_json::to_value(&browser_answer).unwrap();
     assert_eq!(
-        serde_json::to_value(&browser_answer).unwrap(),
+        browser_answer_json,
         json!({
             "type": "answer",
             "sdp": "v=0\r\na=answer",
@@ -198,52 +199,16 @@ fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
             "refreshVideo": true,
         })
     );
-
-    let native_offer = SignalMessage::Offer {
-        sdp: "v=0\r\na=native".into(),
-        capabilities: SessionCapabilities::viewer_offer(),
-    };
-    let native_offer_json = serde_json::to_value(&native_offer).unwrap();
     assert_eq!(
-        native_offer_json,
-        json!({
-            "type": "offer",
-            "sdp": "v=0\r\na=native",
-            "inputFeedback": 1,
-        })
-    );
-    let SignalMessage::Offer { capabilities, .. } =
-        serde_json::from_value::<SignalMessage>(native_offer_json).unwrap()
-    else {
-        panic!("expected offer");
-    };
-    assert!(capabilities.input_feedback);
-
-    let native_answer = SignalMessage::Answer {
-        sdp: "v=0\r\na=native-answer".into(),
-        capabilities: SessionCapabilities::host_answer(capabilities),
-    };
-    let native_answer_json = serde_json::to_value(&native_answer).unwrap();
-    assert_eq!(
-        native_answer_json,
-        json!({
-            "type": "answer",
-            "sdp": "v=0\r\na=native-answer",
-            "orderedMotion": true,
-            "positionedWheel": true,
-            "refreshVideo": true,
-            "inputFeedback": 1,
-        })
-    );
-    assert_eq!(
-        serde_json::from_value::<SignalMessage>(native_answer_json).unwrap(),
-        native_answer
+        serde_json::from_value::<SignalMessage>(browser_answer_json).unwrap(),
+        browser_answer
     );
 
-    let future_version: SignalMessage =
-        serde_json::from_value(json!({"type": "offer", "sdp": "v=0", "inputFeedback": 2})).unwrap();
+    let unknown_cap: SignalMessage =
+        serde_json::from_value(json!({"type": "offer", "sdp": "v=0", "unknownCapability": 1}))
+            .unwrap();
     assert_eq!(
-        future_version,
+        unknown_cap,
         SignalMessage::Offer {
             sdp: "v=0".into(),
             capabilities: SessionCapabilities::default(),

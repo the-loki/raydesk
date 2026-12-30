@@ -3,11 +3,10 @@ use anyhow::{Result, ensure};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use webrtc::rtcp::reception_report::ReceptionReport;
 
-pub(crate) const BURST_PACKETS: usize = 2 * crate::repair::BLOCK;
+pub(crate) const BURST_PACKETS: usize = 32;
 const BURST_GAP: Duration = Duration::from_millis(1);
 const REPAIR_WINDOW: Duration = Duration::from_secs(5);
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
-const REPAIR_BUFFER_LIMIT: usize = 16 * 1024;
 
 // A sparse comparison decides whether to spend extra frames on fine detail.
 // Never suppress an update based on this estimate.
@@ -272,22 +271,17 @@ impl SendPacer {
         self.repair_until.is_some_and(|until| now < until)
     }
 
-    pub fn can_send_repair(&self, now: Instant, buffered_bytes: usize) -> bool {
-        buffered_bytes < REPAIR_BUFFER_LIMIT && self.repair_active(now)
-    }
-
-    pub fn needs_relay_check(packet_count: usize, has_repair_channel: bool) -> bool {
-        packet_count > BURST_PACKETS && !has_repair_channel
+    pub fn needs_relay_check(packet_count: usize) -> bool {
+        packet_count > BURST_PACKETS
     }
 
     pub fn plan_bursts(
         now: Instant,
         packet_count: usize,
-        has_repair_channel: bool,
+        pace_always: bool,
         uses_relay: Option<bool>,
     ) -> BurstClock {
-        let paced =
-            packet_count > BURST_PACKETS && (has_repair_channel || uses_relay.unwrap_or(true));
+        let paced = packet_count > BURST_PACKETS && (pace_always || uses_relay.unwrap_or(true));
         BurstClock {
             paced,
             next_burst: now,
@@ -414,11 +408,18 @@ impl Rate {
     }
 
     pub fn feedback(&mut self, report: &ReceptionReport) -> u32 {
+        self.feedback_stats(
+            report.last_sequence_number,
+            report.total_lost,
+            round_trip(report),
+        )
+    }
+
+    pub fn feedback_stats(&mut self, sequence: u32, total_lost: u32, rtt: Option<u32>) -> u32 {
         let now = Instant::now();
-        let Some(loss) = self.loss(now, report) else {
+        let Some(loss) = self.loss(now, sequence, total_lost) else {
             return self.current;
         };
-        let rtt = round_trip(report);
         let previous = self.current;
         let target = self.update(now, loss, rtt);
         if previous != target {
@@ -433,11 +434,9 @@ impl Rate {
         target
     }
 
-    // A browser may attach a new report to every NACK. One missing packet
-    // out of two then looks like 50% loss. Use cumulative counts over time.
-    fn loss(&mut self, now: Instant, report: &ReceptionReport) -> Option<u8> {
-        let sequence = report.last_sequence_number;
-        let lost = report.total_lost;
+    // A peer may send frequent reports during loss. One missing packet out of
+    // two then looks like 50% loss. Use cumulative counts over time.
+    fn loss(&mut self, now: Instant, sequence: u32, lost: u32) -> Option<u8> {
         let mut loss = 0;
         if let Some(last) = &self.previous {
             let packets = sequence.wrapping_sub(last.sequence);
@@ -447,7 +446,7 @@ impl Rate {
             {
                 return None;
             }
-            // RTCP encodes a signed 24-bit counter. Late arrivals can reduce it.
+            // Signed 24-bit counter delta. Late/FEC-recovered arrivals can reduce it.
             let missing = ((lost.wrapping_sub(last.lost) << 8) as i32 >> 8).max(0);
             loss = (missing as u32 * 256 / packets.max(64)).min(255) as u8;
         }
@@ -669,27 +668,17 @@ mod tests {
     fn feedback_uses_cumulative_loss_and_discounts_recovered_packets() {
         let mut rate = Rate::new(15_000_000);
         let mut now = Instant::now();
-        let mut report = ReceptionReport {
-            last_sequence_number: u32::MAX - 9,
-            ..Default::default()
-        };
-        assert_eq!(rate.loss(now, &report), Some(0));
-        report.last_sequence_number += 5;
-        report.total_lost = 1;
-        report.fraction_lost = 51;
-        assert_eq!(rate.loss(now, &report), None);
-        report.last_sequence_number = 90;
-        report.total_lost = 10;
+        assert_eq!(rate.loss(now, u32::MAX - 9, 0), Some(0));
+        assert_eq!(rate.loss(now, u32::MAX - 4, 1), None);
         now += Duration::from_millis(250);
-        assert_eq!(rate.loss(now, &report), Some(25));
-        report.last_sequence_number = 220;
-        report.total_lost = 0xff_ffff;
+        assert_eq!(rate.loss(now, 90, 10), Some(25));
         now += Duration::from_millis(250);
-        assert_eq!(rate.loss(now, &report), Some(0));
-        report.last_sequence_number = 420;
-        report.total_lost = 1;
+        assert_eq!(rate.loss(now, 220, 0xff_ffff), Some(0));
         now += Duration::from_millis(250);
-        assert_eq!(rate.loss(now, &report), Some(2));
+        assert_eq!(rate.loss(now, 420, 1), Some(2));
+
+        let mut native = Rate::new(30_000_000);
+        assert_eq!(native.feedback_stats(100, 0, Some(2)), 30_000_000);
     }
 
     fn solid_frame(width: u32, height: u32, fill: u8) -> Captured {
@@ -921,15 +910,13 @@ mod tests {
         assert!(!pacer.allow_browser_refresh(at(249)));
         assert!(pacer.allow_browser_refresh(at(250)));
 
-        assert!(!pacer.can_send_repair(at(0), 0));
+        assert!(!pacer.repair_active(at(0)));
         pacer.on_nack(at(100));
-        assert!(pacer.can_send_repair(at(5_099), 16 * 1024 - 1));
-        assert!(!pacer.can_send_repair(at(5_099), 16 * 1024));
-        assert!(!pacer.can_send_repair(at(5_100), 0));
+        assert!(pacer.repair_active(at(5_099)));
+        assert!(!pacer.repair_active(at(5_100)));
 
-        assert!(!SendPacer::needs_relay_check(32, false));
-        assert!(!SendPacer::needs_relay_check(64, true));
-        assert!(SendPacer::needs_relay_check(33, false));
+        assert!(!SendPacer::needs_relay_check(32));
+        assert!(SendPacer::needs_relay_check(33));
 
         // Direct browser session with >32 packets is unpaced; native/relay session paces at 1ms per 32-packet batch.
         let unpaced = SendPacer::plan_bursts(at(0), 80, false, Some(false));
