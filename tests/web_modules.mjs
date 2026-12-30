@@ -7,17 +7,14 @@ import {
 } from '../web/workbench.js'
 import {createInputChannel, mapViewportPoint} from '../web/input_channel.js'
 import {createTransferProtocol, prettyBytes} from '../web/transfer_protocol.js'
+import {DRAG_THRESHOLD} from '../web/session.js'
+import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {
-    DRAG_THRESHOLD,
-    EDGE_MARGIN,
-    FAB_SIZE,
-    clampFabPos,
-    computeOverlayLayout,
     decodeHealth,
     parseCodecName,
     rttHealth,
     summarizeTelemetry,
-} from '../web/session.js'
+} from '../web/session_telemetry.js'
 
 function isEqual(a, b) {
     if (Object.is(a, b)) return true
