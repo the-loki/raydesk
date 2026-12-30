@@ -19,7 +19,11 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, UdpSocket},
-    sync::{Semaphore, mpsc, watch},
+    sync::{
+        Semaphore,
+        mpsc::{self, error::TrySendError},
+        watch,
+    },
     time::{Instant, interval, timeout, timeout_at},
 };
 
@@ -1752,6 +1756,11 @@ async fn handle_tcp_conn(
     writer_task.abort();
 }
 
+/// Queues a reply, dropping it when the client reads too slowly. False once the writer is gone.
+fn queue_reply(out_tx: &mpsc::Sender<Bytes>, reply: Bytes) -> bool {
+    !matches!(out_tx.try_send(reply), Err(TrySendError::Closed(_)))
+}
+
 async fn handle_tcp_native(
     state: &RelayState,
     reader: &mut (impl AsyncRead + Unpin),
@@ -1784,7 +1793,7 @@ async fn handle_tcp_native(
         Some(out_tx),
     );
     if let Some(reply) = outcome.reply
-        && out_tx.try_send(reply).is_err()
+        && !queue_reply(out_tx, reply)
     {
         return false;
     }
@@ -1819,7 +1828,7 @@ async fn handle_tcp_native(
         let outcome =
             state.handle_native_frame(opcode, &body, peer, TransportKind::Tcp, Some(out_tx));
         if let Some(reply) = outcome.reply
-            && out_tx.try_send(reply).is_err()
+            && !queue_reply(out_tx, reply)
         {
             return false;
         }
@@ -1897,7 +1906,7 @@ async fn handle_tcp_turn(
                     revoked = Some(rx);
                 }
                 if let Some(reply) = outcome.reply
-                    && out_tx.try_send(reply).is_err()
+                    && !queue_reply(out_tx, reply)
                 {
                     return false;
                 }
@@ -2389,5 +2398,52 @@ mod tests {
         let mut unread = Vec::new();
         client.reader.read_to_end(&mut unread).await.unwrap();
         assert!(unread.len() <= 64, "{} bytes arrived late", unread.len());
+    }
+
+    #[tokio::test]
+    async fn a_turn_client_with_a_full_outbound_queue_loses_replies_but_keeps_its_allocation() {
+        let hub = hub();
+        let ticket = hub.open_webrtc_session();
+        let mut client = Client::connect(&hub, LATER);
+        client
+            .send(&signed(&hub, ALLOCATE_REQUEST, [1; 12], &ticket.host))
+            .await;
+        assert_eq!(client.receive_reply_to([1; 12]).await, ALLOCATE_SUCCESS);
+
+        let refresh = signed(&hub, REFRESH_REQUEST, [2; 12], &ticket.host);
+        for _ in 0..TCP_OUTBOUND_CAP * 2 {
+            client.send(&refresh).await;
+        }
+        assert_eq!(hub.allocation_count(), 1);
+        for _ in 0..TCP_OUTBOUND_CAP {
+            assert_eq!(client.receive_reply_to([2; 12]).await, REFRESH_SUCCESS);
+        }
+        client
+            .send(&signed(&hub, REFRESH_REQUEST, [3; 12], &ticket.host))
+            .await;
+        assert_eq!(client.receive_reply_to([3; 12]).await, REFRESH_SUCCESS);
+    }
+
+    #[tokio::test]
+    async fn a_native_client_with_a_full_outbound_queue_loses_replies_but_stays_registered() {
+        let hub = hub();
+        let ticket = hub.open_native_session();
+        let mut client = Client::connect(&hub, LATER);
+        client
+            .send(&native(&ticket, NATIVE_OP_REGISTER, &ticket.host_token))
+            .await;
+        assert_eq!(client.receive().await[20], 0);
+
+        let keepalive = native(&ticket, NATIVE_OP_KEEPALIVE, &[]);
+        for _ in 0..TCP_OUTBOUND_CAP * 2 {
+            client.send(&keepalive).await;
+        }
+        for _ in 0..TCP_OUTBOUND_CAP {
+            assert_eq!(client.receive().await, keepalive);
+        }
+        client
+            .send(&native(&ticket, NATIVE_OP_REGISTER, &ticket.host_token))
+            .await;
+        while client.receive().await[1] != NATIVE_OP_REG_ACK {}
     }
 }
