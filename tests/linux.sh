@@ -10,6 +10,7 @@ PYTHONPATH=tests python tests/perf/check_usage.py
 PYTHONPATH=tests python tests/perf/check_report.py
 python tests/perf/check_report_ui.py
 python tests/delivery.py
+python tests/release.py
 tests/init.sh
 xvfb-run -a cargo test -p raydesk --locked direct_frame_ -- --ignored --test-threads=1
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
