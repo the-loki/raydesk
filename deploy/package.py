@@ -146,7 +146,7 @@ def services(work):
         manifest = json.load(archive.extractfile("manifest.json"))
         tags = {tag for image in manifest for tag in image["RepoTags"]}
     compose = Path("deploy/compose.yml").read_text()
-    for service in ("server", "edge", "turn"):
+    for service in ("server", "edge"):
         image = f"raydesk-{service}"
         if f"{image}:{version}" not in tags:
             sys.exit(f"Missing {image} in Docker archive")

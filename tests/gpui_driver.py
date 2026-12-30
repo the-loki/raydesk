@@ -380,6 +380,16 @@ def is_primary_accent(rgb):
     return 45 <= rgb[0] <= 100 and 82 <= rgb[1] <= 145 and rgb[2] >= 195
 
 
+def bgrx_has_primary_accent(bgrx, min_hits=40):
+    hits = 0
+    for i in range(0, len(bgrx), 4):
+        if is_primary_accent((bgrx[i + 2], bgrx[i + 1], bgrx[i])):
+            hits += 1
+            if hits >= min_hits:
+                return True
+    return False
+
+
 def is_brand_blue(rgb):
     return rgb[0] <= 125 and 78 <= rgb[1] <= 185 and rgb[2] >= 195
 
@@ -591,8 +601,10 @@ class GpuiDriver:
         d = xdisplay.Display(target_display)
         try:
             def ready():
-                bgrx = d.screen().root.get_image(x, y, 1, 1, X.ZPixmap, 0xFFFFFFFF).data
-                return is_primary_accent((bgrx[2], bgrx[1], bgrx[0]))
+                bgrx = d.screen().root.get_image(
+                    max(0, x - 10), max(0, y - 7), 21, 15, X.ZPixmap, 0xFFFFFFFF
+                ).data
+                return bgrx_has_primary_accent(bgrx)
 
             _poll_until(ready, timeout)
         finally:

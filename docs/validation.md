@@ -40,7 +40,7 @@ export DOCKER_BUILDKIT=0
 | `./dev gpu tests/perf.sh` | 页面触发键盘事件到视频帧回调读到变色，另取 WebRTC 解码与抖动缓冲统计 |
 | `./dev tests/perf.sh --cpu --headed --relay` | CPU 编码、强制 TURN 转发、Chromium 窗口 |
 
-所有模式都可以追加 `--relay` 强制使用容器内 coturn。在没有 NVIDIA 运行时的环境中，移除 `gpu` 并加 `--cpu`。在 GPU 模式中查看被控端日志确认实际的编码器。GPUI 的 `--vulkan` 选项让图形库选择默认适配器，运行日志记录实际驱动。部分 Xvfb 驱动不能正确呈现 Vulkan 窗口，测试脚本默认仅对主控禁用 Vulkan。
+所有模式都可以追加 `--relay` 强制使用 `raydesk-server` 内置动态鉴权中继。在没有 NVIDIA 运行时的环境中，移除 `gpu` 并加 `--cpu`。在 GPU 模式中查看被控端日志确认实际的编码器。GPUI 的 `--vulkan` 选项让图形库选择默认适配器，运行日志记录实际驱动。部分 Xvfb 驱动不能正确呈现 Vulkan 窗口，测试脚本默认仅对主控禁用 Vulkan。
 
 测试程序在独立 X11 显示器中以 120 Hz 滚动桌面图案，顶端以格雷码标记不同帧，收到 X 键后立即切换色块并写入 8 位按键序号。观察器要求色块和序号同时匹配，过滤键盘自动重复，模拟网络时会校验延迟下界。被控端默认以 60 fps、30 Mbit/s 目标码率采集并编码。可用 `env FPS=120 MBPS=30` 在 `tests/perf.sh` 前切换到 120 fps，测试图案更新率随之提高到 240 Hz。实际帧率单独测量。窗口测试在第二个 X11 显示器读取一行像素，统计可区分的帧和输入反馈，采样间隔至少 0.5 ms。浏览器视频帧回调的时点还会受到合成和垂直同步影响，需与窗口观测分开解读。虚拟显示器没有物理扫描输出，不能测量鼠标硬件、物理显示或公网传播延迟。
 
@@ -125,7 +125,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
     tests/perf.sh --headed --relay --repaint --stages
 ```
 
-第二条命令用 Chromium 窗口经 TURN 连接。移除 `--relay` 即可检查浏览器直连。中继试验的计数范围包括同容器的 coturn。原生主控和浏览器中继在大帧上会分批发送，详见[丢包处理](adr/0003-repair.md)。
+第二条命令用 Chromium 窗口经内置 TURN 中继连接。移除 `--relay` 即可检查浏览器直连。原生主控和浏览器中继在大帧上会分批发送，详见[丢包处理](adr/0003-repair.md)。
 
 被控端只跳过逐字节相等的画面。当画面连续约一个半帧间隔没有变化时，开始补充细节。关键帧和大幅画面变化后，通常用不超过 1.5 秒的帧数预算，低于 2 Mbit/s 时最多用 4 秒的帧数预算。之后静止桌面通常每秒仅发送一次。此策略保留一张原始画面供比较，1080p 约占 7.9 MiB。丢包时仍会按接收端请求发送关键帧。
 
@@ -216,25 +216,15 @@ SAMPLES=60 REPEATS=3 tests/benchmarks.sh outage
 
 主控在断流开始时按键。测试要求按键序号和色块都匹配，且后续操作继续生效。`outageMs` 记录网络模拟的持续时间，`interruptedMs` 记录这一次按键到回显的时间，包含中断期间的等待。三种观测分别为 GPUI 窗口、Chromium 窗口和 Chromium 视频帧回调。回调测试还检查浏览器接收统计，允许通过重传补全丢包，或通过关键帧恢复。浏览器窗口、视频帧回调和鼠标断网试验还用 `refreshRequests` 记录数据通道上发出的画面刷新请求。检查只观察发送次数，不改写数据包。
 
-## 数据通道单独中断
-
-```sh
-SAMPLES=60 REPEATS=3 tests/benchmarks.sh data-outage
-```
-
-在单独的 Linux 容器中，用 20 Mbit/s、单向 10 毫秒延迟和 0.1% 随机丢包模拟连接。GPUI 主控连接 X11 被控端。采样一半时，仅暂停回环接口上承载数据通道的 DTLS 应用数据约 1.2 秒，保持视频和媒体反馈畅通。过滤规则只适用于此处的 IPv4 UDP 测试环境。先确认规则确实丢弃了数据包，随后移除规则。该测试对容器内的网络模拟进程授予修改本容器网络的权限，应用本身不持有该权限。
-
-分别在上传和下载 8 MiB 文件时输入按键，另测独立的鼠标移动。三组都检查中断期间有至少四次输入、每次反馈小于 160 毫秒，并核对输入序号。传输结束时逐字节比较文件。`outageMs` 为仅数据通道的中断时长，`pausedInputs` 为这段时间发出的操作数，`pausedMaxMs` 为这些操作中最慢一次的回显时间。分段测试的 `pausedToAppMs` 和 `pausedToViewerMs` 分别取中断期间输入到远端应用、重绘到主控窗口这两段的最大值。最大值可能来自不同操作。使用新旧主控或被控端搭配时，不启用额外的原生输入补发。
-
 ## 复测自动中继
 
-先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有信令和中继服务接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。
+先用 `./dev cargo build --locked --workspace` 编译，再依次运行 `tests/networks.sh` 和 `TURN_TRANSPORT=tcp tests/networks.sh`。两个脚本均通过 Docker Compose 启动三个容器。被控端与主控端分别位于没有默认路由的内部网络，只有运行 `raydesk-server`（含内置 `:3478` 中继）的服务节点接入两个网络。测试用的回环代理只转发 HTTP 和信令，不传媒体或控制指令。
 
-Chromium 和 GPUI 依次连接同一台设备。测试检查服务端未强制中继、Chromium 选中的链路为中继、两个窗口都能显示远端画面，并能通过点击和按键改变远端颜色。TCP 用例关闭 coturn 的 UDP 客户端监听端口，验证两端以 TCP 连接中继，TURN 分配间仍传送 UDP 数据报。
+Chromium（WebRTC）和 GPUI（`native-v1`）依次连接同一台设备。测试检查服务端未强制中继、Chromium 选中的链路为中继、两个窗口都能显示远端画面，并能通过点击和按键改变远端颜色。TCP 用例在两个隔离网段的 `:3478/udp` 端口放置黑洞丢包器并仅转发 TCP `:3478`，验证 Chromium 自动回退 TURN-TCP 以及 GPUI `native-v1` 在 350 ms 后自动从 UDP 切换到 `0xD2`-over-TCP 中继。
 
 ## 复测部署
 
-执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。测试不发布端口，使用内部域名、临时 CA 和随机生成的凭据。Chromium 检查注册码和会话 Cookie，通过 HTTPS、WSS 和强制 TURN 控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。
+执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。部署仅包含 `server`（内置动态鉴权中继）和 `edge` 两个容器，测试不发布端口，使用内部域名、临时 CA 和随机生成的注册密钥。Chromium 检查注册码和会话 Cookie，通过 HTTPS、WSS 和强制中继控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。
 
 ## 原生 Wayland 主控
 

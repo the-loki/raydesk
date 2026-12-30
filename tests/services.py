@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(Path("dist")/f"{name}.ta
         path.chmod(entry.mode & 0o777)
     compose = (directory/"deploy/compose.yml").read_text()
     assert "build:" not in compose and "pull_policy: never" in compose
-    tags = {f"raydesk-{app}:{version}" for app in ["edge","turn","server"]}
+    tags = {f"raydesk-{app}:{version}" for app in ["edge","server"]}
+    images_in_compose = {line.strip().removeprefix("image: ") for line in compose.splitlines() if line.strip().startswith("image: ")}
+    assert images_in_compose == tags, images_in_compose
     for tag in tags:
         assert f"image: {tag}\n" in compose
     with tarfile.open(directory/"images.tar") as images:

@@ -14,10 +14,11 @@ test ! -e .env
 ./init.sh desk.example.org 203.0.113.5
 test "$(stat -c %a .env)" = 600
 grep -q '^RAYDESK_DOMAIN=desk.example.org$' .env
-grep -q '^RAYDESK_TURN_IP=203.0.113.5$' .env
-test "$(grep -Ec '^RAYDESK_(TURN_SECRET|SIGNUP_KEY)=[a-f0-9]{64}$' .env)" = 2
-test "$(grep -E 'SECRET|KEY' .env|cut -d= -f2|sort -u|wc -l)" = 2
+grep -q '^RAYDESK_PUBLIC_IP=203.0.113.5$' .env
+grep -q '^RAYDESK_SIGNUP_KEY=[a-f0-9]\{64\}$' .env
+grep -q '^RAYDESK_RELAY_ONLY=0$' .env
+test "$(wc -l < .env)" -eq 4
 cp .env original
 if ./init.sh other.example.org 203.0.113.6 2>/dev/null; then exit 1; fi
 cmp .env original
-echo "Independent credentials, private permissions and existing configuration passed."
+echo "Signup credential, private permissions and existing configuration passed."

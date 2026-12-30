@@ -304,6 +304,16 @@ class HarnessTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_connect_button_patch_tolerates_center_glyph_pixels(self):
+        # 21x15 pill patch filled with primary accent blue, with an antialiased text stroke at center.
+        accent = bytes([230, 120, 68, 255])
+        glyph = bytes([245, 187, 124, 255])
+        patch = bytearray(accent * (21 * 15))
+        for idx in range(140, 175):
+            patch[idx * 4 : idx * 4 + 4] = glyph
+        self.assertTrue(gd.bgrx_has_primary_accent(bytes(patch)))
+        self.assertFalse(gd.bgrx_has_primary_accent(glyph * (21 * 15)))
+
 
 if __name__ == "__main__":
     unittest.main()

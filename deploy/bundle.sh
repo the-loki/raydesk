@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build the three runtime images and assemble the offline archive in Docker.
+# Build the two runtime images and assemble the offline archive in Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 deploy/build.sh
 version=$(./dev python deploy/package.py version)
 images=()
-for service in server edge turn; do
+for service in server edge; do
     tag="raydesk-$service:$version"
     docker image tag "raydesk-$service:latest" "$tag"
     images+=("$tag")

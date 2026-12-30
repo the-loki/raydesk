@@ -17,7 +17,7 @@ case "$1" in
         exit 2 ;;
 esac
 case "$2" in
-    ''|*[!0-9.]*) echo "Expected the public IPv4 address of the relay." >&2; exit 2 ;;
+    ''|*[!0-9.]*) echo "Expected the public IPv4 address of the server." >&2; exit 2 ;;
 esac
 printf '%s\n' "$2" | awk -F . 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if ($i=="" || length($i)>3 || $i+0>255 || $i~/^0[0-9]/) exit 1}' || {
     echo "Invalid IPv4 address." >&2
@@ -25,8 +25,6 @@ printf '%s\n' "$2" | awk -F . 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if ($i=="" || l
 }
 umask 077
 signup=$(openssl rand -hex 32)
-secret=$(openssl rand -hex 32)
-printf '%s\n' "RAYDESK_DOMAIN=$1" "RAYDESK_TURN_IP=$2" \
-    "RAYDESK_SIGNUP_KEY=$signup" "RAYDESK_TURN_SECRET=$secret" \
-    'RAYDESK_RELAY_ONLY=0' >.env
+printf '%s\n' "RAYDESK_DOMAIN=$1" "RAYDESK_PUBLIC_IP=$2" \
+    "RAYDESK_SIGNUP_KEY=$signup" 'RAYDESK_RELAY_ONLY=0' >.env
 echo "Created .env. Keep it private."

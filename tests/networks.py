@@ -1,9 +1,8 @@
-"""Real ICE fallback between two internal networks with no shared endpoint subnet."""
+"""Real automatic relay fallback between two internal networks with no shared subnet."""
 import asyncio
 import json
 import os
 from pathlib import Path
-import secrets
 import socket
 import subprocess as sp
 import sys
@@ -20,9 +19,19 @@ url = "http://127.0.0.1:9120"
 transport = os.environ["TURN_TRANSPORT"]
 
 
-async def forward(source, dest):
+def set_nodelay(writer):
+    sock = writer.get_extra_info("socket")
+    if sock is not None:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+
+async def forward(source, dest, label=None):
     async def handle(reader, writer):
+        if label:
+            print(f"TCP {label} accepted on {source[0]}:{source[1]}", flush=True)
         remote, back = await asyncio.open_connection(*dest)
+        set_nodelay(writer)
+        set_nodelay(back)
 
         async def copy(src, dst):
             try:
@@ -38,31 +47,54 @@ async def forward(source, dest):
         await bound.serve_forever()
 
 
+class UdpBlackhole(asyncio.DatagramProtocol):
+    def datagram_received(self, data, addr):
+        pass
+
+
+async def serve_tcp_only(addresses):
+    loop = asyncio.get_running_loop()
+    transports = []
+    try:
+        for addr in addresses:
+            sock, _ = await loop.create_datagram_endpoint(UdpBlackhole, local_addr=(addr, 3478))
+            transports.append(sock)
+        await asyncio.gather(
+            forward(("0.0.0.0", 19120), ("127.0.0.1", 9120)),
+            *(forward((addr, 3478), ("127.0.0.1", 3478), label="relay") for addr in addresses),
+        )
+    finally:
+        for sock in transports:
+            sock.close()
+
+
 def broker():
-    key = secrets.token_hex(32)
+    assert transport in ("udp", "tcp"), transport
     addresses = socket.gethostbyname_ex(socket.gethostname())[2]
-    print("TURN binds", addresses, transport)
+    print("Embedded relay binds", addresses, transport, flush=True)
     assert len(addresses) == 2
-    turn = ["turnserver", "-n", "--no-cli", "--no-tls", "--no-dtls", "--no-multicast-peers",
-            "--use-auth-secret", "--realm=raydesk.test", "--static-auth-secret=" + key,
-            "--userdb=/tmp/turn.db", "--pidfile=/tmp/turn.pid", "--log-file=stdout", "--relay-threads=2",
-            "--min-port=49200", "--max-port=49250"]
-    if transport == "tcp":
-        turn.append("--no-udp")
-    for addr in addresses:
-        turn.extend(["-L", addr, "-E", addr])
-    settings = {"RAYDESK_ICE": f"turn:broker:3478?transport={transport}",
-                "RAYDESK_TURN_SECRET":key, "RAYDESK_DB":"/tmp/server.db"}
-    with open(ART / f"networks-{transport}.log","w") as log, process(
-        *turn, stdout=log, stderr=sp.STDOUT
-    ) as relay, process(BIN / "raydesk-server",env=settings) as server:
+    relay_listen = "127.0.0.1:3478" if transport == "tcp" else "0.0.0.0:3478"
+    settings = {
+        "RAYDESK_RELAY_LISTEN": relay_listen,
+        "RAYDESK_PUBLIC_IP": "broker",
+        "RAYDESK_DB": "/tmp/server.db",
+    }
+    with open(ART / f"networks-{transport}.log", "w") as log, process(
+        BIN / "raydesk-server", env=settings, stdout=log, stderr=sp.STDOUT
+    ) as server:
         def ready():
-            assert relay.poll() is None and server.poll() is None
-            with socket.socket() as probe:
-                return probe.connect_ex(("127.0.0.1",9120)) == 0
+            assert server.poll() is None
+            for port in (9120, 3478):
+                with socket.socket() as probe:
+                    if probe.connect_ex(("127.0.0.1", port)) != 0:
+                        return False
+            return True
         wait_for(ready)
-        # Only HTTP and WebSocket signaling see this loopback test adapter.
-        asyncio.run(forward(("0.0.0.0",19120),("127.0.0.1",9120)))
+        # Only HTTP and WebSocket signaling see this loopback adapter (plus TCP-only :3478 when testing TCP fallback).
+        if transport == "tcp":
+            asyncio.run(serve_tcp_only(addresses))
+        else:
+            asyncio.run(forward(("0.0.0.0", 19120), ("127.0.0.1", 9120)))
 
 
 def viewer(work):
@@ -106,7 +138,7 @@ def viewer(work):
             raise
         drv.disconnect_shortcut()
         wait_for(lambda: not drv.canvas_has_channel(0))
-        print("GPUI automatic TURN fallback with", transport, "delivered video and input.")
+        print("GPUI automatic native-v1 relay fallback with", transport, "delivered video and input.")
 
 
 def endpoint(role):
