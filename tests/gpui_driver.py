@@ -9,15 +9,18 @@ import time
 from harness import ART, BIN, DEFAULT_PASSWORD, process
 
 LAUNCHER_SIZE = (780, 520)
-RAIL_WIDTH = 52
-SESSION_BAR_HEIGHT = 26
-AUTH_BAR_HEIGHT = 32
-SHARING_PILL_SIZE = (276, 36)
-SHARING_PILL_FILE_SIZE = (276, 58)
-CONSENT_CARD_SIZE = (308, 172)
+RAIL_WIDTH = 54
+SESSION_BAR_HEIGHT = 0
+FAB_SIZE = 34
+FAB_MARGIN = 12
+MENU_WIDTH = 256
+SHARING_PILL_SIZE = (288, 38)
+SHARING_PILL_FILE_SIZE = (288, 64)
+CONSENT_CARD_SIZE = (324, 186)
 FLOATING_RIGHT_MARGIN = 12
 SHARING_PILL_TOP_MARGIN = 12
-CONSENT_CARD_TOP_MARGIN = 56
+CONSENT_RIGHT_MARGIN = 16
+CONSENT_BOTTOM_MARGIN = 16
 DISCONNECT_ANCHOR_RGB = (225, 29, 72)
 
 MAIN_WINDOW_PATTERN = "^Raydesk$"
@@ -25,54 +28,52 @@ SHARING_PILL_TITLE = "Raydesk 共享"
 CONSENT_CARD_TITLE = "Raydesk 授权"
 
 DEFAULT_SCREEN_CANVAS_PROBE = (352, 320)
-FULLSCREEN_TOP_PROBE = (340, 11)
+FULLSCREEN_TOP_PROBE = (576, 22)
+MENU_OVERLAY_PROBE = (140, 120)
 
-_SESSION_RIGHT_OFFSETS = {
-    "disconnect": 34,
-    "fullscreen": 95,
-    "files": 150,
-    "pull": 215,
-    "push": 291,
-    "keys": 356,
-    "theme": 396,
+_SESSION_MENU_POINTS = {
+    "perf": (140, 113),
+    "key-cad": (80, 163),
+    "key-win": (200, 163),
+    "key-alttab": (80, 191),
+    "key-prtsc": (200, 191),
+    "push": (80, 241),
+    "pull": (200, 241),
+    "upload": (80, 291),
+    "files": (200, 291),
+    "fullscreen": (80, 324),
+    "dock": (200, 324),
+    "disconnect": (140, 354),
 }
 
 
-def session_bar_point(control, width=LAUNCHER_SIZE[0]):
-    if control == "telemetry":
-        return (190, SESSION_BAR_HEIGHT // 2)
-    if control not in _SESSION_RIGHT_OFFSETS:
-        raise ValueError(f"unknown session bar control: {control}")
-    return (width - _SESSION_RIGHT_OFFSETS[control], SESSION_BAR_HEIGHT // 2)
+def session_fab_point(dock="top-left", width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
+    half = FAB_SIZE // 2
+    max_x = max(FAB_MARGIN, width - FAB_SIZE - FAB_MARGIN)
+    max_y = max(FAB_MARGIN, height - FAB_SIZE - FAB_MARGIN)
+    mid_x = max(FAB_MARGIN, min(max_x, (width - FAB_SIZE) // 2))
+    origins = {
+        "top-left": (FAB_MARGIN, FAB_MARGIN),
+        "top-center": (mid_x, FAB_MARGIN),
+        "top-right": (max_x, FAB_MARGIN),
+        "bottom-left": (FAB_MARGIN, max_y),
+        "bottom-center": (mid_x, max_y),
+        "bottom-right": (max_x, max_y),
+    }
+    if dock not in origins:
+        raise ValueError(f"unknown fab dock: {dock}")
+    ox, oy = origins[dock]
+    return (ox + half, oy + half)
 
 
-def session_bar_offset_from_disconnect(control):
-    if control not in _SESSION_RIGHT_OFFSETS:
-        raise ValueError(f"unknown right-anchored session bar control: {control}")
-    return _SESSION_RIGHT_OFFSETS[control] - _SESSION_RIGHT_OFFSETS["disconnect"]
+def session_menu_point(control):
+    if control not in _SESSION_MENU_POINTS:
+        raise ValueError(f"unknown session menu control: {control}")
+    return _SESSION_MENU_POINTS[control]
 
 
-def anchor_session_bar_point(anchor_xy, control):
-    ax, ay = anchor_xy
-    return (ax - session_bar_offset_from_disconnect(control), ay)
-
-
-def fullscreen_trigger_point(screen_width):
-    return (screen_width // 2, 1)
-
-
-def fullscreen_capsule_point(control, screen_width):
-    if control == "telemetry":
-        return (screen_width // 2 - 340 + 190, 20)
-    if control not in _SESSION_RIGHT_OFFSETS:
-        raise ValueError(f"unknown fullscreen capsule control: {control}")
-    effective_right = screen_width // 2 + 338
-    return (effective_right - _SESSION_RIGHT_OFFSETS[control], 20)
-
-
-def inbox_download_point(row=0, width=LAUNCHER_SIZE[0], fullscreen=False):
-    top_offset = 8 if fullscreen else 0
-    return (width - 46, 126 + top_offset + row * 35)
+def inbox_download_point(row=0):
+    return (235, 325 + row * 27)
 
 
 def centered_origin(
@@ -85,35 +86,35 @@ def centered_origin(
 
 
 def auth_host_sharing_point(width=LAUNCHER_SIZE[0]):
-    return (width - 53, AUTH_BAR_HEIGHT // 2)
+    return (width - 100, 29)
 
 
 def auth_theme_toggle_point(width=LAUNCHER_SIZE[0]):
-    return (width - 112, AUTH_BAR_HEIGHT // 2)
+    return (width - 31, 29)
 
 
 def sharing_theme_toggle_point(width=LAUNCHER_SIZE[0]):
-    return (width - 104, AUTH_BAR_HEIGHT // 2)
+    return (width - 31, 29)
 
 
 def sharing_back_point(width=LAUNCHER_SIZE[0]):
-    return (width - 49, AUTH_BAR_HEIGHT // 2)
+    return (width - 96, 29)
 
 
 def rail_tab_point(tab, height=LAUNCHER_SIZE[1]):
     cx = RAIL_WIDTH // 2
     top_tabs = {
-        "devices": 60,
-        "org": 98,
-        "sharing": 136,
-        "palette": 174,
+        "devices": 74,
+        "org": 118,
+        "sharing": 162,
+        "palette": 206,
     }
     if tab in top_tabs:
         return (cx, top_tabs[tab])
     bottom_offsets = {
-        "theme": 123,
-        "password": 87,
-        "logout": 24,
+        "theme": 133,
+        "password": 97,
+        "logout": 27,
     }
     if tab in bottom_offsets:
         return (cx, height - bottom_offsets[tab])
@@ -121,59 +122,76 @@ def rail_tab_point(tab, height=LAUNCHER_SIZE[1]):
 
 
 def add_device_point(width=LAUNCHER_SIZE[0]):
-    return (width - 58, 31)
+    return (width - 62, 24)
 
 
-def org_header_action_point(action, width=LAUNCHER_SIZE[0]):
-    offsets = {"create": 145, "join": 57}
+def org_header_action_point(action, width=LAUNCHER_SIZE[0], owner=True):
+    offsets = (
+        {"invite": 60, "join": 148, "create": 230}
+        if owner
+        else {"join": 54, "create": 136}
+    )
     if action not in offsets:
         raise ValueError(f"unknown org header action: {action}")
-    return (width - offsets[action], 31)
+    return (width - offsets[action], 24)
 
 
 def org_invite_point(width=LAUNCHER_SIZE[0]):
-    return (width - 70, 82)
+    return org_header_action_point("invite", width=width, owner=True)
 
 
 def device_action_point(action, row=0, width=LAUNCHER_SIZE[0]):
-    offsets = {"connect": 54, "forget": 109, "rename": 163}
+    cols = 3 if width >= 1020 else 2
+    deck_inner = width - RAIL_WIDTH - 32
+    card_w = (deck_inner - (cols - 1) * 12) / cols
+    r, c = divmod(row, cols)
+    card_left = RAIL_WIDTH + 16 + c * (card_w + 12)
+    card_right = card_left + card_w
+    card_top = 62 + r * 171
+    footer_y = round(card_top + 134)
+    offsets = {
+        "connect": (round(card_right - 42), footer_y),
+        "forget": (round(card_right - 89), footer_y),
+        "rename": (round(card_right - 120), footer_y),
+        "stage": (round(card_left + card_w * 0.5), round(card_top + 54)),
+    }
     if action not in offsets:
         raise ValueError(f"unknown device action: {action}")
-    return (width - offsets[action], 80 + row * 42)
+    return offsets[action]
 
 
 def member_remove_point(row=1, width=LAUNCHER_SIZE[0]):
-    return (width - 51, 134 + row * 38)
+    return (width - 55, 186 + row * 45)
 
 
 def modal_confirm_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    return (width // 2 + 132, height // 2 + 30)
+    return (width // 2 + 130, height // 2 + 34)
 
 
-def sharing_fps_point(fps, width=LAUNCHER_SIZE[0]):
-    dx = {30: -107, 60: 0, 120: 107}
+def sharing_fps_point(fps, width=LAUNCHER_SIZE[0], has_rail=False):
+    dx = {30: 41, 60: 167, 120: 293} if has_rail else {30: 18, 60: 144, 120: 270}
     if fps not in dx:
         raise ValueError(f"unknown sharing fps preset: {fps}")
-    return (width // 2 + dx[fps], 171)
+    return (width // 2 + dx[fps], 162)
 
 
-def sharing_unattended_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2, 208)
+def sharing_unattended_point(width=LAUNCHER_SIZE[0], has_rail=False):
+    return (width // 2 + (167 if has_rail else 144), 262)
 
 
-def sharing_start_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2, 247)
+def sharing_start_point(width=LAUNCHER_SIZE[0], has_rail=False):
+    return (width // 2 + (167 if has_rail else 144), 444)
 
 
 def sharing_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2, 284)
+    return (width // 2 - 213, 450)
 
 
 def sharing_confirm_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2, 203)
+    return (width // 2 - 245, 449)
 
 
-def floating_window_origin(screen_width, kind="pill"):
+def floating_window_origin(screen_width, kind="pill", screen_height=800):
     if kind == "pill":
         return (
             screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0],
@@ -181,22 +199,22 @@ def floating_window_origin(screen_width, kind="pill"):
         )
     if kind == "consent":
         return (
-            screen_width - FLOATING_RIGHT_MARGIN - CONSENT_CARD_SIZE[0],
-            CONSENT_CARD_TOP_MARGIN,
+            screen_width - CONSENT_RIGHT_MARGIN - CONSENT_CARD_SIZE[0],
+            screen_height - CONSENT_BOTTOM_MARGIN - CONSENT_CARD_SIZE[1],
         )
     raise ValueError(f"unknown floating window kind: {kind}")
 
 
-def consent_button_point(allow=True, screen_width=None):
-    lx, ly = (227, 147) if allow else (81, 147)
+def consent_button_point(allow=True, screen_width=None, screen_height=800):
+    lx, ly = (238, 156) if allow else (86, 156)
     if screen_width is None:
         return (lx, ly)
-    ox, oy = floating_window_origin(screen_width, "consent")
+    ox, oy = floating_window_origin(screen_width, "consent", screen_height=screen_height)
     return (ox + lx, oy + ly)
 
 
 def sharing_pill_button_point(action="stop", screen_width=None):
-    points = {"stop": (245, 18), "main": (199, 18)}
+    points = {"stop": (255, 19), "main": (207, 19)}
     if action not in points:
         raise ValueError(f"unknown sharing pill action: {action}")
     lx, ly = points[action]
@@ -206,11 +224,11 @@ def sharing_pill_button_point(action="stop", screen_width=None):
     return (ox + lx, oy + ly)
 
 
-def consent_surface_probe_point(screen_width=None):
-    lx, ly = (15, 74)
+def consent_surface_probe_point(screen_width=None, screen_height=800):
+    lx, ly = (16, 100)
     if screen_width is None:
         return (lx, ly)
-    ox, oy = floating_window_origin(screen_width, "consent")
+    ox, oy = floating_window_origin(screen_width, "consent", screen_height=screen_height)
     return (ox + lx, oy + ly)
 
 
@@ -219,28 +237,29 @@ def auth_surface_probe_point():
 
 
 def hub_surface_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    return (width // 2 + 10, height - 100)
+    return (width // 2 + 10, height - 30)
 
 
 def modal_scrim_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
     return (width - 24, height - 24)
 
 
-def window_canvas_probe_point(width=800, height=626, fullscreen=False):
+def window_canvas_probe_point(width=800, height=600, fullscreen=False):
     return canvas_point(width, height, 0.4125, 0.4567, fullscreen=fullscreen)
 
 
 def window_size_for_canvas(canvas_width, canvas_height, fullscreen=False):
-    bar = 0 if fullscreen else SESSION_BAR_HEIGHT
-    return (canvas_width, canvas_height + bar)
+    del fullscreen
+    return (canvas_width, canvas_height + SESSION_BAR_HEIGHT)
 
 
-def session_bar_release_point():
-    return (12, SESSION_BAR_HEIGHT // 2)
+def session_release_point(height=664):
+    return (3, height // 2)
 
 
 def direct_surface_bounds(width, height, source_size=(800, 600), fullscreen=False):
-    top = 0 if fullscreen else SESSION_BAR_HEIGHT
+    del fullscreen
+    top = SESSION_BAR_HEIGHT
     canvas_w = width
     canvas_h = height - top
     src_w, src_h = source_size
@@ -260,7 +279,8 @@ def canvas_point(
     fullscreen=False,
     source_size=None,
 ):
-    top = 0 if fullscreen else SESSION_BAR_HEIGHT
+    del fullscreen
+    top = SESSION_BAR_HEIGHT
     canvas_w = width
     canvas_h = height - top
     if source_size is None:
@@ -274,28 +294,31 @@ def canvas_point(
     return (round(left + view_w * rx), round(vtop + view_h * ry))
 
 
-def is_porcelain_light(rgb):
-    return rgb[0] > 215 and rgb[1] > 215 and rgb[2] > 215
+def is_cloud_slate_light(rgb):
+    return rgb[0] > 220 and rgb[1] > 220 and rgb[2] > 225
 
 
-def is_graphite_dark(rgb):
-    return rgb[0] < 45 and rgb[1] < 45 and rgb[2] < 50
+def is_obsidian_dark(rgb):
+    return rgb[0] < 38 and rgb[1] < 44 and rgb[2] < 58
+
+
+# Compatibility aliases.
+is_porcelain_light = is_cloud_slate_light
+is_graphite_dark = is_obsidian_dark
 
 
 def is_hub_background(rgb):
-    return (rgb[0] >= 220 and rgb[1] >= 220 and rgb[2] >= 220) or (
-        rgb[0] < 60 and rgb[2] >= rgb[0]
-    )
+    return is_cloud_slate_light(rgb) or is_obsidian_dark(rgb)
 
 
 def is_modal_scrim_clear(rgb):
-    light_clear = rgb[0] >= 230 and rgb[1] >= 230 and rgb[2] >= 230
-    dark_clear = 15 <= rgb[0] <= 30 and 15 <= rgb[1] <= 32 and 18 <= rgb[2] <= 36
+    light_clear = rgb[0] >= 230 and rgb[1] >= 230 and rgb[2] >= 235
+    dark_clear = 10 <= rgb[0] <= 24 and 13 <= rgb[1] <= 26 and 20 <= rgb[2] <= 38
     return light_clear or dark_clear
 
 
 def is_primary_accent(rgb):
-    return rgb[0] < 65 and 75 < rgb[1] < 130 and rgb[2] > 205
+    return 45 <= rgb[0] <= 115 and 75 <= rgb[1] <= 145 and rgb[2] > 205
 
 
 def is_dominant_channel(rgb, index, high=150, low=115):
@@ -304,31 +327,6 @@ def is_dominant_channel(rgb, index, high=150, low=115):
         and rgb[(index + 1) % 3] < low
         and rgb[(index + 2) % 3] < low
     )
-
-
-def locate_disconnect_anchor(image, min_pixels=100):
-    target = DISCONNECT_ANCHOR_RGB
-    try:
-        import numpy as np
-
-        arr = np.asarray(image)
-        if arr.ndim == 3 and arr.shape[2] >= 3:
-            ys, xs = np.where(np.all(arr[:, :, :3] == target, axis=2))
-            assert len(ys) > min_pixels, f"disconnect anchor matched {len(ys)} pixels"
-            return (int((xs.min() + xs.max()) / 2), int((ys.min() + ys.max()) / 2))
-    except (ImportError, TypeError, ValueError):
-        pass
-
-    width, height = image.size
-    xs = []
-    ys = []
-    for y in range(height):
-        for x in range(width):
-            if image.getpixel((x, y))[:3] == target:
-                xs.append(x)
-                ys.append(y)
-    assert len(ys) > min_pixels, f"disconnect anchor matched {len(ys)} pixels"
-    return (int((min(xs) + max(xs)) / 2), int((min(ys) + max(ys)) / 2))
 
 
 def xdo(*args, display=None):
@@ -517,24 +515,6 @@ class GpuiDriver:
     def connect_first_keyboard(self):
         self.xdo("key", "Return")
 
-    def wait_connect_ready(self, row=0, timeout=15):
-        from Xlib import X, display as xdisplay
-
-        target_display = self.display or os.environ.get("DISPLAY")
-        x, y = device_action_point("connect", row=row, width=self.size[0])
-        if self.origin is not None:
-            x += self.origin[0]
-            y += self.origin[1]
-        d = xdisplay.Display(target_display)
-        try:
-            def ready():
-                bgrx = d.screen().root.get_image(x, y, 1, 1, X.ZPixmap, 0xFFFFFFFF).data
-                return bgrx[0] > 190 and bgrx[1] < 125 and bgrx[2] < 80
-
-            _poll_until(ready, timeout)
-        finally:
-            d.close()
-
     def switch_rail_tab(self, tab, pause=0.35):
         x, y = rail_tab_point(tab, height=self.size[1])
         self.click_point(x, y, pause=pause)
@@ -547,8 +527,8 @@ class GpuiDriver:
         x, y = device_action_point(action, row=row, width=self.size[0])
         self.click_point(x, y, pause=pause, sync=sync)
 
-    def click_org_header_action(self, action, pause=0.35):
-        x, y = org_header_action_point(action, width=self.size[0])
+    def click_org_header_action(self, action, pause=0.35, owner=True):
+        x, y = org_header_action_point(action, width=self.size[0], owner=owner)
         self.click_point(x, y, pause=pause)
 
     def click_org_invite(self, pause=0.35):
@@ -600,6 +580,9 @@ class GpuiDriver:
         return code
 
     def is_signed_out(self):
+        # Signed-in Hub always paints the 32x32 indigo brand squircle at (11..43, 12..44).
+        if is_primary_accent(self.window_pixel(18, 16)):
+            return False
         geom = self.window_geometry()
         wx, wy = int(geom["X"]), int(geom["Y"])
         cx = wx + self.size[0] // 2
@@ -625,17 +608,17 @@ class GpuiDriver:
         if pause > 0:
             time.sleep(pause)
 
-    def select_sharing_fps(self, fps=120, pause=0.3):
-        x, y = sharing_fps_point(fps, width=self.size[0])
+    def select_sharing_fps(self, fps=120, pause=0.3, has_rail=False):
+        x, y = sharing_fps_point(fps, width=self.size[0], has_rail=has_rail)
         self.click_point(x, y, pause=pause)
 
-    def toggle_unattended(self, pause=0.3):
-        x, y = sharing_unattended_point(width=self.size[0])
+    def toggle_unattended(self, pause=0.3, has_rail=False):
+        x, y = sharing_unattended_point(width=self.size[0], has_rail=has_rail)
         self.click_point(x, y, pause=pause)
 
-    def start_host_sharing(self, via_click=False, pause=0.5):
+    def start_host_sharing(self, via_click=False, pause=0.5, has_rail=False):
         if via_click:
-            x, y = sharing_start_point(width=self.size[0])
+            x, y = sharing_start_point(width=self.size[0], has_rail=has_rail)
             self.click_point(x, y, pause=pause)
         else:
             self.xdo("key", "Return")
@@ -661,13 +644,15 @@ class GpuiDriver:
     def wait_aux_closed(self, title, timeout=4):
         _poll_until(lambda: not self.find_aux_window(title), timeout)
 
-    def approve_consent(self, consent_wid=None, screen_width=None, pause=0.0):
+    def approve_consent(self, consent_wid=None, screen_width=None, screen_height=800, pause=0.0):
         if consent_wid is not None:
             lx, ly = consent_button_point(allow=True)
             self.click_point(lx, ly, pause=pause, wid=consent_wid)
             return
         assert screen_width is not None, "approve_consent requires consent_wid or screen_width"
-        sx, sy = consent_button_point(allow=True, screen_width=screen_width)
+        sx, sy = consent_button_point(
+            allow=True, screen_width=screen_width, screen_height=screen_height
+        )
         self.click_screen(sx, sy, pause=pause)
 
     def decline_consent(self, consent_wid=None):
@@ -679,44 +664,52 @@ class GpuiDriver:
         sx, sy = sharing_pill_button_point("stop", screen_width=screen_width)
         self.click_screen(sx, sy, pause=pause)
 
-    def detect_session_anchor(self, min_pixels=100):
-        return locate_disconnect_anchor(self.capture(), min_pixels=min_pixels)
+    def toggle_session_menu(self, fullscreen=False, dock="top-left", pause=0.25):
+        fx, fy = session_fab_point(dock=dock, width=self.size[0], height=self.size[1])
+        if fullscreen:
+            self.click_screen(fx, fy, pause=pause)
+        else:
+            self.click_point(fx, fy, pause=pause)
 
-    def _click_session_bar(self, control, anchor=None, pause=0.0):
-        if anchor is not None:
-            sx, sy = anchor_session_bar_point(anchor, control)
-            self.click_screen(sx, sy, pause=pause)
-            return
-        x, y = session_bar_point(control, width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def close_session_menu(self, pause=0.25):
+        self.xdo("key", "Escape")
+        if pause > 0:
+            time.sleep(pause)
 
-    def toggle_telemetry_popover(self, pause=0.35):
-        self._click_session_bar("telemetry", pause=pause)
+    def click_session_menu(self, control, fullscreen=False, pause=0.0):
+        mx, my = session_menu_point(control)
+        if fullscreen:
+            self.click_screen(mx, my, pause=pause)
+        else:
+            self.click_point(mx, my, pause=pause)
 
-    def toggle_session_files(self, anchor=None, pause=0.35):
-        self._click_session_bar("files", anchor=anchor, pause=pause)
+    def toggle_perf_bar(self, pause=0.25):
+        self.xdo("key", "ctrl+shift+m")
+        if pause > 0:
+            time.sleep(pause)
+
+    def open_session_inbox(self, fullscreen=False, pause=0.4):
+        self.toggle_session_menu(fullscreen=fullscreen, pause=0.2)
+        self.click_session_menu("files", fullscreen=fullscreen, pause=pause)
 
     def download_inbox_row(self, row=0, fullscreen=False, pause=0.0):
-        x, y = inbox_download_point(row=row, width=self.size[0], fullscreen=fullscreen)
-        self.click_point(x, y, pause=pause)
+        x, y = inbox_download_point(row=row)
+        if fullscreen:
+            self.click_screen(x, y, pause=pause)
+        else:
+            self.click_point(x, y, pause=pause)
 
-    def push_clipboard(self, anchor=None, pause=0.0):
-        self._click_session_bar("push", anchor=anchor, pause=pause)
+    def push_clipboard(self, fullscreen=False, pause=0.0):
+        self.toggle_session_menu(fullscreen=fullscreen, pause=0.2)
+        self.click_session_menu("push", fullscreen=fullscreen, pause=pause)
 
-    def pull_clipboard(self, anchor=None, pause=0.0):
-        self._click_session_bar("pull", anchor=anchor, pause=pause)
+    def pull_clipboard(self, fullscreen=False, pause=0.0):
+        self.toggle_session_menu(fullscreen=fullscreen, pause=0.2)
+        self.click_session_menu("pull", fullscreen=fullscreen, pause=pause)
 
-    def reveal_fullscreen_overlay(self, screen_width):
-        tx, ty = fullscreen_trigger_point(screen_width)
-        self.xdo("mousemove", tx, ty)
-
-    def toggle_fullscreen(self, exit_overlay=False, screen_width=None, anchor=None, pause=0.0):
-        if exit_overlay:
-            assert screen_width is not None, "exit_overlay requires screen_width"
-            sx, sy = fullscreen_capsule_point("fullscreen", screen_width)
-            self.click_screen(sx, sy, pause=pause)
-            return
-        self._click_session_bar("fullscreen", anchor=anchor, pause=pause)
+    def toggle_fullscreen(self, fullscreen=False, pause=0.0):
+        self.toggle_session_menu(fullscreen=fullscreen, pause=0.2)
+        self.click_session_menu("fullscreen", fullscreen=fullscreen, pause=pause)
 
     def disconnect_shortcut(self, desktop=None):
         shortcut = "ctrl+shift+F12" if desktop == "GNOME" else "ctrl+alt+Escape"
@@ -791,18 +784,22 @@ class GpuiDriver:
     def hub_is_visible(self, xy=DEFAULT_SCREEN_CANVAS_PROBE):
         return is_hub_background(self.screen_pixel(xy))
 
-    def release_in_session_bar(self):
-        rx, ry = session_bar_release_point()
-        assert self.wid is not None, "release_in_session_bar requires X11 wid"
+    def release_outside_video(self):
+        rx, ry = session_release_point(height=self.size[1])
+        assert self.wid is not None, "release_outside_video requires X11 wid"
         self.xdo("mousemove", "--window", self.wid, rx, ry, "mouseup", 1)
 
     def fullscreen_top_is_video(self):
         r, _g, b = self.screen_pixel(FULLSCREEN_TOP_PROBE)
         return r < 100 and b > 170
 
-    def fullscreen_top_is_overlay(self):
-        r, g, b = self.screen_pixel(FULLSCREEN_TOP_PROBE)
-        return (r > 200 and b > 200) or (r < 45 and g < 80)
+    def menu_overlay_is_visible(self, fullscreen=False):
+        rgb = (
+            self.screen_pixel(MENU_OVERLAY_PROBE)
+            if fullscreen
+            else self.window_pixel(*MENU_OVERLAY_PROBE)
+        )
+        return is_obsidian_dark(rgb)
 
     def save_native_screenshot(self, name):
         return self.capture(ART / f"native-{name}.png")
@@ -840,4 +837,3 @@ def launch_gpui(
         if connect:
             drv.connect_first_keyboard()
         yield drv
-

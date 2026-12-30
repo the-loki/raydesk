@@ -1,10 +1,11 @@
-use super::{Presenter, SurfacePlacement, SurfaceRect, x11_rect};
+use super::{Presenter, SurfacePlacement, SurfaceRect, x11_fab_cutout_strips, x11_rect};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::Window;
 use memmap2::MmapMut;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use raydesk_client::codec::DisplayBuffer;
+use std::sync::Arc;
 use tokio::sync::watch;
 use x11rb::{
     connection::Connection,
@@ -16,9 +17,15 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+type CutoutKey = Option<(i32, i32, i32, i32)>;
+type CutoutStrips = Arc<[(i16, i16, u16, u16)]>;
+type FramePacket = (Bytes, CutoutStrips);
+
 struct ActivePresenter {
     rect: SurfaceRect,
-    latest: watch::Sender<Bytes>,
+    cutout_key: CutoutKey,
+    cutout_strips: CutoutStrips,
+    latest: watch::Sender<FramePacket>,
     targets: Vec<DisplayBuffer>,
 }
 
@@ -27,6 +34,26 @@ pub(crate) struct Output {
     window: xproto::Window,
     allow_shared: bool,
     surface: Option<ActivePresenter>,
+}
+
+fn fab_cutout_for(
+    placement: Option<SurfacePlacement>,
+    rect: SurfaceRect,
+) -> (CutoutKey, CutoutStrips) {
+    let Some(p) = placement else {
+        return (None, Arc::from([]));
+    };
+    let Some(fab) = p.fab_overlay else {
+        return (None, Arc::from([]));
+    };
+    let key = Some((
+        (fab.x * p.scale_factor).round() as i32,
+        (fab.y * p.scale_factor).round() as i32,
+        (fab.size * p.scale_factor).round() as i32,
+        (fab.radius * p.scale_factor).round() as i32,
+    ));
+    let strips = x11_fab_cutout_strips(rect, fab, p.scale_factor);
+    (key, Arc::from(strips))
 }
 
 impl Output {
@@ -42,7 +69,7 @@ impl Output {
         })
     }
 
-    fn active(&mut self, bounds: Option<SurfaceRect>) -> Option<&ActivePresenter> {
+    fn active(&mut self, bounds: Option<SurfaceRect>) -> Option<&mut ActivePresenter> {
         if self
             .surface
             .as_ref()
@@ -50,7 +77,7 @@ impl Output {
         {
             self.surface = None;
         }
-        self.surface.as_ref()
+        self.surface.as_mut()
     }
 }
 
@@ -64,14 +91,21 @@ impl Presenter for Output {
         // Prefer the first pair. The spare is needed only while the server
         // still owns one image and a newer picture is waiting to replace it.
         let latest = surface.latest.borrow();
-        let mut available = targets.iter().filter(|b| !b.contains(&latest));
+        let mut available = targets.iter().filter(|b| !b.contains(&latest.0));
         Some([available.next()?.clone(), available.next()?.clone()])
     }
 
     fn frame(&mut self, placement: Option<SurfacePlacement>, image: &Bytes) -> bool {
         let bounds = placement.and_then(x11_rect);
         if let Some(current) = self.active(bounds) {
-            if current.latest.send(image.clone()).is_ok() {
+            let rect = current.rect;
+            let (key, strips) = fab_cutout_for(placement, rect);
+            if current.cutout_key != key {
+                current.cutout_key = key;
+                current.cutout_strips = strips;
+            }
+            let packet = (image.clone(), current.cutout_strips.clone());
+            if current.latest.send(packet).is_ok() {
                 return true;
             }
             self.allow_shared = false;
@@ -99,14 +133,24 @@ impl Presenter for Output {
     // Publish the first picture with the GPUI frame that installs its input handlers.
     fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&Bytes>) -> bool {
         let bounds = placement.and_then(x11_rect);
-        if self.active(bounds).is_some() {
+        if let Some(current) = self.active(bounds) {
+            let rect = current.rect;
+            let (key, strips) = fab_cutout_for(placement, rect);
+            if current.cutout_key != key {
+                current.cutout_key = key;
+                current.cutout_strips = strips.clone();
+                if let Some(img) = image {
+                    let _ = current.latest.send((img.clone(), strips));
+                }
+            }
             return true;
         }
         if self.allow_shared
             && let Some(rect) = bounds
             && let Some(image) = image
         {
-            if self.start(rect, image).is_ok() {
+            let (key, strips) = fab_cutout_for(placement, rect);
+            if self.start(rect, key, strips, image).is_ok() {
                 return true;
             }
             self.allow_shared = false;
@@ -116,14 +160,20 @@ impl Presenter for Output {
 }
 
 impl Output {
-    fn start(&mut self, rect: SurfaceRect, image: &Bytes) -> Result<()> {
+    fn start(
+        &mut self,
+        rect: SurfaceRect,
+        cutout_key: CutoutKey,
+        cutout_strips: Arc<[(i16, i16, u16, u16)]>,
+        image: &Bytes,
+    ) -> Result<()> {
         let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
-        let mut surface = Surface::new(self.window, rect, prefer_pixmap)?;
+        let mut surface = Surface::new(self.window, rect, &cutout_strips, prefer_pixmap)?;
         let mode = match &surface.destination {
             Destination::Swap(_) => "pixmap",
             Destination::Upload { .. } => "image",
         };
-        let (latest, mut frames) = watch::channel(image.clone());
+        let (latest, mut frames) = watch::channel((image.clone(), cutout_strips.clone()));
         let targets = surface.targets();
         frames.mark_changed();
         // X11 can block on a slow compositor. Never wait for it on the UI thread,
@@ -131,14 +181,19 @@ impl Output {
         tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
             while runtime.block_on(frames.changed()).is_ok() {
-                let frame = frames.borrow_and_update().clone();
-                if frames.has_changed().is_err() || surface.present(&frame).is_err() {
+                let (frame, cutout) = frames.borrow_and_update().clone();
+                if frames.has_changed().is_err()
+                    || surface.sync_cutout(&cutout).is_err()
+                    || surface.present(&frame).is_err()
+                {
                     break;
                 }
             }
         });
         self.surface = Some(ActivePresenter {
             rect,
+            cutout_key,
+            cutout_strips,
             latest,
             targets,
         });
@@ -153,6 +208,7 @@ struct Surface {
     conn: RustConnection,
     rect: SurfaceRect,
     child: xproto::Window,
+    cutout: Vec<(i16, i16, u16, u16)>,
     back: Buffer,
     spare: Option<Buffer>,
     destination: Destination,
@@ -208,7 +264,58 @@ impl Buffer {
 }
 
 impl Surface {
-    fn new(parent: xproto::Window, rect: SurfaceRect, prefer_pixmap: bool) -> Result<Self> {
+    fn apply_bounding_shape(
+        conn: &RustConnection,
+        child: xproto::Window,
+        rect: SurfaceRect,
+        strips: &[(i16, i16, u16, u16)],
+    ) -> Result<()> {
+        let full = [Rectangle {
+            x: 0,
+            y: 0,
+            width: rect.width,
+            height: rect.height,
+        }];
+        conn.shape_rectangles(
+            SO::SET,
+            SK::BOUNDING,
+            ClipOrdering::UNSORTED,
+            child,
+            0,
+            0,
+            &full,
+        )?
+        .check()?;
+        if !strips.is_empty() {
+            let hole: Vec<Rectangle> = strips
+                .iter()
+                .map(|&(x, y, width, height)| Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+                .collect();
+            conn.shape_rectangles(
+                SO::SUBTRACT,
+                SK::BOUNDING,
+                ClipOrdering::UNSORTED,
+                child,
+                0,
+                0,
+                &hole,
+            )?
+            .check()?;
+        }
+        Ok(())
+    }
+
+    fn new(
+        parent: xproto::Window,
+        rect: SurfaceRect,
+        cutout: &[(i16, i16, u16, u16)],
+        prefer_pixmap: bool,
+    ) -> Result<Self> {
         let (conn, _) = x11rb::connect(None)?;
         let depth = conn.get_geometry(parent)?.reply()?.depth;
         ensure!(
@@ -257,6 +364,9 @@ impl Surface {
         // All input, focus, and drag-and-drop still belong to GPUI.
         conn.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, child, 0, 0, &[])?
             .check()?;
+        if !cutout.is_empty() {
+            Self::apply_bounding_shape(&conn, child, rect, cutout)?;
+        }
         let current = match &destination {
             Destination::Swap(front) => front.pixels.write(|_| Ok(()))?,
             Destination::Upload { .. } => None,
@@ -265,6 +375,7 @@ impl Surface {
             conn,
             rect,
             child,
+            cutout: cutout.to_vec(),
             back,
             spare,
             destination,
@@ -272,6 +383,15 @@ impl Surface {
             current,
             direct: false,
         })
+    }
+
+    fn sync_cutout(&mut self, next: &[(i16, i16, u16, u16)]) -> Result<()> {
+        if self.cutout.as_slice() != next {
+            Self::apply_bounding_shape(&self.conn, self.child, self.rect, next)?;
+            self.cutout.clear();
+            self.cutout.extend_from_slice(next);
+        }
+        Ok(())
     }
 
     fn targets(&self) -> Vec<DisplayBuffer> {
@@ -417,7 +537,7 @@ fn direct_frame_can_replace_a_queued_4k_picture_before_the_screen_is_released() 
         height: 2160,
         ..Default::default()
     };
-    let mut surface = Surface::new(root, rect, true)?;
+    let mut surface = Surface::new(root, rect, &[], true)?;
     let targets = surface.targets();
     let paint = |value: u8| -> Result<Bytes> {
         for target in &targets {
@@ -457,6 +577,7 @@ fn direct_frame_remains_read_only_until_the_replacement_is_visible() -> Result<(
             height: 64,
             ..Default::default()
         },
+        &[],
         true,
     )?;
     let sample = |window| -> Result<u8> {
@@ -504,8 +625,8 @@ fn redraw_latest_pixels_after_swapping_backgrounds() -> Result<()> {
         ..rect
     };
     let mut surfaces = [
-        Surface::new(screen.root, rect, false)?,
-        Surface::new(screen.root, lower, true)?,
+        Surface::new(screen.root, rect, &[], false)?,
+        Surface::new(screen.root, lower, &[], true)?,
     ];
     assert!(matches!(surfaces[1].destination, Destination::Swap(_)));
     let len = usize::from(rect.width) * usize::from(rect.height) * 4;

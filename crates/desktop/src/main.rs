@@ -9,7 +9,7 @@ mod theme;
 
 use field::Field;
 use gpui::{prelude::*, *};
-use management::{DesktopHub, HubTab, Overlay};
+use management::{DesktopHub, HubTab, Overlay, RailSection};
 use raydesk_client::api::Server;
 use remote::{Remote, format_bytes};
 use std::{borrow::Cow, time::Duration};
@@ -37,7 +37,6 @@ impl AssetSource for Assets {
 pub(crate) enum BtnKind {
     Primary,
     Secondary,
-    Ghost,
     Danger,
     DangerSubtle,
 }
@@ -52,32 +51,25 @@ pub(crate) fn col() -> Div {
 
 pub(crate) fn heading(text: impl Into<SharedString>, pal: &Palette) -> Div {
     div()
-        .text_size(px(14.5))
+        .text_size(px(15.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(pal.text_primary))
         .child(text.into())
 }
 
-pub(crate) fn brand_mark(pal: &Palette) -> Div {
-    row()
-        .gap(px(7.))
-        .child(
-            div()
-                .size(px(20.))
-                .rounded(px(5.))
-                .bg(rgb(pal.accent_primary))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon("icon/logo.svg", 12., pal.text_on_accent)),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(pal.text_primary))
-                .child("Raydesk"),
-        )
+pub(crate) fn brand_emblem(size_px: f32, radius_px: f32, icon_px: f32, pal: &Palette) -> Div {
+    div()
+        .size(px(size_px))
+        .rounded(px(radius_px))
+        .bg(brand_gradient(pal))
+        .border_1()
+        .border_color(rgba(0xffffff29))
+        .shadow(accent_shadow_for(pal.mode))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .child(icon("icon/logo.svg", icon_px, pal.text_on_accent))
 }
 
 pub(crate) fn theme_toggle_button(
@@ -87,23 +79,25 @@ pub(crate) fn theme_toggle_button(
     cx: &Context<Desk>,
 ) -> Stateful<Div> {
     let hover_bg = pal.bg_surface_2_hover;
+    let hover_border = pal.accent_border;
     let fg = pal.text_secondary;
     div()
         .id(id)
         .role(Role::Button)
         .aria_label("切换主题")
         .size(px(size_px))
-        .rounded(px(5.))
+        .rounded(px(8.))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .bg(rgb(pal.bg_surface_1))
+        .bg(rgba(pal.bg_hud_glass))
         .border_1()
-        .border_color(rgb(pal.border_subtle))
-        .hover(move |s| s.bg(rgb(hover_bg)))
-        .child(icon(pal.mode.toggle_icon(), 13., fg))
+        .border_color(rgba(pal.border_strong))
+        .shadow(card_shadow_for(pal.mode))
+        .hover(move |s| s.bg(rgb(hover_bg)).border_color(rgba(hover_border)))
+        .child(icon(pal.mode.toggle_icon(), 14., fg))
         .on_click(cx.listener(|_, _, _, cx| {
             toggle_theme(cx);
             cx.notify();
@@ -120,44 +114,7 @@ pub(crate) fn studio_button(
 ) -> Stateful<Div> {
     let pal = palette(cx);
     let text_shared: SharedString = text.into();
-    let (bg_color, hover_bg, fg_color, hover_fg, border_opt) = match kind {
-        BtnKind::Primary => (
-            pal.accent_primary,
-            pal.accent_hover,
-            pal.text_on_accent,
-            pal.text_on_accent,
-            None,
-        ),
-        BtnKind::Secondary => (
-            pal.bg_surface_2,
-            pal.bg_surface_2_hover,
-            pal.text_primary,
-            pal.text_primary,
-            Some(pal.border_subtle),
-        ),
-        BtnKind::Ghost => (
-            pal.bg_surface_1,
-            pal.bg_surface_2,
-            pal.text_secondary,
-            pal.text_primary,
-            None,
-        ),
-        BtnKind::Danger => (
-            pal.danger_solid,
-            pal.danger_solid_hover,
-            pal.text_on_accent,
-            pal.text_on_accent,
-            None,
-        ),
-        BtnKind::DangerSubtle => (
-            pal.danger_ghost_bg,
-            pal.danger_ghost_hover,
-            pal.danger_ghost_fg,
-            pal.danger_ghost_fg,
-            Some(pal.danger_ghost_border),
-        ),
-    };
-    div()
+    let base = div()
         .id(id)
         .role(Role::Button)
         .aria_label(text_shared.clone())
@@ -165,18 +122,73 @@ pub(crate) fn studio_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .px(px(9.))
-        .h(px(26.))
-        .rounded(px(5.))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .bg(rgb(bg_color))
-        .text_color(rgb(fg_color))
-        .when_some(border_opt, |el, b| el.border_1().border_color(rgb(b)))
-        .hover(move |s| s.bg(rgb(hover_bg)).text_color(rgb(hover_fg)))
-        .when_some(svg_icon, |el, ic| el.child(icon(ic, 12.5, fg_color)))
+        .gap(px(5.))
+        .px(px(11.))
+        .h(px(28.))
+        .rounded(px(8.))
+        .text_size(px(12.))
+        .cursor_pointer();
+
+    let styled = match kind {
+        BtnKind::Primary => {
+            let hover_grad = brand_hover_gradient(&pal);
+            base.bg(brand_gradient(&pal))
+                .border_1()
+                .border_color(rgba(0xffffff24))
+                .shadow(accent_shadow_for(pal.mode))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(pal.text_on_accent))
+                .hover(move |s| s.bg(hover_grad))
+                .when_some(svg_icon, |el, ic| {
+                    el.child(icon(ic, 12.5, pal.text_on_accent))
+                })
+        }
+        BtnKind::Secondary => {
+            let hover_bg = pal.bg_surface_2_hover;
+            base.bg(rgb(pal.bg_surface_2))
+                .border_1()
+                .border_color(rgba(pal.border_strong))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(pal.text_primary))
+                .hover(move |s| s.bg(rgb(hover_bg)))
+                .when_some(svg_icon, |el, ic| {
+                    el.child(icon(ic, 12.5, pal.text_secondary))
+                })
+        }
+        BtnKind::Danger => {
+            let hover_grad = danger_hover_gradient();
+            base.bg(danger_gradient())
+                .border_1()
+                .border_color(rgba(0xffffff29))
+                .shadow(danger_shadow())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(pal.text_on_accent))
+                .hover(move |s| s.bg(hover_grad))
+                .when_some(svg_icon, |el, ic| {
+                    el.child(icon(ic, 12.5, pal.text_on_accent))
+                })
+        }
+        BtnKind::DangerSubtle => {
+            let hover_bg = pal.danger_ghost_bg;
+            let hover_fg = pal.danger_ghost_fg;
+            let hover_border = pal.danger_ghost_border;
+            base.bg(rgb(pal.bg_surface_1))
+                .border_1()
+                .border_color(rgba(pal.border_strong))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(pal.text_secondary))
+                .hover(move |s| {
+                    s.bg(rgb(hover_bg))
+                        .border_color(rgb(hover_border))
+                        .text_color(rgb(hover_fg))
+                })
+                .when_some(svg_icon, |el, ic| {
+                    el.child(icon(ic, 12.5, pal.text_secondary))
+                })
+        }
+    };
+
+    styled
         .child(text_shared)
         .on_click(cx.listener(move |s, _, w, cx| {
             action(s, w, cx);
@@ -184,10 +196,25 @@ pub(crate) fn studio_button(
         }))
 }
 
+pub(crate) fn short_server_label(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    if stripped.is_empty() {
+        "未配置".into()
+    } else {
+        stripped.to_owned()
+    }
+}
+
 pub(crate) struct Desk {
     pub(crate) main_window: AnyWindowHandle,
     pub(crate) focus: FocusHandle,
     pub(crate) server: Entity<Field>,
+    pub(crate) server_expanded: bool,
     pub(crate) user: Entity<Field>,
     pub(crate) password: Entity<Field>,
     pub(crate) signup: Entity<Field>,
@@ -207,7 +234,15 @@ impl Desk {
             .detach();
         let endpoint =
             std::env::var("RAYDESK_SERVER").unwrap_or_else(|_| "http://127.0.0.1:9120".into());
-        let user = Field::new_styled("用户名", "用户名", String::new(), false, false, false, cx);
+        let user = Field::new_styled(
+            "用户名",
+            "输入账号用户名",
+            String::new(),
+            false,
+            false,
+            false,
+            cx,
+        );
         user.read(cx).focus_handle().focus(w, cx);
         cx.observe_window_activation(w, |s, w, cx| {
             if !w.is_window_active()
@@ -259,9 +294,10 @@ impl Desk {
                 true,
                 cx,
             ),
+            server_expanded: false,
             password: Field::new_styled(
                 "密码",
-                "至少 12 位",
+                "输入账号密码",
                 String::new(),
                 true,
                 false,
@@ -305,6 +341,7 @@ impl Desk {
                 match result {
                     Ok((user, profile)) => {
                         s.hub.sign_in(user, profile);
+                        s.server_expanded = false;
                         s.password.update(cx, |f, cx| f.clear(cx));
                         s.signup.update(cx, |f, cx| f.clear(cx));
                         s.focus.focus(w, cx);
@@ -321,6 +358,7 @@ impl Desk {
     }
 
     pub(crate) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.view_sharing = false;
         if let Some(user) = self.hub.take_client_for_logout() {
             tokio::spawn(DesktopHub::revoke_session(user));
         }
@@ -362,6 +400,24 @@ impl Desk {
                     || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
             {
                 self.disconnect(w, cx);
+            } else if !e.is_held
+                && k.modifiers.control
+                && k.modifiers.shift
+                && !k.modifiers.alt
+                && k.key.eq_ignore_ascii_case("m")
+            {
+                remote.core.toggle_perf_bar();
+                w.prevent_default();
+                cx.notify();
+            } else if !e.is_held
+                && k.modifiers.control
+                && k.modifiers.shift
+                && !k.modifiers.alt
+                && k.key.eq_ignore_ascii_case("o")
+            {
+                remote.core.toggle_menu();
+                w.prevent_default();
+                cx.notify();
             } else if k.key == "escape" && remote.dismiss_overlay() {
                 cx.notify();
             } else if remote.local_paste(k) {
@@ -376,6 +432,16 @@ impl Desk {
         }
         if self.view_sharing {
             if !e.is_held {
+                if self.hub.is_authenticated()
+                    && (k.modifiers.control || k.modifiers.platform)
+                    && k.key == "k"
+                {
+                    self.view_sharing = false;
+                    self.open_palette(w, cx);
+                    w.prevent_default();
+                    cx.notify();
+                    return;
+                }
                 self.sharing_key(k, w, cx)
             }
             return;
@@ -414,13 +480,36 @@ impl Desk {
         }
         match (self.hub.is_authenticated(), k.key.as_str()) {
             (false, "tab") => {
-                let mut fields = vec![&self.server, &self.user, &self.password];
+                let mut fields = Vec::with_capacity(4);
+                if self.server_expanded {
+                    fields.push(&self.server);
+                }
+                fields.push(&self.user);
+                fields.push(&self.password);
                 if self.hub.is_registering() {
                     fields.push(&self.signup);
                 }
                 Self::tab(&fields, k.modifiers.shift, w, cx);
             }
             (false, "enter") => self.auth(w, cx),
+            (true, "left" | "right" | "up" | "down")
+                if !e.is_held && self.hub.tab() == HubTab::Devices =>
+            {
+                let cols = if f32::from(w.viewport_size().width) >= 1020.0 {
+                    3
+                } else {
+                    2
+                };
+                let delta: isize = match k.key.as_str() {
+                    "left" => -1,
+                    "right" => 1,
+                    "up" => -(cols as isize),
+                    "down" => cols as isize,
+                    _ => 0,
+                };
+                self.hub.move_device_selection(delta);
+                w.prevent_default();
+            }
             (true, "enter") if !e.is_held && self.hub.tab() == HubTab::Devices => {
                 if let Some(device) = self.hub.request_quick_connect() {
                     self.connect(device, w, cx);
@@ -437,57 +526,180 @@ impl Desk {
         let busy = self.hub.is_busy();
         let status = self.hub.status();
         let sharing_live = self.sharing.is_active();
-        let top_bar = row()
-            .w_full()
-            .h(px(32.))
-            .px(px(12.))
-            .justify_between()
-            .border_b_1()
-            .border_color(rgb(pal.border_subtle))
-            .bg(rgb(pal.bg_rail))
+        let server_label = short_server_label(&self.server.read(cx).value);
+        let hover_glass = pal.bg_surface_2_hover;
+        let hover_border = pal.accent_border;
+        let hover_link = pal.text_primary;
+
+        let backdrop = match pal.mode {
+            ThemeMode::Dark => linear_gradient(
+                165.,
+                linear_color_stop(rgb(0x131a2f), 0.),
+                linear_color_stop(rgb(0x090c14), 1.),
+            ),
+            ThemeMode::Light => rgb(pal.bg_app).into(),
+        };
+
+        let corner = row()
+            .absolute()
+            .top(px(14.))
+            .right(px(16.))
+            .gap(px(8.))
             .child(
-                row()
-                    .gap(px(10.))
-                    .child(brand_mark(&pal))
-                    .child(div().w(px(1.)).h(px(14.)).bg(rgb(pal.border_strong)))
-                    .child(div().w(px(214.)).child(self.server.clone())),
-            )
-            .child(
-                row()
+                div()
+                    .id("host")
+                    .role(Role::Button)
+                    .aria_label(if sharing_live {
+                        "共享中"
+                    } else {
+                        "本机共享"
+                    })
+                    .w(px(92.))
+                    .h(px(30.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgba(pal.bg_hud_glass))
+                    .border_1()
+                    .border_color(rgba(pal.border_strong))
+                    .shadow(card_shadow_for(pal.mode))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .gap(px(6.))
-                    .child(theme_toggle_button("auth-theme", &pal, 24., cx))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(hover_glass)).border_color(rgba(hover_border)))
+                    .when(sharing_live, |el| {
+                        el.child(
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(rgb(pal.status_online_fg)),
+                        )
+                    })
+                    .child(icon(
+                        "icon/cast.svg",
+                        13.,
+                        if sharing_live {
+                            pal.status_online_fg
+                        } else {
+                            pal.text_secondary
+                        },
+                    ))
                     .child(
-                        studio_button(
-                            "host",
-                            if sharing_live {
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.text_primary))
+                            .child(if sharing_live {
                                 "共享中"
                             } else {
                                 "本机共享"
-                            },
-                            Some("icon/cast.svg"),
-                            BtnKind::Secondary,
-                            cx,
-                            Self::open_sharing,
+                            }),
+                    )
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.open_sharing(w, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(theme_toggle_button("auth-theme", &pal, 30., cx));
+
+        let server_footer = if self.server_expanded {
+            col()
+                .w_full()
+                .gap(px(6.))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(pal.text_muted_aa))
+                                .child("服务器地址"),
                         )
-                        .w(px(82.))
-                        .h(px(24.)),
-                    ),
-            );
+                        .child(
+                            div()
+                                .id("server-collapse")
+                                .role(Role::Button)
+                                .aria_label("收起服务器地址")
+                                .text_size(px(11.))
+                                .text_color(rgb(pal.accent_text))
+                                .cursor_pointer()
+                                .child("收起")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.server_expanded = false;
+                                    s.user.read(cx).focus_handle().focus(w, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(self.server.clone())
+        } else {
+            let pill_hover = pal.bg_surface_2;
+            div().w_full().flex().justify_center().child(
+                div()
+                    .id("server-toggle")
+                    .role(Role::Button)
+                    .aria_label("修改服务器地址")
+                    .h(px(26.))
+                    .px(px(11.))
+                    .rounded_full()
+                    .bg(rgb(pal.bg_input))
+                    .border_1()
+                    .border_color(rgba(pal.border_subtle))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(pill_hover)))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.server_expanded = true;
+                        s.server.read(cx).focus_handle().focus(w, cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.text_muted_aa))
+                            .child(format!("服务器 · {server_label}")),
+                    )
+                    .child(icon("icon/edit.svg", 10.5, pal.text_muted_aa)),
+            )
+        };
 
         let card = col()
-            .w(px(316.))
-            .p(px(18.))
-            .gap(px(10.))
-            .rounded(px(10.))
+            .w(px(352.))
+            .p(px(22.))
+            .gap(px(12.))
+            .rounded(px(14.))
             .bg(rgb(pal.bg_surface_1))
             .border_1()
-            .border_color(rgb(pal.border_strong))
+            .border_color(rgba(pal.border_strong))
             .shadow(hud_shadow_for(pal.mode))
             .child(
-                row()
-                    .gap(px(7.))
-                    .child(icon("icon/shield.svg", 13.5, pal.accent_primary))
-                    .child(heading(if sign { "创建账号" } else { "登录" }, &pal)),
+                col()
+                    .items_center()
+                    .gap(px(6.))
+                    .pb(px(2.))
+                    .child(brand_emblem(40., 11., 20., &pal))
+                    .child(
+                        div()
+                            .pt(px(2.))
+                            .text_size(px(17.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(pal.text_primary))
+                            .child("Raydesk"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(pal.text_secondary))
+                            .child(if sign {
+                                "创建新账号"
+                            } else {
+                                "登录到工作空间"
+                            }),
+                    ),
             )
             .child(self.user.clone())
             .child(self.password.clone())
@@ -497,9 +709,9 @@ impl Desk {
                     div()
                         .id("auth-alert")
                         .role(Role::Alert)
-                        .px(px(9.))
-                        .py(px(6.))
-                        .rounded(px(5.))
+                        .px(px(10.))
+                        .py(px(7.))
+                        .rounded(px(8.))
                         .bg(rgb(pal.danger_ghost_bg))
                         .border_1()
                         .border_color(rgb(pal.danger_ghost_border))
@@ -524,32 +736,54 @@ impl Desk {
                     Self::auth,
                 )
                 .w_full()
-                .h(px(30.))
-                .rounded(px(6.))
-                .text_size(px(12.)),
+                .h(px(36.))
+                .rounded(px(8.))
+                .text_size(px(13.)),
             )
             .child(
-                studio_button(
-                    "switch",
-                    if sign { "返回登录" } else { "注册账号" },
-                    None,
-                    BtnKind::Ghost,
-                    cx,
-                    |s, _, _| s.hub.toggle_registering(),
-                )
-                .w_full()
-                .h(px(26.)),
-            );
+                row()
+                    .w_full()
+                    .justify_center()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(pal.text_secondary))
+                            .child(if sign {
+                                "已有账号？"
+                            } else {
+                                "还没有账号？"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("switch")
+                            .role(Role::Button)
+                            .aria_label(if sign { "返回登录" } else { "注册账号" })
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.accent_text))
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(rgb(hover_link)))
+                            .child(if sign { "返回登录" } else { "注册账号" })
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.hub.toggle_registering();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(div().w_full().h(px(1.)).bg(rgba(pal.border_subtle)))
+            .child(server_footer);
 
-        col().size_full().bg(rgb(pal.bg_app)).child(top_bar).child(
-            div()
-                .flex()
-                .flex_1()
-                .w_full()
-                .items_center()
-                .justify_center()
-                .child(card),
-        )
+        div()
+            .size_full()
+            .relative()
+            .bg(backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(corner)
+            .child(card)
     }
 }
 
@@ -560,9 +794,22 @@ impl Render for Desk {
         let body = if let Some(remote) = &mut self.remote {
             remote.render(w, cx, &mut self.surface)
         } else if self.view_sharing {
-            self.sharing.render(&self.server, self.hub.is_busy(), cx)
+            let signed_in = self.hub.profile().cloned();
+            let sharing_content =
+                self.sharing
+                    .render(&self.server, self.hub.is_busy(), signed_in.is_some(), cx);
+            if let Some(p) = signed_in {
+                row()
+                    .size_full()
+                    .gap(px(0.))
+                    .bg(rgb(pal.bg_app))
+                    .child(self.render_rail(RailSection::Sharing, &p, &pal, cx))
+                    .child(div().flex_1().min_w_0().h_full().child(sharing_content))
+            } else {
+                sharing_content
+            }
         } else if let Some(p) = self.hub.profile().cloned() {
-            self.devices(&p, cx)
+            self.devices(&p, w, cx)
         } else {
             self.login(cx)
         }
@@ -586,7 +833,7 @@ impl Render for Desk {
             .relative()
             .bg(rgb(pal.bg_app))
             .text_color(rgb(pal.text_primary))
-            .text_size(px(12.))
+            .text_size(px(12.5))
             .font_family(FONT_UI)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))

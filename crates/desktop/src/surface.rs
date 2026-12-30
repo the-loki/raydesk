@@ -16,11 +16,23 @@ pub(crate) struct CanvasArea {
     pub height: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FabOverlay {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub radius: f32,
+    pub status_rgb: u32,
+    pub hovered: bool,
+    pub fullscreen_quiet: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct SurfacePlacement {
     pub area: CanvasArea,
     pub scale_factor: f32,
     pub source: (u32, u32),
+    pub fab_overlay: Option<FabOverlay>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +42,67 @@ pub(crate) struct SurfaceRect {
     pub width: u16,
     pub height: u16,
     pub source: (u32, u32),
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn x11_fab_cutout_strips(
+    rect: SurfaceRect,
+    fab: FabOverlay,
+    scale_factor: f32,
+) -> Vec<(i16, i16, u16, u16)> {
+    if scale_factor <= 0.0 || fab.size <= 0.0 {
+        return Vec::new();
+    }
+    let fx = (fab.x * scale_factor).round() as i32 - i32::from(rect.x);
+    let fy = (fab.y * scale_factor).round() as i32 - i32::from(rect.y);
+    let fsize = (fab.size * scale_factor).round().max(1.0) as i32;
+    let rw = i32::from(rect.width);
+    let rh = i32::from(rect.height);
+    if fx >= rw || fy >= rh || fx + fsize <= 0 || fy + fsize <= 0 {
+        return Vec::new();
+    }
+    let r = (fab.radius * scale_factor)
+        .round()
+        .clamp(0.0, fsize as f32 * 0.5) as i32;
+
+    let mut strips = Vec::new();
+    let mut push_clipped = |x0: i32, y0: i32, w: i32, h: i32| {
+        let cx0 = x0.max(0);
+        let cy0 = y0.max(0);
+        let cx1 = (x0 + w).min(rw);
+        let cy1 = (y0 + h).min(rh);
+        if cx1 > cx0 && cy1 > cy0 {
+            strips.push((
+                cx0 as i16,
+                cy0 as i16,
+                (cx1 - cx0) as u16,
+                (cy1 - cy0) as u16,
+            ));
+        }
+    };
+
+    let inset_for_row = |dist_from_edge: i32| -> i32 {
+        if r <= 0 || dist_from_edge >= r {
+            return 0;
+        }
+        let dy = r as f32 - (dist_from_edge as f32 + 0.5);
+        let dx = ((r * r) as f32 - dy * dy).max(0.0).sqrt();
+        (r as f32 - dx).floor() as i32
+    };
+
+    for row in 0..r {
+        let inset = inset_for_row(row);
+        push_clipped(fx + inset, fy + row, fsize - 2 * inset, 1);
+    }
+    let mid_h = fsize - 2 * r;
+    if mid_h > 0 {
+        push_clipped(fx, fy + r, fsize, mid_h);
+    }
+    for row in 0..r {
+        let inset = inset_for_row(r - 1 - row);
+        push_clipped(fx + inset, fy + fsize - r + row, fsize - 2 * inset, 1);
+    }
+    strips
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -250,8 +323,8 @@ pub(crate) use imp::{NativeClipboard, NativeSurface, connect_platform};
 #[cfg(test)]
 mod tests {
     use super::{
-        CanvasArea, NativeClipboard, NativeSurface, SurfacePlacement, SurfaceRect, wayland_rect,
-        x11_rect,
+        CanvasArea, FabOverlay, NativeClipboard, NativeSurface, SurfacePlacement, SurfaceRect,
+        wayland_rect, x11_fab_cutout_strips, x11_rect,
     };
 
     #[test]
@@ -259,18 +332,19 @@ mod tests {
         let unscaled = SurfacePlacement {
             area: CanvasArea {
                 x: 0.0,
-                y: 26.0,
+                y: 0.0,
                 width: 800.0,
                 height: 600.0,
             },
             scale_factor: 1.0,
             source: (800, 600),
+            fab_overlay: None,
         };
         assert_eq!(
             x11_rect(unscaled),
             Some(SurfaceRect {
                 x: 0,
-                y: 26,
+                y: 0,
                 width: 800,
                 height: 600,
                 source: (800, 600),
@@ -280,18 +354,19 @@ mod tests {
         let odd_downscaled = SurfacePlacement {
             area: CanvasArea {
                 x: 5.5,
-                y: 26.0,
+                y: 0.0,
                 width: 789.0,
                 height: 592.0,
             },
             scale_factor: 1.0,
             source: (789, 592),
+            fab_overlay: None,
         };
         assert_eq!(
             x11_rect(odd_downscaled),
             Some(SurfaceRect {
                 x: 6,
-                y: 26,
+                y: 0,
                 width: 789,
                 height: 592,
                 source: (789, 592),
@@ -301,18 +376,19 @@ mod tests {
         let doubled_hidpi = SurfacePlacement {
             area: CanvasArea {
                 x: 0.0,
-                y: 13.0,
+                y: 0.0,
                 width: 800.0,
                 height: 600.0,
             },
             scale_factor: 2.0,
             source: (800, 600),
+            fab_overlay: None,
         };
         assert_eq!(
             x11_rect(doubled_hidpi),
             Some(SurfaceRect {
                 x: 0,
-                y: 26,
+                y: 0,
                 width: 1600,
                 height: 1200,
                 source: (800, 600),
@@ -322,12 +398,13 @@ mod tests {
         let fractional = SurfacePlacement {
             area: CanvasArea {
                 x: 62.5,
-                y: 26.0,
+                y: 0.0,
                 width: 915.0,
                 height: 686.0,
             },
             scale_factor: 1.0,
             source: (800, 600),
+            fab_overlay: None,
         };
         assert_eq!(x11_rect(fractional), None);
 
@@ -340,8 +417,58 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (800, 600),
+            fab_overlay: None,
         };
         assert_eq!(x11_rect(empty), None);
+    }
+
+    #[test]
+    fn x11_fab_cutout_strips_generate_symmetric_rounded_hole_and_clip_outside_video() {
+        let rect = SurfaceRect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+            source: (800, 600),
+        };
+        let fab = FabOverlay {
+            x: 12.0,
+            y: 12.0,
+            size: 34.0,
+            radius: 10.0,
+            status_rgb: 0x34d399,
+            hovered: false,
+            fullscreen_quiet: false,
+        };
+        let strips = x11_fab_cutout_strips(rect, fab, 1.0);
+        assert_eq!(strips.len(), 21);
+        assert_eq!(strips[0].1, 12);
+        assert!(strips[0].2 < 34);
+        assert_eq!(strips[10], (12, 22, 34, 14));
+        assert_eq!(strips[20].1, 45);
+        assert_eq!(strips[0].2, strips[20].2);
+
+        let outside = SurfaceRect {
+            x: 100,
+            y: 0,
+            width: 600,
+            height: 600,
+            source: (600, 600),
+        };
+        assert!(x11_fab_cutout_strips(outside, fab, 1.0).is_empty());
+
+        let scaled = x11_fab_cutout_strips(
+            SurfaceRect {
+                x: 0,
+                y: 0,
+                width: 1600,
+                height: 1200,
+                source: (800, 600),
+            },
+            fab,
+            2.0,
+        );
+        assert_eq!(scaled[20], (24, 44, 68, 28));
     }
 
     #[test]
@@ -349,18 +476,19 @@ mod tests {
         let fractional_hidpi = SurfacePlacement {
             area: CanvasArea {
                 x: 62.4,
-                y: 26.0,
+                y: 0.0,
                 width: 914.7,
                 height: 686.0,
             },
             scale_factor: 2.0,
             source: (800, 600),
+            fab_overlay: None,
         };
         assert_eq!(
             wayland_rect(fractional_hidpi),
             Some(SurfaceRect {
                 x: 62,
-                y: 26,
+                y: 0,
                 width: 915,
                 height: 686,
                 source: (800, 600),
@@ -370,12 +498,13 @@ mod tests {
         let uninitialized_source = SurfacePlacement {
             area: CanvasArea {
                 x: 0.0,
-                y: 26.0,
+                y: 0.0,
                 width: 800.0,
                 height: 600.0,
             },
             scale_factor: 1.0,
             source: (0, 0),
+            fab_overlay: None,
         };
         assert_eq!(wayland_rect(uninitialized_source), None);
     }

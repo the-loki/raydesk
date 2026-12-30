@@ -46,27 +46,25 @@ def x11_host(work, url):
 def clipboard(drv, work):
     import numpy as np
 
-    anchor = drv.detect_session_anchor()
-
     def red_area():
         image = np.asarray(drv.capture())[:, :, :3]
         return int(((image[:, :, 0] > 170) & (image[:, :, 1] < 90) & (image[:, :, 2] < 90)).sum())
 
     original = red_area()
-    drv.toggle_session_files(anchor=anchor, pause=0)
-    wait_for(lambda: original * 0.2 < red_area() < original * 0.88)
-    drv.toggle_session_files(anchor=anchor, pause=0)
+    drv.open_session_inbox(pause=0.2)
+    wait_for(lambda: original * 0.45 < red_area() < original * 0.94)
+    drv.close_session_menu(pause=0.1)
     wait_for(lambda: red_area() > 0.96 * original)
     drv.click_canvas()
     wait_for(lambda: drv.canvas_has_channel(1))
     drv.xdo("key", "x")
     wait_for(lambda: drv.canvas_has_channel(0))
-    print("The video followed the file panel and accepted mouse and keyboard input again.")
+    print("The video followed the floating menu and accepted mouse and keyboard input again.")
 
     text = "Wayland 主控输入".encode()
     sp.run(["wl-copy", "--type", "text/plain;charset=utf-8"], input=text, check=True, timeout=4)
     wait_for(lambda: text in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
-    drv.push_clipboard(anchor=anchor)
+    drv.push_clipboard()
 
     def pasted():
         return (
@@ -91,13 +89,13 @@ def clipboard(drv, work):
         stderr=sp.DEVNULL,
         check=True,
     )
-    drv.pull_clipboard(anchor=anchor)
+    drv.pull_clipboard()
     wait_for(lambda: reply in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
 
     png = BytesIO()
     Image.new("RGB", (50, 28), (168, 82, 43)).save(png, "PNG")
     sp.run(["wl-copy", "--type", "image/png"], input=png.getvalue(), check=True)
-    drv.push_clipboard(anchor=anchor)
+    drv.push_clipboard()
 
     def same_image():
         out = sp.run(
@@ -109,7 +107,7 @@ def clipboard(drv, work):
 
     wait_for(same_image)
     sp.run(["wl-copy", "--type", "text/plain"], input=b"clear", check=True)
-    drv.pull_clipboard(anchor=anchor)
+    drv.pull_clipboard()
 
     def local_png():
         data = sp.run(["wl-paste", "-t", "image/png"], capture_output=True, timeout=2).stdout
@@ -123,7 +121,7 @@ def clipboard(drv, work):
         input=(local.as_uri() + "\r\n").encode(),
         check=True,
     )
-    drv.push_clipboard(anchor=anchor)
+    drv.push_clipboard()
     dest = work / "inbox" / local.name
     wait_for(dest.exists)
     assert dest.read_bytes() == local.read_bytes()
@@ -137,7 +135,7 @@ def clipboard(drv, work):
         stderr=sp.DEVNULL,
         check=True,
     )
-    drv.pull_clipboard(anchor=anchor)
+    drv.pull_clipboard()
     dest = work / "Raydesk" / item.name
     wait_for(
         lambda: dest.as_uri().encode()

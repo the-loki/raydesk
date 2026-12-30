@@ -308,6 +308,7 @@ impl Render for Field {
         let text_muted = pal.text_muted;
         let text_primary = pal.text_primary;
         let caret_color = (pal.ring_focus << 8) | 0xff;
+        let select_fill = pal.ring_focus_alpha;
         let field = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
@@ -345,7 +346,7 @@ impl Render for Field {
                         if a == b {
                             rgba(caret_color)
                         } else {
-                            rgba(0x2563eb4d)
+                            rgba(select_fill)
                         },
                     ));
                 }
@@ -371,26 +372,22 @@ impl Render for Field {
             .flex()
             .items_center()
             .w_full()
-            .px(if self.compact { px(8.) } else { px(9.) })
-            .h(if self.compact { px(24.) } else { px(30.) })
+            .px(if self.compact { px(9.) } else { px(11.) })
+            .h(if self.compact { px(28.) } else { px(34.) })
             .border_1()
-            .border_color(rgb(if active {
-                pal.ring_focus
+            .border_color(if active {
+                rgb(pal.ring_focus)
             } else {
-                pal.border_strong
-            }))
-            .rounded(px(if self.compact { 5. } else { 6. }))
-            .bg(rgb(if active {
-                pal.bg_surface_1
-            } else {
-                pal.bg_surface_2
-            }))
+                rgba(pal.border_strong)
+            })
+            .rounded(px(if self.compact { 7. } else { 8. }))
+            .bg(rgb(pal.bg_input))
             .when(active, |el| {
                 el.shadow(vec![BoxShadow {
                     color: rgba(pal.ring_focus_alpha).into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
-                    spread_radius: px(2.),
+                    spread_radius: px(2.5),
                     inset: false,
                 }])
             })

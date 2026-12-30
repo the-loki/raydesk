@@ -122,7 +122,12 @@ def browser_sessions(work, url):
             page = context.new_page()
             page.goto(url)
         else:
-            page.get_by_role("button", name="断开", exact=True).click()
+            direct = page.get_by_role("button", name="断开", exact=True)
+            if direct.count() and direct.first.is_visible():
+                direct.first.click()
+            else:
+                page.get_by_role("button", name="会话菜单", exact=True).click()
+                page.get_by_role("button", name="断开", exact=True).click()
             expect(page.locator("#session")).to_be_hidden()
             assert page.locator("video").evaluate("v => !v.srcObject")
         return first_ms

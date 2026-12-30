@@ -30,6 +30,12 @@ pub(crate) enum PillTone {
     ManualStandby,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FloatingAnchor {
+    TopRight { top: f32, right: f32 },
+    BottomRight { bottom: f32, right: f32 },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FileToastView {
     pub name: String,
@@ -69,6 +75,9 @@ pub(crate) enum MainSharingView {
     ConfirmUnpair {
         id: i64,
         organization: String,
+        fps: u32,
+        mbps: u32,
+        unattended: bool,
         inbox: PathBuf,
     },
     Standby {
@@ -85,7 +94,9 @@ pub(crate) enum MainSharingView {
         organization: String,
         fps: u32,
         mbps: u32,
+        unattended: bool,
         inbox: PathBuf,
+        controller: Option<String>,
         live_summary: String,
         consent: Option<ConsentView>,
     },
@@ -416,7 +427,7 @@ impl HostSharingCore {
         } else {
             (
                 PillTone::ManualStandby,
-                format!("共享待命 · {}fps", self.options.fps),
+                format!("共享中 · {}fps", self.options.fps),
             )
         };
         let height = if file_toast.is_some() {
@@ -462,6 +473,9 @@ impl HostSharingCore {
                     MainSharingView::ConfirmUnpair {
                         id,
                         organization,
+                        fps: self.options.fps,
+                        mbps: self.options.mbps,
+                        unattended: self.options.unattended,
                         inbox,
                     }
                 } else if self.active {
@@ -475,7 +489,9 @@ impl HostSharingCore {
                         organization,
                         fps: self.options.fps,
                         mbps: self.options.mbps,
+                        unattended: self.options.unattended,
                         inbox,
+                        controller: self.controller.clone(),
                         live_summary,
                         consent: consent.clone(),
                     }
@@ -566,7 +582,7 @@ impl Sharing {
         match self.core.projection(Instant::now()).rail_dot {
             Some(RailDotTone::SharingUnattendedIdle) => Some(pal.status_warn_fg),
             Some(RailDotTone::SharingOnline) => Some(pal.status_online_fg),
-            Some(RailDotTone::Enrolled) => Some(pal.accent_primary),
+            Some(RailDotTone::Enrolled) => Some(pal.ring_focus),
             None => None,
         }
     }
@@ -583,18 +599,21 @@ impl Sharing {
     }
 }
 
-fn floating_bounds(
-    width: f32,
-    height: f32,
-    top_margin: f32,
-    right_margin: f32,
-    cx: &App,
-) -> Bounds<Pixels> {
+fn floating_bounds(width: f32, height: f32, anchor: FloatingAnchor, cx: &App) -> Bounds<Pixels> {
     if let Some(display) = cx.primary_display() {
         let b = display.bounds();
-        let x = (b.right() - px(width + right_margin)).max(b.left());
-        let y = b.top() + px(top_margin);
-        Bounds::new(point(x, y), size(px(width), px(height)))
+        match anchor {
+            FloatingAnchor::TopRight { top, right } => {
+                let x = (b.right() - px(width + right)).max(b.left());
+                let y = b.top() + px(top);
+                Bounds::new(point(x, y), size(px(width), px(height)))
+            }
+            FloatingAnchor::BottomRight { bottom, right } => {
+                let x = (b.right() - px(width + right)).max(b.left());
+                let y = (b.bottom() - px(height + bottom)).max(b.top());
+                Bounds::new(point(x, y), size(px(width), px(height)))
+            }
+        }
     } else {
         Bounds::centered(None, size(px(width), px(height)), cx)
     }
@@ -604,13 +623,23 @@ async fn open_floating_window_async<V: Render + 'static>(
     title: &'static str,
     _namespace: &'static str,
     (width, height): (f32, f32),
-    (top_margin, right_margin): (f32, f32),
+    anchor: FloatingAnchor,
     cx: &mut AsyncApp,
     build: impl Fn(&mut Window, &mut Context<V>) -> V + Clone + 'static,
 ) -> Option<AnyWindowHandle> {
-    let bounds = cx.update(|cx| floating_bounds(width, height, top_margin, right_margin, cx));
+    let bounds = cx.update(|cx| floating_bounds(width, height, anchor, cx));
     #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        let (wl_anchor, margin) = match anchor {
+            FloatingAnchor::TopRight { top, right } => (
+                layer_shell::Anchor::TOP | layer_shell::Anchor::RIGHT,
+                Some((px(top), px(right), px(0.), px(0.))),
+            ),
+            FloatingAnchor::BottomRight { bottom, right } => (
+                layer_shell::Anchor::BOTTOM | layer_shell::Anchor::RIGHT,
+                Some((px(0.), px(right), px(bottom), px(0.))),
+            ),
+        };
         let layer_opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -621,10 +650,10 @@ async fn open_floating_window_async<V: Render + 'static>(
             kind: WindowKind::LayerShell(layer_shell::LayerShellOptions {
                 namespace: _namespace.into(),
                 layer: layer_shell::Layer::Overlay,
-                anchor: layer_shell::Anchor::TOP | layer_shell::Anchor::RIGHT,
+                anchor: wl_anchor,
                 exclusive_zone: Some(px(0.)),
                 exclusive_edge: None,
-                margin: Some((px(top_margin), px(right_margin), px(0.), px(0.))),
+                margin,
                 keyboard_interactivity: layer_shell::KeyboardInteractivity::OnDemand,
             }),
             window_background: WindowBackgroundAppearance::Transparent,
@@ -754,21 +783,21 @@ impl Render for SharingPillWindow {
             w.resize(size(px(pill.width), px(pill.height)));
         }
 
-        let (dot_color, border_col) = match pill.tone {
-            PillTone::ActiveController => (pal.status_online_fg, pal.status_online_fg),
-            PillTone::UnattendedStandby => (pal.status_warn_fg, pal.border_strong),
-            PillTone::ManualStandby => (pal.accent_primary, pal.border_strong),
+        let dot_color = match pill.tone {
+            PillTone::ActiveController => pal.status_online_fg,
+            PillTone::UnattendedStandby => pal.status_warn_fg,
+            PillTone::ManualStandby => pal.status_online_fg,
         };
 
         let desk_for_open = self.desk.clone();
         let desk_for_stop = self.desk.clone();
         let desk_for_key = self.desk.clone();
         let main_hover = pal.bg_surface_2_hover;
-        let stop_hover = pal.danger_solid_hover;
+        let stop_hover = danger_hover_gradient();
 
         let top_row = row()
             .w_full()
-            .h(px(24.))
+            .h(px(26.))
             .justify_between()
             .gap(px(5.))
             .child(
@@ -777,9 +806,9 @@ impl Render for SharingPillWindow {
                     row()
                         .min_w_0()
                         .flex_1()
-                        .gap(px(5.))
+                        .gap(px(6.))
                         .child(icon("icon/grip.svg", 11., pal.text_muted))
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(dot_color)))
+                        .child(div().size(px(6.5)).rounded_full().bg(rgb(dot_color)))
                         .child(
                             div()
                                 .min_w_0()
@@ -797,22 +826,23 @@ impl Render for SharingPillWindow {
             .child(
                 row()
                     .flex_none()
-                    .gap(px(4.))
+                    .gap(px(5.))
                     .child(
                         div()
                             .id("pill-main")
                             .role(Role::Button)
                             .aria_label("主窗口")
-                            .w(px(38.))
-                            .h(px(21.))
-                            .rounded(px(5.))
+                            .w(px(40.))
+                            .h(px(22.))
+                            .rounded(px(6.))
                             .bg(rgb(pal.bg_surface_2))
                             .border_1()
-                            .border_color(rgb(pal.border_subtle))
+                            .border_color(rgba(pal.border_strong))
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(pal.text_primary))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(main_hover)))
@@ -831,19 +861,17 @@ impl Render for SharingPillWindow {
                             .role(Role::Button)
                             .aria_label("停止共享")
                             .w(px(46.))
-                            .h(px(21.))
-                            .rounded(px(5.))
-                            .bg(rgb(STATUS_DANGER))
+                            .h(px(22.))
+                            .rounded(px(6.))
+                            .bg(danger_gradient())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(2.))
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_on_accent))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(stop_hover)))
-                            .child(icon("icon/power.svg", 10.5, pal.text_on_accent))
+                            .hover(move |s| s.bg(stop_hover))
                             .child("停止")
                             .on_click(move |_, _, cx| {
                                 desk_for_stop.update(cx, |d, cx| {
@@ -856,19 +884,19 @@ impl Render for SharingPillWindow {
         let expanded = pill.file_toast.is_some();
         col()
             .size_full()
-            .px(px(8.))
+            .px(px(10.))
             .py(px(5.))
             .justify_start()
-            .gap(px(3.))
+            .gap(px(4.))
             .font_family(FONT_UI)
             .track_focus(&self.focus)
             .when(csd, |el| {
-                el.rounded(px(if expanded { 11. } else { 18. }))
+                el.rounded(px(if expanded { 12. } else { 19. }))
                     .bg(rgba(pal.bg_hud_glass))
             })
             .when(!csd, |el| el.bg(rgb(pal.bg_hud_solid)))
             .border_1()
-            .border_color(rgb(border_col))
+            .border_color(rgba(pal.border_strong))
             .on_key_down(move |e: &KeyDownEvent, _, cx| {
                 if !e.is_held && e.keystroke.key == "escape" {
                     desk_for_key.update(cx, |d, cx| {
@@ -883,32 +911,31 @@ impl Render for SharingPillWindow {
             .child(top_row)
             .when_some(pill.file_toast, |el, toast| {
                 let fpath = toast.path;
+                let open_hover = pal.accent_hover;
                 el.child(
                     row()
-                        .h(px(19.))
-                        .px(px(6.))
-                        .rounded(px(4.))
+                        .h(px(23.))
+                        .px(px(7.))
+                        .rounded(px(6.))
                         .bg(rgb(pal.status_online_bg))
                         .border_1()
                         .border_color(rgb(pal.status_online_border))
                         .justify_between()
+                        .gap(px(6.))
                         .child(
                             row()
                                 .min_w_0()
                                 .flex_1()
-                                .gap(px(4.))
+                                .gap(px(5.))
                                 .child(icon("icon/folder.svg", 11., pal.status_online_fg))
                                 .child(
                                     div()
                                         .min_w_0()
                                         .flex_1()
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(pal.text_primary))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(pal.status_online_fg))
                                         .truncate()
-                                        .child(format!(
-                                            "{} ({})",
-                                            toast.name, toast.formatted_size
-                                        )),
+                                        .child(format!("{} {}", toast.name, toast.formatted_size)),
                                 ),
                         )
                         .child(
@@ -916,12 +943,18 @@ impl Render for SharingPillWindow {
                                 .id("pill-reveal")
                                 .role(Role::Button)
                                 .aria_label("打开收件箱")
-                                .px(px(5.))
-                                .rounded(px(3.))
+                                .h(px(18.))
+                                .px(px(7.))
+                                .rounded(px(4.))
+                                .bg(rgb(pal.accent_primary))
+                                .flex()
+                                .flex_none()
+                                .items_center()
                                 .text_size(px(10.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(pal.accent_text))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(pal.text_on_accent))
                                 .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(open_hover)))
                                 .child("打开")
                                 .on_click(move |_, _, cx| {
                                     cx.reveal_path(&fpath);
@@ -977,18 +1010,35 @@ impl Render for ConsentCardWindow {
         let desk_approve = self.desk.clone();
         let desk_key = self.desk.clone();
         let decline_hover = pal.bg_surface_2_hover;
-        let approve_hover = pal.accent_hover;
+        let approve_hover = brand_hover_gradient(&pal);
+        let ratio = (consent.remaining_secs as f32 / 60.0).clamp(0.0, 1.0);
+        let urgent = consent.remaining_secs <= 15;
+        let countdown_fg = if urgent {
+            pal.danger_solid
+        } else {
+            pal.status_warn_fg
+        };
+        let avatar_char = consent
+            .user
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "U".into());
+        let border_col = match pal.mode {
+            ThemeMode::Dark => rgba(0xfbbf246b),
+            ThemeMode::Light => rgb(pal.status_warn_border),
+        };
 
         col()
             .size_full()
-            .p(px(12.))
+            .p(px(14.))
             .justify_between()
             .font_family(FONT_UI)
             .track_focus(&self.focus)
-            .when(csd, |el| el.rounded(px(10.)).bg(rgba(pal.bg_hud_glass)))
+            .when(csd, |el| el.rounded(px(14.)).bg(rgba(pal.bg_hud_glass)))
             .when(!csd, |el| el.bg(rgb(pal.bg_hud_solid)))
             .border_1()
-            .border_color(rgb(pal.border_strong))
+            .border_color(border_col)
             .on_key_down(move |e: &KeyDownEvent, _, cx| {
                 if !e.is_held {
                     desk_key.update(cx, |d, cx| {
@@ -996,72 +1046,119 @@ impl Render for ConsentCardWindow {
                     });
                 }
             })
-            .child(drag_grip(
-                "consent-drag",
-                row()
-                    .h(px(20.))
-                    .justify_between()
-                    .child(
+            .child(
+                col()
+                    .gap(px(8.))
+                    .child(drag_grip(
+                        "consent-drag",
                         row()
-                            .gap(px(6.))
-                            .child(icon("icon/shield.svg", 13., pal.status_warn_fg))
+                            .h(px(20.))
+                            .justify_between()
+                            .child(
+                                row()
+                                    .gap(px(6.))
+                                    .child(icon("icon/grip.svg", 11., pal.text_muted))
+                                    .child(icon("icon/shield.svg", 13.5, pal.status_warn_fg))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(pal.text_primary))
+                                            .child("Raydesk 授权 · 请求控制本机"),
+                                    ),
+                            )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .h(px(20.))
+                                    .px(px(7.))
+                                    .rounded_full()
+                                    .bg(rgb(if urgent {
+                                        pal.danger_ghost_bg
+                                    } else {
+                                        pal.status_warn_bg
+                                    }))
+                                    .border_1()
+                                    .border_color(rgb(if urgent {
+                                        pal.danger_ghost_border
+                                    } else {
+                                        pal.status_warn_border
+                                    }))
+                                    .flex()
+                                    .items_center()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(11.))
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(if urgent {
+                                        pal.danger_ghost_fg
+                                    } else {
+                                        pal.status_warn_fg
+                                    }))
+                                    .child(format!("{}s", consent.remaining_secs)),
+                            ),
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(rgb(pal.bg_surface_2))
+                            .overflow_hidden()
+                            .child(div().w(relative(ratio)).h_full().bg(rgb(countdown_fg))),
+                    ),
+            )
+            .child(
+                row()
+                    .h(px(44.))
+                    .px(px(10.))
+                    .rounded(px(9.))
+                    .bg(rgb(pal.bg_surface_2))
+                    .border_1()
+                    .border_color(rgba(pal.border_subtle))
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .size(px(26.))
+                                    .rounded_full()
+                                    .bg(rgb(pal.bg_surface_3))
+                                    .border_1()
+                                    .border_color(rgba(pal.accent_border))
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(pal.accent_text))
+                                    .child(avatar_char),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(pal.text_primary))
-                                    .child("请求控制本机"),
+                                    .truncate()
+                                    .child(consent.user),
                             ),
                     )
                     .child(
                         div()
-                            .h(px(17.))
-                            .px(px(6.))
+                            .h(px(20.))
+                            .px(px(7.))
                             .rounded_full()
-                            .bg(rgb(pal.status_warn_bg))
+                            .bg(rgb(pal.bg_surface_1))
                             .border_1()
-                            .border_color(rgb(pal.status_warn_border))
+                            .border_color(rgba(pal.border_subtle))
                             .flex()
+                            .flex_none()
                             .items_center()
-                            .font_family(FONT_MONO)
                             .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(pal.status_warn_fg))
-                            .child(format!("{}s", consent.remaining_secs)),
-                    ),
-            ))
-            .child(
-                row()
-                    .h(px(32.))
-                    .px(px(9.))
-                    .rounded(px(6.))
-                    .bg(rgb(pal.bg_surface_2))
-                    .border_1()
-                    .border_color(rgb(pal.border_subtle))
-                    .gap(px(6.))
-                    .child(icon("icon/users.svg", 12., pal.accent_text))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(pal.text_primary))
-                            .truncate()
-                            .child(consent.user),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.text_muted))
-                            .child("·"),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.accent_text))
-                            .truncate()
+                            .text_color(rgb(pal.text_secondary))
                             .child(consent.organization),
                     ),
             )
@@ -1069,11 +1166,11 @@ impl Render for ConsentCardWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(pal.text_secondary))
-                    .child("屏幕 · 键鼠 · 剪贴板 · 收件箱"),
+                    .child("将获得：屏幕画面 · 键鼠输入 · 剪贴板 · 收件箱传输"),
             )
             .child(
                 row()
-                    .h(px(26.))
+                    .h(px(32.))
                     .gap(px(8.))
                     .child(
                         div()
@@ -1081,15 +1178,15 @@ impl Render for ConsentCardWindow {
                             .role(Role::Button)
                             .aria_label("拒绝")
                             .flex_1()
-                            .h(px(26.))
-                            .rounded(px(5.))
+                            .h(px(32.))
+                            .rounded(px(8.))
                             .bg(rgb(pal.bg_surface_2))
                             .border_1()
-                            .border_color(rgb(pal.border_subtle))
+                            .border_color(rgba(pal.border_strong))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(pal.text_primary))
                             .cursor_pointer()
@@ -1105,17 +1202,26 @@ impl Render for ConsentCardWindow {
                             .role(Role::Button)
                             .aria_label("允许连接")
                             .flex_1()
-                            .h(px(26.))
-                            .rounded(px(5.))
-                            .bg(rgb(pal.accent_primary))
+                            .h(px(32.))
+                            .rounded(px(8.))
+                            .when(consent.cooldown_complete, |el| {
+                                el.bg(brand_gradient(&pal))
+                                    .border_1()
+                                    .border_color(rgba(0xffffff24))
+                                    .hover(move |s| s.bg(approve_hover))
+                            })
+                            .when(!consent.cooldown_complete, |el| {
+                                el.bg(rgb(0x2b3b78))
+                                    .border_1()
+                                    .border_color(rgba(0xffffff1a))
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_on_accent))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(approve_hover)))
                             .child(consent.approve_label)
                             .on_click(move |_, _, cx| {
                                 desk_approve.update(cx, |d, cx| d.decide_consent_click(true, cx));
@@ -1130,6 +1236,14 @@ impl Desk {
         let _ = cx.update_window(self.main_window, |_, w, _| {
             w.activate_window();
         });
+    }
+
+    pub(crate) fn focus_consent_window(&self, cx: &mut App) {
+        if let Some((_, handle)) = self.sharing.consent_window {
+            let _ = cx.update_window(handle, |_, w, _| {
+                w.activate_window();
+            });
+        }
     }
 
     pub(super) fn open_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1259,7 +1373,10 @@ impl Desk {
                         pill.title,
                         "raydesk-sharing",
                         (pill.width, pill.height),
-                        (12., 12.),
+                        FloatingAnchor::TopRight {
+                            top: 12.,
+                            right: 12.,
+                        },
                         cx,
                         move |_, cx| SharingPillWindow::new(entity.clone(), cx),
                     )
@@ -1293,7 +1410,10 @@ impl Desk {
                         consent.title,
                         "raydesk-consent",
                         (consent.width, consent.height),
-                        (56., 12.),
+                        FloatingAnchor::BottomRight {
+                            bottom: 16.,
+                            right: 16.,
+                        },
                         cx,
                         move |w, cx| ConsentCardWindow::new(entity.clone(), w, cx),
                     )
@@ -1311,6 +1431,7 @@ impl Desk {
                         } else if let Some(orphan) = handle {
                             close_window_handle(orphan, cx);
                         }
+                        cx.notify();
                     });
                 })
                 .detach();
@@ -1485,222 +1606,324 @@ impl Desk {
 }
 
 impl Sharing {
-    fn video_options(selected_fps: u32, pal: &Palette, cx: &Context<Desk>) -> Div {
+    fn video_options(selected_fps: u32, locked: bool, pal: &Palette, cx: &Context<Desk>) -> Div {
         let mut choices = row()
-            .h(px(26.))
-            .p(px(2.))
-            .gap(px(3.))
-            .rounded(px(6.))
-            .bg(rgb(pal.bg_surface_2))
+            .w_full()
+            .h(px(56.))
+            .p(px(4.))
+            .gap(px(4.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(rgb(pal.bg_track))
             .border_1()
-            .border_color(rgb(pal.border_subtle));
+            .border_color(rgba(pal.border_subtle))
+            .when(locked, |el| el.opacity(0.62));
+
         for (id, fps, mbps) in [("low", 30, 5), ("balanced", 60, 15), ("fast", 120, 30)] {
             let selected = selected_fps == fps;
-            let bg_col = if selected {
-                pal.accent_primary
-            } else {
-                pal.bg_surface_2
-            };
-            let hover_col = if selected {
-                pal.accent_hover
-            } else {
-                pal.bg_surface_2_hover
-            };
-            let fg_col = if selected {
-                pal.text_on_accent
-            } else {
-                pal.text_secondary
-            };
-            choices = choices.child(
-                div()
-                    .id(id)
-                    .role(Role::RadioButton)
-                    .aria_label(format!("{fps} FPS"))
-                    .flex_1()
-                    .h(px(20.))
-                    .rounded(px(4.))
-                    .bg(rgb(bg_col))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_family(FONT_MONO)
-                    .text_size(px(11.))
-                    .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(rgb(fg_col))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_col)))
-                    .child(format!("{fps} FPS"))
-                    .on_click(cx.listener(move |s, _, _, cx| {
+            let hover_bg = pal.bg_surface_2;
+            let btn = div()
+                .id(id)
+                .role(Role::RadioButton)
+                .aria_label(format!("{fps} FPS"))
+                .flex_1()
+                .h_full()
+                .rounded(px(7.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(1.))
+                .when(selected, |el| {
+                    el.bg(brand_gradient(pal))
+                        .border_1()
+                        .border_color(rgba(0xffffff24))
+                        .shadow(vec![BoxShadow {
+                            color: rgba(0xffffff2e).into(),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(0.),
+                            inset: true,
+                        }])
+                })
+                .when(!selected && !locked, |el| {
+                    el.cursor_pointer().hover(move |s| s.bg(rgb(hover_bg)))
+                })
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(if selected {
+                            pal.text_on_accent
+                        } else {
+                            pal.text_primary
+                        }))
+                        .child(format!("{fps} FPS")),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(px(10.5))
+                        .text_color(if selected {
+                            rgba(0xffffffcc)
+                        } else {
+                            rgb(pal.text_muted)
+                        })
+                        .child(format!("{mbps} Mbps")),
+                )
+                .when(!locked, |el| {
+                    el.on_click(cx.listener(move |s, _, _, cx| {
                         s.sharing.core.set_video_preset(fps, mbps);
                         cx.notify();
-                    })),
-            );
+                    }))
+                });
+            choices = choices.child(btn);
         }
         choices
     }
 
-    fn enrolled_shell(
+    fn host_preview_stage(
         active: bool,
-        id: i64,
-        org: String,
-        inbox_dir: PathBuf,
-        pal: &Palette,
-        cx: &Context<Desk>,
+        unattended: bool,
+        controller: Option<&str>,
+        fps: u32,
+        mbps: u32,
     ) -> Div {
-        col()
-            .w(px(348.))
-            .p(px(16.))
-            .gap(px(10.))
+        let stage_bg = if active {
+            linear_gradient(
+                145.,
+                linear_color_stop(rgb(0x0f2a22), 0.),
+                linear_color_stop(rgb(0x0a131b), 1.),
+            )
+        } else if unattended {
+            linear_gradient(
+                145.,
+                linear_color_stop(rgb(0x281e10), 0.),
+                linear_color_stop(rgb(0x0d121d), 1.),
+            )
+        } else {
+            linear_gradient(
+                145.,
+                linear_color_stop(rgb(0x16223a), 0.),
+                linear_color_stop(rgb(0x0b111d), 1.),
+            )
+        };
+        let (pill_label, dot_col, pill_bg, pill_border) = if let Some(user) = controller {
+            (format!("{user} 控制中"), 0x34d399, 0x0b2620e6, 0x165242)
+        } else if active {
+            ("正在共享".into(), 0x34d399, 0x0b2620e6, 0x165242)
+        } else if unattended {
+            ("无人值守待命".into(), 0xfbbf24, 0x291d0be6, 0x5c3e14)
+        } else {
+            ("待机就绪".into(), 0x5b7bff, 0x0c1428e6, 0x273a6e)
+        };
+        let ring_color = if active {
+            rgba(0x34d3992e)
+        } else if unattended {
+            rgba(0xfbbf242b)
+        } else {
+            rgba(0x5b7bff29)
+        };
+
+        div()
+            .relative()
+            .w_full()
+            .h(px(154.))
             .rounded(px(10.))
-            .bg(rgb(pal.bg_surface_1))
+            .overflow_hidden()
+            .bg(stage_bg)
             .border_1()
-            .border_color(rgb(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
+            .border_color(if active {
+                rgba(0x34d39940)
+            } else {
+                rgba(0xffffff12)
+            })
+            .flex()
+            .items_center()
+            .justify_center()
             .child(
-                row()
-                    .h(px(22.))
-                    .justify_between()
-                    .child(heading(
-                        if active {
-                            "本机正在共享"
-                        } else {
-                            "本机共享"
-                        },
-                        pal,
-                    ))
+                div()
+                    .size(px(116.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(ring_color)
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .child(
-                        row()
-                            .gap(px(4.))
-                            .h(px(19.))
-                            .px(px(7.))
+                        div()
+                            .size(px(82.))
                             .rounded_full()
-                            .bg(rgb(if active {
-                                pal.status_online_bg
-                            } else {
-                                pal.bg_surface_2
-                            }))
                             .border_1()
-                            .border_color(rgb(if active {
-                                pal.status_online_border
-                            } else {
-                                pal.border_subtle
-                            }))
-                            .child(div().size(px(4.5)).rounded_full().bg(rgb(if active {
-                                pal.status_online_fg
-                            } else {
-                                pal.accent_primary
-                            })))
+                            .border_color(ring_color)
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(if active {
-                                        pal.status_online_fg
-                                    } else {
-                                        pal.text_secondary
-                                    }))
-                                    .child(if active { "已上线" } else { "待机" }),
+                                col()
+                                    .w(px(62.))
+                                    .h(px(44.))
+                                    .p(px(5.))
+                                    .gap(px(4.))
+                                    .rounded(px(7.))
+                                    .bg(rgba(0x0b101cd9))
+                                    .border_1()
+                                    .border_color(rgba(0xffffff21))
+                                    .child(
+                                        row()
+                                            .gap(px(4.))
+                                            .child(
+                                                div()
+                                                    .w(px(28.))
+                                                    .h(px(18.))
+                                                    .rounded(px(3.))
+                                                    .bg(rgba(0x4361ee40)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .h(px(18.))
+                                                    .rounded(px(3.))
+                                                    .bg(rgba(0x34d39938)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(px(10.))
+                                            .rounded(px(3.))
+                                            .bg(rgba(0xffffff12)),
+                                    ),
                             ),
                     ),
             )
             .child(
                 row()
-                    .h(px(36.))
-                    .px(px(10.))
-                    .rounded(px(7.))
-                    .bg(rgb(pal.bg_surface_2))
+                    .absolute()
+                    .top(px(10.))
+                    .left(px(10.))
+                    .gap(px(5.))
+                    .h(px(22.))
+                    .px(px(8.))
+                    .rounded_full()
+                    .bg(rgba(pill_bg))
                     .border_1()
-                    .border_color(rgb(pal.border_subtle))
-                    .justify_between()
-                    .gap(px(8.))
+                    .border_color(rgb(pill_border))
+                    .child(div().size(px(5.5)).rounded_full().bg(rgb(dot_col)))
                     .child(
-                        row()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(pal.text_primary))
-                                    .truncate()
-                                    .child(org),
-                            )
-                            .child(
-                                div()
-                                    .font_family(FONT_MONO)
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(pal.text_muted))
-                                    .child(format!("#{id}")),
-                            ),
-                    )
-                    .child(
-                        studio_button(
-                            "open-host-inbox",
-                            "收件箱",
-                            Some("icon/folder.svg"),
-                            BtnKind::Secondary,
-                            cx,
-                            move |_, _, cx| cx.reveal_path(&inbox_dir),
-                        )
-                        .h(px(22.))
-                        .px(px(7.))
-                        .text_size(px(10.5)),
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if active { 0x34d399 } else { 0xf1f5fb }))
+                            .child(pill_label),
                     ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(10.))
+                    .left(px(10.))
+                    .h(px(21.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(rgba(0x090c14cc))
+                    .border_1()
+                    .border_color(rgba(0xffffff14))
+                    .flex()
+                    .items_center()
+                    .font_family(FONT_MONO)
+                    .text_size(px(10.5))
+                    .text_color(rgb(0x9eaac0))
+                    .child(format!("{fps} FPS · {mbps} Mbps")),
             )
     }
 
-    pub(super) fn render(&self, server: &Entity<Field>, busy: bool, cx: &Context<Desk>) -> Div {
+    pub(super) fn render(
+        &self,
+        server: &Entity<Field>,
+        busy: bool,
+        has_rail: bool,
+        cx: &Context<Desk>,
+    ) -> Div {
         let pal = palette(cx);
         let proj = self.core.projection(Instant::now());
+        let active = self.core.is_active();
+        let has_floating_consent = self.consent_window.is_some();
 
-        let top_bar = row()
-            .w_full()
-            .h(px(32.))
-            .px(px(12.))
-            .justify_between()
-            .border_b_1()
-            .border_color(rgb(pal.border_subtle))
-            .bg(rgb(pal.bg_rail))
-            .child(brand_mark(&pal))
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(theme_toggle_button("sharing-theme", &pal, 24., cx))
-                    .child(
-                        studio_button(
-                            "back",
-                            "返回主控",
-                            None,
-                            BtnKind::Secondary,
-                            cx,
-                            Desk::leave_sharing,
-                        )
-                        .w(px(74.))
-                        .h(px(24.)),
-                    ),
-            );
+        let header = |status_pill: Option<Div>| {
+            row()
+                .w_full()
+                .flex_none()
+                .h(px(52.))
+                .px(px(16.))
+                .border_b_1()
+                .border_color(rgba(pal.border_subtle))
+                .justify_between()
+                .child(
+                    row()
+                        .gap(px(10.))
+                        .when(!has_rail, |el| el.child(brand_emblem(26., 7., 14., &pal)))
+                        .child(heading("本机共享", &pal))
+                        .children(status_pill),
+                )
+                .when(!has_rail, |el| {
+                    el.child(
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                studio_button(
+                                    "back",
+                                    "返回登录",
+                                    Some("icon/arrow-left.svg"),
+                                    BtnKind::Secondary,
+                                    cx,
+                                    Desk::leave_sharing,
+                                )
+                                .w(px(84.))
+                                .h(px(30.)),
+                            )
+                            .child(theme_toggle_button("sharing-theme", &pal, 30., cx)),
+                    )
+                })
+        };
 
         match proj.main_page {
             MainSharingView::Unenrolled { status } => {
                 let pair_card = col()
-                    .w(px(348.))
-                    .p(px(16.))
-                    .gap(px(10.))
-                    .rounded(px(10.))
+                    .w(px(396.))
+                    .p(px(22.))
+                    .gap(px(12.))
+                    .rounded(px(14.))
                     .bg(rgb(pal.bg_surface_1))
                     .border_1()
-                    .border_color(rgb(pal.border_strong))
+                    .border_color(rgba(pal.border_strong))
                     .shadow(hud_shadow_for(pal.mode))
                     .child(
                         row()
-                            .gap(px(7.))
-                            .child(icon("icon/cast.svg", 13.5, pal.accent_primary))
-                            .child(heading("登记本机", &pal)),
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .size(px(36.))
+                                    .rounded(px(10.))
+                                    .bg(brand_gradient(&pal))
+                                    .shadow(accent_shadow_for(pal.mode))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon("icon/cast.svg", 18., pal.text_on_accent)),
+                            )
+                            .child(
+                                col()
+                                    .gap(px(2.))
+                                    .child(heading("登记本机为被控机", &pal))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(pal.text_secondary))
+                                            .child("使用组织所有者签发的一次性配对码登记"),
+                                    ),
+                            ),
                     )
                     .child(
                         col()
@@ -1721,9 +1944,9 @@ impl Sharing {
                             div()
                                 .id("pair-alert")
                                 .role(Role::Alert)
-                                .px(px(8.))
-                                .py(px(5.))
-                                .rounded(px(5.))
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(8.))
                                 .bg(rgb(pal.danger_ghost_bg))
                                 .border_1()
                                 .border_color(rgb(pal.danger_ghost_border))
@@ -1742,280 +1965,780 @@ impl Sharing {
                             Desk::pair,
                         )
                         .w_full()
-                        .h(px(30.))
-                        .rounded(px(6.)),
+                        .h(px(36.))
+                        .rounded(px(9.)),
                     );
 
-                col().size_full().bg(rgb(pal.bg_app)).child(top_bar).child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .w_full()
-                        .items_center()
-                        .justify_center()
-                        .child(pair_card),
-                )
-            }
-            MainSharingView::ConfirmUnpair {
-                id,
-                organization,
-                inbox,
-            } => {
-                let card = Self::enrolled_shell(false, id, organization, inbox, &pal, cx)
+                col()
+                    .size_full()
+                    .bg(rgb(pal.bg_app))
+                    .child(header(None))
                     .child(
                         div()
-                            .h(px(20.))
                             .flex()
+                            .flex_1()
+                            .w_full()
                             .items_center()
-                            .text_size(px(11.5))
-                            .text_color(rgb(pal.danger_ghost_fg))
-                            .child("从所属组织移除本机登记并清除本地凭据？"),
+                            .justify_center()
+                            .child(pair_card),
                     )
-                    .child(
-                        studio_button(
-                            "remove",
-                            "确认解除配对",
-                            None,
-                            BtnKind::Danger,
-                            cx,
-                            Desk::remove_pairing,
-                        )
-                        .w_full()
-                        .h(px(30.)),
-                    )
-                    .child(
-                        studio_button(
-                            "cancel-remove",
-                            "取消",
-                            None,
-                            BtnKind::Secondary,
-                            cx,
-                            |s, _, _| s.sharing.core.set_confirm_remove(false),
-                        )
-                        .w_full()
-                        .h(px(26.)),
-                    );
-
-                col().size_full().bg(rgb(pal.bg_app)).child(top_bar).child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .w_full()
-                        .pt(px(32.))
-                        .items_start()
-                        .justify_center()
-                        .child(card),
-                )
-            }
-            MainSharingView::Live {
-                id,
-                organization,
-                mbps,
-                inbox,
-                live_summary,
-                consent,
-                ..
-            } => {
-                let mut card = Self::enrolled_shell(true, id, organization, inbox, &pal, cx);
-                if let Some(c) = consent {
-                    card = card.child(
-                        col()
-                            .p(px(10.))
-                            .gap(px(8.))
-                            .rounded(px(7.))
-                            .bg(rgb(pal.bg_surface_2))
-                            .border_1()
-                            .border_color(rgb(pal.status_warn_border))
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(pal.text_primary))
-                                            .child(format!("{} 请求连接", c.user)),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(FONT_MONO)
-                                            .text_size(px(11.))
-                                            .text_color(rgb(pal.status_warn_fg))
-                                            .child(format!("{}s", c.remaining_secs)),
-                                    ),
-                            )
-                            .child(
-                                row()
-                                    .gap(px(8.))
-                                    .child(
-                                        studio_button(
-                                            "decline",
-                                            c.decline_label,
-                                            None,
-                                            BtnKind::Secondary,
-                                            cx,
-                                            |s, _, cx| s.decide_consent_click(false, cx),
-                                        )
-                                        .flex_1()
-                                        .h(px(26.)),
-                                    )
-                                    .child(
-                                        studio_button(
-                                            "approve",
-                                            c.approve_label,
-                                            None,
-                                            BtnKind::Primary,
-                                            cx,
-                                            |s, _, cx| s.decide_consent_click(true, cx),
-                                        )
-                                        .flex_1()
-                                        .h(px(26.)),
-                                    ),
-                            ),
-                    );
-                } else {
-                    card = card.child(
-                        row()
-                            .h(px(28.))
-                            .px(px(10.))
-                            .rounded(px(6.))
-                            .bg(rgb(pal.bg_surface_2))
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(pal.text_primary))
-                                    .child(live_summary),
-                            )
-                            .child(
-                                div()
-                                    .font_family(FONT_MONO)
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(pal.text_muted))
-                                    .child(format!("{mbps} Mbps")),
-                            ),
-                    );
-                }
-                card = card.child(
-                    studio_button(
-                        "stop",
-                        "停止共享 (Esc)",
-                        Some("icon/power.svg"),
-                        BtnKind::Danger,
-                        cx,
-                        Desk::stop_sharing,
-                    )
-                    .w_full()
-                    .h(px(30.)),
-                );
-
-                col().size_full().bg(rgb(pal.bg_app)).child(top_bar).child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .w_full()
-                        .pt(px(32.))
-                        .items_start()
-                        .justify_center()
-                        .child(card),
-                )
             }
             MainSharingView::Standby {
                 id,
                 organization,
                 fps,
+                mbps,
                 unattended,
                 inbox,
                 status,
-                ..
-            } => {
-                let switch_hover = pal.bg_surface_2_hover;
-                let card = Self::enrolled_shell(false, id, organization, inbox, &pal, cx)
-                    .child(Self::video_options(fps, &pal, cx))
+            } => self.render_enrolled_studio(
+                &pal,
+                has_rail,
+                header(Some(
+                    div()
+                        .h(px(22.))
+                        .px(px(9.))
+                        .rounded_full()
+                        .bg(rgb(pal.bg_surface_3))
+                        .border_1()
+                        .border_color(rgba(pal.accent_border))
+                        .flex()
+                        .items_center()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(pal.accent_text))
+                        .child("已登记被控机"),
+                )),
+                EnrolledStudioProps {
+                    id,
+                    organization,
+                    fps,
+                    mbps,
+                    unattended,
+                    inbox,
+                    active,
+                    confirm_unpair: false,
+                    controller: None,
+                    live_summary: None,
+                    consent: None,
+                    has_floating_consent,
+                    status,
+                },
+                cx,
+            ),
+            MainSharingView::ConfirmUnpair {
+                id,
+                organization,
+                fps,
+                mbps,
+                unattended,
+                inbox,
+            } => self.render_enrolled_studio(
+                &pal,
+                has_rail,
+                header(Some(
+                    div()
+                        .h(px(22.))
+                        .px(px(9.))
+                        .rounded_full()
+                        .bg(rgb(pal.danger_ghost_bg))
+                        .border_1()
+                        .border_color(rgb(pal.danger_ghost_border))
+                        .flex()
+                        .items_center()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(pal.danger_ghost_fg))
+                        .child("确认解除配对"),
+                )),
+                EnrolledStudioProps {
+                    id,
+                    organization,
+                    fps,
+                    mbps,
+                    unattended,
+                    inbox,
+                    active: false,
+                    confirm_unpair: true,
+                    controller: None,
+                    live_summary: None,
+                    consent: None,
+                    has_floating_consent,
+                    status: String::new(),
+                },
+                cx,
+            ),
+            MainSharingView::Live {
+                id,
+                organization,
+                fps,
+                mbps,
+                unattended,
+                inbox,
+                controller,
+                live_summary,
+                consent,
+            } => self.render_enrolled_studio(
+                &pal,
+                has_rail,
+                header(Some(
+                    row()
+                        .h(px(22.))
+                        .px(px(9.))
+                        .gap(px(5.))
+                        .rounded_full()
+                        .bg(rgb(pal.status_online_bg))
+                        .border_1()
+                        .border_color(rgb(pal.status_online_border))
+                        .child(
+                            div()
+                                .size(px(5.5))
+                                .rounded_full()
+                                .bg(rgb(pal.status_online_fg)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(pal.status_online_fg))
+                                .child("正在共享"),
+                        ),
+                )),
+                EnrolledStudioProps {
+                    id,
+                    organization,
+                    fps,
+                    mbps,
+                    unattended,
+                    inbox,
+                    active: true,
+                    confirm_unpair: false,
+                    controller,
+                    live_summary: Some(live_summary),
+                    consent,
+                    has_floating_consent,
+                    status: String::new(),
+                },
+                cx,
+            ),
+        }
+    }
+
+    fn render_enrolled_studio(
+        &self,
+        pal: &Palette,
+        has_rail: bool,
+        header: Div,
+        props: EnrolledStudioProps,
+        cx: &Context<Desk>,
+    ) -> Div {
+        let EnrolledStudioProps {
+            id,
+            organization,
+            fps,
+            mbps,
+            unattended,
+            inbox,
+            active,
+            confirm_unpair,
+            controller,
+            live_summary,
+            consent,
+            has_floating_consent,
+            status,
+        } = props;
+
+        let inbox_label = inbox
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("收件箱")
+            .to_owned();
+        let inbox_reveal = inbox.clone();
+        let inbox_hover = pal.bg_surface_2;
+        let switch_hover = pal.bg_surface_2_hover;
+        let unlink_hover_bg = pal.danger_ghost_bg;
+        let unlink_hover_fg = pal.danger_ghost_fg;
+
+        let left_w = if has_rail { 264. } else { 274. };
+        let studio_w = if has_rail { 690. } else { 700. };
+
+        let left_panel = col()
+            .w(px(left_w))
+            .h_full()
+            .p(px(16.))
+            .rounded(px(14.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgba(pal.border_subtle))
+            .shadow(card_shadow_for(pal.mode))
+            .justify_between()
+            .child(
+                col()
+                    .gap(px(12.))
+                    .child(Self::host_preview_stage(
+                        active,
+                        unattended,
+                        controller.as_deref(),
+                        fps,
+                        mbps,
+                    ))
                     .child(
-                        div()
-                            .id("unattended")
-                            .role(Role::Switch)
-                            .aria_label("无人值守")
-                            .h(px(28.))
-                            .px(px(10.))
-                            .rounded(px(6.))
-                            .bg(rgb(pal.bg_surface_2))
-                            .border_1()
-                            .border_color(rgb(if unattended {
-                                pal.status_warn_border
-                            } else {
-                                pal.border_subtle
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(switch_hover)))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.sharing.core.toggle_unattended();
-                                cx.notify();
-                            }))
+                        col()
+                            .gap(px(4.))
                             .child(
                                 row()
+                                    .justify_between()
                                     .gap(px(6.))
-                                    .child(icon(
-                                        "icon/shield.svg",
-                                        13.,
-                                        if unattended {
-                                            pal.status_warn_fg
-                                        } else {
-                                            pal.text_secondary
-                                        },
-                                    ))
                                     .child(
                                         div()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(pal.text_primary))
-                                            .child("无人值守"),
+                                            .text_size(px(11.))
+                                            .text_color(rgb(pal.text_muted_aa))
+                                            .child("所属组织"),
+                                    )
+                                    .child(
+                                        div()
+                                            .h(px(20.))
+                                            .px(px(6.))
+                                            .rounded(px(5.))
+                                            .bg(rgb(pal.bg_surface_2))
+                                            .border_1()
+                                            .border_color(rgba(pal.border_subtle))
+                                            .flex()
+                                            .items_center()
+                                            .font_family(FONT_MONO)
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(pal.text_muted))
+                                            .child(format!("#{id}")),
                                     ),
                             )
                             .child(
                                 div()
-                                    .w(px(30.))
-                                    .h(px(16.))
-                                    .rounded_full()
-                                    .p(px(2.))
-                                    .flex()
-                                    .bg(rgb(if unattended {
-                                        pal.status_warn_fg
-                                    } else {
-                                        pal.border_strong
-                                    }))
-                                    .when(unattended, |e| e.justify_end())
-                                    .child(
-                                        div()
-                                            .size(px(12.))
-                                            .bg(rgb(pal.text_on_accent))
-                                            .rounded_full(),
-                                    ),
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(pal.text_primary))
+                                    .truncate()
+                                    .child(organization.clone()),
                             ),
                     )
-                    .when(unattended, |el| {
+                    .child(
+                        div()
+                            .id("open-host-inbox")
+                            .role(Role::Button)
+                            .aria_label("打开本机收件箱")
+                            .w_full()
+                            .h(px(34.))
+                            .px(px(10.))
+                            .rounded(px(8.))
+                            .bg(rgb(pal.bg_input))
+                            .border_1()
+                            .border_color(rgba(pal.border_subtle))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(inbox_hover)))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.reveal_path(&inbox_reveal);
+                            }))
+                            .child(
+                                row()
+                                    .gap(px(6.))
+                                    .child(icon("icon/folder.svg", 13., pal.text_secondary))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(rgb(pal.text_primary))
+                                            .child("打开本机收件箱"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(pal.text_muted_aa))
+                                    .truncate()
+                                    .child(inbox_label),
+                            ),
+                    ),
+            )
+            .child(if active {
+                div().h(px(1.))
+            } else if confirm_unpair {
+                col()
+                    .gap(px(6.))
+                    .pt(px(8.))
+                    .border_t_1()
+                    .border_color(rgba(pal.border_subtle))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.danger_ghost_fg))
+                            .child("将从组织移除本机并清除本地凭据"),
+                    )
+                    .child(
+                        row()
+                            .h(px(30.))
+                            .gap(px(6.))
+                            .child(
+                                studio_button(
+                                    "remove",
+                                    "确认解除配对",
+                                    None,
+                                    BtnKind::Danger,
+                                    cx,
+                                    Desk::remove_pairing,
+                                )
+                                .flex_1()
+                                .h(px(30.))
+                                .text_size(px(11.5)),
+                            )
+                            .child(
+                                studio_button(
+                                    "cancel-remove",
+                                    "取消",
+                                    None,
+                                    BtnKind::Secondary,
+                                    cx,
+                                    |s, _, _| s.sharing.core.set_confirm_remove(false),
+                                )
+                                .w(px(58.))
+                                .h(px(30.))
+                                .text_size(px(11.5)),
+                            ),
+                    )
+            } else {
+                div()
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(rgba(pal.border_subtle))
+                    .child(
+                        div()
+                            .id("unlink")
+                            .role(Role::Button)
+                            .aria_label("解除配对")
+                            .w_full()
+                            .h(px(28.))
+                            .px(px(6.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .text_color(rgb(pal.text_muted_aa))
+                            .hover(move |s| {
+                                s.bg(rgb(unlink_hover_bg)).text_color(rgb(unlink_hover_fg))
+                            })
+                            .child(icon("icon/trash.svg", 13., pal.text_muted_aa))
+                            .child("解除配对")
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.remove_pairing(w, cx);
+                                cx.notify();
+                            })),
+                    )
+            });
+
+        let status_strip = if let Some(c) = consent {
+            if has_floating_consent {
+                let focus_hover = pal.bg_surface_2_hover;
+                row()
+                    .w_full()
+                    .h(px(42.))
+                    .px(px(12.))
+                    .rounded(px(10.))
+                    .bg(rgb(pal.status_warn_bg))
+                    .border_1()
+                    .border_color(rgb(pal.status_warn_border))
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        row()
+                            .gap(px(7.))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(rgb(pal.status_warn_fg)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(pal.status_warn_fg))
+                                    .truncate()
+                                    .child(format!(
+                                        "待处理授权 · {} · {}s",
+                                        c.user, c.remaining_secs
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("focus-consent")
+                            .role(Role::Button)
+                            .aria_label("聚焦授权卡")
+                            .h(px(26.))
+                            .px(px(9.))
+                            .rounded(px(7.))
+                            .bg(rgb(pal.bg_surface_2))
+                            .border_1()
+                            .border_color(rgba(pal.border_strong))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.text_primary))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(focus_hover)))
+                            .child("聚焦授权卡")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.focus_consent_window(cx);
+                            })),
+                    )
+            } else {
+                // Fallback inline controls only when the floating consent window is absent.
+                row()
+                    .w_full()
+                    .h(px(42.))
+                    .px(px(10.))
+                    .rounded(px(10.))
+                    .bg(rgb(pal.status_warn_bg))
+                    .border_1()
+                    .border_color(rgb(pal.status_warn_border))
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.status_warn_fg))
+                            .truncate()
+                            .child(format!("{} 请求连接 · {}s", c.user, c.remaining_secs)),
+                    )
+                    .child(
+                        row()
+                            .gap(px(6.))
+                            .child(
+                                studio_button(
+                                    "decline",
+                                    "拒绝",
+                                    None,
+                                    BtnKind::Secondary,
+                                    cx,
+                                    |s, _, cx| s.decide_consent_click(false, cx),
+                                )
+                                .h(px(26.))
+                                .px(px(9.)),
+                            )
+                            .child(
+                                studio_button(
+                                    "approve",
+                                    "允许",
+                                    None,
+                                    BtnKind::Primary,
+                                    cx,
+                                    |s, _, cx| s.decide_consent_click(true, cx),
+                                )
+                                .h(px(26.))
+                                .px(px(9.)),
+                            ),
+                    )
+            }
+        } else if let Some(summary) = live_summary {
+            row()
+                .w_full()
+                .h(px(42.))
+                .px(px(12.))
+                .rounded(px(10.))
+                .bg(rgb(pal.bg_input))
+                .border_1()
+                .border_color(rgba(pal.border_subtle))
+                .justify_between()
+                .child(
+                    row()
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(rgb(pal.status_online_fg)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(pal.text_primary))
+                                .child(summary),
+                        ),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(px(11.))
+                        .text_color(rgb(pal.text_muted_aa))
+                        .child(format!("{mbps} Mbps")),
+                )
+        } else {
+            row()
+                .w_full()
+                .h(px(42.))
+                .px(px(12.))
+                .rounded(px(10.))
+                .bg(rgb(pal.bg_input))
+                .border_1()
+                .border_color(rgba(pal.border_subtle))
+                .justify_between()
+                .child(
+                    row()
+                        .gap(px(7.))
+                        .child(div().size(px(6.)).rounded_full().bg(rgb(if unattended {
+                            pal.status_warn_fg
+                        } else {
+                            pal.ring_focus
+                        })))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(pal.text_secondary))
+                                .child(if unattended {
+                                    "就绪 · 成员接入时免确认"
+                                } else {
+                                    "就绪 · 接入时弹出授权卡片确认"
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(21.))
+                        .px(px(8.))
+                        .rounded_full()
+                        .bg(rgb(if unattended {
+                            pal.status_warn_bg
+                        } else {
+                            pal.bg_surface_2
+                        }))
+                        .border_1()
+                        .border_color(if unattended {
+                            rgb(pal.status_warn_border)
+                        } else {
+                            rgba(pal.border_subtle)
+                        })
+                        .flex()
+                        .items_center()
+                        .text_size(px(11.))
+                        .text_color(rgb(if unattended {
+                            pal.status_warn_fg
+                        } else {
+                            pal.text_secondary
+                        }))
+                        .child(if unattended {
+                            "免确认"
+                        } else {
+                            "逐次授权"
+                        }),
+                )
+        };
+
+        let right_panel = col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .p(px(16.))
+            .rounded(px(14.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgba(pal.border_subtle))
+            .shadow(card_shadow_for(pal.mode))
+            .justify_between()
+            .child(
+                col()
+                    .gap(px(18.))
+                    .child(
+                        col()
+                            .gap(px(8.))
+                            .child(
+                                row()
+                                    .h(px(18.))
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(pal.text_primary))
+                                            .child("画面帧率与码率"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(FONT_MONO)
+                                            .text_size(px(11.))
+                                            .text_color(rgb(pal.text_muted_aa))
+                                            .child(if active {
+                                                "共享中锁定"
+                                            } else {
+                                                "H.264 · 自动编码"
+                                            }),
+                                    ),
+                            )
+                            .child(Self::video_options(fps, active, pal, cx)),
+                    )
+                    .child(
+                        col()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .h(px(18.))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(pal.text_primary))
+                                    .child("接入授权策略"),
+                            )
+                            .child(
+                                div()
+                                    .id("unattended")
+                                    .role(Role::Switch)
+                                    .aria_label("无人值守")
+                                    .w_full()
+                                    .h(px(56.))
+                                    .px(px(12.))
+                                    .rounded(px(10.))
+                                    .bg(rgb(if unattended {
+                                        pal.status_warn_bg
+                                    } else {
+                                        pal.bg_surface_2
+                                    }))
+                                    .border_1()
+                                    .border_color(if unattended {
+                                        rgb(pal.status_warn_border)
+                                    } else {
+                                        rgba(pal.border_subtle)
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.))
+                                    .when(active, |el| el.opacity(0.65))
+                                    .when(!active, |el| {
+                                        el.cursor_pointer()
+                                            .hover(move |s| s.bg(rgb(switch_hover)))
+                                            .on_click(cx.listener(|s, _, _, cx| {
+                                                s.sharing.core.toggle_unattended();
+                                                cx.notify();
+                                            }))
+                                    })
+                                    .child(
+                                        row()
+                                            .gap(px(10.))
+                                            .min_w_0()
+                                            .flex_1()
+                                            .child(
+                                                div()
+                                                    .size(px(30.))
+                                                    .rounded(px(8.))
+                                                    .bg(rgb(pal.bg_input))
+                                                    .border_1()
+                                                    .border_color(if unattended {
+                                                        rgb(pal.status_warn_border)
+                                                    } else {
+                                                        rgba(pal.border_subtle)
+                                                    })
+                                                    .flex()
+                                                    .flex_none()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(icon(
+                                                        "icon/shield.svg",
+                                                        14.,
+                                                        if unattended {
+                                                            pal.status_warn_fg
+                                                        } else {
+                                                            pal.text_secondary
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                col()
+                                                    .gap(px(1.))
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(12.5))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(pal.text_primary))
+                                                            .child("无人值守"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .text_color(rgb(if unattended {
+                                                                pal.status_warn_fg
+                                                            } else {
+                                                                pal.text_secondary
+                                                            }))
+                                                            .truncate()
+                                                            .child(if unattended {
+                                                                "免确认接入 · 停止共享后自动关闭"
+                                                            } else if active {
+                                                                "已关闭 · 每次接入弹窗授权确认"
+                                                            } else {
+                                                                "允许组织成员免确认接入"
+                                                            }),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(36.))
+                                            .h(px(20.))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .p(px(2.))
+                                            .flex()
+                                            .bg(if unattended {
+                                                rgb(pal.status_warn_fg)
+                                            } else {
+                                                rgba(pal.border_strong)
+                                            })
+                                            .when(unattended, |e| e.justify_end())
+                                            .child(
+                                                div()
+                                                    .size(px(16.))
+                                                    .bg(rgb(pal.text_on_accent))
+                                                    .rounded_full(),
+                                            ),
+                                    ),
+                            )
+                            .child(status_strip),
+                    ),
+            )
+            .child(
+                col()
+                    .gap(px(6.))
+                    .when(!status.is_empty(), |el| {
                         el.child(
-                            row()
-                                .h(px(22.))
-                                .px(px(8.))
-                                .rounded(px(5.))
-                                .bg(rgb(pal.status_warn_bg))
-                                .border_1()
-                                .border_color(rgb(pal.status_warn_border))
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(pal.status_warn_fg))
-                                        .child("免确认接入 · 停止后自动关闭"),
-                                ),
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(pal.danger_ghost_fg))
+                                .child(status),
                         )
                     })
-                    .child(
+                    .child(if active {
+                        studio_button(
+                            "stop",
+                            "停止共享 (Esc)",
+                            Some("icon/power.svg"),
+                            BtnKind::Danger,
+                            cx,
+                            Desk::stop_sharing,
+                        )
+                        .w_full()
+                        .h(px(40.))
+                        .rounded(px(10.))
+                        .text_size(px(13.))
+                    } else {
                         studio_button(
                             "start",
                             "开始本机共享",
@@ -2025,43 +2748,46 @@ impl Sharing {
                             Desk::start_sharing,
                         )
                         .w_full()
-                        .h(px(30.))
-                        .rounded(px(6.)),
-                    )
-                    .child(
-                        studio_button(
-                            "unlink",
-                            "解除配对",
-                            None,
-                            BtnKind::DangerSubtle,
-                            cx,
-                            Desk::remove_pairing,
-                        )
-                        .w_full()
-                        .h(px(24.)),
-                    )
-                    .when(!status.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(pal.danger_ghost_fg))
-                                .child(status),
-                        )
-                    });
+                        .h(px(40.))
+                        .rounded(px(10.))
+                        .text_size(px(13.))
+                    }),
+            );
 
-                col().size_full().bg(rgb(pal.bg_app)).child(top_bar).child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .w_full()
-                        .pt(px(32.))
-                        .items_start()
-                        .justify_center()
-                        .child(card),
-                )
-            }
-        }
+        col().size_full().bg(rgb(pal.bg_app)).child(header).child(
+            div()
+                .flex()
+                .flex_1()
+                .w_full()
+                .items_center()
+                .justify_center()
+                .child(
+                    row()
+                        .w(px(studio_w))
+                        .h(px(388.))
+                        .gap(px(14.))
+                        .items_stretch()
+                        .child(left_panel)
+                        .child(right_panel),
+                ),
+        )
     }
+}
+
+struct EnrolledStudioProps {
+    id: i64,
+    organization: String,
+    fps: u32,
+    mbps: u32,
+    unattended: bool,
+    inbox: PathBuf,
+    active: bool,
+    confirm_unpair: bool,
+    controller: Option<String>,
+    live_summary: Option<String>,
+    consent: Option<ConsentView>,
+    has_floating_consent: bool,
+    status: String,
 }
 
 #[cfg(test)]
@@ -2110,7 +2836,7 @@ mod tests {
             ("Raydesk 共享", PILL_WIDTH, PILL_HEIGHT)
         );
         assert_eq!(pill.tone, PillTone::ManualStandby);
-        assert_eq!(pill.label, "共享待命 · 120fps");
+        assert_eq!(pill.label, "共享中 · 120fps");
         assert!(standby.consent_window.is_none());
 
         let req_id = core.on_consent_requested("alice".into(), t0);

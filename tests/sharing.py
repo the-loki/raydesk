@@ -36,7 +36,15 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
         page.get_by_role("button", name="登录", exact=True).click()
         connect = page.get_by_role("button", name="连接", exact=True).first
-        disconnect = page.get_by_role("button", name="断开", exact=True)
+
+        def disconnect_browser():
+            direct = page.get_by_role("button", name="断开", exact=True)
+            if direct.count() and direct.first.is_visible():
+                direct.first.click()
+                return
+            page.get_by_role("button", name="会话菜单", exact=True).click()
+            page.get_by_role("button", name="断开", exact=True).click()
+
         env = {"HOME": str(work), "RAYDESK_SERVER": url}
 
         def open_sharing_window(proc):
@@ -102,7 +110,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert (
                 "1152x800 60fps" in host_log.read_text()
             ), "The default frame rate should be 60"
-            disconnect.click()
+            disconnect_browser()
             time.sleep(0.8)
             drv.xdo("windowfocus", "--sync", drv.wid)
             drv.xdo("key", "Escape")

@@ -13,174 +13,142 @@ import harness
 
 
 class GpuiGeometryTests(unittest.TestCase):
-    def test_session_toolbar_and_inbox_drawer_track_window_width(self):
+    def test_zero_bar_session_fab_and_popover_menu_geometry(self):
         self.assertEqual(gd.LAUNCHER_SIZE, (780, 520))
-        self.assertEqual(gd.RAIL_WIDTH, 52)
-        self.assertEqual(gd.SESSION_BAR_HEIGHT, 26)
+        self.assertEqual(gd.RAIL_WIDTH, 54)
+        self.assertEqual(gd.SESSION_BAR_HEIGHT, 0)
+        self.assertEqual(gd.FAB_SIZE, 34)
+        self.assertEqual(gd.MENU_WIDTH, 256)
         self.assertEqual(gd.DISCONNECT_ANCHOR_RGB, (225, 29, 72))
 
-        expected_files = {
-            780: (630, 13),
-            800: (650, 13),
-            1572: (1422, 13),
-            1600: (1450, 13),
-            1920: (1770, 13),
-        }
-        expected_downloads = {
-            780: (734, 126),
-            800: (754, 126),
-            1572: (1526, 126),
-            1600: (1554, 126),
-            1920: (1874, 126),
-        }
-        for width in (780, 800, 1572, 1600, 1920):
-            self.assertEqual(gd.session_bar_point("files", width), expected_files[width])
-            self.assertEqual(gd.inbox_download_point(0, width), expected_downloads[width])
+        self.assertEqual(gd.session_fab_point("top-left", 780, 520), (29, 29))
+        self.assertEqual(gd.session_fab_point("top-right", 780, 520), (751, 29))
+        self.assertEqual(gd.session_fab_point("bottom-left", 780, 520), (29, 491))
+        self.assertEqual(gd.session_fab_point("bottom-right", 780, 520), (751, 491))
+        self.assertEqual(gd.session_fab_point("top-center", 780, 520), (390, 29))
 
-        self.assertEqual(gd.session_bar_point("telemetry", 780), (190, 13))
-        self.assertEqual(gd.session_bar_point("push", 780), (489, 13))
-        self.assertEqual(gd.session_bar_point("pull", 780), (565, 13))
-        self.assertEqual(gd.session_bar_point("fullscreen", 780), (685, 13))
-        self.assertEqual(gd.session_bar_point("disconnect", 780), (746, 13))
-        self.assertEqual(gd.inbox_download_point(1, 780), (734, 161))
+        self.assertEqual(gd.session_menu_point("perf"), (140, 113))
+        self.assertEqual(gd.session_menu_point("push"), (80, 241))
+        self.assertEqual(gd.session_menu_point("pull"), (200, 241))
+        self.assertEqual(gd.session_menu_point("files"), (200, 291))
+        self.assertEqual(gd.session_menu_point("fullscreen"), (80, 324))
+        self.assertEqual(gd.session_menu_point("disconnect"), (140, 354))
+        self.assertEqual(gd.inbox_download_point(0), (235, 325))
+        self.assertEqual(gd.inbox_download_point(1), (235, 352))
 
-        self.assertEqual(gd.session_bar_offset_from_disconnect("files"), 116)
-        self.assertEqual(gd.session_bar_offset_from_disconnect("pull"), 181)
-        self.assertEqual(gd.session_bar_offset_from_disconnect("push"), 257)
-        self.assertEqual(gd.session_bar_offset_from_disconnect("fullscreen"), 61)
+    def test_hub_rail_and_hero_card_grid_scale_across_window_widths(self):
+        self.assertEqual(gd.rail_tab_point("devices", 520), (27, 74))
+        self.assertEqual(gd.rail_tab_point("org", 520), (27, 118))
+        self.assertEqual(gd.rail_tab_point("sharing", 520), (27, 162))
+        self.assertEqual(gd.rail_tab_point("palette", 520), (27, 206))
+        self.assertEqual(gd.rail_tab_point("theme", 520), (27, 387))
+        self.assertEqual(gd.rail_tab_point("password", 520), (27, 423))
+        self.assertEqual(gd.rail_tab_point("logout", 520), (27, 493))
 
-        self.assertEqual(gd.fullscreen_trigger_point(1152), (576, 1))
-        self.assertEqual(gd.fullscreen_capsule_point("fullscreen", 1152), (819, 20))
-        self.assertEqual(gd.FULLSCREEN_TOP_PROBE, (340, 11))
+        self.assertEqual(gd.add_device_point(780), (718, 24))
+        self.assertEqual(gd.org_header_action_point("create", 780), (550, 24))
+        self.assertEqual(gd.org_header_action_point("join", 780), (632, 24))
+        self.assertEqual(gd.org_invite_point(780), (720, 24))
+        self.assertEqual(gd.member_remove_point(1, 780), (725, 231))
+        self.assertEqual(gd.modal_confirm_point(780, 520), (520, 294))
 
-    def test_hub_rail_and_device_actions_scale_across_window_widths(self):
-        self.assertEqual(gd.rail_tab_point("devices", 520), (26, 60))
-        self.assertEqual(gd.rail_tab_point("org", 520), (26, 98))
-        self.assertEqual(gd.rail_tab_point("sharing", 520), (26, 136))
-        self.assertEqual(gd.rail_tab_point("palette", 520), (26, 174))
-        self.assertEqual(gd.rail_tab_point("theme", 520), (26, 397))
-        self.assertEqual(gd.rail_tab_point("password", 520), (26, 433))
-        self.assertEqual(gd.rail_tab_point("logout", 520), (26, 496))
+        # 780px launcher: 2 columns, card_w = (780 - 54 - 32 - 12) / 2 = 341px.
+        # Card 0: left=70, right=411, footer_y=196.
+        self.assertEqual(gd.device_action_point("connect", 0, 780), (369, 196))
+        self.assertEqual(gd.device_action_point("forget", 0, 780), (322, 196))
+        self.assertEqual(gd.device_action_point("rename", 0, 780), (291, 196))
+        # Card 1 sits in column 1 on row 0; Card 2 sits in column 0 on row 1.
+        self.assertEqual(gd.device_action_point("connect", 1, 780), (722, 196))
+        self.assertEqual(gd.device_action_point("connect", 2, 780), (369, 367))
+        # >=1020px switches cleanly to 3 columns.
+        self.assertEqual(gd.device_action_point("connect", 2, 1080)[1], 196)
 
-        self.assertEqual(gd.add_device_point(780), (722, 31))
-        self.assertEqual(gd.org_header_action_point("create", 780), (635, 31))
-        self.assertEqual(gd.org_header_action_point("join", 780), (723, 31))
-        self.assertEqual(gd.org_invite_point(780), (710, 82))
-        self.assertEqual(gd.member_remove_point(1, 780), (729, 172))
-        self.assertEqual(gd.modal_confirm_point(780, 520), (522, 290))
-
-        expected_connect = {
-            780: (726, 80),
-            800: (746, 80),
-            1572: (1518, 80),
-            1600: (1546, 80),
-            1920: (1866, 80),
-        }
-        for width, pt in expected_connect.items():
-            self.assertEqual(gd.device_action_point("connect", 0, width), pt)
-        self.assertEqual(gd.device_action_point("rename", 0, 780), (617, 80))
-        self.assertEqual(gd.device_action_point("forget", 0, 780), (671, 80))
-        self.assertEqual(gd.device_action_point("connect", 1, 780), (726, 122))
-
-    def test_host_sharing_and_floating_overlay_geometry(self):
-        self.assertEqual(gd.SHARING_PILL_SIZE, (276, 36))
-        self.assertEqual(gd.SHARING_PILL_FILE_SIZE, (276, 58))
-        self.assertEqual(gd.CONSENT_CARD_SIZE, (308, 172))
+    def test_host_sharing_and_bottom_right_floating_overlay_geometry(self):
+        self.assertEqual(gd.SHARING_PILL_SIZE, (288, 38))
+        self.assertEqual(gd.SHARING_PILL_FILE_SIZE, (288, 64))
+        self.assertEqual(gd.CONSENT_CARD_SIZE, (324, 186))
         self.assertEqual(gd.centered_origin(1280, 800), (250, 140))
 
-        self.assertEqual(gd.auth_host_sharing_point(780), (727, 16))
-        self.assertEqual(gd.sharing_theme_toggle_point(780), (676, 16))
-        self.assertEqual(gd.sharing_fps_point(30, 780), (283, 171))
-        self.assertEqual(gd.sharing_fps_point(60, 780), (390, 171))
-        self.assertEqual(gd.sharing_fps_point(120, 780), (497, 171))
-        self.assertEqual(gd.sharing_unattended_point(780), (390, 208))
-        self.assertEqual(gd.sharing_start_point(780), (390, 247))
-        self.assertEqual(gd.sharing_unlink_point(780), (390, 284))
-        self.assertEqual(gd.sharing_confirm_unlink_point(780), (390, 203))
+        self.assertEqual(gd.auth_host_sharing_point(780), (680, 29))
+        self.assertEqual(gd.sharing_theme_toggle_point(780), (749, 29))
+        self.assertEqual(gd.sharing_fps_point(30, 780), (408, 162))
+        self.assertEqual(gd.sharing_fps_point(60, 780), (534, 162))
+        self.assertEqual(gd.sharing_fps_point(120, 780), (660, 162))
+        self.assertEqual(gd.sharing_unattended_point(780), (534, 262))
+        self.assertEqual(gd.sharing_start_point(780), (534, 444))
+        self.assertEqual(gd.sharing_unlink_point(780), (177, 450))
+        self.assertEqual(gd.sharing_confirm_unlink_point(780), (145, 449))
 
-        self.assertEqual(gd.consent_button_point(allow=True), (227, 147))
-        self.assertEqual(gd.consent_button_point(allow=False), (81, 147))
-        self.assertEqual(gd.consent_button_point(allow=True, screen_width=1280), (1187, 203))
-        self.assertEqual(gd.sharing_pill_button_point("stop"), (245, 18))
-        self.assertEqual(gd.sharing_pill_button_point("stop", screen_width=1280), (1237, 30))
-        self.assertEqual(gd.consent_surface_probe_point(screen_width=1280), (975, 130))
+        self.assertEqual(gd.floating_window_origin(1280, "pill"), (980, 12))
+        self.assertEqual(gd.floating_window_origin(1280, "consent", 800), (940, 598))
+        self.assertEqual(gd.consent_button_point(allow=True), (238, 156))
+        self.assertEqual(gd.consent_button_point(allow=False), (86, 156))
+        self.assertEqual(gd.consent_button_point(allow=True, screen_width=1280, screen_height=800), (1178, 754))
+        self.assertEqual(gd.sharing_pill_button_point("stop"), (255, 19))
+        self.assertEqual(gd.sharing_pill_button_point("stop", screen_width=1280), (1235, 31))
+        self.assertEqual(gd.consent_surface_probe_point(screen_width=1280, screen_height=800), (956, 698))
 
-    def test_video_canvas_sizes_and_letterboxed_points(self):
-        self.assertEqual(gd.window_size_for_canvas(800, 600), (800, 626))
-        self.assertEqual(gd.window_size_for_canvas(800, 592), (800, 618))
-        self.assertEqual(gd.window_size_for_canvas(1600, 1200), (1600, 1226))
-        self.assertEqual(gd.window_size_for_canvas(1920, 1080), (1920, 1106))
+    def test_full_canvas_video_sizes_and_letterboxed_points(self):
+        self.assertEqual(gd.window_size_for_canvas(800, 600), (800, 600))
+        self.assertEqual(gd.window_size_for_canvas(800, 592), (800, 592))
+        self.assertEqual(gd.window_size_for_canvas(1600, 1200), (1600, 1200))
         self.assertEqual(gd.window_size_for_canvas(1152, 800, fullscreen=True), (1152, 800))
 
-        self.assertEqual(gd.canvas_point(800, 626, 0.5, 0.5), (400, 326))
-        self.assertEqual(gd.canvas_point(800, 626, 0.25, 0.5), (200, 326))
-        self.assertEqual(gd.canvas_point(800, 626, 0.75, 0.5), (600, 326))
-        self.assertEqual(gd.canvas_point(800, 618, 0.5, 0.5), (400, 322))
-        self.assertEqual(gd.canvas_point(1600, 1226, 0.5, 0.5), (800, 626))
-        self.assertEqual(gd.canvas_point(1040, 712, 0.5, 0.5), (520, 369))
-        self.assertEqual(gd.canvas_point(904, 664, 0.5, 0.5), (452, 345))
+        self.assertEqual(gd.canvas_point(800, 600, 0.5, 0.5), (400, 300))
+        self.assertEqual(gd.canvas_point(800, 600, 0.25, 0.5), (200, 300))
+        self.assertEqual(gd.canvas_point(800, 600, 0.75, 0.5), (600, 300))
+        self.assertEqual(gd.canvas_point(800, 592, 0.5, 0.5), (400, 296))
+        self.assertEqual(gd.canvas_point(1600, 1200, 0.5, 0.5), (800, 600))
+        self.assertEqual(gd.canvas_point(1040, 712, 0.5, 0.5), (520, 356))
+        self.assertEqual(gd.canvas_point(904, 664, 0.5, 0.5), (452, 332))
         self.assertEqual(gd.canvas_point(1152, 800, 0.5, 0.5, fullscreen=True), (576, 400))
-        # 16:9 source (1920x1080) inside 800x600 canvas fits 800x450 at y=[101..551]
+        # 16:9 source (1920x1080) inside 800x600 canvas fits 800x450 at y=[75..525]
         self.assertEqual(
-            gd.canvas_point(800, 626, 0.5, 0.0, source_size=(1920, 1080)),
-            (400, 101),
+            gd.canvas_point(800, 600, 0.5, 0.0, source_size=(1920, 1080)),
+            (400, 75),
         )
         self.assertEqual(
-            gd.canvas_point(800, 626, 0.5, 1.0, source_size=(1920, 1080)),
-            (400, 551),
+            gd.canvas_point(800, 600, 0.5, 1.0, source_size=(1920, 1080)),
+            (400, 525),
         )
-        self.assertEqual(gd.direct_surface_bounds(800, 626, (800, 600)), (0, 26, 800, 600))
-        self.assertEqual(gd.direct_surface_bounds(800, 618, (800, 600)), (6, 26, 789, 592))
-        self.assertEqual(gd.direct_surface_bounds(1600, 1226, (800, 600)), (0, 26, 1600, 1200))
-        self.assertEqual(gd.direct_surface_bounds(1040, 712, (1920, 1080))[1], 77)
-        self.assertEqual(gd.direct_surface_bounds(960, 628, (1920, 1080))[1], 57)
+        self.assertEqual(gd.direct_surface_bounds(800, 600, (800, 600)), (0, 0, 800, 600))
+        self.assertEqual(gd.direct_surface_bounds(800, 592, (800, 600)), (6, 0, 789, 592))
+        self.assertEqual(gd.direct_surface_bounds(1600, 1200, (800, 600)), (0, 0, 1600, 1200))
 
-    def test_theme_luminance_and_disconnect_anchor_detection(self):
-        self.assertTrue(gd.is_porcelain_light((245, 246, 248)))
-        self.assertFalse(gd.is_porcelain_light((18, 19, 22)))
-        self.assertTrue(gd.is_graphite_dark((18, 19, 22)))
-        self.assertFalse(gd.is_graphite_dark((245, 246, 248)))
-        self.assertTrue(gd.is_hub_background((245, 246, 248)))
-        self.assertTrue(gd.is_hub_background((20, 22, 28)))
+    def test_obsidian_dark_cloud_slate_light_and_scrim_probes(self):
+        self.assertTrue(gd.is_obsidian_dark((13, 16, 24)))
+        self.assertTrue(gd.is_obsidian_dark((16, 20, 31)))
+        self.assertFalse(gd.is_obsidian_dark((242, 244, 248)))
+        self.assertTrue(gd.is_cloud_slate_light((242, 244, 248)))
+        self.assertFalse(gd.is_cloud_slate_light((13, 16, 24)))
+        self.assertTrue(gd.is_hub_background((13, 16, 24)))
+        self.assertTrue(gd.is_hub_background((242, 244, 248)))
         self.assertFalse(gd.is_hub_background((229, 47, 47)))
-        self.assertTrue(gd.is_primary_accent((37, 99, 235)))
+        self.assertTrue(gd.is_primary_accent((67, 97, 238)))
+        self.assertTrue(gd.is_primary_accent((89, 117, 255)))
         self.assertFalse(gd.is_primary_accent((220, 220, 220)))
         self.assertTrue(gd.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(gd.is_dominant_channel((140, 140, 140), 1))
 
         self.assertEqual(gd.modal_scrim_probe_point(780, 520), (756, 496))
-        self.assertTrue(gd.is_modal_scrim_clear((245, 246, 248)))
-        self.assertFalse(gd.is_modal_scrim_clear((190, 193, 199)))
-        self.assertTrue(gd.is_modal_scrim_clear((18, 19, 22)))
-        self.assertFalse(gd.is_modal_scrim_clear((9, 10, 13)))
-
-        class FakeSurface:
-            size = (1040, 60)
-
-            def getpixel(self, xy):
-                x, y = xy
-                if 980 <= x <= 1031 and 18 <= y <= 37:
-                    return (225, 29, 72)
-                return (245, 246, 248)
-
-        anchor = gd.locate_disconnect_anchor(FakeSurface(), min_pixels=100)
-        self.assertEqual(anchor, (1005, 27))
-        self.assertEqual(gd.anchor_session_bar_point(anchor, "files"), (889, 27))
-        self.assertEqual(gd.anchor_session_bar_point(anchor, "pull"), (824, 27))
-        self.assertEqual(gd.anchor_session_bar_point(anchor, "push"), (748, 27))
+        self.assertTrue(gd.is_modal_scrim_clear((13, 16, 24)))
+        self.assertFalse(gd.is_modal_scrim_clear((7, 9, 15)))
+        self.assertTrue(gd.is_modal_scrim_clear((242, 244, 248)))
+        self.assertFalse(gd.is_modal_scrim_clear((172, 176, 188)))
 
     def test_semantic_driver_dispatches_window_and_wayland_actions(self):
         calls = []
 
         def fake_xdo(*args):
             calls.append(tuple(args))
-            return "WIDTH=1572\nHEIGHT=926\nX=10\nY=20"
+            return "WIDTH=800\nHEIGHT=600\nX=10\nY=20"
 
-        drv = gd.GpuiDriver(wid="99", size=(1572, 926), xdo_runner=fake_xdo)
+        drv = gd.GpuiDriver(wid="99", size=(800, 600), xdo_runner=fake_xdo)
         drv.login_keyboard("alice", "secret-pass", settle=0)
         drv.connect_first_keyboard()
-        drv.toggle_session_files(pause=0)
+        drv.open_session_inbox(pause=0)
         drv.download_inbox_row(0, pause=0)
+        drv.close_session_menu(pause=0)
         drv.push_clipboard(pause=0)
         drv.pull_clipboard(pause=0)
         drv.toggle_fullscreen(pause=0)
@@ -189,11 +157,12 @@ class GpuiGeometryTests(unittest.TestCase):
         self.assertIn(("key", "Tab"), calls)
         self.assertIn(("type", "secret-pass"), calls)
         self.assertIn(("key", "Return"), calls)
-        self.assertIn(("mousemove", "--window", "99", 1422, 13, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 1526, 126, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 1281, 13, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 1357, 13, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 1477, 13, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 29, 29, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 200, 291, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 235, 325, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 80, 241, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 200, 241, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 80, 324, "click", 1), calls)
 
         wl_calls = []
         wl = gd.GpuiDriver(
@@ -207,15 +176,15 @@ class GpuiGeometryTests(unittest.TestCase):
         wl.open_host_sharing(pause=0)
         wl.select_sharing_fps(120, pause=0)
         wl.toggle_unattended(pause=0)
-        wl.approve_consent(screen_width=1280, pause=0)
+        wl.approve_consent(screen_width=1280, screen_height=800, pause=0)
 
-        self.assertIn(("mousemove", 276, 238, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 972, 171, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 867, 220, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 977, 156, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 747, 311, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 640, 348, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 1187, 203, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 277, 258, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 968, 164, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 541, 336, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 930, 169, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 910, 302, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 784, 402, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 1178, 754, "click", 1), wl_calls)
 
 
 class HarnessTests(unittest.TestCase):

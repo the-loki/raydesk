@@ -1,5 +1,5 @@
 use super::*;
-use crate::surface::{CanvasArea, NativeSurface, SurfacePlacement};
+use crate::surface::{CanvasArea, FabOverlay, NativeSurface, SurfacePlacement};
 use raydesk_client::{
     api::default_inbox_dir,
     platform::Input,
@@ -13,22 +13,102 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-pub(crate) const BAR_HEIGHT: f32 = 26.0;
-const STATUS_TTL: Duration = Duration::from_secs(4);
+pub(crate) const BAR_HEIGHT: f32 = 0.0;
+pub(crate) const FAB_SIZE: f32 = 34.0;
+pub(crate) const FAB_RADIUS: f32 = 10.0;
+pub(crate) const FAB_MARGIN: f32 = 12.0;
+pub(crate) const MENU_WIDTH: f32 = 256.0;
+const TOAST_TTL: Duration = Duration::from_millis(3500);
+const PASTE_PULSE_TTL: Duration = Duration::from_millis(1500);
+const DRAG_THRESHOLD_PX: f32 = 6.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Popover {
-    Telemetry,
-    Keys,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FabDock {
+    #[default]
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl FabDock {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::TopLeft => Self::TopCenter,
+            Self::TopCenter => Self::TopRight,
+            Self::TopRight => Self::BottomRight,
+            Self::BottomRight => Self::BottomCenter,
+            Self::BottomCenter => Self::BottomLeft,
+            Self::BottomLeft => Self::TopLeft,
+        }
+    }
+
+    pub(crate) fn origin(self, viewport: Viewport) -> (f32, f32) {
+        let max_x = (viewport.width - FAB_SIZE - FAB_MARGIN).max(FAB_MARGIN);
+        let max_y = (viewport.height - FAB_SIZE - FAB_MARGIN).max(FAB_MARGIN);
+        let mid_x = ((viewport.width - FAB_SIZE) * 0.5).clamp(FAB_MARGIN, max_x);
+        match self {
+            Self::TopLeft => (FAB_MARGIN, FAB_MARGIN),
+            Self::TopCenter => (mid_x, FAB_MARGIN),
+            Self::TopRight => (max_x, FAB_MARGIN),
+            Self::BottomLeft => (FAB_MARGIN, max_y),
+            Self::BottomCenter => (mid_x, max_y),
+            Self::BottomRight => (max_x, max_y),
+        }
+    }
+
+    pub(crate) fn is_bottom(self) -> bool {
+        matches!(
+            self,
+            Self::BottomLeft | Self::BottomCenter | Self::BottomRight
+        )
+    }
+
+    pub(crate) fn is_right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+
+    pub(crate) fn is_center(self) -> bool {
+        matches!(self, Self::TopCenter | Self::BottomCenter)
+    }
+
+    pub(crate) fn nearest_for_point(pos: (f32, f32), viewport: Viewport) -> Self {
+        let mut best = Self::TopLeft;
+        let mut best_d2 = f32::INFINITY;
+        for dock in Self::ALL {
+            let (ox, oy) = dock.origin(viewport);
+            let cx = ox + FAB_SIZE * 0.5;
+            let cy = oy + FAB_SIZE * 0.5;
+            let dx = pos.0 - cx;
+            let dy = pos.1 - cy;
+            let d2 = dx * dx + dy * dy;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best = dock;
+            }
+        }
+        best
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SessionOverlay {
     #[default]
     None,
-    Files,
-    Telemetry,
-    Keys,
+    Menu {
+        inbox_open: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,10 +178,7 @@ impl Viewport {
     }
 
     fn video_region(self) -> (f32, f32, f32) {
-        let width = self.width.max(1.0);
-        let top = if self.fullscreen { 0.0 } else { BAR_HEIGHT };
-        let height = (self.height - top).max(1.0);
-        (width, height, top)
+        (self.width.max(1.0), self.height.max(1.0), BAR_HEIGHT)
     }
 }
 
@@ -133,28 +210,23 @@ pub(crate) fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
 }
 
-pub(crate) fn format_telemetry(
-    ready: bool,
-    relay: bool,
-    width: u32,
-    height: u32,
-    fps: u32,
-    decoder: &str,
-) -> String {
-    if !ready {
-        return "连接中…".into();
-    }
-    let route = if relay { "中继" } else { "直连" };
-    let mut out = if width > 0 && height > 0 {
-        format!("{route} · {width}×{height} · {fps} FPS")
+pub(crate) fn decode_health_color(decode_ms: f32) -> u32 {
+    if decode_ms <= 8.0 {
+        0x34d399
+    } else if decode_ms <= 16.0 {
+        0xfbbf24
     } else {
-        format!("{route} · {fps} FPS")
-    };
-    if !decoder.is_empty() {
-        out.push_str(" · ");
-        out.push_str(decoder);
+        0xfb7185
     }
-    out
+}
+
+pub(crate) fn rtt_health_color(rtt_ms: Option<f32>) -> u32 {
+    match rtt_ms {
+        None => 0x7d89a1,
+        Some(ms) if ms < 25.0 => 0x34d399,
+        Some(ms) if ms <= 60.0 => 0xfbbf24,
+        Some(_) => 0xfb7185,
+    }
 }
 
 pub(crate) struct SessionCore {
@@ -164,6 +236,7 @@ pub(crate) struct SessionCore {
     seq: u32,
     scroll: (f32, f32),
     paste_id: u64,
+    silent_paste_pending: bool,
     remote_copy: bool,
     held: u8,
     ready: bool,
@@ -172,11 +245,17 @@ pub(crate) struct SessionCore {
     decoder: &'static str,
     decode_ms: f32,
     bitrate_kbps: u32,
+    rtt_ms: Option<f32>,
+    perf_bar_visible: bool,
+    fab_dock: FabDock,
+    fab_hovered: bool,
+    fab_drag_start: Option<(f32, f32)>,
+    fab_drag_pos: Option<(f32, f32)>,
+    fab_pulse_until: Option<Instant>,
     progress: Option<TransferProgress>,
-    status: Option<(String, Instant)>,
+    toast: Option<(String, bool, Instant)>,
     overlay: SessionOverlay,
     drag_active: bool,
-    fullscreen_capsule: bool,
     items: Vec<FileInfo>,
 }
 
@@ -189,6 +268,7 @@ impl SessionCore {
             seq: 0,
             scroll: (0.0, 0.0),
             paste_id: 0,
+            silent_paste_pending: false,
             remote_copy: false,
             held: 0,
             ready: false,
@@ -197,11 +277,17 @@ impl SessionCore {
             decoder: "",
             decode_ms: 0.0,
             bitrate_kbps: 0,
+            rtt_ms: None,
+            perf_bar_visible: false,
+            fab_dock: FabDock::TopLeft,
+            fab_hovered: false,
+            fab_drag_start: None,
+            fab_drag_pos: None,
+            fab_pulse_until: None,
             progress: None,
-            status: None,
+            toast: None,
             overlay: SessionOverlay::None,
             drag_active: false,
-            fullscreen_capsule: false,
             items: Vec::new(),
         }
     }
@@ -218,8 +304,29 @@ impl SessionCore {
         self.dimensions
     }
 
+    #[cfg(test)]
     pub(crate) fn overlay(&self) -> SessionOverlay {
         self.overlay
+    }
+
+    pub(crate) fn is_menu_open(&self) -> bool {
+        matches!(self.overlay, SessionOverlay::Menu { .. })
+    }
+
+    pub(crate) fn is_inbox_open(&self) -> bool {
+        matches!(self.overlay, SessionOverlay::Menu { inbox_open: true })
+    }
+
+    pub(crate) fn is_perf_bar_visible(&self) -> bool {
+        self.perf_bar_visible
+    }
+
+    pub(crate) fn fab_dock(&self) -> FabDock {
+        self.fab_dock
+    }
+
+    pub(crate) fn is_dragging_fab(&self) -> bool {
+        self.fab_drag_pos.is_some()
     }
 
     pub(crate) fn is_drag_active(&self) -> bool {
@@ -229,7 +336,7 @@ impl SessionCore {
     pub(crate) fn on_ready(&mut self, relay: bool) {
         self.ready = true;
         self.relay = relay;
-        self.status = None;
+        self.toast = None;
     }
 
     pub(crate) fn on_frame(&mut self, width: u32, height: u32) -> bool {
@@ -241,49 +348,80 @@ impl SessionCore {
     pub(crate) fn on_stats(
         &mut self,
         decoder: &'static str,
-        width: u32,
-        height: u32,
+        dimensions: (u32, u32),
         fps: u32,
         decode_ms: f32,
         bitrate_kbps: u32,
+        rtt_ms: Option<f32>,
     ) {
         self.decoder = decoder;
-        if width > 0 && height > 0 && self.dimensions.0 == 0 {
-            self.dimensions = (width, height);
+        if dimensions.0 > 0 && dimensions.1 > 0 && self.dimensions.0 == 0 {
+            self.dimensions = dimensions;
         }
         self.fps = fps;
         self.decode_ms = decode_ms;
         self.bitrate_kbps = bitrate_kbps;
+        self.rtt_ms = rtt_ms;
     }
 
-    pub(crate) fn set_measured_fps(&mut self, fps: u32) {
+    pub(crate) fn set_measured_fps(&mut self, fps: u32, rtt_ms: Option<f32>) {
         self.fps = fps;
+        if rtt_ms.is_some() {
+            self.rtt_ms = rtt_ms;
+        }
     }
 
-    pub(crate) fn notice(&mut self, text: impl Into<String>, now: Instant) {
-        self.status = Some((text.into(), now + STATUS_TTL));
+    pub(crate) fn pulse_fab_dot(&mut self, now: Instant) {
+        self.fab_pulse_until = Some(now + PASTE_PULSE_TTL);
     }
 
-    pub(crate) fn status_message(&self, now: Instant) -> Option<&str> {
-        let (text, expires_at) = self.status.as_ref()?;
-        (now < *expires_at).then_some(text.as_str())
+    pub(crate) fn show_toast(&mut self, text: impl Into<String>, error: bool, now: Instant) {
+        self.toast = Some((text.into(), error, now + TOAST_TTL));
+    }
+
+    pub(crate) fn active_toast(&self, now: Instant) -> Option<(&str, bool)> {
+        let (text, error, expires_at) = self.toast.as_ref()?;
+        (now < *expires_at).then_some((text.as_str(), *error))
+    }
+
+    pub(crate) fn has_active_toast(&self, now: Instant) -> bool {
+        self.progress.is_some() || self.active_toast(now).is_some()
     }
 
     pub(crate) fn next_wake_at(&self, now: Instant) -> Option<Instant> {
-        let (_, expires_at) = self.status.as_ref()?;
-        (now < *expires_at).then_some(*expires_at)
+        let mut earliest: Option<Instant> = None;
+        for candidate in [
+            self.toast.as_ref().map(|(_, _, exp)| *exp),
+            self.fab_pulse_until,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if now < candidate {
+                earliest = Some(match earliest {
+                    Some(prev) => prev.min(candidate),
+                    None => candidate,
+                });
+            }
+        }
+        earliest
     }
 
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
         if self
-            .status
+            .toast
             .as_ref()
-            .is_some_and(|(_, expires_at)| now >= *expires_at)
+            .is_some_and(|(_, _, expires_at)| now >= *expires_at)
         {
-            self.status = None;
-            return true;
+            self.toast = None;
+            changed = true;
         }
-        false
+        if self.fab_pulse_until.is_some_and(|exp| now >= exp) {
+            self.fab_pulse_until = None;
+            changed = true;
+        }
+        changed
     }
 
     pub(crate) fn on_transfer_progress(
@@ -294,6 +432,10 @@ impl SessionCore {
         upload: bool,
         now: Instant,
     ) {
+        if self.silent_paste_pending && upload && total <= 256 * 1024 {
+            self.pulse_fab_dot(now);
+            return;
+        }
         let pct = u128::from(transferred) * 100 / u128::from(total.max(1));
         let verb = if upload { "上传" } else { "下载" };
         self.progress = Some(TransferProgress {
@@ -302,88 +444,68 @@ impl SessionCore {
             total,
             upload,
         });
-        self.notice(format!("{verb} {pct}%"), now);
+        self.show_toast(format!("{verb} {pct}%"), false, now);
+    }
+
+    pub(crate) fn on_clipboard_ready(
+        &mut self,
+        id: u64,
+        window_active: bool,
+        now: Instant,
+    ) -> bool {
+        self.silent_paste_pending = false;
+        self.progress = None;
+        self.toast = None;
+        self.pulse_fab_dot(now);
+        self.should_synthesize_paste(id, window_active)
     }
 
     pub(crate) fn on_transfer_complete(&mut self, msg: String, now: Instant) -> bool {
+        self.silent_paste_pending = false;
         self.progress = None;
-        self.notice(msg, now);
-        self.overlay == SessionOverlay::Files
+        self.show_toast(msg, false, now);
+        self.is_inbox_open()
     }
 
     pub(crate) fn on_inbox_items(&mut self, items: Vec<FileInfo>, now: Instant) {
         self.items = items;
-        if self.status_message(now) == Some("处理中…") {
-            self.status = None;
+        if self.active_toast(now).is_some_and(|(t, _)| t == "处理中…") {
+            self.toast = None;
         }
     }
 
     pub(crate) fn on_transfer_error(&mut self, err: String, now: Instant) {
+        self.silent_paste_pending = false;
         self.progress = None;
-        self.notice(err, now);
+        self.show_toast(err, true, now);
     }
 
-    pub(crate) fn sync_fullscreen(&mut self, fullscreen: bool) {
-        self.fullscreen_capsule &= fullscreen;
+    pub(crate) fn toggle_perf_bar(&mut self) {
+        self.perf_bar_visible = !self.perf_bar_visible;
     }
 
-    pub(crate) fn fullscreen_capsule_visible(&self, fullscreen: bool) -> bool {
-        fullscreen && self.fullscreen_capsule
-    }
-
-    pub(crate) fn update_fullscreen_hover(&mut self, pos: (f32, f32), viewport: Viewport) -> bool {
-        if !viewport.fullscreen {
-            let changed = self.fullscreen_capsule;
-            self.fullscreen_capsule = false;
-            return changed;
-        }
-        let near_top = pos.1 <= 3.0 && (pos.0 - viewport.width * 0.5).abs() < 180.0;
-        let visible = (near_top && self.held == 0) || (self.fullscreen_capsule && pos.1 < 48.0);
-        if self.fullscreen_capsule != visible {
-            self.fullscreen_capsule = visible;
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn toggle_files(&mut self) -> bool {
-        if self.overlay == SessionOverlay::Files {
-            self.overlay = SessionOverlay::None;
-            false
-        } else {
-            self.overlay = SessionOverlay::Files;
-            true
-        }
-    }
-
-    pub(crate) fn close_files(&mut self) {
-        if self.overlay == SessionOverlay::Files {
-            self.overlay = SessionOverlay::None;
-        }
-    }
-
-    pub(crate) fn toggle_popover(&mut self, target: Popover) {
-        let desired = match target {
-            Popover::Telemetry => SessionOverlay::Telemetry,
-            Popover::Keys => SessionOverlay::Keys,
-        };
-        self.overlay = if self.overlay == desired {
-            SessionOverlay::None
-        } else {
-            desired
+    pub(crate) fn toggle_menu(&mut self) {
+        self.overlay = match self.overlay {
+            SessionOverlay::None => SessionOverlay::Menu { inbox_open: false },
+            SessionOverlay::Menu { .. } => SessionOverlay::None,
         };
     }
 
-    pub(crate) fn close_popover(&mut self) -> bool {
-        if matches!(
-            self.overlay,
-            SessionOverlay::Telemetry | SessionOverlay::Keys
-        ) {
-            self.overlay = SessionOverlay::None;
-            true
-        } else {
-            false
+    pub(crate) fn toggle_inbox(&mut self) -> bool {
+        match self.overlay {
+            SessionOverlay::Menu { inbox_open: true } => {
+                self.overlay = SessionOverlay::Menu { inbox_open: false };
+                false
+            }
+            SessionOverlay::Menu { inbox_open: false } | SessionOverlay::None => {
+                self.overlay = SessionOverlay::Menu { inbox_open: true };
+                true
+            }
         }
+    }
+
+    pub(crate) fn cycle_dock(&mut self) {
+        self.fab_dock = self.fab_dock.next();
     }
 
     pub(crate) fn dismiss_overlay(&mut self) -> bool {
@@ -392,6 +514,76 @@ impl SessionCore {
             true
         } else {
             false
+        }
+    }
+
+    pub(crate) fn begin_fab_press(&mut self, pos: (f32, f32)) {
+        self.fab_drag_start = Some(pos);
+        self.fab_drag_pos = None;
+    }
+
+    pub(crate) fn update_fab_drag(&mut self, pos: (f32, f32)) -> bool {
+        let Some(start) = self.fab_drag_start else {
+            return false;
+        };
+        if self.fab_drag_pos.is_some()
+            || (pos.0 - start.0).hypot(pos.1 - start.1) >= DRAG_THRESHOLD_PX
+        {
+            self.fab_drag_pos = Some(pos);
+            self.overlay = SessionOverlay::None;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn end_fab_press(&mut self, pos: (f32, f32), viewport: Viewport) -> bool {
+        let Some(_) = self.fab_drag_start.take() else {
+            return false;
+        };
+        if self.fab_drag_pos.take().is_some() {
+            self.fab_dock = FabDock::nearest_for_point(pos, viewport);
+        } else {
+            self.toggle_menu();
+        }
+        true
+    }
+
+    pub(crate) fn fab_origin(&self, viewport: Viewport) -> (f32, f32) {
+        if let Some(pos) = self.fab_drag_pos {
+            let max_x = (viewport.width - FAB_SIZE).max(0.0);
+            let max_y = (viewport.height - FAB_SIZE).max(0.0);
+            (
+                (pos.0 - FAB_SIZE * 0.5).clamp(0.0, max_x),
+                (pos.1 - FAB_SIZE * 0.5).clamp(0.0, max_y),
+            )
+        } else {
+            self.fab_dock.origin(viewport)
+        }
+    }
+
+    pub(crate) fn fab_status_rgb(&self, now: Instant) -> u32 {
+        if self.fab_pulse_until.is_some_and(|exp| now < exp) {
+            return 0x34d399;
+        }
+        if !self.ready || self.progress.is_some() {
+            0x5b7bff
+        } else if self.relay {
+            0xfbbf24
+        } else {
+            0x34d399
+        }
+    }
+
+    pub(crate) fn fab_overlay(&self, viewport: Viewport, now: Instant) -> FabOverlay {
+        let (x, y) = self.fab_origin(viewport);
+        FabOverlay {
+            x,
+            y,
+            size: FAB_SIZE,
+            radius: FAB_RADIUS,
+            status_rgb: self.fab_status_rgb(now),
+            hovered: self.fab_hovered || self.is_menu_open(),
+            fullscreen_quiet: viewport.fullscreen && !self.is_menu_open() && !self.fab_hovered,
         }
     }
 
@@ -445,10 +637,11 @@ impl SessionCore {
         if !self.has_picture() {
             return None;
         }
-        let occluded = self.fullscreen_capsule_visible(viewport.fullscreen)
-            || self.overlay != SessionOverlay::None
+        let occluded = self.overlay != SessionOverlay::None
+            || self.perf_bar_visible
             || self.drag_active
-            || (viewport.fullscreen && self.status_message(now).is_some());
+            || self.has_active_toast(now)
+            || self.is_dragging_fab();
         if occluded {
             return None;
         }
@@ -456,6 +649,7 @@ impl SessionCore {
             area: self.canvas_area(viewport),
             scale_factor: viewport.scale_factor,
             source: self.dimensions,
+            fab_overlay: Some(self.fab_overlay(viewport, now)),
         })
     }
 
@@ -586,9 +780,11 @@ impl SessionCore {
             return None;
         }
         if paste {
+            self.silent_paste_pending = true;
             let reset = self.reset_inputs().into_iter().collect();
             Some((Some(self.paste_id), reset))
         } else {
+            self.silent_paste_pending = false;
             Some((None, Vec::new()))
         }
     }
@@ -615,18 +811,27 @@ impl SessionCore {
     pub(crate) fn complete_combo(&mut self, label_name: &str, now: Instant) {
         self.modifiers = KeyModifiers::default();
         self.overlay = SessionOverlay::None;
-        self.notice(format!("已发送 {label_name}"), now);
+        self.show_toast(format!("已发送 {label_name}"), false, now);
     }
 
-    pub(crate) fn telemetry_summary(&self) -> String {
-        format_telemetry(
-            self.ready,
-            self.relay,
-            self.dimensions.0,
-            self.dimensions.1,
-            self.fps,
-            self.decoder,
-        )
+    pub(crate) fn compact_menu_telemetry(&self) -> String {
+        if !self.ready {
+            return "正在建立会话…".into();
+        }
+        let mut parts = vec!["H.264".to_owned()];
+        if !self.decoder.is_empty() {
+            parts.push(self.decoder.to_owned());
+        }
+        let (_, h) = self.dimensions;
+        if h > 0 {
+            parts.push(format!("{h}p{}", self.fps));
+        } else {
+            parts.push(format!("{}fps", self.fps));
+        }
+        if self.decode_ms > 0.0 {
+            parts.push(format!("{:.1}ms", self.decode_ms));
+        }
+        parts.join(" · ")
     }
 }
 
@@ -693,7 +898,7 @@ impl Desk {
                                     let fps = (frames as f64 / start.elapsed().as_secs_f64())
                                         .round()
                                         as u32;
-                                    r.core.set_measured_fps(fps);
+                                    r.core.set_measured_fps(fps, view.rtt_ms());
                                     start = Instant::now();
                                     frames = 0;
                                 }
@@ -708,11 +913,11 @@ impl Desk {
                             } => {
                                 r.core.on_stats(
                                     decoder,
-                                    width,
-                                    height,
+                                    (width, height),
                                     fps,
                                     decode_ms,
                                     bitrate_kbps,
+                                    view.rtt_ms(),
                                 );
                             }
                             Event::Closed(message) => {
@@ -721,15 +926,9 @@ impl Desk {
                                 return;
                             }
                             Event::ClipboardReady(id) => {
-                                let message =
-                                    if r.core.should_synthesize_paste(id, w.is_window_active())
-                                        && r.synthesize_paste()
-                                    {
-                                        "已发送剪贴板"
-                                    } else {
-                                        "已更新远端剪贴板"
-                                    };
-                                r.core.notice(message, now);
+                                if r.core.on_clipboard_ready(id, w.is_window_active(), now) {
+                                    let _ = r.synthesize_paste();
+                                }
                                 r.schedule_wake(now, cx);
                             }
                             Event::Progress {
@@ -789,11 +988,16 @@ impl Desk {
             r.send(ev);
         }
         let now = Instant::now();
-        if let Some(op) = self.clipboard.read_selection(id) {
+        let op = self
+            .clipboard
+            .read_selection(id)
+            .unwrap_or_else(|| id.map_or(Transfer::Push, Transfer::Paste));
+        if paste {
+            r.request_silent(op, now, cx);
+        } else {
+            r.core.dismiss_overlay();
             r.request(op, now, cx);
-            return;
         }
-        r.request(id.map_or(Transfer::Push, Transfer::Paste), now, cx);
     }
 
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -810,7 +1014,8 @@ impl Desk {
     }
 
     fn upload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(r) = &self.remote else { return };
+        let Some(r) = &mut self.remote else { return };
+        r.core.dismiss_overlay();
         let files = r.files.clone();
         let request = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -831,7 +1036,7 @@ impl Desk {
                 let _ = this.update(cx, |s, cx| {
                     if let Some(r) = &mut s.remote {
                         let now = Instant::now();
-                        r.core.notice("无法打开文件选择器", now);
+                        r.core.show_toast("无法打开文件选择器", true, now);
                         r.schedule_wake(now, cx);
                         cx.notify()
                     }
@@ -896,7 +1101,7 @@ impl Remote {
         let now = Instant::now();
         let needed = 1 + codes.len() * 2;
         let Ok(mut slots) = self.input.try_reserve_many(needed) else {
-            self.core.notice("队列繁忙", now);
+            self.core.show_toast("队列繁忙", true, now);
             self.schedule_wake(now, cx);
             return;
         };
@@ -958,413 +1163,287 @@ impl Remote {
         if !self.core.is_ready() {
             return;
         }
-        let msg = if self.files.try_send(op).is_ok() {
-            "处理中…"
-        } else {
-            "传输队列已满"
-        };
-        self.core.notice(msg, now);
-        self.schedule_wake(now, cx);
-    }
-
-    fn floating_drawer(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let inbox_dir = default_inbox_dir();
-        let reveal_dir = inbox_dir.clone();
-        let top_px = if full { 38.0 } else { 32.0 };
-        let hover_close = pal.bg_surface_2_hover;
-        let mut list = col().id("inbox").flex_1().gap(px(5.)).overflow_y_scroll();
-        for (i, file) in self.core.items.iter().enumerate() {
-            let name = file.name.clone();
-            let short = format_bytes(file.size);
-            list = list.child(
-                row()
-                    .h(px(30.))
-                    .px(px(7.))
-                    .rounded(px(6.))
-                    .bg(rgb(pal.bg_surface_2))
-                    .border_1()
-                    .border_color(rgb(pal.border_subtle))
-                    .justify_between()
-                    .gap(px(6.))
-                    .child(
-                        row()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(5.))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(pal.text_primary))
-                                    .truncate()
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .font_family(FONT_MONO)
-                                    .text_size(px(10.))
-                                    .text_color(rgb(pal.text_muted))
-                                    .child(short),
-                            ),
-                    )
-                    .child(
-                        studio_button(
-                            ("download", i),
-                            "下载",
-                            None,
-                            BtnKind::Secondary,
-                            cx,
-                            move |s, _, cx| {
-                                if let Some(r) = &mut s.remote {
-                                    r.request(Transfer::Download(name.clone()), Instant::now(), cx);
-                                }
-                            },
-                        )
-                        .w(px(42.))
-                        .h(px(20.))
-                        .px(px(5.))
-                        .rounded(px(4.))
-                        .text_size(px(10.5)),
-                    ),
-            );
+        if self.files.try_send(op).is_err() {
+            self.core.show_toast("传输队列已满", true, now);
+            self.schedule_wake(now, cx);
         }
-
-        col()
-            .id("file-drawer")
-            .occlude()
-            .absolute()
-            .top(px(top_px))
-            .right(px(8.))
-            .bottom(px(8.))
-            .w(px(268.))
-            .p(px(10.))
-            .gap(px(8.))
-            .rounded(px(9.))
-            .bg(rgb(pal.bg_hud_solid))
-            .border_1()
-            .border_color(rgb(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
-            .child(
-                row()
-                    .h(px(20.))
-                    .justify_between()
-                    .child(
-                        row()
-                            .gap(px(6.))
-                            .child(icon("icon/folder.svg", 13., pal.accent_primary))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(pal.text_primary))
-                                    .child("文件与收件箱"),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .id("list")
-                                    .role(Role::Button)
-                                    .aria_label("刷新收件箱")
-                                    .size(px(20.))
-                                    .rounded(px(4.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(rgb(hover_close)))
-                                    .child(icon("icon/refresh.svg", 11.5, pal.text_secondary))
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        if let Some(r) = &mut s.remote {
-                                            r.request(Transfer::List, Instant::now(), cx);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("close-drawer")
-                                    .role(Role::Button)
-                                    .aria_label("关闭文件面板")
-                                    .size(px(20.))
-                                    .rounded(px(4.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(rgb(hover_close)))
-                                    .child(icon("icon/close.svg", 11.5, pal.text_secondary))
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        if let Some(r) = &mut s.remote {
-                                            r.core.close_files();
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            )
-            .child(
-                studio_button(
-                    "upload",
-                    "选择本机文件",
-                    Some("icon/upload.svg"),
-                    BtnKind::Primary,
-                    cx,
-                    Desk::upload,
-                )
-                .w_full()
-                .h(px(24.)),
-            )
-            .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
-            .when(self.core.items.is_empty(), |el| {
-                el.child(
-                    div()
-                        .py(px(10.))
-                        .text_size(px(11.))
-                        .text_color(rgb(pal.text_muted))
-                        .child("收件箱为空"),
-                )
-            })
-            .child(list)
-            .when_some(self.core.progress.as_ref(), |el, prog| {
-                let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0., 1.);
-                el.child(
-                    col()
-                        .gap(px(4.))
-                        .p(px(7.))
-                        .rounded(px(6.))
-                        .bg(rgb(pal.bg_surface_2))
-                        .border_1()
-                        .border_color(rgb(pal.border_subtle))
-                        .child(
-                            row()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(pal.text_primary))
-                                        .truncate()
-                                        .child(format!(
-                                            "{} {}",
-                                            if prog.upload { "↑" } else { "↓" },
-                                            prog.name
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(FONT_MONO)
-                                        .text_size(px(10.))
-                                        .text_color(rgb(pal.text_secondary))
-                                        .child(format_bytes(prog.transferred)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(rgb(pal.border_subtle))
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .w(relative(ratio))
-                                        .h_full()
-                                        .bg(rgb(pal.accent_primary)),
-                                ),
-                        ),
-                )
-            })
-            .child(
-                row()
-                    .pt(px(6.))
-                    .border_t_1()
-                    .border_color(rgb(pal.border_subtle))
-                    .justify_between()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .font_family(FONT_MONO)
-                            .text_size(px(10.))
-                            .text_color(rgb(pal.text_muted))
-                            .truncate()
-                            .child(inbox_dir.display().to_string()),
-                    )
-                    .child(
-                        studio_button(
-                            "open-local-inbox",
-                            "打开本机收件箱",
-                            Some("icon/folder.svg"),
-                            BtnKind::Secondary,
-                            cx,
-                            move |_, _, cx| {
-                                cx.reveal_path(&reveal_dir);
-                            },
-                        )
-                        .h(px(22.))
-                        .px(px(7.))
-                        .text_size(px(10.5)),
-                    ),
-            )
     }
 
-    fn telemetry_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let top_px = if full { 38.0 } else { 30.0 };
-        let hover_close = pal.bg_surface_2_hover;
+    fn request_silent(&mut self, op: Transfer, now: Instant, cx: &mut Context<Desk>) {
+        if !self.core.is_ready() {
+            return;
+        }
+        if self.files.try_send(op).is_ok() {
+            self.core.pulse_fab_dot(now);
+            self.schedule_wake(now, cx);
+        } else {
+            self.core.show_toast("传输队列已满", true, now);
+            self.schedule_wake(now, cx);
+        }
+    }
+
+    fn render_perf_bar(&self, spal: &Palette) -> Stateful<Div> {
+        let route_label = if self.core.relay {
+            "TURN 中继"
+        } else {
+            "ICE 直连"
+        };
+        let route_col = if self.core.relay {
+            spal.status_warn_fg
+        } else {
+            spal.status_online_fg
+        };
+        let codec_label = if self.core.decoder.is_empty() {
+            "H.264".to_owned()
+        } else {
+            format!("H.264 · {}", self.core.decoder)
+        };
+        let decode_text = format!("{:.1}ms", self.core.decode_ms);
+        let decode_col = decode_health_color(self.core.decode_ms);
+        let rtt_text = match self.core.rtt_ms {
+            Some(ms) if ms >= 10.0 => format!("{:.0}ms", ms),
+            Some(ms) => format!("{:.1}ms", ms),
+            None => "—".into(),
+        };
+        let rtt_col = rtt_health_color(self.core.rtt_ms);
         let (w, h) = self.core.dimensions();
-        let metric_row = |k: &'static str, v: String| {
+        let res_text = if w > 0 && h > 0 {
+            format!("{w}×{h}")
+        } else {
+            "—".into()
+        };
+
+        let sep = || div().w(px(1.)).h(px(11.)).bg(rgba(0xffffff24));
+        let seg = |label: &'static str, value: String, color: u32| {
             row()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(pal.text_secondary))
-                        .child(k),
-                )
+                .gap(px(4.))
+                .when(!label.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(px(11.))
+                            .text_color(rgb(0x8e9bb2))
+                            .child(label),
+                    )
+                })
                 .child(
                     div()
                         .font_family(FONT_MONO)
                         .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(pal.text_primary))
-                        .child(v),
+                        .text_color(rgb(color))
+                        .child(value),
                 )
         };
-        col()
-            .id("telemetry-popover")
-            .occlude()
+
+        div()
+            .id("session-perf-wrap")
             .absolute()
-            .top(px(top_px))
-            .left(px(8.))
-            .w(px(228.))
-            .p(px(10.))
-            .gap(px(6.))
-            .rounded(px(9.))
-            .bg(rgb(pal.bg_hud_solid))
-            .border_1()
-            .border_color(rgb(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
+            .top(px(10.))
+            .left_0()
+            .w_full()
+            .flex()
+            .justify_center()
             .child(
                 row()
-                    .h(px(18.))
-                    .justify_between()
+                    .id("session-perf-bar")
+                    .h(px(26.))
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .rounded_full()
+                    .bg(rgba(0x0b0e15d6))
+                    .border_1()
+                    .border_color(rgba(0xffffff1a))
+                    .shadow(hud_shadow_for(ThemeMode::Dark))
                     .child(
                         row()
                             .gap(px(5.))
-                            .child(icon("icon/gauge.svg", 13., pal.accent_primary))
+                            .child(div().size(px(5.5)).rounded_full().bg(rgb(route_col)))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(11.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(pal.text_primary))
-                                    .child("实时遥测"),
+                                    .text_color(rgb(route_col))
+                                    .child(route_label),
                             ),
                     )
-                    .child(
-                        div()
-                            .id("close-telemetry")
-                            .role(Role::Button)
-                            .aria_label("关闭遥测卡片")
-                            .size(px(18.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(hover_close)))
-                            .child(icon("icon/close.svg", 11., pal.text_secondary))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(r) = &mut s.remote {
-                                    r.core.close_popover();
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    .child(sep())
+                    .child(seg("", codec_label, spal.text_primary))
+                    .child(sep())
+                    .child(seg("解码", decode_text, decode_col))
+                    .child(sep())
+                    .child(seg("网络", rtt_text, rtt_col))
+                    .child(sep())
+                    .child(seg("", res_text, spal.text_primary))
+                    .child(sep())
+                    .child(seg("", format!("{} FPS", self.core.fps), spal.text_primary))
+                    .child(sep())
+                    .child(seg(
+                        "",
+                        format_mbps(self.core.bitrate_kbps),
+                        spal.text_primary,
+                    )),
             )
-            .child(div().w_full().h(px(1.)).bg(rgb(pal.border_subtle)))
-            .child(metric_row(
-                "传输路径",
-                if self.core.relay {
-                    "TURN 中继".into()
-                } else {
-                    "ICE 直连".into()
-                },
-            ))
-            .child(metric_row("分辨率", format!("{w}×{h}")))
-            .child(metric_row("实时帧率", format!("{} FPS", self.core.fps)))
-            .child(metric_row(
-                "解码后端",
-                if self.core.decoder.is_empty() {
-                    "—".into()
-                } else {
-                    self.core.decoder.into()
-                },
-            ))
-            .child(metric_row(
-                "解码耗时",
-                format!("{:.2} ms", self.core.decode_ms),
-            ))
-            .child(metric_row("媒体码率", format_mbps(self.core.bitrate_kbps)))
     }
 
-    fn keys_popover(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let top_px = if full { 38.0 } else { 30.0 };
-        let hover_bg = pal.bg_surface_2_hover;
+    fn render_fab(
+        &self,
+        viewport: Viewport,
+        now: Instant,
+        direct: bool,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        let (fx, fy) = self.core.fab_origin(viewport);
+        let open = self.core.is_menu_open();
+        let hovered = self.core.fab_hovered;
+        let quiet = viewport.fullscreen && !open && !hovered;
+        let status_rgb = self.core.fab_status_rgb(now);
+        // When X11 direct surface punches a rounded cutout for the FAB, use an opaque
+        // obsidian fill so the button stays crisp with zero dark alpha fringe.
+        let bg_rgba = if direct || open || hovered {
+            0x101420f5
+        } else {
+            0x0e121cb8
+        };
+
+        div()
+            .id("session-fab")
+            .role(Role::Button)
+            .aria_label("会话菜单")
+            .occlude()
+            .absolute()
+            .left(px(fx))
+            .top(px(fy))
+            .size(px(FAB_SIZE))
+            .rounded(px(FAB_RADIUS))
+            .bg(rgba(bg_rgba))
+            .border_1()
+            .border_color(if open || hovered {
+                rgb(0x5b7bff)
+            } else {
+                rgba(0xffffff29)
+            })
+            .when(quiet, |el| el.opacity(0.38))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                if let Some(r) = &mut s.remote
+                    && r.core.fab_hovered != *over
+                {
+                    r.core.fab_hovered = *over;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core
+                            .begin_fab_press((f32::from(e.position.x), f32::from(e.position.y)));
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, w, cx| {
+                    if let Some(r) = &mut s.remote
+                        && r.core.end_fab_press(
+                            (f32::from(e.position.x), f32::from(e.position.y)),
+                            Viewport::from_window(w),
+                        )
+                    {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(icon("icon/logo.svg", 17., 0xf1f5fb))
+            .child(
+                div()
+                    .absolute()
+                    .right(px(4.))
+                    .bottom(px(4.))
+                    .size(px(6.5))
+                    .rounded_full()
+                    .bg(rgb(status_rgb))
+                    .border_1()
+                    .border_color(rgb(0x0e121c)),
+            )
+    }
+
+    fn render_popover_menu(
+        &self,
+        viewport: Viewport,
+        spal: &Palette,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        let dock = self.core.fab_dock();
+        let inbox_open = self.core.is_inbox_open();
+        let perf_on = self.core.is_perf_bar_visible();
+        let inbox_dir = default_inbox_dir();
+        let reveal_dir = inbox_dir.clone();
+
+        let route_label = if !self.core.is_ready() {
+            "连接中"
+        } else if self.core.relay {
+            "TURN 中继"
+        } else {
+            "ICE 直连"
+        };
+        let (route_fg, route_bg, route_border) = if self.core.relay {
+            (
+                spal.status_warn_fg,
+                spal.status_warn_bg,
+                spal.status_warn_border,
+            )
+        } else {
+            (
+                spal.status_online_fg,
+                spal.status_online_bg,
+                spal.status_online_border,
+            )
+        };
+
+        let chip_hover = spal.bg_surface_2_hover;
+        let sep = || div().w_full().h(px(1.)).bg(rgba(spal.border_subtle));
+
         let combos: &[(&'static str, &'static str, &'static [&'static str])] = &[
             (
                 "key-cad",
-                "Ctrl + Alt + Del",
+                "Ctrl+Alt+Del",
                 &["ControlLeft", "AltLeft", "Delete"],
             ),
             ("key-win", "Win / Super", &["MetaLeft"]),
             ("key-alttab", "Alt + Tab", &["AltLeft", "Tab"]),
             ("key-prtsc", "PrintScreen", &["PrintScreen"]),
         ];
-        let mut card = col()
-            .id("keys-popover")
-            .occlude()
-            .absolute()
-            .top(px(top_px))
-            .right(px(210.))
-            .w(px(186.))
-            .p(px(6.))
-            .gap(px(2.))
-            .rounded(px(9.))
-            .bg(rgb(pal.bg_hud_solid))
-            .border_1()
-            .border_color(rgb(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode));
 
+        let mut keys_grid = div().w_full().grid().grid_cols(2).gap(px(4.));
         for &(id, title, seq) in combos {
-            card = card.child(
+            keys_grid = keys_grid.child(
                 div()
                     .id(id)
-                    .role(Role::MenuItem)
+                    .role(Role::Button)
                     .aria_label(title)
-                    .h(px(26.))
-                    .px(px(8.))
-                    .rounded(px(5.))
+                    .h(px(24.))
+                    .rounded(px(6.))
+                    .bg(rgb(spal.bg_surface_2))
+                    .border_1()
+                    .border_color(rgba(spal.border_subtle))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_center()
+                    .font_family(FONT_MONO)
+                    .text_size(px(11.))
+                    .text_color(rgb(spal.text_primary))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_bg)))
-                    .child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.text_primary))
-                            .child(title),
-                    )
-                    .child(icon("icon/keyboard.svg", 11.5, pal.text_muted))
+                    .hover(move |s| s.bg(rgb(chip_hover)))
+                    .child(title)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(r) = &mut s.remote {
                             r.send_combo(seq, title, cx);
@@ -1373,257 +1452,685 @@ impl Remote {
                     })),
             );
         }
-        card
-    }
 
-    fn hud_controls(&self, full: bool, pal: &Palette, cx: &Context<Desk>) -> Div {
-        let overlay = self.core.overlay();
-        let hud_btn =
-            |id: &'static str,
-             text: &'static str,
-             aria: &'static str,
-             ic: &'static str,
-             width_px: f32,
-             active: bool,
-             action: fn(&mut Desk, &mut Window, &mut Context<Desk>)| {
-                let bg_col = if active {
-                    pal.accent_primary
-                } else {
-                    pal.bg_surface_2
-                };
-                let hover_col = if active {
-                    pal.accent_hover
-                } else {
-                    pal.bg_surface_2_hover
-                };
-                let fg_col = if active {
-                    pal.text_on_accent
-                } else {
-                    pal.text_primary
-                };
-                let border_col = if active {
-                    pal.accent_hover
-                } else {
-                    pal.border_subtle
-                };
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(aria)
-                    .w(px(width_px))
-                    .h(px(20.))
-                    .rounded(px(4.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(3.))
-                    .cursor_pointer()
-                    .bg(rgb(bg_col))
-                    .border_1()
-                    .border_color(rgb(border_col))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(fg_col))
-                    .hover(move |s| s.bg(rgb(hover_col)))
-                    .child(icon(ic, 11.5, fg_col))
-                    .when(!text.is_empty(), |el| el.child(text))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        action(s, w, cx);
-                        cx.notify();
-                    }))
-            };
-
-        let danger_hover = pal.danger_solid_hover;
-        row()
-            .flex_none()
-            .gap(px(4.))
-            .child(hud_btn(
-                "session-theme",
-                "",
-                "切换主题",
-                pal.mode.toggle_icon(),
-                22.,
-                false,
-                |_, _, cx| {
-                    toggle_theme(cx);
-                },
-            ))
-            .child(hud_btn(
-                "keys",
-                "按键",
-                "按键",
-                "icon/keyboard.svg",
-                50.,
-                overlay == SessionOverlay::Keys,
-                |s, _, _| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.toggle_popover(Popover::Keys);
-                    }
-                },
-            ))
-            .child(hud_btn(
-                "push",
-                "发剪贴板",
-                "发送剪贴板",
-                "icon/upload.svg",
-                72.,
-                false,
-                |s, _, cx| s.push_clipboard(false, cx),
-            ))
-            .child(hud_btn(
-                "pull",
-                "取剪贴板",
-                "获取剪贴板",
-                "icon/download.svg",
-                72.,
-                false,
-                |s, _, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.request(Transfer::Pull, Instant::now(), cx);
-                    }
-                },
-            ))
-            .child(hud_btn(
-                "files",
-                "文件",
-                "文件",
-                "icon/folder.svg",
-                50.,
-                overlay == SessionOverlay::Files,
-                |s, _, cx| {
-                    if let Some(r) = &mut s.remote
-                        && r.core.toggle_files()
-                    {
-                        r.request(Transfer::List, Instant::now(), cx);
-                    }
-                },
-            ))
-            .child(hud_btn(
-                "full",
-                if full { "退出" } else { "全屏" },
-                if full { "退出全屏" } else { "全屏" },
-                if full {
-                    "icon/minimize.svg"
-                } else {
-                    "icon/maximize.svg"
-                },
-                52.,
-                false,
-                |_, w, _| w.toggle_fullscreen(),
-            ))
-            .child(div().w(px(1.)).h(px(12.)).bg(rgb(pal.border_subtle)))
-            .child(
-                div()
-                    .id("close")
-                    .role(Role::Button)
-                    .aria_label("断开")
-                    .w(px(52.))
-                    .h(px(20.))
-                    .rounded(px(4.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(3.))
-                    .cursor_pointer()
-                    .bg(rgb(STATUS_DANGER))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.text_on_accent))
-                    .hover(move |s| s.bg(rgb(danger_hover)))
-                    .child(icon("icon/power.svg", 11.5, pal.text_on_accent))
-                    .child("断开")
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.disconnect(w, cx);
-                    })),
-            )
-    }
-
-    fn hud_status_left(&self, message: Option<&str>, pal: &Palette, cx: &Context<Desk>) -> Div {
-        let telemetry = self.core.telemetry_summary();
-        let dot_color = if !self.core.is_ready() {
-            pal.text_muted
-        } else if self.core.relay {
-            pal.status_warn_fg
+        let inbox_count = self.core.items.len();
+        let inbox_label = if inbox_count > 0 {
+            format!("收件箱 ({inbox_count})")
         } else {
-            pal.status_online_fg
+            "收件箱".into()
         };
-        let diag_open = self.core.overlay() == SessionOverlay::Telemetry;
-        let chip_hover = pal.bg_surface_2_hover;
 
-        row()
-            .min_w_0()
-            .flex_1()
-            .overflow_hidden()
-            .gap(px(6.))
-            .child(icon("icon/logo.svg", 13., pal.accent_primary))
-            .child(
+        let mut inbox_panel = col()
+            .mt(px(4.))
+            .p(px(5.))
+            .gap(px(4.))
+            .rounded(px(8.))
+            .bg(rgb(spal.bg_code_well))
+            .border_1()
+            .border_color(rgba(spal.border_subtle));
+
+        if self.core.items.is_empty() {
+            inbox_panel = inbox_panel.child(
                 div()
-                    .max_w(px(108.))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.text_primary))
-                    .truncate()
-                    .child(self.core.name.clone()),
-            )
-            .child(
-                div()
-                    .id("telemetry-chip")
-                    .role(Role::Button)
-                    .aria_label("实时遥测")
-                    .h(px(19.))
-                    .px(px(7.))
-                    .rounded_full()
-                    .bg(rgb(if diag_open {
-                        pal.bg_surface_3
-                    } else {
-                        pal.bg_surface_1
-                    }))
-                    .border_1()
-                    .border_color(rgb(if diag_open {
-                        pal.accent_primary
-                    } else {
-                        pal.border_subtle
-                    }))
+                    .h(px(22.))
+                    .px(px(6.))
                     .flex()
                     .items_center()
-                    .gap(px(5.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(chip_hover)))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(r) = &mut s.remote {
-                            r.core.toggle_popover(Popover::Telemetry);
-                        }
-                        cx.notify();
-                    }))
-                    .child(div().size(px(5.)).rounded_full().bg(rgb(dot_color)))
-                    .child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(px(10.5))
-                            .text_color(rgb(pal.text_secondary))
-                            .truncate()
-                            .child(telemetry),
-                    ),
-            )
-            .when_some(message, |el, msg| {
-                el.child(
-                    div()
-                        .h(px(18.))
+                    .text_size(px(11.))
+                    .text_color(rgb(spal.text_muted_aa))
+                    .child("收件箱为空"),
+            );
+        } else {
+            let mut rows_box = col()
+                .id("inbox")
+                .max_h(px(56.))
+                .overflow_y_scroll()
+                .gap(px(3.));
+            for (i, file) in self.core.items.iter().enumerate() {
+                let name = file.name.clone();
+                let short = format_bytes(file.size);
+                rows_box = rows_box.child(
+                    row()
+                        .h(px(24.))
                         .px(px(6.))
-                        .rounded_full()
-                        .bg(rgb(pal.bg_surface_2))
-                        .border_1()
-                        .border_color(rgb(pal.border_strong))
+                        .rounded(px(5.))
+                        .bg(rgb(spal.bg_surface_1))
+                        .justify_between()
+                        .gap(px(5.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_size(px(11.))
+                                .text_color(rgb(spal.text_primary))
+                                .truncate()
+                                .child(name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .text_color(rgb(spal.text_muted_aa))
+                                .child(short),
+                        )
+                        .child(
+                            div()
+                                .id(("download", i))
+                                .role(Role::Button)
+                                .aria_label(format!("下载 {}", file.name))
+                                .size(px(20.))
+                                .rounded(px(5.))
+                                .bg(rgb(spal.bg_surface_2))
+                                .border_1()
+                                .border_color(rgba(spal.border_subtle))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(chip_hover)))
+                                .child(icon("icon/download.svg", 11., spal.accent_text))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if let Some(r) = &mut s.remote {
+                                        r.request(
+                                            Transfer::Download(name.clone()),
+                                            Instant::now(),
+                                            cx,
+                                        );
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+            inbox_panel = inbox_panel.child(rows_box);
+        }
+
+        let foot_hover = spal.text_primary;
+        inbox_panel = inbox_panel.child(
+            row()
+                .h(px(18.))
+                .px(px(2.))
+                .justify_between()
+                .child(
+                    div()
+                        .id("list")
+                        .role(Role::Button)
+                        .aria_label("刷新收件箱")
                         .flex()
                         .items_center()
-                        .text_size(px(10.5))
-                        .text_color(rgb(pal.text_primary))
-                        .truncate()
-                        .child(msg.to_owned()),
+                        .gap(px(4.))
+                        .text_size(px(11.))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(rgb(foot_hover)))
+                        .child(icon("icon/refresh.svg", 11., spal.text_muted_aa))
+                        .child("刷新")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Some(r) = &mut s.remote {
+                                r.request(Transfer::List, Instant::now(), cx);
+                            }
+                            cx.notify();
+                        })),
                 )
-            })
+                .child(
+                    div()
+                        .id("open-local-inbox")
+                        .role(Role::Button)
+                        .aria_label("打开本机目录")
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(px(11.))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(rgb(foot_hover)))
+                        .child(icon("icon/folder.svg", 11., spal.text_muted_aa))
+                        .child("打开本机目录")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.reveal_path(&reveal_dir);
+                        })),
+                ),
+        );
+
+        let full = viewport.fullscreen;
+        let danger_hover = danger_hover_gradient();
+
+        let mut card = col()
+            .id("session-menu")
+            .role(Role::Dialog)
+            .aria_label("控制会话菜单")
+            .occlude()
+            .absolute()
+            .w(px(MENU_WIDTH))
+            .p(px(9.))
+            .gap(px(4.))
+            .rounded(px(12.))
+            .bg(rgba(0x0e121cf2))
+            .border_1()
+            .border_color(rgba(spal.border_strong))
+            .shadow(hud_shadow_for(ThemeMode::Dark))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        // Position menu anchored cleanly beside the FAB with automatic edge flipping.
+        card = if dock.is_bottom() {
+            card.bottom(px(FAB_MARGIN + FAB_SIZE + 4.))
+        } else {
+            card.top(px(FAB_MARGIN + FAB_SIZE + 4.))
+        };
+        card = if dock.is_right() {
+            card.right(px(FAB_MARGIN))
+        } else if dock.is_center() {
+            let left = ((viewport.width - MENU_WIDTH) * 0.5).max(FAB_MARGIN);
+            card.left(px(left))
+        } else {
+            card.left(px(FAB_MARGIN))
+        };
+
+        card.child(
+            col()
+                .h(px(32.))
+                .justify_between()
+                .child(
+                    row()
+                        .justify_between()
+                        .gap(px(6.))
+                        .child(
+                            row()
+                                .min_w_0()
+                                .flex_1()
+                                .gap(px(6.))
+                                .child(div().size(px(6.)).rounded_full().bg(rgb(route_fg)))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(spal.text_primary))
+                                        .truncate()
+                                        .child(self.core.name.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h(px(18.))
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(rgb(route_bg))
+                                .border_1()
+                                .border_color(rgb(route_border))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(route_fg))
+                                .child(route_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(px(10.5))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .truncate()
+                        .child(self.core.compact_menu_telemetry()),
+                ),
+        )
+        .child(sep())
+        .child(
+            div()
+                .id("perf-toggle")
+                .role(Role::Switch)
+                .aria_label("性能指标")
+                .h(px(24.))
+                .px(px(2.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(chip_hover)))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.toggle_perf_bar();
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(icon("icon/activity.svg", 13., spal.text_secondary))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(spal.text_primary))
+                                .child("性能指标条"),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .text_color(rgb(spal.text_muted))
+                                .child("Ctrl+Shift+M"),
+                        )
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .h(px(16.))
+                                .rounded_full()
+                                .p(px(2.))
+                                .flex()
+                                .bg(if perf_on {
+                                    rgb(spal.accent_primary)
+                                } else {
+                                    rgba(spal.border_strong)
+                                })
+                                .when(perf_on, |el| el.justify_end())
+                                .child(
+                                    div()
+                                        .size(px(12.))
+                                        .rounded_full()
+                                        .bg(rgb(spal.text_on_accent)),
+                                ),
+                        ),
+                ),
+        )
+        .child(sep())
+        .child(
+            col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .h(px(14.))
+                        .text_size(px(11.))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .child("组合键"),
+                )
+                .child(keys_grid),
+        )
+        .child(sep())
+        .child(
+            col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .h(px(14.))
+                        .text_size(px(11.))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .child("剪贴板"),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .grid()
+                        .grid_cols(2)
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id("push")
+                                .role(Role::Button)
+                                .aria_label("发送剪贴板")
+                                .h(px(24.))
+                                .rounded(px(6.))
+                                .bg(rgb(spal.bg_surface_2))
+                                .border_1()
+                                .border_color(rgba(spal.border_subtle))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(5.))
+                                .text_size(px(11.5))
+                                .text_color(rgb(spal.text_primary))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(chip_hover)))
+                                .child(icon("icon/upload.svg", 11.5, spal.text_secondary))
+                                .child("发送剪贴板")
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.push_clipboard(false, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("pull")
+                                .role(Role::Button)
+                                .aria_label("取回剪贴板")
+                                .h(px(24.))
+                                .rounded(px(6.))
+                                .bg(rgb(spal.bg_surface_2))
+                                .border_1()
+                                .border_color(rgba(spal.border_subtle))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(5.))
+                                .text_size(px(11.5))
+                                .text_color(rgb(spal.text_primary))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(chip_hover)))
+                                .child(icon("icon/download.svg", 11.5, spal.text_secondary))
+                                .child("取回剪贴板")
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if let Some(r) = &mut s.remote {
+                                        r.core.dismiss_overlay();
+                                        r.request(Transfer::Pull, Instant::now(), cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
+        .child(sep())
+        .child(
+            col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .h(px(14.))
+                        .text_size(px(11.))
+                        .text_color(rgb(spal.text_muted_aa))
+                        .child("文件与收件箱"),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .grid()
+                        .grid_cols(2)
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id("upload")
+                                .role(Role::Button)
+                                .aria_label("发送文件")
+                                .h(px(24.))
+                                .rounded(px(6.))
+                                .bg(rgb(spal.bg_surface_2))
+                                .border_1()
+                                .border_color(rgba(spal.border_subtle))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(5.))
+                                .text_size(px(11.5))
+                                .text_color(rgb(spal.text_primary))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(chip_hover)))
+                                .child(icon("icon/upload.svg", 11.5, spal.text_secondary))
+                                .child("发送文件")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.upload(w, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("files")
+                                .role(Role::Button)
+                                .aria_label("收件箱")
+                                .h(px(24.))
+                                .rounded(px(6.))
+                                .bg(rgb(if inbox_open {
+                                    spal.bg_surface_3
+                                } else {
+                                    spal.bg_surface_2
+                                }))
+                                .border_1()
+                                .border_color(if inbox_open {
+                                    rgba(spal.accent_border)
+                                } else {
+                                    rgba(spal.border_subtle)
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(4.))
+                                .text_size(px(11.5))
+                                .text_color(rgb(if inbox_open {
+                                    spal.accent_text
+                                } else {
+                                    spal.text_primary
+                                }))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(chip_hover)))
+                                .child(icon(
+                                    "icon/folder.svg",
+                                    11.5,
+                                    if inbox_open {
+                                        spal.accent_text
+                                    } else {
+                                        spal.text_secondary
+                                    },
+                                ))
+                                .child(inbox_label)
+                                .child(icon("icon/chevron-down.svg", 10., spal.text_muted_aa))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if let Some(r) = &mut s.remote
+                                        && r.core.toggle_inbox()
+                                    {
+                                        r.request(Transfer::List, Instant::now(), cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(inbox_open, |el| el.child(inbox_panel)),
+        )
+        .child(sep())
+        .child(
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(2)
+                .gap(px(4.))
+                .child(
+                    div()
+                        .id("full")
+                        .role(Role::Button)
+                        .aria_label(if full { "退出全屏" } else { "全屏" })
+                        .h(px(24.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(5.))
+                        .text_size(px(11.5))
+                        .text_color(rgb(spal.text_secondary))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(chip_hover)))
+                        .child(icon(
+                            if full {
+                                "icon/minimize.svg"
+                            } else {
+                                "icon/maximize.svg"
+                            },
+                            11.5,
+                            spal.text_secondary,
+                        ))
+                        .child(if full { "退出全屏" } else { "全屏模式" })
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            if let Some(r) = &mut s.remote {
+                                r.core.dismiss_overlay();
+                            }
+                            w.toggle_fullscreen();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .id("dock-cycle")
+                        .role(Role::Button)
+                        .aria_label("停靠位置")
+                        .h(px(24.))
+                        .rounded(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(5.))
+                        .text_size(px(11.5))
+                        .text_color(rgb(spal.text_secondary))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(chip_hover)))
+                        .child(icon("icon/dock.svg", 11.5, spal.text_secondary))
+                        .child("停靠位置")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Some(r) = &mut s.remote {
+                                r.core.cycle_dock();
+                            }
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .id("close")
+                .role(Role::Button)
+                .aria_label("断开")
+                .w_full()
+                .h(px(28.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .bg(danger_gradient())
+                .border_1()
+                .border_color(rgba(0xffffff26))
+                .shadow(danger_shadow())
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .hover(move |s| s.bg(danger_hover))
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(icon("icon/power.svg", 12., spal.text_on_accent))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(spal.text_on_accent))
+                                .child("断开会话"),
+                        ),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .text_size(px(10.5))
+                        .text_color(rgba(0xffffffcc))
+                        .child("Ctrl+Alt+Esc"),
+                )
+                .on_click(cx.listener(|s, _, w, cx| {
+                    s.disconnect(w, cx);
+                })),
+        )
+    }
+
+    fn render_transfer_toast(&self, now: Instant, spal: &Palette) -> Option<Stateful<Div>> {
+        if let Some(prog) = &self.core.progress {
+            let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0.0, 1.0);
+            let pct = (ratio * 100.0).round() as u32;
+            return Some(
+                col()
+                    .id("transfer-toast")
+                    .occlude()
+                    .absolute()
+                    .bottom(px(14.))
+                    .right(px(14.))
+                    .w(px(248.))
+                    .p(px(10.))
+                    .gap(px(6.))
+                    .rounded(px(10.))
+                    .bg(rgba(0x0e121ced))
+                    .border_1()
+                    .border_color(rgba(spal.border_strong))
+                    .shadow(hud_shadow_for(ThemeMode::Dark))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                row()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .gap(px(5.))
+                                    .child(icon(
+                                        if prog.upload {
+                                            "icon/upload.svg"
+                                        } else {
+                                            "icon/download.svg"
+                                        },
+                                        11.5,
+                                        spal.accent_text,
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(spal.text_primary))
+                                            .truncate()
+                                            .child(prog.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(11.))
+                                    .text_color(rgb(spal.text_secondary))
+                                    .child(format!("{pct}%")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(rgb(spal.bg_surface_2))
+                            .overflow_hidden()
+                            .child(div().w(relative(ratio)).h_full().bg(brand_gradient(spal))),
+                    ),
+            );
+        }
+        let (text, is_error) = self.core.active_toast(now)?;
+        Some(
+            row()
+                .id("transfer-toast")
+                .occlude()
+                .absolute()
+                .bottom(px(14.))
+                .right(px(14.))
+                .max_w(px(264.))
+                .h(px(34.))
+                .px(px(12.))
+                .gap(px(7.))
+                .rounded(px(9.))
+                .bg(rgba(0x0e121ced))
+                .border_1()
+                .border_color(if is_error {
+                    rgb(spal.danger_ghost_border)
+                } else {
+                    rgba(spal.border_strong)
+                })
+                .shadow(hud_shadow_for(ThemeMode::Dark))
+                .child(div().size(px(6.)).rounded_full().bg(rgb(if is_error {
+                    spal.danger_solid
+                } else {
+                    spal.status_online_fg
+                })))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(rgb(spal.text_primary))
+                        .truncate()
+                        .child(text.to_owned()),
+                ),
+        )
     }
 
     fn handle_pointer_button(
@@ -1634,7 +2141,7 @@ impl Remote {
         w: &Window,
         cx: &mut Context<Desk>,
     ) {
-        if down && self.core.close_popover() {
+        if down && self.core.dismiss_overlay() {
             cx.notify();
         }
         let Some(btn) = PointerButton::from_gpui(button) else {
@@ -1651,11 +2158,9 @@ impl Remote {
     }
 
     pub fn render(&mut self, w: &Window, cx: &Context<Desk>, surface: &mut NativeSurface) -> Div {
-        let pal = palette(cx);
+        let spal = session_palette();
         let now = Instant::now();
         let viewport = Viewport::from_window(w);
-        let full = viewport.fullscreen;
-        self.core.sync_fullscreen(full);
         if self.core.is_drag_active() && !cx.has_active_drag() {
             self.core.on_file_drag_leave();
         }
@@ -1673,34 +2178,13 @@ impl Remote {
             }
         }
 
-        let message = self.core.status_message(now).map(str::to_owned);
-        let stealth_bar = row()
-            .w_full()
-            .flex_none()
-            .h(px(BAR_HEIGHT))
-            .pl(px(8.))
-            .pr(px(8.))
-            .justify_between()
-            .gap(px(6.))
-            .bg(rgb(pal.bg_rail))
-            .border_b_1()
-            .border_color(rgb(pal.border_subtle))
-            .child(self.hud_status_left(message.as_deref(), &pal, cx))
-            .child(self.hud_controls(full, &pal, cx));
-
         let area = self.core.canvas_area(viewport);
-        let accent_border = pal.accent_primary;
         let canvas_el = div()
             .size_full()
             .flex()
-            .flex_1()
-            .min_w_0()
             .items_center()
             .justify_center()
-            .bg(rgb(pal.bg_canvas))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.border_2().border_color(rgb(accent_border))
-            })
+            .bg(rgb(spal.bg_canvas))
             .when(picture, |el| {
                 el.child(
                     div()
@@ -1746,6 +2230,9 @@ impl Remote {
                                 return;
                             }
                             if let Some(r) = &mut s.remote {
+                                if r.core.is_dragging_fab() {
+                                    return;
+                                }
                                 if r.core.on_file_drag_leave() {
                                     cx.notify();
                                 }
@@ -1779,20 +2266,21 @@ impl Remote {
             .when(!picture, |el| {
                 el.child(
                     col()
-                        .p(px(16.))
-                        .rounded(px(10.))
-                        .bg(rgb(pal.bg_hud_solid))
+                        .w(px(268.))
+                        .p(px(20.))
+                        .rounded(px(14.))
+                        .bg(rgb(spal.bg_hud_solid))
                         .border_1()
-                        .border_color(rgb(pal.border_strong))
-                        .shadow(hud_shadow_for(pal.mode))
+                        .border_color(rgba(spal.border_strong))
+                        .shadow(hud_shadow_for(ThemeMode::Dark))
                         .items_center()
                         .gap(px(10.))
-                        .child(icon("icon/monitor.svg", 18., pal.accent_primary))
+                        .child(brand_emblem(36., 10., 18., &spal))
                         .child(
                             div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(pal.text_primary))
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(spal.text_primary))
                                 .child(if self.core.is_ready() {
                                     "等待远端首帧…"
                                 } else {
@@ -1800,15 +2288,22 @@ impl Remote {
                                 }),
                         )
                         .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(spal.text_secondary))
+                                .child(self.core.name.clone()),
+                        )
+                        .child(
                             studio_button(
                                 "cancel-session",
-                                "取消",
+                                "取消连接",
                                 None,
                                 BtnKind::Secondary,
                                 cx,
                                 Desk::disconnect,
                             )
-                            .h(px(26.)),
+                            .mt(px(4.))
+                            .h(px(30.)),
                         ),
                 )
             })
@@ -1822,10 +2317,10 @@ impl Remote {
                 }
             }));
 
-        let mut view = col()
+        let mut view = div()
             .size_full()
             .relative()
-            .bg(rgb(pal.bg_canvas))
+            .bg(rgb(spal.bg_canvas))
             .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
                 if let Some(r) = &mut s.remote
                     && r.core.on_file_drag_hover()
@@ -1840,89 +2335,86 @@ impl Remote {
                     cx.notify();
                 }
             }))
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if let Some(r) = &mut s.remote
-                    && r.core.update_fullscreen_hover(
-                        (f32::from(e.position.x), f32::from(e.position.y)),
-                        Viewport::from_window(w),
-                    )
+                    && r.core
+                        .update_fab_drag((f32::from(e.position.x), f32::from(e.position.y)))
                 {
                     cx.notify();
                 }
-            }));
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, w, cx| {
+                    if let Some(r) = &mut s.remote
+                        && r.core.end_fab_press(
+                            (f32::from(e.position.x), f32::from(e.position.y)),
+                            Viewport::from_window(w),
+                        )
+                    {
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(canvas_el);
 
-        if !full {
-            view = view.child(stealth_bar);
-        }
-
-        view = view.child(div().flex().flex_1().min_h_0().child(canvas_el));
-
-        let capsule_open = self.core.fullscreen_capsule_visible(full);
-        if capsule_open {
-            let capsule = div()
-                .id("fullscreen-capsule-wrap")
-                .absolute()
-                .top(px(6.))
-                .left_0()
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(
-                    row()
-                        .id("fullscreen-capsule")
-                        .occlude()
-                        .w(px(680.))
-                        .h(px(28.))
-                        .px(px(10.))
-                        .rounded_full()
-                        .bg(rgb(pal.bg_hud_solid))
-                        .border_1()
-                        .border_color(rgb(pal.border_strong))
-                        .shadow(hud_shadow_for(pal.mode))
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(self.hud_status_left(message.as_deref(), &pal, cx))
-                        .child(self.hud_controls(true, &pal, cx)),
-                );
-            view = view.child(deferred(capsule).with_priority(60));
-        }
-
-        match self.core.overlay() {
-            SessionOverlay::Telemetry => {
-                view =
-                    view.child(deferred(self.telemetry_popover(full, &pal, cx)).with_priority(55));
-            }
-            SessionOverlay::Keys => {
-                view = view.child(deferred(self.keys_popover(full, &pal, cx)).with_priority(55));
-            }
-            SessionOverlay::Files => {
-                view = view.child(deferred(self.floating_drawer(full, &pal, cx)).with_priority(50));
-            }
-            SessionOverlay::None => {}
-        }
-
-        view.when_some(message.filter(|_| full && !capsule_open), |el, text| {
-            el.child(
+        if self.core.is_drag_active() {
+            view = view.child(
                 deferred(
                     div()
-                        .occlude()
+                        .id("drop-overlay")
                         .absolute()
-                        .bottom(px(12.))
-                        .left(px(12.))
-                        .rounded_full()
-                        .bg(rgb(pal.bg_hud_solid))
-                        .border_1()
-                        .border_color(rgb(pal.border_strong))
-                        .shadow(hud_shadow_for(pal.mode))
-                        .text_color(rgb(pal.text_primary))
-                        .text_size(px(11.))
-                        .px(px(10.))
-                        .py(px(5.))
-                        .child(text),
+                        .inset(px(10.))
+                        .rounded(px(12.))
+                        .border_2()
+                        .border_color(rgb(0x5b7bff))
+                        .bg(rgba(0x0b102059))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            row()
+                                .h(px(36.))
+                                .px(px(14.))
+                                .gap(px(8.))
+                                .rounded_full()
+                                .bg(rgba(0x0e121cf0))
+                                .border_1()
+                                .border_color(rgba(0x6382ff80))
+                                .shadow(hud_shadow_for(ThemeMode::Dark))
+                                .child(icon("icon/upload.svg", 14., 0x8fa8ff))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(spal.text_primary))
+                                        .child("松开以发送至远端收件箱"),
+                                ),
+                        ),
                 )
-                .with_priority(45),
-            )
-        })
+                .with_priority(75),
+            );
+        }
+
+        if self.core.is_perf_bar_visible() {
+            view = view.child(deferred(self.render_perf_bar(&spal)).with_priority(50));
+        }
+
+        if picture {
+            view =
+                view.child(deferred(self.render_fab(viewport, now, direct, cx)).with_priority(65));
+        }
+
+        if self.core.is_menu_open() {
+            view = view
+                .child(deferred(self.render_popover_menu(viewport, &spal, cx)).with_priority(70));
+        }
+
+        if let Some(toast) = self.render_transfer_toast(now, &spal) {
+            view = view.child(deferred(toast).with_priority(60));
+        }
+
+        view
     }
 }
 
@@ -1989,8 +2481,9 @@ fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::{
-        BAR_HEIGHT, KeyModifiers, PointerButton, Popover, SessionCore, SessionOverlay, Viewport,
-        format_bytes, format_mbps, format_telemetry, key_code, wheel_steps,
+        BAR_HEIGHT, FAB_MARGIN, FAB_SIZE, FabDock, KeyModifiers, PointerButton, SessionCore,
+        SessionOverlay, Viewport, decode_health_color, format_bytes, format_mbps, key_code,
+        rtt_health_color, wheel_steps,
     };
     use crate::surface::CanvasArea;
     use raydesk_client::{platform::Input, viewer::Transfer};
@@ -2002,7 +2495,7 @@ mod tests {
     fn windowed_viewport() -> Viewport {
         Viewport {
             width: 800.0,
-            height: 626.0,
+            height: 600.0,
             scale_factor: 1.0,
             fullscreen: false,
             window_active: true,
@@ -2029,7 +2522,18 @@ mod tests {
         core.on_ready(false);
         assert!(core.on_frame(800, 600));
         assert!(!core.on_frame(800, 600));
-        assert!(core.direct_surface_placement(vp, now).is_some());
+        let placement = core.direct_surface_placement(vp, now).unwrap();
+        assert_eq!(
+            placement.area,
+            CanvasArea {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 600.0
+            }
+        );
+        let fab = placement.fab_overlay.expect("floating emblem overlay");
+        assert_eq!((fab.x, fab.y, fab.size), (FAB_MARGIN, FAB_MARGIN, FAB_SIZE));
 
         assert!(core.on_file_drag_hover());
         assert!(!core.on_file_drag_hover());
@@ -2047,37 +2551,52 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_status_banner_schedules_four_second_wakeup_and_restores_direct_surface() {
+    fn silent_paste_pulses_fab_without_yielding_direct_surface_while_toasts_yield_and_expire() {
         let t0 = Instant::now();
-        let full = fullscreen_viewport();
         let win = windowed_viewport();
         let mut core = SessionCore::new("Studio Linux");
         core.on_ready(false);
-        core.on_frame(1920, 1080);
+        core.on_frame(800, 600);
 
-        core.notice("已发送剪贴板", t0);
-        let deadline = t0 + Duration::from_secs(4);
-        assert_eq!(core.next_wake_at(t0), Some(deadline));
-        assert_eq!(core.status_message(t0), Some("已发送剪贴板"));
-
-        // Windowed mode renders status inside the 26px top bar without occluding the direct surface.
+        // Silent Ctrl+V progress and completion pulse the FAB dot without yielding direct video.
+        let (Some(paste_id), _) = core.begin_clipboard_push(true).unwrap() else {
+            panic!("expected paste token");
+        };
+        core.on_transfer_progress("clipboard.txt".into(), 15, 15, true, t0);
+        let p = core.direct_surface_placement(win, t0).unwrap();
+        assert_eq!(p.fab_overlay.unwrap().status_rgb, 0x34d399);
+        assert!(core.on_clipboard_ready(paste_id, true, t0));
         assert!(core.direct_surface_placement(win, t0).is_some());
-        // Fullscreen mode renders a floating status toast over the canvas, so direct surface yields.
-        assert!(core.direct_surface_placement(full, t0).is_none());
+        assert_eq!(
+            core.next_wake_at(t0),
+            Some(t0 + Duration::from_millis(1500))
+        );
+
+        // Large silent clipboard payloads yield during transfer and immediately resume on ready.
+        let (Some(big_id), _) = core.begin_clipboard_push(true).unwrap() else {
+            panic!("expected paste token");
+        };
+        core.on_transfer_progress("image.png".into(), 512 * 1024, 512 * 1024, true, t0);
+        assert!(core.direct_surface_placement(win, t0).is_none());
+        assert!(core.on_clipboard_ready(big_id, true, t0));
+        assert!(core.direct_surface_placement(win, t0).is_some());
+
+        // Explicit corner toast yields direct surface until its 3.5s TTL expires.
+        core.show_toast("传输完成", false, t0);
+        assert!(core.direct_surface_placement(win, t0).is_none());
         assert!(
-            core.direct_surface_placement(full, t0 + Duration::from_millis(3999))
+            core.direct_surface_placement(win, t0 + Duration::from_millis(3499))
                 .is_none()
         );
 
-        // When the 4s wakeup timer fires on a static screen, status expires and direct surface restores.
+        let deadline = t0 + Duration::from_millis(3500);
         assert!(core.tick(deadline));
-        assert_eq!(core.next_wake_at(deadline), None);
-        assert_eq!(core.status_message(deadline), None);
-        assert!(core.direct_surface_placement(full, deadline).is_some());
+        assert_eq!(core.active_toast(deadline), None);
+        assert!(core.direct_surface_placement(win, deadline).is_some());
     }
 
     #[test]
-    fn fullscreen_capsule_hysteresis_and_mutually_exclusive_overlays_arbitrate_direct_surface() {
+    fn floating_menu_perf_bar_and_six_anchor_fab_docking_arbitrate_direct_surface() {
         let t0 = Instant::now();
         let full = fullscreen_viewport();
         let win = windowed_viewport();
@@ -2085,50 +2604,70 @@ mod tests {
         core.on_ready(false);
         core.on_frame(1920, 1080);
 
-        // Hover near top-center (y <= 3, within 180px of center 960) reveals fullscreen capsule.
-        assert!(core.update_fullscreen_hover((960.0, 2.0), full));
-        assert!(core.fullscreen_capsule_visible(true));
+        // Performance bar defaults OFF; toggling it yields direct surface cleanly.
+        assert!(!core.is_perf_bar_visible());
+        assert!(
+            core.direct_surface_placement(full, t0)
+                .unwrap()
+                .fab_overlay
+                .unwrap()
+                .fullscreen_quiet
+        );
+        core.toggle_perf_bar();
+        assert!(core.is_perf_bar_visible());
         assert!(core.direct_surface_placement(full, t0).is_none());
-
-        // Moving inside the 48px retention band (even away from horizontal center) keeps capsule open.
-        assert!(!core.update_fullscreen_hover((420.0, 36.0), full));
-        assert!(core.fullscreen_capsule_visible(true));
-
-        // Moving below 48px hides the capsule and restores direct surface.
-        assert!(core.update_fullscreen_hover((420.0, 52.0), full));
-        assert!(!core.fullscreen_capsule_visible(true));
+        core.toggle_perf_bar();
         assert!(core.direct_surface_placement(full, t0).is_some());
 
-        // Opening telemetry popover yields direct surface; opening files drawer closes telemetry popover.
-        core.toggle_popover(Popover::Telemetry);
-        assert_eq!(core.overlay(), SessionOverlay::Telemetry);
+        // Clicking FAB toggles compact menu; toggling inbox keeps menu open; Escape dismisses.
+        core.toggle_menu();
+        assert_eq!(core.overlay(), SessionOverlay::Menu { inbox_open: false });
         assert!(core.direct_surface_placement(win, t0).is_none());
-
-        assert!(core.toggle_files());
-        assert_eq!(core.overlay(), SessionOverlay::Files);
-        assert!(core.direct_surface_placement(win, t0).is_none());
-
-        // Opening keys popover closes files drawer; Escape dismisses the active overlay.
-        core.toggle_popover(Popover::Keys);
-        assert_eq!(core.overlay(), SessionOverlay::Keys);
+        assert!(core.toggle_inbox());
+        assert_eq!(core.overlay(), SessionOverlay::Menu { inbox_open: true });
         assert!(core.dismiss_overlay());
         assert_eq!(core.overlay(), SessionOverlay::None);
         assert!(core.direct_surface_placement(win, t0).is_some());
+
+        // Dragging FAB >= 6px snaps cleanly to nearest of 6 magnetic viewport docks.
+        core.begin_fab_press((20.0, 20.0));
+        assert!(!core.update_fab_drag((23.0, 22.0)));
+        assert!(core.update_fab_drag((760.0, 560.0)));
+        assert!(core.direct_surface_placement(win, t0).is_none());
+        assert!(core.end_fab_press((760.0, 560.0), win));
+        assert_eq!(core.fab_dock(), FabDock::BottomRight);
+        assert_eq!(core.overlay(), SessionOverlay::None);
+        let snapped = core
+            .direct_surface_placement(win, t0)
+            .unwrap()
+            .fab_overlay
+            .unwrap();
+        assert_eq!(
+            (snapped.x, snapped.y),
+            (800.0 - FAB_SIZE - FAB_MARGIN, 600.0 - FAB_SIZE - FAB_MARGIN)
+        );
+
+        // Short click (<6px) toggles menu without moving dock.
+        core.begin_fab_press((770.0, 570.0));
+        assert!(core.end_fab_press((771.0, 571.0), win));
+        assert!(core.is_menu_open());
+        assert_eq!(core.fab_dock(), FabDock::BottomRight);
     }
 
     #[test]
-    fn letterbox_canvas_clamps_pointer_coordinates_and_tracks_held_buttons() {
+    fn zero_chrome_canvas_clamps_pointer_coordinates_and_tracks_held_buttons() {
         let mut core = SessionCore::new("Studio Linux");
         core.on_ready(false);
         core.on_frame(800, 400);
 
-        // Window 800x626 -> 26px bar leaves 800x600 viewport -> 800x400 centered at y = 26 + 100 = 126.
+        // Full 800x600 zero-bar canvas centers 800x400 video at y = 100.
         let vp = windowed_viewport();
+        assert_eq!(BAR_HEIGHT, 0.0);
         assert_eq!(
             core.canvas_area(vp),
             CanvasArea {
                 x: 0.0,
-                y: 126.0,
+                y: 100.0,
                 width: 800.0,
                 height: 400.0,
             }
@@ -2139,7 +2678,7 @@ mod tests {
             Some(Input::Move { x: 0, y: 0, seq: 1 })
         ));
         assert!(matches!(
-            core.pointer_move((400.0, 326.0), vp),
+            core.pointer_move((400.0, 300.0), vp),
             Some(Input::Move {
                 x: 32768,
                 y: 32768,
@@ -2156,11 +2695,11 @@ mod tests {
         ));
 
         assert!(
-            core.pointer_button((400.0, 326.0), PointerButton::Left, false, vp)
+            core.pointer_button((400.0, 300.0), PointerButton::Left, false, vp)
                 .is_none()
         );
         assert!(matches!(
-            core.pointer_button((400.0, 326.0), PointerButton::Left, true, vp),
+            core.pointer_button((400.0, 300.0), PointerButton::Left, true, vp),
             Some(Input::Button {
                 button: 0,
                 down: true,
@@ -2168,7 +2707,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            core.pointer_button((400.0, 326.0), PointerButton::Left, false, vp),
+            core.pointer_button((400.0, 300.0), PointerButton::Left, false, vp),
             Some(Input::Button {
                 button: 0,
                 down: false,
@@ -2202,11 +2741,6 @@ mod tests {
     }
 
     #[test]
-    fn session_bar_height_uses_featherweight_twenty_six_pixel_strip() {
-        assert_eq!(BAR_HEIGHT, 26.0);
-    }
-
-    #[test]
     fn fine_scroll_accumulates_into_wheel_ticks() {
         let mut remainder = 0.;
         for _ in 0..7 {
@@ -2220,21 +2754,19 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_and_byte_formatting_render_tabular_units() {
+    fn telemetry_health_thresholds_and_byte_formatting_render_tabular_units() {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(1536), "1.5 KiB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GiB");
         assert_eq!(format_mbps(14_800), "14.8 Mbps");
-        assert_eq!(format_telemetry(false, false, 0, 0, 0, ""), "连接中…");
-        assert_eq!(
-            format_telemetry(true, false, 1920, 1080, 120, "NVDEC"),
-            "直连 · 1920×1080 · 120 FPS · NVDEC"
-        );
-        assert_eq!(
-            format_telemetry(true, true, 1280, 720, 60, ""),
-            "中继 · 1280×720 · 60 FPS"
-        );
+        assert_eq!(decode_health_color(2.5), 0x34d399);
+        assert_eq!(decode_health_color(12.0), 0xfbbf24);
+        assert_eq!(decode_health_color(22.0), 0xfb7185);
+        assert_eq!(rtt_health_color(None), 0x7d89a1);
+        assert_eq!(rtt_health_color(Some(8.0)), 0x34d399);
+        assert_eq!(rtt_health_color(Some(42.0)), 0xfbbf24);
+        assert_eq!(rtt_health_color(Some(90.0)), 0xfb7185);
     }
 
     #[test]

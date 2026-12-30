@@ -134,12 +134,12 @@ def clipboard(drv, work, endpoint):
     for f in paths:
         assert (work / "inbox" / f.name).read_bytes() == f.read_bytes()
     print("Native text, PNG and batch clipboard between isolated desktops passed.")
-    drv.toggle_session_files(pause=0.5)
+    drv.open_session_inbox(pause=0.5)
     drv.save_native_screenshot("files")
     drv.download_inbox_row(0)
     downloaded = wait_for(lambda: next((work / "Raydesk").glob("*.txt"), None))
     assert downloaded.read_bytes() == (work / "inbox" / downloaded.name).read_bytes()
-    drv.toggle_session_files(pause=0)
+    drv.close_session_menu(pause=0.2)
 
 
 def resize_video(drv, work):
@@ -275,7 +275,7 @@ def app(work, url, endpoint):
 
         drv.xdo("mousedown", 1)
         wait_for(dragging)
-        drv.release_in_session_bar()
+        drv.release_outside_video()
         wait_for(lambda: not dragging(), 2)
         d.close()
         drv.xdo("keydown", "a")
@@ -316,10 +316,10 @@ def fullscreen(work, url):
                 ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
             ).decode()
             assert f"x:{screen_w // 2} y:{screen_h // 2}" in pos, pos
-            drv.reveal_fullscreen_overlay(screen_w)
-            wait_for(drv.fullscreen_top_is_overlay, 5)
+            drv.toggle_session_menu(fullscreen=True, pause=0.35)
+            wait_for(lambda: drv.menu_overlay_is_visible(fullscreen=True), 5)
             drv.save_native_screenshot("overlay")
-            drv.toggle_fullscreen(exit_overlay=True, screen_width=screen_w)
+            drv.click_session_menu("fullscreen", fullscreen=True)
             wait_for(
                 lambda: f"{LAUNCHER_SIZE[0]}x{LAUNCHER_SIZE[1]}"
                 in drv.xdo("getwindowgeometry", drv.wid),
