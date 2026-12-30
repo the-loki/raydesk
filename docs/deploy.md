@@ -54,18 +54,30 @@ docker compose ps
 
 ## 单独运行与已有反向代理
 
-可以单独运行 `raydesk-server`。未设置公开地址时默认只监听 `127.0.0.1:9120`，且默认不启用内置中继。对外使用时，通过 TLS 代理转发 HTTP 和 WebSocket，保留原始 Host 和 Origin，并按需开启内置中继端口 `:3478`。代理到应用之间使用受信任的内部网络。
+可以单独运行 `raydesk-server`。默认只监听 `127.0.0.1:9120`，不启用内置中继。
+
+在可信的局域网中可以直接使用 HTTP。将 `RAYDESK_LISTEN` 设为本机的局域网地址，其他电脑打开 `http://局域网地址:9120`：
+
+```sh
+RAYDESK_LISTEN=192.0.2.10:9120 RAYDESK_SERVER_KEY=自定密钥 raydesk-server
+```
+
+用主机名而不是 IP 地址访问时，还要设置 `RAYDESK_ORIGIN=http://主机名:9120`，以免其他网站借自己的域名访问这台服务器。
+
+HTTP 不加密。同一网络中的人可以读到密码、服务器密钥和登录会话，也可以篡改网页和信令，端到端加密因此不再可靠。浏览器也不允许 HTTP 页面直接读写剪贴板，或把大于 64 MiB 的下载写入文件。此时用 Ctrl+V 发送、手动复制取回的文本，或改用桌面应用。
+
+经过公网或不可信的网络时，通过 TLS 代理转发 HTTP 和 WebSocket，保留原始 Host 和 Origin，将 `RAYDESK_ORIGIN` 设为 `https://` 地址，并按需开启内置中继端口 `:3478`。代理到应用之间使用受信任的内部网络。
 
 服务端对每个账号名限制每分钟 8 次密码尝试，并且全站同时只校验 4 个密码。公网服务建议在代理上按来源地址限制 `/api/login` 和 `/api/register` 的频率，避免大量请求让正常用户无法登录。
 
 | 环境变量 | 含义 |
 | --- | --- |
-| `RAYDESK_LISTEN` | HTTP/WSS 监听的 IP 和端口（默认 `127.0.0.1:9120`） |
+| `RAYDESK_LISTEN` | HTTP/WS 监听的 IP 和端口（默认 `127.0.0.1:9120`） |
 | `RAYDESK_DB` | SQLite 文件，默认当前目录的 `raydesk.db` |
-| `RAYDESK_ORIGIN` | 精确的 `https://主机名[:端口]`，无末尾斜杠，不支持子路径 |
+| `RAYDESK_ORIGIN` | 精确的 `https://主机名[:端口]` 或 `http://主机名[:端口]`，无末尾斜杠，不支持子路径。留空时只接受 `localhost` 和 IP 地址的 HTTP 访问 |
 | `RAYDESK_SERVER_KEY` | 注册和登录都要提供的服务器密钥。单独运行且留空时，任何人都能注册 |
 | `RAYDESK_RELAY_LISTEN` | 内置单端口中继监听的 IP 和端口（Compose 默认 `0.0.0.0:3478`，同时绑定 UDP 和 TCP） |
-| `RAYDESK_PUBLIC_IP` | 对外公布的公网 IPv4 或内部主机名（不可含协议或端口）；配置 `RAYDESK_ORIGIN` 且中继监听 `0.0.0.0` 时必填 |
+| `RAYDESK_PUBLIC_IP` | 对外公布的公网 IPv4 或内部主机名（不可含协议或端口）；供其他电脑使用且中继监听 `0.0.0.0` 时必填 |
 | `RAYDESK_RELAY_ONLY` | `1` 为只用中继，必须配置 `RAYDESK_RELAY_LISTEN` |
 
 使用内网 CA 时，在浏览器和系统中信任管理员核实的根证书。Linux 原生主控端与被控机也可通过 `SSL_CERT_FILE` 指定受信 PEM 证书集合。程序不会跳过主机名验证。

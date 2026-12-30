@@ -398,7 +398,7 @@
       "host": "Invalid host name",
       "attempts": "Too many attempts. Try again later",
       "request": "The server could not complete the request",
-      "address": "Enter an HTTPS address. HTTP only works on this computer",
+      "address": "Enter an address that starts with http:// or https://, without a path",
       "no_session": "The server returned no session",
       "bad_session": "The session of the server is invalid",
       "no_response": "The server does not respond. Check the network",

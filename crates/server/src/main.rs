@@ -19,15 +19,17 @@ async fn main() -> Result<()> {
         &option("RAYDESK_DB").unwrap_or_else(|| "raydesk.db".into()),
     ));
     config.origin = option("RAYDESK_ORIGIN");
-    ensure!(
-        address.ip().is_loopback() || config.origin.is_some(),
-        "configure RAYDESK_ORIGIN and a TLS proxy for non-loopback access"
-    );
     config.server_key = option("RAYDESK_SERVER_KEY");
     config.relay_listen = option("RAYDESK_RELAY_LISTEN")
         .map(|raw| raw.parse::<SocketAddr>())
         .transpose()?;
     config.public_ip = option("RAYDESK_PUBLIC_IP");
+    ensure!(
+        address.ip().is_loopback()
+            || config.public_ip.is_some()
+            || config.relay_listen.is_none_or(|v| !v.ip().is_unspecified()),
+        "other computers need RAYDESK_PUBLIC_IP when RAYDESK_RELAY_LISTEN is unspecified"
+    );
     config.relay_only = option("RAYDESK_RELAY_ONLY").as_deref() == Some("1");
     let app = router(config)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
