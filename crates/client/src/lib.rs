@@ -1,4 +1,5 @@
 pub mod api;
+mod capture_schedule;
 pub mod codec;
 pub mod host;
 mod input_wire;
