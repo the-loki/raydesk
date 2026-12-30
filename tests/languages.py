@@ -13,7 +13,7 @@ from harness import ART, BIN, AccountClient, DEFAULT_PASSWORD, process, server, 
 from tray_host import tray_host
 
 CHINESE = re.compile("[\u4e00-\u9fff]")
-ENGLISH = {"LC_MESSAGES": "en_US.UTF-8"}
+ENGLISH = {"LANGUAGE": "en_US"}
 # How each language is offered to those who read it.
 OFFERS = {"中文", "切换到中文"}
 

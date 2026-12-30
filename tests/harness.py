@@ -19,9 +19,8 @@ ART.mkdir(parents=True, exist_ok=True)
 DEFAULT_PASSWORD = "test-passphrase-long"
 
 # Tests look for the Chinese texts. Without this, programs and pages follow the machine that runs them.
-os.environ["LC_MESSAGES"] = "zh_CN.UTF-8"
-for name in ("LC_ALL", "LANGUAGE"):
-    os.environ.pop(name, None)
+# Naming a locale that is not installed would keep Chromium from opening files with Chinese names.
+os.environ["LANGUAGE"] = "zh_CN"
 try:
     from playwright.sync_api import Browser
 except ImportError:  # Some packages are tested without a browser.
