@@ -23,10 +23,13 @@ const CHANNEL_TIMEOUT: Duration = Duration::from_secs(40);
 const INITIAL_RATE_BPS: u64 = 48_000_000 / 8;
 const MAX_RATE_BPS: u64 = 120_000_000 / 8;
 const MIN_RATE_BPS: u64 = 2_000_000 / 8;
+/// Added once per round trip while acks arrive.
+const RATE_STEP_BPS: u64 = 2_000_000 / 8;
 const TOKEN_BURST_BYTES: f64 = (MAX_STREAM_PAYLOAD * 8) as f64;
 const MIN_RTO: Duration = Duration::from_millis(25);
-const MAX_RTO: Duration = Duration::from_millis(400);
-const DEFAULT_RTO: Duration = Duration::from_millis(60);
+const MAX_RTO: Duration = Duration::from_secs(2);
+/// Used until the first round-trip sample, so it must outlast any usual WAN round trip.
+const DEFAULT_RTO: Duration = Duration::from_millis(400);
 const ACK_DELAY: Duration = Duration::from_millis(8);
 const ZERO_WINDOW_PROBE: Duration = Duration::from_millis(100);
 const MAX_OUT_OF_ORDER_MSGS: u32 = 16;
@@ -135,6 +138,7 @@ struct ChunkState {
     fin: bool,
     acked: bool,
     sent_at: Option<Instant>,
+    expires_at: Option<Instant>,
     retransmits: u32,
     later_sacks: u8,
 }
@@ -156,6 +160,7 @@ impl OutboundMsg {
                 fin: true,
                 acked: false,
                 sent_at: None,
+                expires_at: None,
                 retransmits: 0,
                 later_sacks: 0,
             });
@@ -171,6 +176,7 @@ impl OutboundMsg {
                     fin,
                     acked: false,
                     sent_at: None,
+                    expires_at: None,
                     retransmits: 0,
                     later_sacks: 0,
                 });
@@ -282,8 +288,14 @@ pub(crate) struct StreamEngine {
     in_flight_bytes: u32,
     peer_window: u32,
     srtt: Option<Duration>,
+    /// Doubles on a timeout and keeps that value until a chunk is acked without a retransmission.
     rto: Duration,
+    last_backoff: Instant,
+    /// No chunk times out before this: every ack with news restarts the timer.
+    earliest_expiry: Instant,
     rate_bps: u64,
+    last_cut: Instant,
+    last_growth: Instant,
     tokens: f64,
     last_refill: Instant,
     next_probe: Option<Instant>,
@@ -321,7 +333,11 @@ pub(crate) fn pair(now: Instant) -> (NativeStream, StreamEngine) {
         peer_window: RECV_WINDOW_BYTES,
         srtt: None,
         rto: DEFAULT_RTO,
+        last_backoff: now,
+        earliest_expiry: now,
         rate_bps: INITIAL_RATE_BPS,
+        last_cut: now,
+        last_growth: now,
         tokens: TOKEN_BURST_BYTES,
         last_refill: now,
         next_probe: None,
@@ -467,72 +483,67 @@ impl StreamEngine {
             self.next_probe = None;
         }
 
+        let srtt = self.srtt.unwrap_or_default();
         let mut newly_acked_bytes = 0usize;
-        let mut clean_sample: Option<Duration> = None;
-
-        while let Some(front) = self.send_queue.front_mut() {
-            if front.msg_seq < ack.cum_msg_seq {
-                for chunk in &mut front.chunks {
-                    if !chunk.acked {
-                        chunk.acked = true;
-                        let len = usize::from(chunk.len);
-                        newly_acked_bytes += len;
-                        if let Some(sent_at) = chunk.sent_at {
-                            self.in_flight_bytes =
-                                self.in_flight_bytes.saturating_sub(u32::from(chunk.len));
-                            if chunk.retransmits == 0 {
-                                clean_sample = Some(now.saturating_duration_since(sent_at));
-                            }
+        // The chunk sent last gives the round trip, unless the ack had to wait for a repair.
+        let mut sample: Option<Duration> = None;
+        let mut repaired = false;
+        for msg in &mut self.send_queue {
+            if msg.msg_seq > ack.cum_msg_seq {
+                break;
+            }
+            let whole = msg.msg_seq < ack.cum_msg_seq;
+            for chunk in &mut msg.chunks {
+                if chunk.acked {
+                    continue;
+                }
+                let chunk_end = chunk.offset + u32::from(chunk.len);
+                let covered = whole
+                    || !msg.data.is_empty()
+                        && (chunk_end <= ack.next_offset
+                            || ack.sacks.iter().any(|&(s_off, s_len)| {
+                                chunk.offset >= s_off && chunk_end <= s_off + u32::from(s_len)
+                            }));
+                let age = chunk.sent_at.map(|at| now.saturating_duration_since(at));
+                if covered {
+                    chunk.acked = true;
+                    newly_acked_bytes += usize::from(chunk.len);
+                    if age.is_some() {
+                        self.in_flight_bytes =
+                            self.in_flight_bytes.saturating_sub(u32::from(chunk.len));
+                        if chunk.retransmits == 0 {
+                            sample = age;
+                        } else {
+                            repaired = true;
                         }
                     }
-                }
-                self.send_queue.pop_front();
-                continue;
-            }
-            if front.msg_seq == ack.cum_msg_seq {
-                for chunk in &mut front.chunks {
-                    if chunk.acked {
-                        continue;
-                    }
-                    let chunk_end = chunk.offset + u32::from(chunk.len);
-                    let covered_cum = !front.data.is_empty() && chunk_end <= ack.next_offset;
-                    let covered_sack = !front.data.is_empty()
-                        && ack.sacks.iter().any(|&(s_off, s_len)| {
-                            chunk.offset >= s_off && chunk_end <= s_off + u32::from(s_len)
-                        });
-                    if covered_cum || covered_sack {
-                        chunk.acked = true;
-                        let len = usize::from(chunk.len);
-                        newly_acked_bytes += len;
-                        if let Some(sent_at) = chunk.sent_at {
-                            self.in_flight_bytes =
-                                self.in_flight_bytes.saturating_sub(u32::from(chunk.len));
-                            if chunk.retransmits == 0 {
-                                clean_sample = Some(now.saturating_duration_since(sent_at));
-                            }
-                        }
-                    } else if chunk.sent_at.is_some()
-                        && ack.sacks.iter().any(|&(s_off, _)| s_off > chunk.offset)
-                    {
-                        chunk.later_sacks = chunk.later_sacks.saturating_add(1);
-                    }
-                }
-                if front.all_acked() {
-                    self.send_queue.pop_front();
+                } else if ack.sacks.iter().any(|&(s_off, _)| s_off > chunk.offset)
+                    // Acks sent before a retransmission could arrive say nothing about it.
+                    && age.is_some_and(|age| chunk.retransmits == 0 || age >= srtt)
+                {
+                    chunk.later_sacks = chunk.later_sacks.saturating_add(1);
                 }
             }
-            break;
+        }
+        while self.send_queue.front().is_some_and(OutboundMsg::all_acked) {
+            self.send_queue.pop_front();
         }
 
-        if let Some(sample) = clean_sample {
+        if let Some(sample) = sample
+            && !repaired
+        {
             let srtt = match self.srtt {
                 Some(prev) => (prev * 7 + sample) / 8,
                 None => sample,
             };
             self.srtt = Some(srtt);
             self.rto = (srtt * 2).clamp(MIN_RTO, MAX_RTO);
-            if srtt < Duration::from_millis(5) && newly_acked_bytes > 0 {
-                self.rate_bps = (self.rate_bps + 250_000).min(MAX_RATE_BPS);
+        }
+        if sample.is_some() || repaired {
+            self.earliest_expiry = now + self.rto;
+            if now >= self.last_growth + srtt {
+                self.rate_bps = (self.rate_bps + RATE_STEP_BPS).min(MAX_RATE_BPS);
+                self.last_growth = now;
             }
         }
 
@@ -569,8 +580,8 @@ impl StreamEngine {
                 }
                 if chunk.later_sacks >= 2 {
                     consider(now);
-                } else if let Some(sent_at) = chunk.sent_at {
-                    consider(sent_at + self.rto);
+                } else if let Some(expires_at) = chunk.expires_at {
+                    consider(expires_at.max(self.earliest_expiry));
                 }
             }
         }
@@ -673,7 +684,6 @@ impl StreamEngine {
         }
 
         // 1) Retransmissions (fast-retransmit or RTO expired).
-        let mut backed_off = false;
         'retx: for msg in &mut self.send_queue {
             for chunk in &mut msg.chunks {
                 if chunk.acked {
@@ -681,26 +691,29 @@ impl StreamEngine {
                 }
                 let fast = chunk.later_sacks >= 2;
                 let expired = chunk
-                    .sent_at
-                    .is_some_and(|t| now.saturating_duration_since(t) >= self.rto);
-                if !fast && !expired {
+                    .expires_at
+                    .is_some_and(|at| now >= at.max(self.earliest_expiry));
+                let Some(sent_at) = chunk.sent_at.filter(|_| fast || expired) else {
                     continue;
-                }
+                };
                 let cost = f64::from(chunk.len.max(64));
                 if self.tokens < cost && !out.is_empty() {
                     break 'retx;
                 }
                 self.tokens = (self.tokens - cost).max(0.0);
+                // Chunks sent before the last cut or backoff belong to the loss it answered.
+                if chunk.retransmits == 0 && sent_at >= self.last_cut {
+                    self.rate_bps = (self.rate_bps / 2).max(MIN_RATE_BPS);
+                    self.last_cut = now;
+                }
+                if !fast && sent_at >= self.last_backoff {
+                    self.rto = (self.rto * 2).min(MAX_RTO);
+                    self.last_backoff = now;
+                }
                 chunk.sent_at = Some(now);
+                chunk.expires_at = Some(now + self.rto);
                 chunk.retransmits = chunk.retransmits.saturating_add(1);
                 chunk.later_sacks = 0;
-                if !backed_off {
-                    self.rate_bps = (self.rate_bps / 2).max(MIN_RATE_BPS);
-                    if expired && chunk.retransmits >= 2 {
-                        self.rto = (self.rto * 3 / 2).min(MAX_RTO);
-                    }
-                    backed_off = true;
-                }
                 out.push(Self::make_data_frame(
                     msg.msg_seq,
                     msg.is_text,
@@ -745,6 +758,7 @@ impl StreamEngine {
                 }
                 self.tokens -= cost;
                 chunk.sent_at = Some(now);
+                chunk.expires_at = Some(now + self.rto);
                 self.in_flight_bytes += len;
                 out.push(Self::make_data_frame(
                     msg.msg_seq,
@@ -773,7 +787,219 @@ impl StreamSharedHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transfer::{Clipboard, Transfer, TransferEvent, wire::Wire};
+    use crate::transfer::{CHUNK, Clipboard, Transfer, TransferEvent, wire::Wire};
+    use futures_util::FutureExt;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
+
+    type Loss = Box<dyn FnMut(Duration, &Frame) -> bool>;
+
+    /// Two engines joined by a link with a fixed one-way delay on a virtual clock. Each side is
+    /// driven like a session loop: poll, then sleep until the next deadline, arrival or read.
+    struct Link {
+        start: Instant,
+        now: Instant,
+        delay: Duration,
+        lose: Loss,
+        ends: [(NativeStream, StreamEngine); 2],
+        flying: [VecDeque<(Instant, Frame)>; 2],
+        /// Bytes the sending application keeps unacknowledged, or none once it has finished.
+        keep_unacked: usize,
+        /// Pause between two reads of the receiving application.
+        read_pause: Duration,
+        next_read: Instant,
+        received: Vec<WirePacket>,
+        data_frames: usize,
+    }
+
+    impl Link {
+        fn new(rtt_ms: u64, lose: impl FnMut(Duration, &Frame) -> bool + 'static) -> Self {
+            let start = Instant::now();
+            Self {
+                start,
+                now: start,
+                delay: Duration::from_millis(rtt_ms) / 2,
+                lose: Box::new(lose),
+                ends: [pair(start), pair(start)],
+                flying: Default::default(),
+                keep_unacked: 0,
+                read_pause: Duration::ZERO,
+                next_read: start,
+                received: Vec::new(),
+                data_frames: 0,
+            }
+        }
+
+        fn send(&mut self, len: usize) {
+            let sent = self.ends[0].0.send_binary(Bytes::from(vec![7; len]));
+            sent.now_or_never().unwrap().unwrap();
+        }
+
+        fn feed(&mut self) -> bool {
+            let mut fed = false;
+            while self.ends[0].0.buffered_amount().now_or_never().unwrap() + CHUNK
+                <= self.keep_unacked
+            {
+                self.send(CHUNK);
+                fed = true;
+            }
+            fed
+        }
+
+        fn read(&mut self) -> bool {
+            let mut read = false;
+            while self.now >= self.next_read
+                && let Some(Some(packet)) = self.ends[1].0.recv().now_or_never()
+            {
+                self.received.push(packet);
+                self.next_read = self.now + self.read_pause;
+                read = true;
+            }
+            if read {
+                self.ends[1].1.on_app_drained();
+            }
+            read
+        }
+
+        /// Polls one side until it has nothing left to send now and returns its next deadline.
+        fn poll(&mut self, side: usize) -> Option<Instant> {
+            loop {
+                let frames = self.ends[side].1.poll_send(self.now, 8);
+                let idle = frames.is_empty();
+                for frame in frames {
+                    self.data_frames += usize::from(matches!(frame, Frame::StreamData(_)));
+                    if !(self.lose)(self.now - self.start, &frame) {
+                        self.flying[side].push_back((self.now + self.delay, frame));
+                    }
+                }
+                match self.ends[side].1.next_deadline(self.now) {
+                    Some(at) if at <= self.now => {
+                        assert!(
+                            !idle,
+                            "woke at {:?} with nothing to send",
+                            self.now - self.start
+                        );
+                    }
+                    at => return at,
+                }
+            }
+        }
+
+        fn run(&mut self, span: Duration) {
+            let end = self.now + span;
+            while self.now < end {
+                let deadlines = [self.poll(0), self.poll(1)];
+                if self.read() | self.feed() {
+                    continue;
+                }
+                let arrivals = self.flying.iter().filter_map(|f| Some(f.front()?.0));
+                let read = Some(self.next_read).filter(|&at| at > self.now);
+                self.now = arrivals
+                    .chain(deadlines.into_iter().flatten())
+                    .chain(read)
+                    .fold(end, Instant::min);
+                for side in 0..2 {
+                    while self.flying[side].front().is_some_and(|f| f.0 <= self.now) {
+                        let engine = &mut self.ends[1 - side].1;
+                        match self.flying[side].pop_front().unwrap().1 {
+                            Frame::StreamData(data) => engine.on_data(data, self.now),
+                            Frame::StreamAck(ack) => engine.on_ack(ack, self.now),
+                            other => panic!("unexpected {other:?}"),
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Mbit/s the receiving application sees over `span`.
+        fn goodput(&mut self, span: Duration) -> f64 {
+            let before = self.received.len();
+            self.run(span);
+            let bytes: usize = self.received[before..].iter().map(|p| p.data.len()).sum();
+            bytes as f64 * 8e-6 / span.as_secs_f64()
+        }
+    }
+
+    fn lossless(_: Duration, _: &Frame) -> bool {
+        false
+    }
+
+    fn random_loss(rate: f64) -> impl FnMut(Duration, &Frame) -> bool {
+        let mut rng = StdRng::seed_from_u64(7);
+        move |_, _| rng.gen_bool(rate)
+    }
+
+    /// Mbit/s when `unacked` bytes are delivered once per round trip.
+    fn window_rate(unacked: usize, rtt_ms: u64) -> f64 {
+        unacked as f64 * 8e-3 / rtt_ms as f64
+    }
+
+    #[test]
+    fn goodput_without_loss_is_bounded_by_the_window_at_any_round_trip() {
+        for rtt_ms in [5, 20, 70, 150] {
+            let mut link = Link::new(rtt_ms, lossless);
+            link.keep_unacked = CHUNK * 2;
+            let goodput = link.goodput(Duration::from_secs(5));
+            let limit = window_rate(link.keep_unacked, rtt_ms);
+            assert!(
+                goodput > limit * 0.8,
+                "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
+            );
+        }
+    }
+
+    #[test]
+    fn goodput_adapts_when_the_path_becomes_slower_than_the_retransmission_timer() {
+        let mut link = Link::new(5, lossless);
+        link.keep_unacked = CHUNK * 2;
+        link.run(Duration::from_secs(2));
+        link.delay = Duration::from_millis(250);
+        link.run(Duration::from_secs(5));
+        let sent = link.data_frames;
+        let goodput = link.goodput(Duration::from_secs(10));
+        let limit = window_rate(link.keep_unacked, 500);
+        assert!(goodput > limit * 0.8, "{goodput:.2} of {limit:.2} Mbit/s");
+        let sent = ((link.data_frames - sent) * MAX_STREAM_PAYLOAD) as f64 * 8e-7;
+        assert!(
+            sent < goodput * 1.2,
+            "sent {sent:.2} for {goodput:.2} Mbit/s"
+        );
+    }
+
+    #[test]
+    fn half_a_percent_of_loss_costs_less_than_half_of_the_window_rate() {
+        for rtt_ms in [5, 20, 70, 150] {
+            let mut link = Link::new(rtt_ms, random_loss(0.005));
+            link.keep_unacked = CHUNK * 2;
+            let goodput = link.goodput(Duration::from_secs(20));
+            let limit = window_rate(link.keep_unacked, rtt_ms);
+            let delivered: usize = link.received.iter().map(|p| p.data.len()).sum();
+            // Framing 16 KiB messages costs 5.5%, repairing the losses 0.5% more.
+            let sent = (link.data_frames * MAX_STREAM_PAYLOAD) as f64 / delivered as f64;
+            assert!(sent < 1.08, "{rtt_ms} ms: sent {sent:.3} bytes per byte");
+            assert!(
+                goodput > limit * 0.5,
+                "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
+            );
+        }
+    }
+
+    #[test]
+    fn goodput_recovers_within_two_seconds_of_a_loss_burst() {
+        for rtt_ms in [5, 20, 70, 150] {
+            let mut random = random_loss(0.3);
+            let mut link = Link::new(rtt_ms, move |at, frame| {
+                (2000..3000).contains(&at.as_millis()) && random(at, frame)
+            });
+            link.keep_unacked = CHUNK * 2;
+            link.run(Duration::from_secs(5));
+            let goodput = link.goodput(Duration::from_secs(2));
+            let limit = window_rate(link.keep_unacked, rtt_ms);
+            assert!(
+                goodput > limit * 0.8,
+                "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
+            );
+        }
+    }
 
     fn deliver_frames(
         src: &mut StreamEngine,
