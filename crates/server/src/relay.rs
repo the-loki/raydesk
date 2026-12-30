@@ -89,6 +89,8 @@ const TCP_OUTBOUND_CAP: usize = 256;
 const TCP_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 /// For the rest of a packet once an authenticated client has started it.
 const TCP_BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Lets connections close when accepting fails because no file descriptor is free.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_TCP_MSG_LEN: usize = 16_384;
 const MAX_NATIVE_BODY_LEN: usize = 1320;
 const UDP_SOCKET_BUFFER: usize = 4 * 1024 * 1024;
@@ -1659,12 +1661,9 @@ async fn tcp_accept_loop(
     mut shutdown: watch::Receiver<bool>,
 ) {
     loop {
-        let accepted = tokio::select! {
+        let (stream, peer) = tokio::select! {
             _ = wait_true(&mut shutdown) => return,
-            res = listener.accept() => res,
-        };
-        let Ok((stream, peer)) = accepted else {
-            continue;
+            accepted = next_connection(|| listener.accept()) => accepted,
         };
         let Ok(permit) = state.tcp_limit.clone().try_acquire_owned() else {
             continue;
@@ -1678,6 +1677,18 @@ async fn tcp_accept_loop(
             let _permit = permit;
             handle_tcp_conn(state, reader, writer, peer, authenticate_by, shutdown).await;
         });
+    }
+}
+
+async fn next_connection<T, F>(accept: impl Fn() -> F) -> T
+where
+    F: Future<Output = io::Result<T>>,
+{
+    loop {
+        if let Ok(connection) = accept().await {
+            return connection;
+        }
+        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
     }
 }
 
@@ -2445,5 +2456,20 @@ mod tests {
             .send(&native(&ticket, NATIVE_OP_REGISTER, &ticket.host_token))
             .await;
         while client.receive().await[1] != NATIVE_OP_REG_ACK {}
+    }
+
+    #[tokio::test]
+    async fn failing_accepts_are_retried_without_spinning() {
+        let attempts = std::cell::Cell::new(0);
+        let started = Instant::now();
+        let accepted = next_connection(|| async {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() < 4 {
+                return Err(io::Error::other("too many open files"));
+            }
+            Ok(attempts.get())
+        });
+        assert_eq!(accepted.await, 4);
+        assert!(started.elapsed() >= Duration::from_millis(100));
     }
 }
