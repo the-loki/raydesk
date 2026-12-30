@@ -27,6 +27,8 @@ pub(crate) struct WirePacket {
 #[async_trait]
 pub(crate) trait WireChannel: Send {
     fn is_open(&self) -> bool;
+    /// Bytes to keep sent but unacknowledged at most.
+    fn send_limit(&self) -> usize;
     async fn arm_backpressure(&mut self);
     async fn buffered_amount(&mut self) -> usize;
     async fn wait_buffered_low(&mut self) -> Result<()>;
@@ -45,6 +47,11 @@ struct RtcChannel {
 impl WireChannel for RtcChannel {
     fn is_open(&self) -> bool {
         self.dc.ready_state() == RTCDataChannelState::Open
+    }
+
+    // Files share one congestion window with the input channels, so their queue stays short.
+    fn send_limit(&self) -> usize {
+        CHUNK * 2
     }
 
     async fn arm_backpressure(&mut self) {
@@ -190,7 +197,7 @@ impl Wire {
         self.channel.arm_backpressure().await;
         let mut written = 0;
         while let Some(block) = source.next_chunk()? {
-            while self.channel.buffered_amount().await + block.len() > CHUNK * 2 {
+            while self.channel.buffered_amount().await + block.len() > self.channel.send_limit() {
                 self.channel.wait_buffered_low().await?;
             }
             self.channel.send_binary(block).await?;
@@ -555,12 +562,17 @@ mod tests {
         rx: mpsc::UnboundedReceiver<WirePacket>,
         link: MemoryLink,
         hold_binary: bool,
+        send_limit: usize,
     }
 
     #[async_trait]
     impl WireChannel for MemoryChannel {
         fn is_open(&self) -> bool {
             self.link.open.load(Ordering::Relaxed)
+        }
+
+        fn send_limit(&self) -> usize {
+            self.send_limit
         }
 
         async fn arm_backpressure(&mut self) {}
@@ -619,23 +631,23 @@ mod tests {
             rx: a_rx,
             link: link.clone(),
             hold_binary: hold_left_binary,
+            send_limit: CHUNK * 2,
         };
         let right = MemoryChannel {
             tx: b_tx,
             rx: b_rx,
             link: link.clone(),
             hold_binary: false,
+            send_limit: CHUNK * 2,
         };
         (left, right, link)
     }
 
     #[tokio::test]
-    async fn three_window_sync_checkpoints_and_send_buffer_backpressure_gate_transfers() {
+    async fn pipelined_sync_checkpoints_are_each_answered_with_the_written_size() {
         let dir = tempfile::tempdir().unwrap();
         let host_inbox = dir.path().join("host");
-        let viewer_inbox = dir.path().join("viewer");
 
-        // 1) Exercise 3-window sync/written upload flow directly against Wire::serve.
         let (mut raw_peer, host_ch, _) = memory_pair(false);
         let (files_tx, mut files_rx) = mpsc::unbounded_channel();
         let host_dir = host_inbox.clone();
@@ -681,11 +693,22 @@ mod tests {
         assert_eq!(landed.bytes, total);
         drop(raw_peer);
         serve_task.await.unwrap().unwrap();
+    }
 
-        // 2) Exercise 2-chunk send buffer ceiling stalling Wire::send until low-watermark drain.
+    #[tokio::test]
+    async fn an_upload_pauses_at_the_send_limit_of_its_channel_until_it_drains() {
+        for limit in [2, 4] {
+            upload_past_the_send_limit(limit).await;
+        }
+    }
+
+    async fn upload_past_the_send_limit(limit: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let viewer_inbox = dir.path().join("viewer");
         let source_file = dir.path().join("buffered.bin");
-        fs::write(&source_file, vec![0x33; CHUNK * 3]).unwrap();
-        let (client_ch, mut peer_ch, link) = memory_pair(true);
+        fs::write(&source_file, vec![0x33; CHUNK * (limit + 1)]).unwrap();
+        let (mut client_ch, mut peer_ch, link) = memory_pair(true);
+        client_ch.send_limit = CHUNK * limit;
         let (cmd_tx, cmd_rx) = mpsc::channel(4);
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
         let client_task = tokio::spawn(async move {
@@ -704,20 +727,19 @@ mod tests {
             .await
             .unwrap();
 
-        // Two 16 KiB chunks fill the 32 KiB send window; the third chunk must wait for drain.
-        let first = peer_ch.recv().await.unwrap();
-        let second = peer_ch.recv().await.unwrap();
-        assert!(!first.is_string && !second.is_string);
+        for _ in 0..limit {
+            assert!(!peer_ch.recv().await.unwrap().is_string);
+        }
         assert!(
             tokio::time::timeout(Duration::from_millis(25), peer_ch.recv())
                 .await
                 .is_err(),
-            "third chunk bypassed 2-chunk send buffer ceiling"
+            "a chunk passed the limit of {limit} unacknowledged chunks"
         );
 
         link.drain_to(CHUNK);
-        let third = peer_ch.recv().await.unwrap();
-        assert!(!third.is_string && third.data.len() == CHUNK);
+        let last = peer_ch.recv().await.unwrap();
+        assert!(!last.is_string && last.data.len() == CHUNK);
         let end: Value = serde_json::from_slice(&peer_ch.recv().await.unwrap().data).unwrap();
         assert_eq!(end["type"], "end");
         peer_ch

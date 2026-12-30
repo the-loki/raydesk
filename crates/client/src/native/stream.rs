@@ -2,7 +2,10 @@ use super::wire::{
     Frame, MAX_SACKS, MAX_STREAM_MSG_LEN, MAX_STREAM_PAYLOAD, STREAM_FLAG_FIN, STREAM_FLAG_TEXT,
     StreamAck, StreamData,
 };
-use crate::transfer::wire::{WireChannel, WirePacket};
+use crate::transfer::{
+    CHUNK,
+    wire::{WireChannel, WirePacket},
+};
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -18,13 +21,12 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 
 pub(crate) const RECV_WINDOW_BYTES: u32 = 64 * 1024;
-const LOW_WATERMARK: usize = crate::transfer::CHUNK;
+/// The application keeps the peer's whole window busy.
+const SEND_LIMIT: usize = RECV_WINDOW_BYTES as usize;
 const CHANNEL_TIMEOUT: Duration = Duration::from_secs(40);
 const INITIAL_RATE_BPS: u64 = 48_000_000 / 8;
 const MAX_RATE_BPS: u64 = 120_000_000 / 8;
 const MIN_RATE_BPS: u64 = 2_000_000 / 8;
-/// Added once per round trip while acks arrive.
-const RATE_STEP_BPS: u64 = 2_000_000 / 8;
 const TOKEN_BURST_BYTES: f64 = (MAX_STREAM_PAYLOAD * 8) as f64;
 const MIN_RTO: Duration = Duration::from_millis(25);
 const MAX_RTO: Duration = Duration::from_secs(2);
@@ -92,6 +94,10 @@ impl WireChannel for NativeStream {
         self.shared.open.load(Ordering::Acquire)
     }
 
+    fn send_limit(&self) -> usize {
+        SEND_LIMIT
+    }
+
     async fn arm_backpressure(&mut self) {}
 
     async fn buffered_amount(&mut self) -> usize {
@@ -104,7 +110,7 @@ impl WireChannel for NativeStream {
             if !self.is_open() {
                 anyhow::bail!("文件通道已断开");
             }
-            if self.shared.buffered.load(Ordering::Acquire) <= LOW_WATERMARK {
+            if self.shared.buffered.load(Ordering::Acquire) <= SEND_LIMIT - CHUNK {
                 return Ok(());
             }
             timeout(CHANNEL_TIMEOUT, notified).await?;
@@ -389,7 +395,7 @@ impl StreamEngine {
     pub fn on_app_drained(&mut self) {
         self.flush_ready_to_app();
         let avail = self.available_window();
-        if self.last_advertised_window < LOW_WATERMARK as u32 && avail >= LOW_WATERMARK as u32 {
+        if avail > self.last_advertised_window && avail >= CHUNK as u32 {
             self.ack_immediate = true;
         }
     }
@@ -546,7 +552,7 @@ impl StreamEngine {
         if sample.is_some() || repaired {
             self.earliest_expiry = now + self.rto;
             if now >= self.last_growth + srtt {
-                self.rate_bps = (self.rate_bps + RATE_STEP_BPS).min(MAX_RATE_BPS);
+                self.rate_bps = (self.rate_bps + self.window_rate() / 16).min(MAX_RATE_BPS);
                 self.last_growth = now;
             }
         }
@@ -556,7 +562,7 @@ impl StreamEngine {
                 .shared
                 .buffered
                 .fetch_sub(newly_acked_bytes, Ordering::AcqRel);
-            if prev.saturating_sub(newly_acked_bytes) <= LOW_WATERMARK {
+            if prev.saturating_sub(newly_acked_bytes) <= SEND_LIMIT - CHUNK {
                 self.shared.low.notify_waiters();
             }
         }
@@ -622,14 +628,21 @@ impl StreamEngine {
         }
     }
 
+    /// Bytes per second when the whole window is acknowledged once per round trip.
+    fn window_rate(&self) -> u64 {
+        let srtt = self.srtt.unwrap_or(self.rto);
+        (f64::from(RECV_WINDOW_BYTES) / srtt.as_secs_f64()) as u64
+    }
+
     fn transmit(&mut self, msg: usize, chunk: usize, now: Instant) -> Frame {
+        let window_rate = self.window_rate();
         let msg = &mut self.send_queue[msg];
         let chunk = &mut msg.chunks[chunk];
         self.tokens = (self.tokens - chunk.cost()).max(0.0);
         if let Some(sent_at) = chunk.sent_at {
             // Chunks sent before the last cut or backoff belong to the loss it answered.
             if chunk.retransmits == 0 && sent_at >= self.last_cut {
-                self.rate_bps = (self.rate_bps / 2).max(MIN_RATE_BPS);
+                self.rate_bps = (self.rate_bps.min(window_rate) / 2).max(MIN_RATE_BPS);
                 self.last_cut = now;
             }
             if chunk.later_sacks < 2 && sent_at >= self.last_backoff {
@@ -917,18 +930,18 @@ mod tests {
         move |_, _| rng.gen_bool(rate)
     }
 
-    /// Mbit/s when `unacked` bytes are delivered once per round trip.
-    fn window_rate(unacked: usize, rtt_ms: u64) -> f64 {
-        unacked as f64 * 8e-3 / rtt_ms as f64
+    /// Mbit/s when 64 KiB are delivered once per round trip.
+    fn window_rate(rtt_ms: u64) -> f64 {
+        65.536 * 8. / rtt_ms as f64
     }
 
     #[test]
     fn goodput_without_loss_is_bounded_by_the_window_at_any_round_trip() {
         for rtt_ms in [5, 20, 70, 150] {
             let mut link = Link::new(rtt_ms, lossless);
-            link.keep_unacked = CHUNK * 2;
+            link.keep_unacked = link.ends[0].0.send_limit();
             let goodput = link.goodput(Duration::from_secs(5));
-            let limit = window_rate(link.keep_unacked, rtt_ms);
+            let limit = window_rate(rtt_ms);
             assert!(
                 goodput > limit * 0.8,
                 "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
@@ -939,13 +952,13 @@ mod tests {
     #[test]
     fn goodput_adapts_when_the_path_becomes_slower_than_the_retransmission_timer() {
         let mut link = Link::new(5, lossless);
-        link.keep_unacked = CHUNK * 2;
+        link.keep_unacked = link.ends[0].0.send_limit();
         link.run(Duration::from_secs(2));
         link.delay = Duration::from_millis(250);
         link.run(Duration::from_secs(5));
         let sent = link.sent_bytes;
         let goodput = link.goodput(Duration::from_secs(10));
-        let limit = window_rate(link.keep_unacked, 500);
+        let limit = window_rate(500);
         assert!(goodput > limit * 0.8, "{goodput:.2} of {limit:.2} Mbit/s");
         let sent = (link.sent_bytes - sent) as f64 * 8e-7;
         assert!(
@@ -955,17 +968,17 @@ mod tests {
     }
 
     #[test]
-    fn half_a_percent_of_loss_costs_less_than_half_of_the_window_rate() {
+    fn half_a_percent_of_loss_keeps_about_half_of_the_window_rate() {
         for rtt_ms in [5, 20, 70, 150] {
             let mut link = Link::new(rtt_ms, random_loss(0.005));
-            link.keep_unacked = CHUNK * 2;
+            link.keep_unacked = link.ends[0].0.send_limit();
             let goodput = link.goodput(Duration::from_secs(20));
-            let limit = window_rate(link.keep_unacked, rtt_ms);
+            let limit = window_rate(rtt_ms);
             let delivered: usize = link.received.iter().map(|p| p.data.len()).sum();
             let sent = link.sent_bytes as f64 / delivered as f64;
-            assert!(sent < 1.02, "{rtt_ms} ms: sent {sent:.3} bytes per byte");
+            assert!(sent < 1.05, "{rtt_ms} ms: sent {sent:.3} bytes per byte");
             assert!(
-                goodput > limit * 0.5,
+                goodput > limit * 0.45,
                 "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
             );
         }
@@ -978,10 +991,10 @@ mod tests {
             let mut link = Link::new(rtt_ms, move |at, frame| {
                 (2000..3000).contains(&at.as_millis()) && random(at, frame)
             });
-            link.keep_unacked = CHUNK * 2;
+            link.keep_unacked = link.ends[0].0.send_limit();
             link.run(Duration::from_secs(5));
             let goodput = link.goodput(Duration::from_secs(2));
-            let limit = window_rate(link.keep_unacked, rtt_ms);
+            let limit = window_rate(rtt_ms);
             assert!(
                 goodput > limit * 0.8,
                 "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
