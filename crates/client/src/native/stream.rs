@@ -31,7 +31,7 @@ const MAX_RTO: Duration = Duration::from_secs(2);
 /// Used until the first round-trip sample, so it must outlast any usual WAN round trip.
 const DEFAULT_RTO: Duration = Duration::from_millis(400);
 const ACK_DELAY: Duration = Duration::from_millis(8);
-const ZERO_WINDOW_PROBE: Duration = Duration::from_millis(100);
+const WINDOW_PROBE: Duration = Duration::from_millis(100);
 const MAX_OUT_OF_ORDER_MSGS: u32 = 16;
 
 struct StreamShared {
@@ -141,6 +141,18 @@ struct ChunkState {
     expires_at: Option<Instant>,
     retransmits: u32,
     later_sacks: u8,
+}
+
+impl ChunkState {
+    /// Pacing tokens one transmission uses.
+    fn cost(&self) -> f64 {
+        f64::from(self.len.max(64))
+    }
+}
+
+enum Transmission {
+    Chunk(usize, usize),
+    WindowProbe,
 }
 
 struct OutboundMsg {
@@ -285,7 +297,6 @@ pub(crate) struct StreamEngine {
     ready_to_deliver: VecDeque<WirePacket>,
     next_send_seq: u32,
     send_queue: VecDeque<OutboundMsg>,
-    in_flight_bytes: u32,
     peer_window: u32,
     srtt: Option<Duration>,
     /// Doubles on a timeout and keeps that value until a chunk is acked without a retransmission.
@@ -298,7 +309,7 @@ pub(crate) struct StreamEngine {
     last_growth: Instant,
     tokens: f64,
     last_refill: Instant,
-    next_probe: Option<Instant>,
+    next_probe: Instant,
     cum_msg_seq: u32,
     recv_msgs: BTreeMap<u32, RecvMsg>,
     ack_immediate: bool,
@@ -329,7 +340,6 @@ pub(crate) fn pair(now: Instant) -> (NativeStream, StreamEngine) {
         ready_to_deliver: VecDeque::new(),
         next_send_seq: 1,
         send_queue: VecDeque::new(),
-        in_flight_bytes: 0,
         peer_window: RECV_WINDOW_BYTES,
         srtt: None,
         rto: DEFAULT_RTO,
@@ -340,7 +350,7 @@ pub(crate) fn pair(now: Instant) -> (NativeStream, StreamEngine) {
         last_growth: now,
         tokens: TOKEN_BURST_BYTES,
         last_refill: now,
-        next_probe: None,
+        next_probe: now,
         cum_msg_seq: 1,
         recv_msgs: BTreeMap::new(),
         ack_immediate: false,
@@ -479,9 +489,7 @@ impl StreamEngine {
 
     pub fn on_ack(&mut self, ack: StreamAck, now: Instant) {
         self.peer_window = ack.window_bytes;
-        if self.peer_window > 0 {
-            self.next_probe = None;
-        }
+        self.next_probe = now + WINDOW_PROBE;
 
         let srtt = self.srtt.unwrap_or_default();
         let mut newly_acked_bytes = 0usize;
@@ -508,14 +516,10 @@ impl StreamEngine {
                 if covered {
                     chunk.acked = true;
                     newly_acked_bytes += usize::from(chunk.len);
-                    if age.is_some() {
-                        self.in_flight_bytes =
-                            self.in_flight_bytes.saturating_sub(u32::from(chunk.len));
-                        if chunk.retransmits == 0 {
-                            sample = age;
-                        } else {
-                            repaired = true;
-                        }
+                    if chunk.retransmits > 0 {
+                        repaired = true;
+                    } else if age.is_some() {
+                        sample = age;
                     }
                 } else if ack.sacks.iter().any(|&(s_off, _)| s_off > chunk.offset)
                     // Acks sent before a retransmission could arrive say nothing about it.
@@ -559,65 +563,97 @@ impl StreamEngine {
     }
 
     pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
-        let mut earliest: Option<Instant> = None;
-        let mut consider = |t: Instant| {
-            earliest = Some(match earliest {
-                Some(prev) => prev.min(t),
-                None => t,
-            });
+        let ack = if self.ack_immediate {
+            Some(now)
+        } else {
+            self.ack_deadline
         };
-
-        if self.ack_immediate {
-            consider(now);
-        } else if let Some(d) = self.ack_deadline {
-            consider(d);
-        }
-
-        for msg in &self.send_queue {
-            for chunk in &msg.chunks {
-                if chunk.acked {
-                    continue;
-                }
-                if chunk.later_sacks >= 2 {
-                    consider(now);
-                } else if let Some(expires_at) = chunk.expires_at {
-                    consider(expires_at.max(self.earliest_expiry));
-                }
-            }
-        }
-
-        if let Some(probe) = self.next_probe {
-            consider(probe);
-        }
-
-        if self.has_unsent_chunk() {
-            let budget = self.peer_window.min(RECV_WINDOW_BYTES);
-            if self.in_flight_bytes < budget {
-                let avail_tokens = self.tokens_at(now);
-                if avail_tokens >= MAX_STREAM_PAYLOAD as f64 {
-                    consider(now);
-                } else {
-                    let needed = (MAX_STREAM_PAYLOAD as f64 - avail_tokens).max(1.0);
-                    let wait_secs = needed / (self.rate_bps.max(1) as f64);
-                    consider(
-                        now + Duration::from_secs_f64(wait_secs).max(Duration::from_micros(200)),
-                    );
-                }
-            } else if self.in_flight_bytes == 0 && budget == 0 {
-                consider(self.next_probe.unwrap_or(now + ZERO_WINDOW_PROBE));
-            }
-        }
-        earliest
+        let send = self.next_send(now).map(|(at, _)| at);
+        ack.into_iter().chain(send).min()
     }
 
     fn ack_due(&self, now: Instant) -> bool {
         self.ack_immediate || self.ack_deadline.is_some_and(|d| now >= d)
     }
 
-    fn has_unsent_chunk(&self) -> bool {
-        self.send_queue
-            .iter()
-            .any(|m| m.chunks.iter().any(|c| !c.acked && c.sent_at.is_none()))
+    /// What goes out next, and the earliest moment the retransmission timer, the peer's window
+    /// and the pacer all allow it.
+    fn next_send(&self, now: Instant) -> Option<(Instant, Transmission)> {
+        let mut next: Option<(Instant, usize, usize)> = None;
+        // Room for messages the peer had not begun to receive when it announced its window.
+        let mut reserved = 0;
+        'queue: for (m, msg) in self.send_queue.iter().enumerate() {
+            let charge = packet_charge(msg.data.len());
+            if msg.chunks[0].sent_at.is_none() && reserved + charge > self.peer_window as usize {
+                break;
+            }
+            for (c, chunk) in msg.chunks.iter().enumerate().filter(|(_, c)| !c.acked) {
+                let ready = match chunk.expires_at {
+                    Some(at) if chunk.later_sacks < 2 => at.max(self.earliest_expiry).max(now),
+                    _ => now,
+                };
+                if next.is_none_or(|(at, ..)| ready < at) {
+                    next = Some((ready, m, c));
+                }
+                if ready == now {
+                    break 'queue;
+                }
+            }
+            if !msg.chunks.iter().any(|c| c.acked) {
+                reserved += charge;
+            }
+        }
+        match next {
+            Some((ready, m, c)) => {
+                let missing = self.send_queue[m].chunks[c].cost() - self.tokens_at(now);
+                let paced = if missing > 0.0 {
+                    let wait = Duration::from_secs_f64(missing / self.rate_bps as f64);
+                    now + wait + Duration::from_micros(1)
+                } else {
+                    now
+                };
+                Some((ready.max(paced), Transmission::Chunk(m, c)))
+            }
+            // Everything sent has arrived and the next message does not fit.
+            None if !self.send_queue.is_empty() => {
+                Some((self.next_probe.max(now), Transmission::WindowProbe))
+            }
+            None => None,
+        }
+    }
+
+    fn transmit(&mut self, msg: usize, chunk: usize, now: Instant) -> Frame {
+        let msg = &mut self.send_queue[msg];
+        let chunk = &mut msg.chunks[chunk];
+        self.tokens = (self.tokens - chunk.cost()).max(0.0);
+        if let Some(sent_at) = chunk.sent_at {
+            // Chunks sent before the last cut or backoff belong to the loss it answered.
+            if chunk.retransmits == 0 && sent_at >= self.last_cut {
+                self.rate_bps = (self.rate_bps / 2).max(MIN_RATE_BPS);
+                self.last_cut = now;
+            }
+            if chunk.later_sacks < 2 && sent_at >= self.last_backoff {
+                self.rto = (self.rto * 2).min(MAX_RTO);
+                self.last_backoff = now;
+            }
+            chunk.retransmits = chunk.retransmits.saturating_add(1);
+        }
+        chunk.sent_at = Some(now);
+        chunk.expires_at = Some(now + self.rto);
+        chunk.later_sacks = 0;
+        Self::make_data_frame(msg.msg_seq, msg.is_text, &msg.data, chunk)
+    }
+
+    /// Repeats the end of an acknowledged message, which the peer answers with its window.
+    fn probe_window(&mut self, now: Instant) -> Frame {
+        self.next_probe = now + WINDOW_PROBE;
+        Frame::StreamData(StreamData {
+            msg_seq: self.send_queue[0].msg_seq - 1,
+            offset: 0,
+            msg_len: 0,
+            flags: STREAM_FLAG_FIN,
+            payload: Bytes::new(),
+        })
     }
 
     fn tokens_at(&self, now: Instant) -> f64 {
@@ -678,100 +714,17 @@ impl StreamEngine {
 
         if self.ack_due(now) {
             out.push(self.build_ack());
-            if out.len() >= max_frames {
-                return out;
-            }
         }
 
-        // 1) Retransmissions (fast-retransmit or RTO expired).
-        'retx: for msg in &mut self.send_queue {
-            for chunk in &mut msg.chunks {
-                if chunk.acked {
-                    continue;
-                }
-                let fast = chunk.later_sacks >= 2;
-                let expired = chunk
-                    .expires_at
-                    .is_some_and(|at| now >= at.max(self.earliest_expiry));
-                let Some(sent_at) = chunk.sent_at.filter(|_| fast || expired) else {
-                    continue;
-                };
-                let cost = f64::from(chunk.len.max(64));
-                if self.tokens < cost && !out.is_empty() {
-                    break 'retx;
-                }
-                self.tokens = (self.tokens - cost).max(0.0);
-                // Chunks sent before the last cut or backoff belong to the loss it answered.
-                if chunk.retransmits == 0 && sent_at >= self.last_cut {
-                    self.rate_bps = (self.rate_bps / 2).max(MIN_RATE_BPS);
-                    self.last_cut = now;
-                }
-                if !fast && sent_at >= self.last_backoff {
-                    self.rto = (self.rto * 2).min(MAX_RTO);
-                    self.last_backoff = now;
-                }
-                chunk.sent_at = Some(now);
-                chunk.expires_at = Some(now + self.rto);
-                chunk.retransmits = chunk.retransmits.saturating_add(1);
-                chunk.later_sacks = 0;
-                out.push(Self::make_data_frame(
-                    msg.msg_seq,
-                    msg.is_text,
-                    &msg.data,
-                    chunk,
-                ));
-                if out.len() >= max_frames {
-                    return out;
-                }
-            }
+        while out.len() < max_frames
+            && let Some((at, what)) = self.next_send(now)
+            && at <= now
+        {
+            out.push(match what {
+                Transmission::Chunk(msg, chunk) => self.transmit(msg, chunk, now),
+                Transmission::WindowProbe => self.probe_window(now),
+            });
         }
-
-        // 2) Zero-window probe if peer advertised 0 credit and nothing is in flight.
-        let budget = self.peer_window.min(RECV_WINDOW_BYTES);
-        if self.in_flight_bytes == 0 && budget == 0 && self.has_unsent_chunk() {
-            match self.next_probe {
-                None => {
-                    self.next_probe = Some(now + ZERO_WINDOW_PROBE);
-                }
-                Some(t) if now >= t => {
-                    self.next_probe = Some(now + ZERO_WINDOW_PROBE);
-                    out.push(self.build_ack());
-                }
-                Some(_) => {}
-            }
-            return out;
-        }
-
-        // 3) Fresh unsent chunks within peer window and pacing budget.
-        'fresh: for msg in &mut self.send_queue {
-            for chunk in &mut msg.chunks {
-                if chunk.acked || chunk.sent_at.is_some() {
-                    continue;
-                }
-                let len = u32::from(chunk.len);
-                if self.in_flight_bytes > 0 && self.in_flight_bytes + len > budget {
-                    break 'fresh;
-                }
-                let cost = f64::from(chunk.len.max(64));
-                if self.tokens < cost {
-                    break 'fresh;
-                }
-                self.tokens -= cost;
-                chunk.sent_at = Some(now);
-                chunk.expires_at = Some(now + self.rto);
-                self.in_flight_bytes += len;
-                out.push(Self::make_data_frame(
-                    msg.msg_seq,
-                    msg.is_text,
-                    &msg.data,
-                    chunk,
-                ));
-                if out.len() >= max_frames {
-                    break 'fresh;
-                }
-            }
-        }
-
         out
     }
 }
@@ -808,7 +761,8 @@ mod tests {
         read_pause: Duration,
         next_read: Instant,
         received: Vec<WirePacket>,
-        data_frames: usize,
+        /// Payload bytes put on the link, repeats included.
+        sent_bytes: usize,
     }
 
     impl Link {
@@ -825,7 +779,7 @@ mod tests {
                 read_pause: Duration::ZERO,
                 next_read: start,
                 received: Vec::new(),
-                data_frames: 0,
+                sent_bytes: 0,
             }
         }
 
@@ -866,7 +820,9 @@ mod tests {
                 let frames = self.ends[side].1.poll_send(self.now, 8);
                 let idle = frames.is_empty();
                 for frame in frames {
-                    self.data_frames += usize::from(matches!(frame, Frame::StreamData(_)));
+                    if let Frame::StreamData(data) = &frame {
+                        self.sent_bytes += data.payload.len();
+                    }
                     if !(self.lose)(self.now - self.start, &frame) {
                         self.flying[side].push_back((self.now + self.delay, frame));
                     }
@@ -919,6 +875,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_slow_reader_gets_everything_without_busy_waiting_or_repeated_data() {
+        for read_pause_ms in [1, 7, 130] {
+            let mut link = Link::new(20, lossless);
+            link.read_pause = Duration::from_millis(read_pause_ms);
+            for _ in 0..20 {
+                link.send(CHUNK);
+                link.send(5000);
+            }
+            link.run(Duration::from_secs(8));
+            assert_eq!(link.received.len(), 40);
+            assert_eq!(
+                link.sent_bytes,
+                20 * (CHUNK + 5000),
+                "{read_pause_ms} ms between reads"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lost_window_update_does_not_stall_the_stream() {
+        let mut link = Link::new(20, |at, frame| {
+            // Everything the receiver says once its application starts reading again.
+            (900..1100).contains(&at.as_millis()) && matches!(frame, Frame::StreamAck(_))
+        });
+        link.next_read = link.start + Duration::from_secs(1);
+        for _ in 0..12 {
+            link.send(CHUNK);
+        }
+        link.run(Duration::from_secs(2));
+        assert_eq!(link.received.len(), 12);
+    }
+
     fn lossless(_: Duration, _: &Frame) -> bool {
         false
     }
@@ -954,13 +943,13 @@ mod tests {
         link.run(Duration::from_secs(2));
         link.delay = Duration::from_millis(250);
         link.run(Duration::from_secs(5));
-        let sent = link.data_frames;
+        let sent = link.sent_bytes;
         let goodput = link.goodput(Duration::from_secs(10));
         let limit = window_rate(link.keep_unacked, 500);
         assert!(goodput > limit * 0.8, "{goodput:.2} of {limit:.2} Mbit/s");
-        let sent = ((link.data_frames - sent) * MAX_STREAM_PAYLOAD) as f64 * 8e-7;
+        let sent = (link.sent_bytes - sent) as f64 * 8e-7;
         assert!(
-            sent < goodput * 1.2,
+            sent < goodput * 1.1,
             "sent {sent:.2} for {goodput:.2} Mbit/s"
         );
     }
@@ -973,9 +962,8 @@ mod tests {
             let goodput = link.goodput(Duration::from_secs(20));
             let limit = window_rate(link.keep_unacked, rtt_ms);
             let delivered: usize = link.received.iter().map(|p| p.data.len()).sum();
-            // Framing 16 KiB messages costs 5.5%, repairing the losses 0.5% more.
-            let sent = (link.data_frames * MAX_STREAM_PAYLOAD) as f64 / delivered as f64;
-            assert!(sent < 1.08, "{rtt_ms} ms: sent {sent:.3} bytes per byte");
+            let sent = link.sent_bytes as f64 / delivered as f64;
+            assert!(sent < 1.02, "{rtt_ms} ms: sent {sent:.3} bytes per byte");
             assert!(
                 goodput > limit * 0.5,
                 "{rtt_ms} ms: {goodput:.1} of {limit:.1} Mbit/s"
