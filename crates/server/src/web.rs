@@ -1,59 +1,37 @@
 use super::App;
 use axum::{Router, http::header, routing::get};
 
-macro_rules! asset {
-    ($path:literal,$type:literal) => {
-        get(|| async {
-            (
-                [(header::CONTENT_TYPE, $type)],
-                include_str!(concat!("../../../web/", $path)),
-            )
-        })
-    };
-}
+const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const SVG: &str = "image/svg+xml";
+const PNG: &str = "image/png";
 
-macro_rules! binary_asset {
-    ($path:literal,$type:literal) => {
-        get(|| async {
+macro_rules! assets {
+    ($($route:literal => $file:literal, $content_type:expr;)*) => {
+        Router::new()$(.route($route, get(|| async {
             (
-                [(header::CONTENT_TYPE, $type)],
-                include_bytes!(concat!("../../../web/", $path)).as_slice(),
+                [(header::CONTENT_TYPE, $content_type)],
+                include_bytes!(concat!("../../../web/", $file)).as_slice(),
             )
-        })
+        })))*
     };
 }
 
 pub(super) fn routes() -> Router<App> {
-    Router::new()
-        .route(
-            "/workbench.js",
-            asset!("workbench.js", "text/javascript; charset=utf-8"),
-        )
-        .route(
-            "/input_channel.js",
-            asset!("input_channel.js", "text/javascript; charset=utf-8"),
-        )
-        .route(
-            "/transfer_protocol.js",
-            asset!("transfer_protocol.js", "text/javascript; charset=utf-8"),
-        )
-        .route(
-            "/transfer.js",
-            asset!("transfer.js", "text/javascript; charset=utf-8"),
-        )
-        .route(
-            "/session.js",
-            asset!("session.js", "text/javascript; charset=utf-8"),
-        )
-        .route("/", asset!("index.html", "text/html; charset=utf-8"))
-        .route(
-            "/app.js",
-            asset!("app.js", "text/javascript; charset=utf-8"),
-        )
-        .route("/style.css", asset!("style.css", "text/css; charset=utf-8"))
-        .route("/logo.png", binary_asset!("logo.png", "image/png"))
-        .route("/logo.svg", asset!("logo.svg", "image/svg+xml"))
-        .route("/desks.svg", asset!("desks.svg", "image/svg+xml"))
+    assets! {
+        "/" => "index.html", HTML;
+        "/style.css" => "style.css", CSS;
+        "/app.js" => "app.js", JS;
+        "/workbench.js" => "workbench.js", JS;
+        "/session.js" => "session.js", JS;
+        "/input_channel.js" => "input_channel.js", JS;
+        "/transfer.js" => "transfer.js", JS;
+        "/transfer_protocol.js" => "transfer_protocol.js", JS;
+        "/logo.png" => "logo.png", PNG;
+        "/logo.svg" => "logo.svg", SVG;
+        "/desks.svg" => "desks.svg", SVG;
+    }
 }
 
 #[cfg(test)]
@@ -63,23 +41,39 @@ mod tests {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn serves_png_logo_asset_with_image_png_content_type() {
+    async fn every_file_in_web_is_served_unchanged_with_its_content_type() {
         let dir = tempfile::tempdir().unwrap();
         let app = crate::router(Config::local(&dir.path().join("db"))).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
 
-        let resp = reqwest::get(format!("http://{addr}/logo.png"))
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(
-            resp.headers().get(header::CONTENT_TYPE).unwrap(),
-            "image/png"
-        );
-        let bytes = resp.bytes().await.unwrap();
-        assert_eq!(bytes.as_ref(), include_bytes!("../../../web/logo.png"));
+        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web")).unwrap() {
+            let file = entry.unwrap().path();
+            let name = file.file_name().unwrap().to_str().unwrap();
+            let content_type = match file.extension().and_then(|ext| ext.to_str()) {
+                Some("html") => "text/html; charset=utf-8",
+                Some("js") => "text/javascript; charset=utf-8",
+                Some("css") => "text/css; charset=utf-8",
+                Some("svg") => "image/svg+xml",
+                Some("png") => "image/png",
+                _ => panic!("web/{name} is not a servable asset"),
+            };
+            let route = if name == "index.html" { "" } else { name };
+            let resp = reqwest::get(format!("http://{addr}/{route}"))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "web/{name} has no route");
+            assert_eq!(
+                resp.headers()[header::CONTENT_TYPE],
+                content_type,
+                "web/{name}"
+            );
+            assert!(
+                resp.bytes().await.unwrap() == std::fs::read(&file).unwrap(),
+                "web/{name} is served with different content"
+            );
+        }
         server.abort();
     }
 }
