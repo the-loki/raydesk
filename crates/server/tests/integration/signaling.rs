@@ -1,8 +1,18 @@
-use crate::common::{Server, receive, send};
-use raydesk_server::{Config, ManualClock, router};
+use crate::common::{
+    Server,
+    native::{build_native_forward, build_native_register},
+    receive, send,
+    stun::tcp_allocate,
+};
+use raydesk_server::{
+    Config, ManualClock,
+    relay::{NATIVE_OP_REG_ACK, RelayRole, TurnCredential},
+    router,
+};
 use reqwest::{StatusCode, header};
 use serde_json::{Value, json};
 use std::path::Path;
+use tokio::{io::AsyncReadExt, net::TcpStream};
 
 #[tokio::test]
 async fn signaling_requires_membership_host_consent_and_an_active_login() {
@@ -325,91 +335,26 @@ async fn relay_only_sessions_get_distinct_short_lived_credentials_after_approval
         .unwrap()
         .parse()
         .unwrap();
-    {
-        use hmac::{Hmac, Mac};
-        use md5::{Digest as _, Md5};
-        use sha1::Sha1;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut tcp = TcpStream::connect(relay_addr).await.unwrap();
+    let viewer_cred = TurnCredential {
+        username: c_turn["username"].as_str().unwrap().into(),
+        password: c_turn["credential"].as_str().unwrap().into(),
+    };
+    tcp_allocate(&mut tcp, &viewer_cred).await;
 
-        let mut tcp = tokio::net::TcpStream::connect(relay_addr).await.unwrap();
-        let req1 = {
-            let mut b = vec![
-                0x00, 0x03, 0x00, 0x08, 0x21, 0x12, 0xA4, 0x42, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            ];
-            b.extend_from_slice(&[0x00, 0x19, 0x00, 0x04, 17, 0, 0, 0]);
-            b
-        };
-        tcp.write_all(&req1).await.unwrap();
-        let mut h = [0u8; 4];
-        tcp.read_exact(&mut h).await.unwrap();
-        let len = u16::from_be_bytes([h[2], h[3]]) as usize;
-        let mut resp1 = vec![0u8; 20 + len];
-        resp1[..4].copy_from_slice(&h);
-        tcp.read_exact(&mut resp1[4..]).await.unwrap();
-        assert_eq!(u16::from_be_bytes([resp1[0], resp1[1]]), 0x0113);
-
-        // Extract REALM and NONCE from 401 response.
-        let mut off = 20;
-        let mut realm = Vec::new();
-        let mut nonce = Vec::new();
-        while off + 4 <= resp1.len() {
-            let k = u16::from_be_bytes([resp1[off], resp1[off + 1]]);
-            let l = u16::from_be_bytes([resp1[off + 2], resp1[off + 3]]) as usize;
-            if k == 0x0014 {
-                realm = resp1[off + 4..off + 4 + l].to_vec();
-            } else if k == 0x0015 {
-                nonce = resp1[off + 4..off + 4 + l].to_vec();
-            }
-            off += 4 + ((l + 3) & !3);
-        }
-        let user = c_turn["username"].as_str().unwrap();
-        let pass = c_turn["credential"].as_str().unwrap();
-        let mut req2 = vec![
-            0x00, 0x03, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-        ];
-        let push_attr = |buf: &mut Vec<u8>, kind: u16, val: &[u8]| {
-            buf.extend_from_slice(&kind.to_be_bytes());
-            buf.extend_from_slice(&(val.len() as u16).to_be_bytes());
-            buf.extend_from_slice(val);
-            let pad = (4 - (val.len() & 3)) & 3;
-            buf.extend(std::iter::repeat_n(0u8, pad));
-        };
-        push_attr(&mut req2, 0x0019, &[17, 0, 0, 0]);
-        push_attr(&mut req2, 0x0006, user.as_bytes());
-        push_attr(&mut req2, 0x0014, &realm);
-        push_attr(&mut req2, 0x0015, &nonce);
-        let adj = ((req2.len() - 20) + 24) as u16;
-        req2[2..4].copy_from_slice(&adj.to_be_bytes());
-        let ha1: [u8; 16] = Md5::digest(format!(
-            "{user}:{}:{pass}",
-            std::str::from_utf8(&realm).unwrap()
-        ))
-        .into();
-        let mut mac = Hmac::<Sha1>::new_from_slice(&ha1).unwrap();
-        mac.update(&req2);
-        push_attr(&mut req2, 0x0008, &mac.finalize().into_bytes());
-        tcp.write_all(&req2).await.unwrap();
-        tcp.read_exact(&mut h).await.unwrap();
-        let len = u16::from_be_bytes([h[2], h[3]]) as usize;
-        let mut resp2 = vec![0u8; 20 + len];
-        resp2[..4].copy_from_slice(&h);
-        tcp.read_exact(&mut resp2[4..]).await.unwrap();
-        assert_eq!(u16::from_be_bytes([resp2[0], resp2[1]]), 0x0103);
-
-        // Logging out immediately drops the control session AND closes the live TCP TURN socket!
-        assert!(
-            s.post("/api/logout", &cookie, json!({}))
-                .await
-                .status()
-                .is_success()
-        );
-        let mut eof = [0u8; 1];
-        let n = tokio::time::timeout(std::time::Duration::from_millis(300), tcp.read(&mut eof))
+    // Logging out immediately drops the control session AND closes the live TCP TURN socket!
+    assert!(
+        s.post("/api/logout", &cookie, json!({}))
             .await
-            .expect("logout must immediately close active TCP TURN connection")
-            .unwrap();
-        assert_eq!(n, 0);
-    }
+            .status()
+            .is_success()
+    );
+    let mut eof = [0u8; 1];
+    let n = tokio::time::timeout(std::time::Duration::from_millis(300), tcp.read(&mut eof))
+        .await
+        .expect("logout must immediately close active TCP TURN connection")
+        .unwrap();
+    assert_eq!(n, 0);
 
     // Non-relay-only mode advertises STUN (no credentials) + TURN (distinct credentials).
     let mut mixed = Config::local(Path::new(":memory:"));
@@ -448,9 +393,6 @@ async fn relay_only_sessions_get_distinct_short_lived_credentials_after_approval
 #[tokio::test]
 async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_on_member_removal() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use raydesk_server::relay::{
-        NATIVE_MAGIC, NATIVE_OP_FORWARD, NATIVE_OP_REG_ACK, NATIVE_OP_REGISTER, RelayRole,
-    };
     use std::time::Duration;
     use tokio::net::UdpSocket;
 
@@ -544,16 +486,12 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
 
     let h_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let v_udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let reg = |role: RelayRole, tok: &[u8; 32]| {
-        let mut p = vec![NATIVE_MAGIC, NATIVE_OP_REGISTER, 0, 49];
-        p.extend_from_slice(&sid);
-        p.push(role as u8);
-        p.extend_from_slice(tok);
-        p
-    };
     let mut buf = [0u8; 256];
     h_udp
-        .send_to(&reg(RelayRole::Host, &h_tok), relay_addr)
+        .send_to(
+            &build_native_register(&sid, RelayRole::Host, &h_tok),
+            relay_addr,
+        )
         .await
         .unwrap();
     let (n, _) = tokio::time::timeout(Duration::from_secs(2), h_udp.recv_from(&mut buf))
@@ -562,7 +500,10 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
         .unwrap();
     assert_eq!((n, buf[1], buf[20]), (21, NATIVE_OP_REG_ACK, 0));
     v_udp
-        .send_to(&reg(RelayRole::Viewer, &v_tok), relay_addr)
+        .send_to(
+            &build_native_register(&sid, RelayRole::Viewer, &v_tok),
+            relay_addr,
+        )
         .await
         .unwrap();
     let (n, _) = tokio::time::timeout(Duration::from_secs(2), v_udp.recv_from(&mut buf))
@@ -571,10 +512,7 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
         .unwrap();
     assert_eq!((n, buf[1], buf[20]), (21, NATIVE_OP_REG_ACK, 0));
 
-    let mut fwd = vec![NATIVE_MAGIC, NATIVE_OP_FORWARD, 0, 21];
-    fwd.extend_from_slice(&sid);
-    fwd.push(RelayRole::Host as u8);
-    fwd.extend_from_slice(b"ping");
+    let fwd = build_native_forward(&sid, RelayRole::Host, b"ping");
     h_udp.send_to(&fwd, relay_addr).await.unwrap();
     let (n, _) = tokio::time::timeout(Duration::from_secs(2), v_udp.recv_from(&mut buf))
         .await
@@ -600,7 +538,10 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
 
     // Re-registering or forwarding on the revoked native ticket must fail immediately.
     h_udp
-        .send_to(&reg(RelayRole::Host, &h_tok), relay_addr)
+        .send_to(
+            &build_native_register(&sid, RelayRole::Host, &h_tok),
+            relay_addr,
+        )
         .await
         .unwrap();
     let (n, _) = tokio::time::timeout(Duration::from_secs(2), h_udp.recv_from(&mut buf))

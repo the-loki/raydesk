@@ -66,37 +66,7 @@ async fn turn_udp_and_tcp_forward_send_data_and_padded_channel_data_between_pair
     );
 
     let mut viewer_tcp = TcpStream::connect(relay).await.unwrap();
-    let challenge = tcp_exchange(
-        &mut viewer_tcp,
-        &build_stun(
-            ALLOCATE_REQUEST,
-            [3u8; 12],
-            &[(ATTR_REQUESTED_TRANSPORT, vec![17, 0, 0, 0])],
-            None,
-            true,
-        ),
-    )
-    .await;
-    assert_eq!(challenge.error_code(), Some(401));
-    let v_realm = std::str::from_utf8(challenge.attr(ATTR_REALM).unwrap())
-        .unwrap()
-        .to_owned();
-    let v_nonce = std::str::from_utf8(challenge.attr(ATTR_NONCE).unwrap())
-        .unwrap()
-        .to_owned();
-    let v_alloc = tcp_exchange(
-        &mut viewer_tcp,
-        &build_stun(
-            ALLOCATE_REQUEST,
-            [4u8; 12],
-            &[(ATTR_REQUESTED_TRANSPORT, vec![17, 0, 0, 0])],
-            Some((&ticket.viewer, &v_realm, &v_nonce)),
-            true,
-        ),
-    )
-    .await;
-    assert_eq!(v_alloc.msg_type, ALLOCATE_SUCCESS);
-    let viewer_relayed = v_alloc.xor_addr(ATTR_XOR_RELAYED_ADDRESS).unwrap();
+    let (viewer_relayed, v_realm, v_nonce) = tcp_allocate(&mut viewer_tcp, &ticket.viewer).await;
     assert_ne!(host_relayed, viewer_relayed);
 
     // Both create permissions for each other.
@@ -414,35 +384,7 @@ async fn dropping_session_guard_immediately_revokes_turn_credentials_and_closes_
     let (host_relayed, h_realm, h_nonce) = udp_allocate(&host_udp, relay, &ticket.host).await;
 
     let mut viewer_tcp = TcpStream::connect(relay).await.unwrap();
-    let challenge = tcp_exchange(
-        &mut viewer_tcp,
-        &build_stun(
-            ALLOCATE_REQUEST,
-            [60u8; 12],
-            &[(ATTR_REQUESTED_TRANSPORT, vec![17, 0, 0, 0])],
-            None,
-            true,
-        ),
-    )
-    .await;
-    let v_realm = std::str::from_utf8(challenge.attr(ATTR_REALM).unwrap())
-        .unwrap()
-        .to_owned();
-    let v_nonce = std::str::from_utf8(challenge.attr(ATTR_NONCE).unwrap())
-        .unwrap()
-        .to_owned();
-    let v_alloc = tcp_exchange(
-        &mut viewer_tcp,
-        &build_stun(
-            ALLOCATE_REQUEST,
-            [61u8; 12],
-            &[(ATTR_REQUESTED_TRANSPORT, vec![17, 0, 0, 0])],
-            Some((&ticket.viewer, &v_realm, &v_nonce)),
-            true,
-        ),
-    )
-    .await;
-    assert_eq!(v_alloc.msg_type, ALLOCATE_SUCCESS);
+    tcp_allocate(&mut viewer_tcp, &ticket.viewer).await;
     assert_eq!(hub.allocation_count(), 2);
     assert_eq!(hub.session_count(), 1);
 

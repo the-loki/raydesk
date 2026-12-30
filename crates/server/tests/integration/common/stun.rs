@@ -225,11 +225,21 @@ pub async fn tcp_exchange(stream: &mut TcpStream, req: &[u8]) -> StunPacket {
     parse_stun(&tcp_read_turn_frame(stream).await)
 }
 
-pub async fn udp_allocate(
-    sock: &UdpSocket,
-    relay: SocketAddr,
+type Allocated = (SocketAddr, String, String);
+
+/// Allocates after answering the relay's challenge. Returns the relayed address, realm and nonce.
+pub async fn udp_allocate(sock: &UdpSocket, relay: SocketAddr, cred: &TurnCredential) -> Allocated {
+    allocate(cred, async |req| udp_exchange(sock, relay, &req).await).await
+}
+
+pub async fn tcp_allocate(stream: &mut TcpStream, cred: &TurnCredential) -> Allocated {
+    allocate(cred, async |req| tcp_exchange(stream, &req).await).await
+}
+
+async fn allocate(
     cred: &TurnCredential,
-) -> (SocketAddr, String, String) {
+    mut exchange: impl AsyncFnMut(Vec<u8>) -> StunPacket,
+) -> Allocated {
     let tx1 = [1u8; 12];
     let req1 = build_stun(
         ALLOCATE_REQUEST,
@@ -238,7 +248,7 @@ pub async fn udp_allocate(
         None,
         true,
     );
-    let resp1 = udp_exchange(sock, relay, &req1).await;
+    let resp1 = exchange(req1).await;
     assert_eq!(resp1.msg_type, ALLOCATE_ERROR);
     assert_eq!(resp1.error_code(), Some(401));
     assert!(resp1.verify_fingerprint());
@@ -257,7 +267,7 @@ pub async fn udp_allocate(
         Some((cred, &realm, &nonce)),
         true,
     );
-    let resp2 = udp_exchange(sock, relay, &req2).await;
+    let resp2 = exchange(req2).await;
     assert_eq!(resp2.msg_type, ALLOCATE_SUCCESS);
     assert!(resp2.verify_fingerprint());
     let relayed = resp2.xor_addr(ATTR_XOR_RELAYED_ADDRESS).unwrap();
