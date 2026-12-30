@@ -1,0 +1,308 @@
+use crate::common::Server;
+use raydesk_server::{Config, ManualClock};
+use reqwest::{StatusCode, header};
+use serde_json::{Value, json};
+use std::path::Path;
+use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn registration_creates_a_private_organization_and_requires_a_session() {
+    let server = Server::start(Path::new(":memory:")).await;
+    assert_eq!(
+        server.get("/api/me", "").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let cookie = server.register("alice").await;
+    let profile = server.me(&cookie).await;
+    assert_eq!(profile["name"], "alice");
+    assert_eq!(profile["orgs"][0]["role"], "owner");
+    assert_eq!(profile["orgs"][0]["devices"], json!([]));
+}
+
+#[tokio::test]
+async fn saved_account_survives_restart_and_logout_invalidates_only_that_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("accounts.db");
+    let server = Server::start(&db).await;
+    let first = server.register("alice").await;
+    let server = Server::start(&db).await;
+    let invalid = server
+        .post("/api/login", "", json!({"name":"alice","password":"wrong"}))
+        .await;
+    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
+    let login = server
+        .post(
+            "/api/login",
+            "",
+            json!({"name":"alice","password":"test-passphrase-long"}),
+        )
+        .await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let second = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert_ne!(first, second);
+    assert_eq!(server.me(second).await, server.me(&first).await);
+    assert!(
+        server
+            .post("/api/logout", second, json!({}))
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        server.get("/api/me", second).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(server.me(&first).await["name"], "alice");
+}
+
+#[tokio::test]
+async fn changing_password_preserves_the_profile_and_signs_out_all_own_sessions() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let account = s.register("alice").await;
+    let other = s.register("bruce").await;
+    let before = s.me(&account).await;
+    let old = "test-passphrase-long";
+    let new = "  another passphrase with spaces ";
+    let login = |password| {
+        s.post(
+            "/api/login",
+            "",
+            json!({"name":"alice","password":password}),
+        )
+    };
+    let second = login(old).await;
+    let second = second.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let change = |current, next| json!({"currentPassword":current,"newPassword":next});
+    for (cookie, current, next, status) in [
+        ("", old, new, StatusCode::UNAUTHORIZED),
+        (
+            account.as_str(),
+            "wrong password",
+            new,
+            StatusCode::FORBIDDEN,
+        ),
+        (&account, old, "short", StatusCode::BAD_REQUEST),
+        (&account, old, old, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            s.post("/api/password", cookie, change(current, next))
+                .await
+                .status(),
+            status
+        );
+    }
+    assert_eq!(s.me(second).await, before);
+    let changed = s.post("/api/password", &account, change(old, new)).await;
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    assert!(
+        changed.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    for cookie in [account.as_str(), second] {
+        assert_eq!(
+            s.get("/api/me", cookie).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(s.me(&other).await["name"], "bruce");
+    assert_eq!(login(old).await.status(), StatusCode::UNAUTHORIZED);
+    let fresh = login(new).await;
+    assert_eq!(fresh.status(), StatusCode::OK);
+    assert_eq!(
+        s.me(fresh.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap())
+            .await,
+        before
+    );
+}
+
+#[tokio::test]
+async fn browser_can_bootstrap_without_spurious_login_errors() {
+    let server = Server::start(Path::new(":memory:")).await;
+    assert_eq!(
+        server.get("/api/session", "").await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let cookie = server.register("alice").await;
+    let data: Value = server
+        .get("/api/session", &cookie)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(data, server.me(&cookie).await);
+    server.post("/api/logout", &cookie, json!({})).await;
+    assert_eq!(
+        server.get("/api/session", &cookie).await.status(),
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn registration_can_require_an_invitation_and_login_attempts_are_bounded() {
+    let mut config = Config::local(Path::new(":memory:"));
+    config.signup_key = Some("test-registration".into());
+    let s = Server::configured(config).await;
+    let mut input = json!({"name":"alice","password":"test-passphrase-long"});
+    assert_eq!(
+        s.post("/api/register", "", input.clone()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    input["signupKey"] = json!("test-registration");
+    assert_eq!(
+        s.post("/api/register", "", input).await.status(),
+        StatusCode::OK
+    );
+    for _ in 0..8 {
+        assert_eq!(
+            s.post(
+                "/api/login",
+                "",
+                json!({"name":"missing","password":"wrong"})
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name":"Missing","password":"wrong"})
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn login_rate_limit_recovers_after_sixty_seconds() {
+    let clock = ManualClock::new(1_700_000_000);
+    let s =
+        Server::configured(Config::local(Path::new(":memory:")).with_clock(clock.clone())).await;
+    s.register("alice").await;
+    clock.advance(60);
+
+    for _ in 0..8 {
+        assert_eq!(
+            s.post(
+                "/api/login",
+                "",
+                json!({"name": "alice", "password": "wrong-passphrase-1"}),
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    clock.advance(59);
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    clock.advance(1);
+    assert_eq!(
+        s.post(
+            "/api/login",
+            "",
+            json!({"name": "alice", "password": "test-passphrase-long"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn cross_origin_requests_cannot_use_a_local_session() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let cookie = s.register("alice").await;
+    let url = format!("{}/api/orgs/1/pairings", s.url);
+    let res = s
+        .client
+        .post(&url)
+        .header(header::COOKIE, &cookie)
+        .header(header::ORIGIN, "https://other.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = s
+        .client
+        .post(&url)
+        .header(header::COOKIE, &cookie)
+        .header(header::HOST, "other.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let res = s
+        .client
+        .get(format!("{}/api/me", s.url))
+        .header(header::COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+}
+
+#[tokio::test]
+async fn server_program_serves_the_control_api_on_loopback() {
+    let free = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_raydesk-server"))
+        .env("RAYDESK_LISTEN", free.to_string())
+        .env("RAYDESK_DB", ":memory:")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut status = None;
+    for _ in 0..50 {
+        if let Ok(r) = reqwest::get(format!("http://{free}/api/me")).await {
+            status = Some(r.status());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    process.kill().await.unwrap();
+    assert_eq!(status, Some(StatusCode::UNAUTHORIZED));
+}
