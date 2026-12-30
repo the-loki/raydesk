@@ -36,7 +36,7 @@ inspect_packages() {
     clamscan --database=/cache/clamav --recursive --infected --stdout --alert-exceeds-max=yes \
         --max-filesize=1000M --max-scansize=2000M --max-scantime=900000 --max-files=100000 \
         /tmp/work /packages >/tmp/scan.log 2>&1 || true
-    grep -E '^(Known viruses|Scanned files|Infected files)' /tmp/scan.log || true
+    sed -nE '/^(Known viruses|Scanned files):/p; s/^Infected files: .*/&, including the test string/p' /tmp/scan.log
     if ! grep -q '^/tmp/work/canary/eicar.txt: .* FOUND$' /tmp/scan.log || ! grep -q '^Scanned files' /tmp/scan.log; then
         echo "FINDING the scanner did not detect the test string"
         failed=1
