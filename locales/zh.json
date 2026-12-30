@@ -398,7 +398,7 @@
       "host": "主机名无效",
       "attempts": "尝试次数过多，请稍后再试",
       "request": "服务请求失败",
-      "address": "请输入 HTTPS 服务地址，HTTP 仅限本机",
+      "address": "请输入以 http:// 或 https:// 开头的服务地址，不带路径",
       "no_session": "服务未返回登录凭据",
       "bad_session": "登录凭据无效",
       "no_response": "服务器没有响应，请检查网络",

@@ -110,7 +110,6 @@ async fn checked(response: Response) -> Result<Response> {
 impl Server {
     pub fn new(origin: &str) -> Result<Self> {
         let url = Url::parse(origin.trim())?;
-        let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         ensure!(
             url.path() == "/"
                 && url.query().is_none()
@@ -118,7 +117,7 @@ impl Server {
                 && url.username().is_empty()
                 && url.password().is_none()
                 && url.host().is_some()
-                && (url.scheme() == "https" || local && url.scheme() == "http"),
+                && matches!(url.scheme(), "http" | "https"),
             t!("error.server.address")
         );
         let client = Client::builder()

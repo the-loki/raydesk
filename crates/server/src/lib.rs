@@ -26,7 +26,7 @@ use raydesk_shared::{
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -123,11 +123,10 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
     if let Some(origin) = &config.origin {
         let value: axum::http::Uri = origin.parse()?;
         anyhow::ensure!(
-            value.scheme_str() == Some("https")
-                && value.authority().is_some()
-                && origin == &format!("https://{}", value.authority().unwrap())
+            matches!(value.scheme_str(), Some("http" | "https"))
+                && origin.split("://").nth(1) == value.authority().map(|v| v.as_str())
                 && !origin.contains('@'),
-            "RAYDESK_ORIGIN must be https://host[:port] without a trailing slash"
+            "RAYDESK_ORIGIN must be http://host[:port] or https://host[:port] without a trailing slash"
         );
     }
     if let Some(public_ip) = &config.public_ip {
@@ -520,6 +519,7 @@ async fn boundary(
     next: axum::middleware::Next,
 ) -> Result<Response> {
     use axum::http::{HeaderValue, uri::Authority};
+    let is_ip = |v: &str| v.trim_matches(['[', ']']).parse::<IpAddr>().is_ok();
     let blocked = Error(StatusCode::FORBIDDEN, "error.server.origin");
     let host = req
         .headers()
@@ -528,10 +528,9 @@ async fn boundary(
         .and_then(|v| v.parse::<Authority>().ok())
         .ok_or(Error(StatusCode::FORBIDDEN, "error.server.host"))?;
     let expected = match &origin {
-        Some(public) if public == &format!("https://{host}") => public.clone(),
-        None if matches!(host.host(), "127.0.0.1" | "[::1]" | "localhost") => {
-            format!("http://{host}")
-        }
+        Some(public) if public.split("://").nth(1) == Some(host.as_str()) => public.clone(),
+        // Another site can point its own name at this server, but not an IP address.
+        None if host.host() == "localhost" || is_ip(host.host()) => format!("http://{host}"),
         _ => return Err(blocked),
     };
     if req
@@ -543,7 +542,7 @@ async fn boundary(
     }
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
-    if origin.is_some()
+    if expected.starts_with("https:")
         && let Some(cookie) = headers.get_mut(header::SET_COOKIE)
     {
         let secure = format!("{}; Secure", cookie.to_str().map_err(|_| INTERNAL)?);

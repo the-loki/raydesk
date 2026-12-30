@@ -19,10 +19,26 @@ async fn configured(config: Config) -> Server {
     Server::new(&url).unwrap()
 }
 
+#[test]
+fn a_server_address_is_plain_http_or_https_without_a_path_or_account() {
+    for address in [
+        "http://192.0.2.7:9120",
+        "http://desk.example",
+        "https://desk.example",
+    ] {
+        assert!(Server::new(address).is_ok(), "{address}");
+    }
+    for address in [
+        "ftp://desk.example",
+        "http://desk.example/path",
+        "https://alice@example.com",
+    ] {
+        assert!(Server::new(address).is_err(), "{address}");
+    }
+}
+
 #[tokio::test]
 async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
-    assert!(Server::new("http://remote.example").is_err());
-    assert!(Server::new("https://alice@example.com").is_err());
     let s = server().await;
     let user = s
         .register("alice", "test-passphrase-long", "")

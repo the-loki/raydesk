@@ -1,5 +1,5 @@
 use crate::common::Server;
-use raydesk_server::{Config, ManualClock};
+use raydesk_server::{Config, ManualClock, router};
 use reqwest::{StatusCode, header};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -365,28 +365,94 @@ async fn cross_origin_requests_cannot_use_a_local_session() {
 }
 
 #[tokio::test]
-async fn server_program_serves_the_control_api_on_loopback() {
-    let free = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_raydesk-server"))
-        .env("RAYDESK_LISTEN", free.to_string())
-        .env("RAYDESK_DB", ":memory:")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut status = None;
-    for _ in 0..50 {
-        if let Ok(r) = reqwest::get(format!("http://{free}/api/me")).await {
-            status = Some(r.status());
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+async fn without_a_public_address_any_ip_address_is_served_and_foreign_names_are_not() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let visit = async |host: &str, origin: &str| {
+        s.client
+            .get(&s.url)
+            .header(header::HOST, host)
+            .header(header::ORIGIN, origin)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    for host in ["192.0.2.7:9120", "[2001:db8::7]:9120", "localhost:9120"] {
+        assert_eq!(visit(host, &format!("http://{host}")).await, StatusCode::OK);
+        assert_eq!(
+            visit(host, "http://other.example").await,
+            StatusCode::FORBIDDEN
+        );
     }
-    process.kill().await.unwrap();
-    assert_eq!(status, Some(StatusCode::UNAUTHORIZED));
+    for host in ["other.example:9120", "192.0.2.7.other.example"] {
+        assert_eq!(
+            visit(host, &format!("http://{host}")).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_public_address_may_be_plain_http_and_only_https_marks_cookies_secure() {
+    for (scheme, other, secure) in [("http", "https", false), ("https", "http", true)] {
+        let mut config = Config::local(Path::new(":memory:"));
+        config.origin = Some(format!("{scheme}://desk.example:9120"));
+        let s = Server::configured(config).await;
+        let register = async |host: &str, origin: String| {
+            s.client
+                .post(format!("{}/api/register", s.url))
+                .header(header::HOST, host)
+                .header(header::ORIGIN, origin)
+                .json(&json!({"name": "alice", "password": "test-passphrase-long"}))
+                .send()
+                .await
+                .unwrap()
+        };
+        for (host, origin) in [
+            ("desk.example:9120", format!("{other}://desk.example:9120")),
+            ("192.0.2.7:9120", format!("{scheme}://192.0.2.7:9120")),
+        ] {
+            let refused = register(host, origin).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        }
+        let accepted = register("desk.example:9120", format!("{scheme}://desk.example:9120")).await;
+        assert_eq!(accepted.status(), StatusCode::OK);
+        let cookie = accepted.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert_eq!(cookie.contains("; Secure"), secure, "{scheme}");
+    }
+    for wrong in ["ftp://desk.example", "http://desk.example/", "desk.example"] {
+        let mut config = Config::local(Path::new(":memory:"));
+        config.origin = Some(wrong.into());
+        assert!(router(config).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test]
+async fn server_program_serves_the_control_api_on_loopback_and_to_other_computers() {
+    for listen in ["127.0.0.1", "0.0.0.0"] {
+        let port = TcpListener::bind((listen, 0))
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut process = tokio::process::Command::new(env!("CARGO_BIN_EXE_raydesk-server"))
+            .env("RAYDESK_LISTEN", format!("{listen}:{port}"))
+            .env("RAYDESK_DB", ":memory:")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut status = None;
+        for _ in 0..50 {
+            if let Ok(r) = reqwest::get(format!("http://127.0.0.1:{port}/api/me")).await {
+                status = Some(r.status());
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        process.kill().await.unwrap();
+        assert_eq!(status, Some(StatusCode::UNAUTHORIZED), "{listen}");
+    }
 }
 
 #[tokio::test]
