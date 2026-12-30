@@ -27,4 +27,9 @@ for binary in raydesk raydesk-host; do
         echo "Unexpected MinGW runtime or NVIDIA driver dependency in $path" >&2
         exit 1
     fi
+    # Older GNU ld versions mark thread-local offsets as addresses. Windows then changes them when it moves the program.
+    if x86_64-w64-mingw32-objdump -p "$path" | grep -q ' HIGHLOW$'; then
+        echo "$path contains 32-bit addresses and would crash on Windows" >&2
+        exit 1
+    fi
 done

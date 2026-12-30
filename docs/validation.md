@@ -181,7 +181,7 @@ docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} -t raydesk-win-b
 RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 ```
 
-脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 被控端支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。可选用 NVENC 编码，软件编解码使用 OpenH264。导入表检查确保启动程序无需安装 NVIDIA 驱动。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
+脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果、导入库和重定位表，未运行 Windows 版 Raydesk。旧版 GNU ld 会把线程局部变量的偏移误标为地址，Windows 随机化加载地址时会改坏它们，程序一启动就崩溃。Wine 按固定地址加载程序，发现不了这个问题，因此脚本拒绝含 32 位地址重定位的程序。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 被控端支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。可选用 NVENC 编码，软件编解码使用 OpenH264。导入表检查确保启动程序无需安装 NVIDIA 驱动。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
 
 ## OpenH264 构建
 
