@@ -1,4 +1,4 @@
-const $ = id => document.getElementById(id)
+import {$} from './dom.js'
 
 export function parseCodecName(mimeType) {
     const raw = String(mimeType || '').trim()

@@ -1,10 +1,9 @@
+import {$} from './dom.js'
 import {createInputChannel} from './input_channel.js'
 import {DEFAULT_MENU_SIZE, POPOVER_FALLBACK_SIZES, applyLayoutVars} from './session_layout.js'
 import {POPOVER_NAMES, createSessionOverlay} from './session_overlay.js'
 import {applyTelemetry, summarizeTelemetry} from './session_telemetry.js'
 import {transfers} from './transfer.js'
-
-const $ = id => document.getElementById(id)
 
 function measured(el, fallback) {
     return {

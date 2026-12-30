@@ -1,17 +1,5 @@
+import {$, icon} from './dom.js'
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
-
-const $ = id => document.getElementById(id)
-const SVG_NS = 'http://www.w3.org/2000/svg'
-
-function svgIcon(name, sizeClass = 'icon-xs') {
-    const svg = document.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('class', `icon ${sizeClass}`.trim())
-    svg.setAttribute('aria-hidden', 'true')
-    const use = document.createElementNS(SVG_NS, 'use')
-    use.setAttribute('href', '#i-' + name)
-    svg.append(use)
-    return svg
-}
 
 export function transfers(dc, on, notice, input, session, hooks = {}) {
     const view = $('session')
@@ -123,7 +111,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
                     button.className = 'inbox-dl-btn'
                     button.setAttribute('aria-label', '下载 ' + file.name)
                     button.title = '下载 ' + file.name
-                    button.append(svgIcon('download'))
+                    button.append(icon('download', 'icon-xs'))
                     button.onclick = () => protocol.download(file)
                     row.append(name, size, button)
                     return row
