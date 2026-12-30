@@ -13,7 +13,6 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-pub(crate) const BAR_HEIGHT: f32 = 0.0;
 pub(crate) const FAB_SIZE: f32 = 36.0;
 pub(crate) const FAB_RADIUS: f32 = 10.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
@@ -110,7 +109,6 @@ pub(crate) struct Viewport {
     pub height: f32,
     pub scale_factor: f32,
     pub fullscreen: bool,
-    pub window_active: bool,
 }
 
 impl Viewport {
@@ -121,12 +119,11 @@ impl Viewport {
             height: f32::from(size.height),
             scale_factor: w.scale_factor(),
             fullscreen: w.is_fullscreen(),
-            window_active: w.is_window_active(),
         }
     }
 
-    fn video_region(self) -> (f32, f32, f32) {
-        (self.width.max(1.0), self.height.max(1.0), BAR_HEIGHT)
+    fn video_region(self) -> (f32, f32) {
+        (self.width.max(1.0), self.height.max(1.0))
     }
 }
 
@@ -322,13 +319,6 @@ impl SessionCore {
         self.rtt_ms = rtt_ms;
     }
 
-    pub(crate) fn set_measured_fps(&mut self, fps: u32, rtt_ms: Option<f32>) {
-        self.fps = fps;
-        if rtt_ms.is_some() {
-            self.rtt_ms = rtt_ms;
-        }
-    }
-
     pub(crate) fn pulse_fab_dot(&mut self, now: Instant) {
         self.fab_pulse_until = Some(now + PASTE_PULSE_TTL);
     }
@@ -428,11 +418,8 @@ impl SessionCore {
         self.is_files_popover_open()
     }
 
-    pub(crate) fn on_inbox_items(&mut self, items: Vec<FileInfo>, now: Instant) {
+    pub(crate) fn on_inbox_items(&mut self, items: Vec<FileInfo>) {
         self.items = items;
-        if self.active_toast(now).is_some_and(|(t, _)| t == "处理中…") {
-            self.toast = None;
-        }
     }
 
     pub(crate) fn on_transfer_error(&mut self, err: String, now: Instant) {
@@ -661,19 +648,19 @@ impl SessionCore {
     }
 
     pub(crate) fn video_viewport_pixels(viewport: Viewport) -> (u32, u32) {
-        let (width, height, _) = viewport.video_region();
+        let (width, height) = viewport.video_region();
         let pixels = |v: f32| (v * viewport.scale_factor).round() as u32;
         (pixels(width), pixels(height))
     }
 
     pub(crate) fn canvas_area(&self, viewport: Viewport) -> CanvasArea {
-        let (width, height, top) = viewport.video_region();
+        let (width, height) = viewport.video_region();
         let (x, y) = self.dimensions;
         let ratio = (width / x.max(1) as f32).min(height / y.max(1) as f32);
         let (a, b) = (x as f32 * ratio, y as f32 * ratio);
         CanvasArea {
             x: (width - a) * 0.5,
-            y: top + (height - b) * 0.5,
+            y: (height - b) * 0.5,
             width: a,
             height: b,
         }
@@ -942,8 +929,6 @@ impl Desk {
         self.hub.clear_status();
         self.focus.focus(w, cx);
         let task = cx.spawn_in(w, async move |this, cx| {
-            let mut start = Instant::now();
-            let mut frames = 0;
             while let Some(event) = view.events.recv().await {
                 if this
                     .update_in(cx, |s, w, cx| {
@@ -967,17 +952,8 @@ impl Desk {
                                 if let Some(old) = r.image.take() {
                                     cx.drop_image(old, Some(w))
                                 }
-                                frames += 1;
-                                if presented && start.elapsed() < Duration::from_secs(1) {
+                                if presented {
                                     return;
-                                }
-                                if start.elapsed() >= Duration::from_secs(1) {
-                                    let fps = (frames as f64 / start.elapsed().as_secs_f64())
-                                        .round()
-                                        as u32;
-                                    r.core.set_measured_fps(fps, view.rtt_ms());
-                                    start = Instant::now();
-                                    frames = 0;
                                 }
                             }
                             Event::Stats {
@@ -1025,8 +1001,7 @@ impl Desk {
                                 r.schedule_wake(now, cx);
                             }
                             Event::Items(items) => {
-                                r.core.on_inbox_items(items, now);
-                                r.schedule_wake(now, cx);
+                                r.core.on_inbox_items(items);
                             }
                             Event::Error(e) => {
                                 r.core.on_transfer_error(e, now);
@@ -2679,8 +2654,7 @@ fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::{
-        BAR_HEIGHT, EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress,
-        MENU_EST_HEIGHT,
+        EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_EST_HEIGHT,
         MENU_WIDTH, PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport,
         decode_health_color, format_bytes, format_mbps, key_code, queue_uploads, rtt_health_color,
         wheel_steps,
@@ -2699,7 +2673,6 @@ mod tests {
             height: 600.0,
             scale_factor: 1.0,
             fullscreen: false,
-            window_active: true,
         }
     }
 
@@ -2709,7 +2682,6 @@ mod tests {
             height: 1080.0,
             scale_factor: 1.0,
             fullscreen: true,
-            window_active: true,
         }
     }
 
@@ -2965,7 +2937,6 @@ mod tests {
                 height: vh,
                 scale_factor: 1.0,
                 fullscreen: false,
-                window_active: true,
             };
             let (pop_w, pop_h) = core.popover_estimated_size(Some(SessionPopover::Files));
             for (fx, fy) in [
@@ -3005,7 +2976,6 @@ mod tests {
 
         // Full 800x600 zero-bar canvas centers 800x400 video at y = 100.
         let vp = windowed_viewport();
-        assert_eq!(BAR_HEIGHT, 0.0);
         assert_eq!(
             core.canvas_area(vp),
             CanvasArea {

@@ -23,8 +23,6 @@ impl AssetSource for Assets {
         }
         let bytes: &[u8] = match path {
             "logo.png" => include_bytes!("../../../web/logo.png"),
-            "logo.svg" => include_bytes!("../../../web/logo.svg"),
-            "desks.svg" => include_bytes!("../../../web/desks.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
