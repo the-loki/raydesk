@@ -186,8 +186,8 @@ pub(crate) struct Desk {
     pub(crate) user: Entity<Field>,
     pub(crate) password: Entity<Field>,
     pub(crate) signup: Entity<Field>,
-    pub(crate) dialog_fields: Vec<Entity<Field>>,
-    pub(crate) palette_query: Option<Entity<Field>>,
+    /// Inputs of the open dialog, or the query of the open palette.
+    pub(crate) overlay_fields: Vec<Entity<Field>>,
     pub(crate) hub: DesktopHub,
     pub(crate) remote: Option<Remote>,
     pub(crate) surface: surface::NativeSurface,
@@ -235,8 +235,7 @@ impl Desk {
                     let _ = this.update_in(cx, |s, w, cx| {
                         let hold = s.view_sharing || s.sharing.is_active() || s.remote.is_some();
                         if s.hub.apply_polled_profile(revision, data, hold) {
-                            s.dialog_fields.clear();
-                            s.palette_query = None;
+                            s.close_overlay();
                             s.password.read(cx).focus_handle().focus(w, cx);
                         }
                         cx.notify();
@@ -271,8 +270,7 @@ impl Desk {
                 cx,
             ),
             signup: Field::new_styled("注册码", "选填", String::new(), true, true, false, cx),
-            dialog_fields: Vec::new(),
-            palette_query: None,
+            overlay_fields: Vec::new(),
             hub: DesktopHub::new(),
             remote: None,
             surface,
@@ -328,19 +326,15 @@ impl Desk {
         if let Some(user) = self.hub.take_client_for_logout() {
             tokio::spawn(DesktopHub::revoke_session(user));
         }
-        self.signed_out("", w, cx);
+        self.close_overlay();
+        self.hub.sign_out("");
+        self.user.read(cx).focus_handle().focus(w, cx);
     }
 
-    pub(crate) fn signed_out(&mut self, message: &str, w: &mut Window, cx: &mut Context<Self>) {
-        self.hub.sign_out(message);
-        self.dialog_fields.clear();
-        self.palette_query = None;
-        let focus = if message.is_empty() {
-            &self.user
-        } else {
-            &self.password
-        };
-        focus.read(cx).focus_handle().focus(w, cx);
+    /// Closes whatever covers the hub and drops the inputs that belonged to it.
+    pub(crate) fn close_overlay(&mut self) {
+        self.hub.close_overlay();
+        self.overlay_fields.clear();
     }
 
     pub(crate) fn tab(
@@ -394,7 +388,7 @@ impl Desk {
             }
             Overlay::OrgMenu => {
                 if !e.is_held && k.key == "escape" {
-                    self.hub.close_overlay();
+                    self.close_overlay();
                     cx.notify();
                     return;
                 }

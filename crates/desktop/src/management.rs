@@ -588,29 +588,16 @@ impl<C: AccountClient> DesktopHub<C> {
                 self.select_org(org_index);
                 None
             }
-            PaletteItem::PairCurrentOrg => active_org_id.map(|id| {
-                let action = Action::Pair(id);
-                self.open_dialog(action.clone());
-                PaletteCommand::OpenDialog(action)
-            }),
-            PaletteItem::InviteCurrentOrg => active_org_id.map(|id| {
-                let action = Action::Invite(id);
-                self.open_dialog(action.clone());
-                PaletteCommand::OpenDialog(action)
-            }),
-            PaletteItem::CreateOrg => {
-                self.open_dialog(Action::Create);
-                Some(PaletteCommand::OpenDialog(Action::Create))
+            PaletteItem::PairCurrentOrg => {
+                active_org_id.map(|id| PaletteCommand::OpenDialog(Action::Pair(id)))
             }
-            PaletteItem::JoinOrg => {
-                self.open_dialog(Action::Join);
-                Some(PaletteCommand::OpenDialog(Action::Join))
+            PaletteItem::InviteCurrentOrg => {
+                active_org_id.map(|id| PaletteCommand::OpenDialog(Action::Invite(id)))
             }
+            PaletteItem::CreateOrg => Some(PaletteCommand::OpenDialog(Action::Create)),
+            PaletteItem::JoinOrg => Some(PaletteCommand::OpenDialog(Action::Join)),
             PaletteItem::OpenSharing => Some(PaletteCommand::OpenSharing),
-            PaletteItem::ChangePassword => {
-                self.open_dialog(Action::Password);
-                Some(PaletteCommand::OpenDialog(Action::Password))
-            }
+            PaletteItem::ChangePassword => Some(PaletteCommand::OpenDialog(Action::Password)),
         }
     }
 
@@ -1138,7 +1125,6 @@ impl Desk {
         if !self.hub.is_authenticated() {
             return;
         }
-        self.dialog_fields.clear();
         let query = Field::new_styled(
             "命令搜索",
             "搜索被控机、组织或命令…",
@@ -1156,27 +1142,16 @@ impl Desk {
         })
         .detach();
         query.read(cx).focus_handle().focus(w, cx);
-        self.palette_query = Some(query);
+        self.overlay_fields = vec![query];
         self.hub.open_palette();
     }
 
     pub(crate) fn close_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.palette_query = None;
-        if matches!(self.hub.overlay(), Overlay::Palette(_)) {
-            self.hub.close_overlay();
-        }
+        self.close_overlay();
         self.focus.focus(w, cx);
     }
 
-    fn sync_palette_field(&mut self, cx: &App) {
-        if let Some(field) = &self.palette_query {
-            let val = field.read(cx).value.clone();
-            self.hub.set_palette_query(val);
-        }
-    }
-
     pub(super) fn palette_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
-        self.sync_palette_field(cx);
         match k.key.as_str() {
             "escape" => self.close_palette(w, cx),
             "k" if k.modifiers.control || k.modifiers.platform => self.close_palette(w, cx),
@@ -1190,27 +1165,25 @@ impl Desk {
             }
             "enter" => {
                 let cmd = self.hub.execute_palette_selection();
-                self.palette_query = None;
-                self.focus.focus(w, cx);
-                if let Some(cmd) = cmd {
-                    self.apply_palette_command(cmd, w, cx);
-                }
+                self.finish_palette(cmd, w, cx);
             }
             _ => return,
         }
         cx.notify();
     }
 
-    fn apply_palette_command(
+    fn finish_palette(
         &mut self,
-        cmd: PaletteCommand,
+        cmd: Option<PaletteCommand>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_palette(w, cx);
         match cmd {
-            PaletteCommand::Connect(device) => self.connect(device, w, cx),
-            PaletteCommand::OpenDialog(action) => self.setup_dialog_fields(action, w, cx),
-            PaletteCommand::OpenSharing => self.open_sharing(w, cx),
+            Some(PaletteCommand::Connect(device)) => self.connect(device, w, cx),
+            Some(PaletteCommand::OpenDialog(action)) => self.edit(action, w, cx),
+            Some(PaletteCommand::OpenSharing) => self.open_sharing(w, cx),
+            None => {}
         }
     }
 
@@ -1385,19 +1358,19 @@ impl Desk {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, _, cx| {
-                    s.hub.close_overlay();
+                    s.close_overlay();
                     cx.notify();
                 }),
             )
             .child(menu)
     }
 
-    pub(crate) fn render_palette(&mut self, cx: &Context<Self>) -> Stateful<Div> {
+    pub(crate) fn render_palette(&self, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
-        self.sync_palette_field(cx);
-        let (Some((entries, selected)), Some(query_field)) =
-            (self.hub.palette_view(), self.palette_query.clone())
-        else {
+        let (Some((entries, selected)), Some(query_field)) = (
+            self.hub.palette_view(),
+            self.overlay_fields.first().cloned(),
+        ) else {
             return div().id("palette-empty");
         };
 
@@ -1580,11 +1553,7 @@ impl Desk {
                     })
                     .on_click(cx.listener(move |s, _, w, cx| {
                         let cmd = s.hub.execute_palette_item(choice.clone());
-                        s.palette_query = None;
-                        s.focus.focus(w, cx);
-                        if let Some(cmd) = cmd {
-                            s.apply_palette_command(cmd, w, cx);
-                        }
+                        s.finish_palette(cmd, w, cx);
                         cx.notify();
                     }))
                     .child(row_el),
@@ -1651,11 +1620,6 @@ impl Desk {
 
     fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         self.hub.open_dialog(action.clone());
-        self.setup_dialog_fields(action, w, cx);
-    }
-
-    fn setup_dialog_fields(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
-        self.palette_query = None;
         let fields = match &action {
             Action::Password => [
                 ("当前密码", "当前密码"),
@@ -1699,7 +1663,7 @@ impl Desk {
             self.focus.focus(w, cx);
         }
         let issue = matches!(action, Action::Invite(_) | Action::Pair(_));
-        self.dialog_fields = fields;
+        self.overlay_fields = fields;
         if issue {
             self.submit(w, cx);
         }
@@ -1707,7 +1671,7 @@ impl Desk {
 
     pub(crate) fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.hub.dismiss_dialog() {
-            self.dialog_fields.clear();
+            self.close_overlay();
             self.focus.focus(w, cx);
         }
     }
@@ -1724,12 +1688,12 @@ impl Desk {
             "escape" => self.dismiss(w, cx),
             "c" if k.modifiers.control || k.modifiers.platform => self.copy_code(w, cx),
             "tab" => {
-                if !self.dialog_fields.is_empty() {
-                    let fields: Vec<_> = self.dialog_fields.iter().collect();
+                if !self.overlay_fields.is_empty() {
+                    let fields: Vec<_> = self.overlay_fields.iter().collect();
                     Self::tab(&fields, k.modifiers.shift, w, cx);
                 }
             }
-            "enter" if !self.dialog_fields.is_empty() => self.submit(w, cx),
+            "enter" if !self.overlay_fields.is_empty() => self.submit(w, cx),
             _ => return,
         }
         cx.notify();
@@ -1737,7 +1701,7 @@ impl Desk {
 
     pub(crate) fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let inputs: Vec<String> = self
-            .dialog_fields
+            .overlay_fields
             .iter()
             .map(|f| f.read(cx).value.clone())
             .collect();
@@ -1751,17 +1715,16 @@ impl Desk {
             let _ = this.update_in(cx, |s, w, cx| {
                 match s.hub.finish_submit(result) {
                     SubmitEffect::SignedOut => {
-                        s.dialog_fields.clear();
-                        s.palette_query = None;
+                        s.close_overlay();
                         s.password.read(cx).focus_handle().focus(w, cx);
                     }
                     SubmitEffect::CodeIssued => {}
                     SubmitEffect::Completed => {
-                        s.dialog_fields.clear();
+                        s.close_overlay();
                         s.focus.focus(w, cx);
                     }
                     SubmitEffect::Failed => {
-                        if let Some(input) = s.dialog_fields.first() {
+                        if let Some(input) = s.overlay_fields.first() {
                             input.read(cx).focus_handle().focus(w, cx);
                         }
                     }
@@ -1853,7 +1816,7 @@ impl Desk {
                                 )
                             })
                             .on_click(cx.listener(move |s, _, w, cx| {
-                                s.hub.close_overlay();
+                                s.close_overlay();
                                 action(s, w, cx);
                                 cx.notify();
                             })),
@@ -1892,7 +1855,7 @@ impl Desk {
                         },
                     ))
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.hub.close_overlay();
+                        s.close_overlay();
                         action(s, w, cx);
                         cx.notify();
                     }))
@@ -3058,7 +3021,7 @@ impl Desk {
             );
         }
 
-        for input in &self.dialog_fields {
+        for input in &self.overlay_fields {
             card = card.child(input.clone());
         }
 

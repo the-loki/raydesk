@@ -1278,9 +1278,7 @@ impl Desk {
         if self.hub.is_busy() {
             return;
         }
-        self.hub.close_overlay();
-        self.dialog_fields.clear();
-        self.palette_query = None;
+        self.close_overlay();
         if self.sharing.core.machine().is_none() && !self.sharing.is_active() {
             let loaded = machine_path().and_then(|path| {
                 if path.try_exists()? {

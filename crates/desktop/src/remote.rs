@@ -918,9 +918,7 @@ impl Desk {
         if self.remote.is_some() {
             return;
         }
-        self.hub.close_overlay();
-        self.dialog_fields.clear();
-        self.palette_query = None;
+        self.close_overlay();
         self.surface.ensure_attached(w);
         let mut view = viewer::connect(user, device.id, default_inbox_dir());
         Remote::size_video(&view, w);
