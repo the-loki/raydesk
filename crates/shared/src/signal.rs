@@ -124,8 +124,16 @@ fn deserialize_feedback_version<'de, D: Deserializer<'de>>(
     deserializer.deserialize_any(FeedbackVisitor)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TransportMode {
+    #[default]
+    WebRtc,
+    Native,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum SignalMessage {
     Ready,
     Request {
@@ -150,5 +158,36 @@ pub enum SignalMessage {
     },
     Candidate {
         candidate: IceCandidate,
+    },
+    StartNative {
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "relayAddr", default, skip_serializing_if = "Option::is_none")]
+        relay_addr: Option<String>,
+        #[serde(
+            rename = "relayToken",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        relay_token: Option<String>,
+        #[serde(default)]
+        relay: bool,
+    },
+    NativeOffer {
+        #[serde(rename = "publicKey")]
+        public_key: String,
+        version: u8,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidates: Vec<String>,
+    },
+    NativeAnswer {
+        #[serde(rename = "publicKey")]
+        public_key: String,
+        version: u8,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidates: Vec<String>,
+    },
+    NativeCandidate {
+        addr: String,
     },
 }

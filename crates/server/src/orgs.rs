@@ -108,15 +108,18 @@ async fn remove(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let now = app.now();
-    let db = app.db.lock().map_err(|_| INTERNAL)?;
-    owner(&db, &headers, org, now)?;
-    if db.execute(
-        "DELETE FROM members WHERE org=? AND account=? AND role='member'",
-        [org, user],
-    )? == 0
     {
-        return Err(Error(StatusCode::NOT_FOUND, "找不到可移除的成员"));
+        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        owner(&db, &headers, org, now)?;
+        if db.execute(
+            "DELETE FROM members WHERE org=? AND account=? AND role='member'",
+            [org, user],
+        )? == 0
+        {
+            return Err(Error(StatusCode::NOT_FOUND, "找不到可移除的成员"));
+        }
     }
+    app.notify_auth_changed();
     Ok(StatusCode::NO_CONTENT)
 }
 

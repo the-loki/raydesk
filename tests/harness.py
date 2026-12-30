@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import socket
 import subprocess as sp
 import sys
@@ -76,40 +75,11 @@ def network(work, relay=None):
         yield {}
         return
     ip = socket.gethostbyname(socket.gethostname())
-    secret = secrets.token_hex(32)
-    with (ART / "turn.log").open("w") as log, process(
-        "turnserver",
-        "-n",
-        "--no-cli",
-        "--no-tls",
-        "--no-dtls",
-        "--no-multicast-peers",
-        "--use-auth-secret",
-        "--realm=raydesk.test",
-        "--static-auth-secret=" + secret,
-        "-L",
-        ip,
-        "-E",
-        ip,
-        "--pidfile=" + str(Path(work) / "turn.pid"),
-        "--log-file=stdout",
-        "--relay-threads=2",
-        "--min-port=49200",
-        "--max-port=49249",
-        stdout=log,
-        stderr=sp.STDOUT,
-    ) as turn:
-        def ready():
-            assert turn.poll() is None
-            with socket.socket() as check:
-                return check.connect_ex((ip, 3478)) == 0
-
-        wait_for(ready)
-        yield {
-            "RAYDESK_ICE": f"turn:{ip}:3478?transport=udp",
-            "RAYDESK_TURN_SECRET": secret,
-            "RAYDESK_RELAY_ONLY": "1",
-        }
+    yield {
+        "RAYDESK_RELAY_LISTEN": f"{ip}:0",
+        "RAYDESK_PUBLIC_IP": ip,
+        "RAYDESK_RELAY_ONLY": "1",
+    }
 
 
 def verify_assets(url, context=None):

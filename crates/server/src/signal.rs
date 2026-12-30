@@ -1,9 +1,10 @@
 use super::*;
 use axum::extract::{
-    Path, WebSocketUpgrade,
+    Path, Query, WebSocketUpgrade,
     ws::{Message, WebSocket},
 };
-use raydesk_shared::signal::{IceServer, SignalMessage};
+use raydesk_shared::signal::{SignalMessage, TransportMode};
+use serde::Deserialize;
 use std::collections::{HashMap, hash_map::Entry};
 use tokio::{
     sync::{Notify, oneshot},
@@ -21,6 +22,12 @@ pub(super) struct Call {
     socket: WebSocket,
     session: [u8; 32],
     name: String,
+    transport: TransportMode,
+}
+
+#[derive(Deserialize)]
+struct ControlQuery {
+    transport: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -180,17 +187,23 @@ enum RelayStep {
 struct SignalRelay {
     start: Instant,
     last_seen: [Instant; 2],
+    transport: TransportMode,
     accepted: bool,
+    offer_seen: bool,
+    answer_seen: bool,
     terminated: bool,
     relayed: usize,
 }
 
 impl SignalRelay {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, transport: TransportMode) -> Self {
         Self {
             start: now,
             last_seen: [now; 2],
+            transport,
             accepted: false,
+            offer_seen: false,
+            answer_seen: false,
             terminated: false,
             relayed: 0,
         }
@@ -230,15 +243,47 @@ impl SignalRelay {
             self.terminated = true;
             return None;
         }
-        match (from, message) {
+        match (self.transport, from, message) {
+            (TransportMode::WebRtc, PeerSide::Viewer, msg @ SignalMessage::Offer { .. })
+                if !self.offer_seen =>
+            {
+                self.offer_seen = true;
+                Some(RelayStep::Forward(PeerSide::Host, msg))
+            }
+            (TransportMode::WebRtc, PeerSide::Host, msg @ SignalMessage::Answer { .. })
+                if !self.answer_seen =>
+            {
+                self.answer_seen = true;
+                Some(RelayStep::Forward(PeerSide::Viewer, msg))
+            }
+            (TransportMode::WebRtc, PeerSide::Viewer, msg @ SignalMessage::Candidate { .. }) => {
+                Some(RelayStep::Forward(PeerSide::Host, msg))
+            }
+            (TransportMode::WebRtc, PeerSide::Host, msg @ SignalMessage::Candidate { .. }) => {
+                Some(RelayStep::Forward(PeerSide::Viewer, msg))
+            }
+            (TransportMode::Native, PeerSide::Viewer, msg @ SignalMessage::NativeOffer { .. })
+                if !self.offer_seen =>
+            {
+                self.offer_seen = true;
+                Some(RelayStep::Forward(PeerSide::Host, msg))
+            }
+            (TransportMode::Native, PeerSide::Host, msg @ SignalMessage::NativeAnswer { .. })
+                if !self.answer_seen =>
+            {
+                self.answer_seen = true;
+                Some(RelayStep::Forward(PeerSide::Viewer, msg))
+            }
             (
-                PeerSide::Host,
-                msg @ (SignalMessage::Answer { .. } | SignalMessage::Candidate { .. }),
-            ) => Some(RelayStep::Forward(PeerSide::Viewer, msg)),
-            (
+                TransportMode::Native,
                 PeerSide::Viewer,
-                msg @ (SignalMessage::Offer { .. } | SignalMessage::Candidate { .. }),
+                msg @ SignalMessage::NativeCandidate { .. },
             ) => Some(RelayStep::Forward(PeerSide::Host, msg)),
+            (
+                TransportMode::Native,
+                PeerSide::Host,
+                msg @ SignalMessage::NativeCandidate { .. },
+            ) => Some(RelayStep::Forward(PeerSide::Viewer, msg)),
             _ => {
                 self.terminated = true;
                 None
@@ -349,9 +394,15 @@ fn viewer(db: &Connection, device: i64, session: [u8; 32], now: i64) -> Result<S
 async fn control(
     State(app): State<App>,
     Path(device): Path<i64>,
+    Query(query): Query<ControlQuery>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
+    let transport = match query.transport.as_deref() {
+        None | Some("webrtc") => TransportMode::WebRtc,
+        Some("native") => TransportMode::Native,
+        Some(_) => return Err(bad_request("不支持的传输方式")),
+    };
     let session = session(&headers)?;
     let now = app.now();
     let name = {
@@ -364,6 +415,7 @@ async fn control(
             socket,
             session,
             name,
+            transport,
         });
     }))
 }
@@ -442,6 +494,7 @@ impl HostSession {
         call: &mut Call,
         evicted: &mut oneshot::Receiver<()>,
     ) -> Option<()> {
+        let mut auth_changed = self.app.auth_changed.subscribe();
         self.allowed(call)?;
         send_signal(
             host,
@@ -451,10 +504,15 @@ impl HostSession {
         )
         .await?;
         let mut ticks = interval(ACTIVE_CHECK_INTERVAL);
-        let mut relay = SignalRelay::new(Instant::now());
+        let mut relay = SignalRelay::new(Instant::now(), call.transport);
+        let mut _relay_guard: Option<relay::RelaySessionGuard> = None;
         loop {
             let (side, msg) = tokio::select! {
                 _ = &mut *evicted => return None,
+                _ = auth_changed.changed() => {
+                    self.allowed(call)?;
+                    continue;
+                }
                 msg = host.recv() => (PeerSide::Host, msg),
                 msg = call.socket.recv() => (PeerSide::Viewer, msg),
                 _ = ticks.tick() => {
@@ -475,9 +533,10 @@ impl HostSession {
             match relay.handle(side, signal)? {
                 RelayStep::Approved => {
                     self.allowed(call)?;
-                    for socket in [&mut *host, &mut call.socket] {
-                        send_signal(socket, &self.app.config.start_signal()).await?;
-                    }
+                    let (host_start, viewer_start, guard) = self.open_transport(call.transport);
+                    _relay_guard = guard;
+                    send_signal(host, &host_start).await?;
+                    send_signal(&mut call.socket, &viewer_start).await?;
                 }
                 RelayStep::Forward(PeerSide::Host, outbound) => {
                     send_signal(host, &outbound).await?;
@@ -488,35 +547,73 @@ impl HostSession {
             }
         }
     }
-}
 
-impl Config {
-    fn start_signal(&self) -> SignalMessage {
-        use hmac::{Hmac, Mac};
-        let mut ice_servers = Vec::new();
-        for url in &self.ice_urls {
-            let (username, credential) = if url.starts_with("turn") {
-                let user = format!("{}:{}", self.clock.unix_seconds() + 3600, token());
-                let mut mac = Hmac::<sha1::Sha1>::new_from_slice(
-                    self.turn_secret.as_ref().unwrap().as_bytes(),
-                )
-                .unwrap();
-                mac.update(user.as_bytes());
-                let cred =
-                    base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
-                (Some(user), Some(cred))
-            } else {
-                (None, None)
-            };
-            ice_servers.push(IceServer {
-                urls: vec![url.clone()],
-                username,
-                credential,
-            });
-        }
-        SignalMessage::Start {
-            ice_servers,
-            relay: self.relay_only,
+    fn open_transport(
+        &self,
+        transport: TransportMode,
+    ) -> (
+        SignalMessage,
+        SignalMessage,
+        Option<relay::RelaySessionGuard>,
+    ) {
+        let relay_only = self.app.config.relay_only;
+        match transport {
+            TransportMode::WebRtc => {
+                if let Some(hub) = &self.app.relay {
+                    let ticket = hub.open_webrtc_session();
+                    let host_ice = hub.ice_servers(&ticket.host, relay_only);
+                    let viewer_ice = hub.ice_servers(&ticket.viewer, relay_only);
+                    (
+                        SignalMessage::Start {
+                            ice_servers: host_ice,
+                            relay: relay_only,
+                        },
+                        SignalMessage::Start {
+                            ice_servers: viewer_ice,
+                            relay: relay_only,
+                        },
+                        Some(ticket.guard),
+                    )
+                } else {
+                    let msg = SignalMessage::Start {
+                        ice_servers: Vec::new(),
+                        relay: false,
+                    };
+                    (msg.clone(), msg, None)
+                }
+            }
+            TransportMode::Native => {
+                if let Some(hub) = &self.app.relay {
+                    let ticket = hub.open_native_session();
+                    let session_id = URL_SAFE_NO_PAD.encode(ticket.session_id);
+                    let relay_addr = Some(hub.public_addr());
+                    (
+                        SignalMessage::StartNative {
+                            session_id: session_id.clone(),
+                            relay_addr: relay_addr.clone(),
+                            relay_token: Some(URL_SAFE_NO_PAD.encode(ticket.host_token)),
+                            relay: relay_only,
+                        },
+                        SignalMessage::StartNative {
+                            session_id,
+                            relay_addr,
+                            relay_token: Some(URL_SAFE_NO_PAD.encode(ticket.viewer_token)),
+                            relay: relay_only,
+                        },
+                        Some(ticket.guard),
+                    )
+                } else {
+                    let mut session_id = [0u8; 16];
+                    OsRng.fill_bytes(&mut session_id);
+                    let msg = SignalMessage::StartNative {
+                        session_id: URL_SAFE_NO_PAD.encode(session_id),
+                        relay_addr: None,
+                        relay_token: None,
+                        relay: false,
+                    };
+                    (msg.clone(), msg, None)
+                }
+            }
         }
     }
 }
@@ -529,7 +626,7 @@ mod tests {
     #[test]
     fn relay_enforces_consent_timeout_heartbeat_direction_and_message_limit() {
         let t0 = Instant::now();
-        let mut relay = SignalRelay::new(t0);
+        let mut relay = SignalRelay::new(t0, TransportMode::WebRtc);
         assert!(relay.alive(t0 + Duration::from_secs(15)));
         assert!(!relay.alive(t0 + Duration::from_secs(16)));
 
@@ -541,7 +638,7 @@ mod tests {
         assert!(relay.alive(t0 + Duration::from_secs(60)));
         assert!(!relay.alive(t0 + Duration::from_secs(61)));
 
-        let mut relay = SignalRelay::new(t0);
+        let mut relay = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
             relay.handle(PeerSide::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
@@ -554,7 +651,7 @@ mod tests {
             sdp: "v=0".into(),
             capabilities: SessionCapabilities::viewer_offer(),
         };
-        let mut wrong_offer_sender = SignalRelay::new(t0);
+        let mut wrong_offer_sender = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
             wrong_offer_sender.handle(PeerSide::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
@@ -574,7 +671,7 @@ mod tests {
             sdp: "v=0".into(),
             capabilities: SessionCapabilities::default(),
         };
-        let mut wrong_answer_sender = SignalRelay::new(t0);
+        let mut wrong_answer_sender = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
             wrong_answer_sender.handle(PeerSide::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
@@ -602,6 +699,60 @@ mod tests {
             assert!(relay.handle(PeerSide::Viewer, candidate.clone()).is_some());
         }
         assert!(relay.handle(PeerSide::Viewer, candidate).is_none());
+
+        // Native transport forwards only native variants and enforces single offer/answer.
+        let mut native = SignalRelay::new(t0, TransportMode::Native);
+        assert_eq!(
+            native.handle(PeerSide::Host, SignalMessage::Accept),
+            Some(RelayStep::Approved)
+        );
+        let n_offer = SignalMessage::NativeOffer {
+            public_key: "v-pk".into(),
+            version: 1,
+            candidates: vec![],
+        };
+        assert_eq!(
+            native.handle(PeerSide::Viewer, n_offer.clone()),
+            Some(RelayStep::Forward(PeerSide::Host, n_offer.clone()))
+        );
+        let n_answer = SignalMessage::NativeAnswer {
+            public_key: "h-pk".into(),
+            version: 1,
+            candidates: vec![],
+        };
+        assert_eq!(
+            native.handle(PeerSide::Host, n_answer.clone()),
+            Some(RelayStep::Forward(PeerSide::Viewer, n_answer))
+        );
+        let n_cand = SignalMessage::NativeCandidate {
+            addr: "198.51.100.1:40000".into(),
+        };
+        assert_eq!(
+            native.handle(PeerSide::Viewer, n_cand.clone()),
+            Some(RelayStep::Forward(PeerSide::Host, n_cand.clone()))
+        );
+        assert_eq!(
+            native.handle(PeerSide::Host, n_cand.clone()),
+            Some(RelayStep::Forward(PeerSide::Viewer, n_cand))
+        );
+        assert!(native.handle(PeerSide::Viewer, n_offer).is_none());
+
+        let mut cross = SignalRelay::new(t0, TransportMode::Native);
+        assert_eq!(
+            cross.handle(PeerSide::Host, SignalMessage::Accept),
+            Some(RelayStep::Approved)
+        );
+        assert!(
+            cross
+                .handle(
+                    PeerSide::Viewer,
+                    SignalMessage::Offer {
+                        sdp: "v=0".into(),
+                        capabilities: SessionCapabilities::default(),
+                    },
+                )
+                .is_none()
+        );
     }
 
     #[tokio::test]

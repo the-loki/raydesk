@@ -20,15 +20,11 @@ async fn main() -> Result<()> {
         "configure RAYDESK_ORIGIN and a TLS proxy for non-loopback access"
     );
     config.signup_key = option("RAYDESK_SIGNUP_KEY");
-    config.turn_secret = option("RAYDESK_TURN_SECRET");
+    config.relay_listen = option("RAYDESK_RELAY_LISTEN")
+        .map(|raw| raw.parse::<SocketAddr>())
+        .transpose()?;
+    config.public_ip = option("RAYDESK_PUBLIC_IP");
     config.relay_only = option("RAYDESK_RELAY_ONLY").as_deref() == Some("1");
-    config.ice_urls = option("RAYDESK_ICE")
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect();
     let app = router(config)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Raydesk listening on {}", listener.local_addr()?);

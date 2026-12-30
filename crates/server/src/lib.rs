@@ -1,4 +1,5 @@
 mod orgs;
+pub mod relay;
 mod signal;
 mod web;
 
@@ -20,6 +21,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -73,8 +75,8 @@ impl Clock for ManualClock {
 pub struct Config {
     pub db: PathBuf,
     pub origin: Option<String>,
-    pub ice_urls: Vec<String>,
-    pub turn_secret: Option<String>,
+    pub relay_listen: Option<SocketAddr>,
+    pub public_ip: Option<String>,
     pub relay_only: bool,
     pub signup_key: Option<String>,
     pub clock: Arc<dyn Clock>,
@@ -85,8 +87,8 @@ impl Config {
         Self {
             db: db.into(),
             origin: None,
-            ice_urls: vec![],
-            turn_secret: None,
+            relay_listen: None,
+            public_ip: None,
             relay_only: false,
             signup_key: None,
             clock: Arc::new(SystemClock),
@@ -103,6 +105,8 @@ impl Config {
 struct App {
     db: Arc<Mutex<Connection>>,
     hosts: signal::HostRegistry,
+    relay: Option<relay::RelayHub>,
+    auth_changed: Arc<tokio::sync::watch::Sender<u64>>,
     config: Arc<Config>,
     attempts: Arc<Mutex<std::collections::HashMap<String, (i64, u8)>>>,
     hashing: Arc<tokio::sync::Semaphore>,
@@ -119,31 +123,41 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
             "RAYDESK_ORIGIN must be https://host[:port] without a trailing slash"
         );
     }
-    let mut has_turn = false;
-    for url in &config.ice_urls {
-        match url.split_once(':') {
-            Some(("turn" | "turns", server)) if !server.is_empty() => has_turn = true,
-            Some(("stun", server)) if !server.is_empty() => {}
-            _ => anyhow::bail!("unsupported ICE server address"),
-        }
+    if let Some(public_ip) = &config.public_ip {
+        relay::validate_public_ip(public_ip)?;
     }
     anyhow::ensure!(
-        !config.relay_only || has_turn,
-        "relay-only mode requires a TURN server"
+        !config.relay_only || config.relay_listen.is_some(),
+        "relay-only mode requires RAYDESK_RELAY_LISTEN"
     );
     anyhow::ensure!(
-        !has_turn || config.turn_secret.as_ref().is_some_and(|s| s.len() >= 32),
-        "TURN secret must be at least 32 bytes"
+        !(config
+            .relay_listen
+            .is_some_and(|addr| addr.ip().is_unspecified())
+            && config.origin.is_some()
+            && config.public_ip.is_none()),
+        "RAYDESK_PUBLIC_IP is required when RAYDESK_RELAY_LISTEN is unspecified with RAYDESK_ORIGIN"
     );
+    let relay = match config.relay_listen {
+        Some(listen) => Some(relay::RelayHub::start(
+            listen,
+            config.public_ip.as_deref(),
+            Arc::clone(&config.clock),
+        )?),
+        None => None,
+    };
     let db = Connection::open(&config.db)?;
     db.execute_batch(include_str!("schema.sql"))?;
     let origin = config.origin.clone();
+    let (auth_changed, _) = tokio::sync::watch::channel(0u64);
     let app = App {
         attempts: Default::default(),
         hashing: Arc::new(tokio::sync::Semaphore::new(4)),
         config: Arc::new(config),
         db: Arc::new(Mutex::new(db)),
         hosts: Default::default(),
+        relay,
+        auth_changed: Arc::new(auth_changed),
     };
     Ok(Router::new()
         .route("/api/register", post(register))
@@ -434,6 +448,7 @@ async fn change_password(
     )?;
     tx.execute("DELETE FROM sessions WHERE account=?", [id])?;
     tx.commit()?;
+    app.notify_auth_changed();
     Ok(clear_cookie())
 }
 
@@ -442,6 +457,7 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> 
         .lock()
         .map_err(|_| INTERNAL)?
         .execute("DELETE FROM sessions WHERE token=?", [session(&headers)?])?;
+    app.notify_auth_changed();
     Ok(clear_cookie())
 }
 
@@ -509,6 +525,10 @@ async fn boundary(
 impl App {
     fn now(&self) -> i64 {
         self.config.clock.unix_seconds()
+    }
+
+    fn notify_auth_changed(&self) {
+        self.auth_changed.send_modify(|v| *v = v.wrapping_add(1));
     }
 
     fn capacity(&self, name: &str) -> Result<tokio::sync::OwnedSemaphorePermit> {

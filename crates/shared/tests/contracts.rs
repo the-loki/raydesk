@@ -1,7 +1,7 @@
 use raydesk_shared::{
     CreatedEntity, Credentials, Device, IssuedCode, Member, Named, Org, PairRequest,
     PasswordChange, Profile, RedeemCode, Role,
-    signal::{IceCandidate, IceServer, SessionCapabilities, SignalMessage},
+    signal::{IceCandidate, IceServer, SessionCapabilities, SignalMessage, TransportMode},
     validate_account_name, validate_label, validate_password,
 };
 use serde_json::{Value, json};
@@ -281,5 +281,119 @@ fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
                 "usernameFragment": "ufrag1"
             }
         })
+    );
+}
+
+#[test]
+fn native_signaling_messages_and_transport_mode_round_trip_wire_json() {
+    assert_eq!(TransportMode::default(), TransportMode::WebRtc);
+    assert_eq!(
+        serde_json::to_value(TransportMode::WebRtc).unwrap(),
+        json!("webrtc")
+    );
+    assert_eq!(
+        serde_json::to_value(TransportMode::Native).unwrap(),
+        json!("native")
+    );
+    assert_eq!(
+        serde_json::from_value::<TransportMode>(json!("native")).unwrap(),
+        TransportMode::Native
+    );
+
+    let start_native = SignalMessage::StartNative {
+        session_id: "abc123session".into(),
+        relay_addr: Some("203.0.113.5:3478".into()),
+        relay_token: Some("secret-token".into()),
+        relay: true,
+    };
+    let start_json = serde_json::to_value(&start_native).unwrap();
+    assert_eq!(
+        start_json,
+        json!({
+            "type": "startNative",
+            "sessionId": "abc123session",
+            "relayAddr": "203.0.113.5:3478",
+            "relayToken": "secret-token",
+            "relay": true,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(start_json).unwrap(),
+        start_native
+    );
+
+    let start_direct = SignalMessage::StartNative {
+        session_id: "direct-only".into(),
+        relay_addr: None,
+        relay_token: None,
+        relay: false,
+    };
+    let start_direct_json = serde_json::to_value(&start_direct).unwrap();
+    assert_eq!(
+        start_direct_json,
+        json!({
+            "type": "startNative",
+            "sessionId": "direct-only",
+            "relay": false,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(start_direct_json).unwrap(),
+        start_direct
+    );
+
+    let offer = SignalMessage::NativeOffer {
+        public_key: "pk-viewer".into(),
+        version: 1,
+        candidates: vec!["192.0.2.1:50000".into()],
+    };
+    let offer_json = serde_json::to_value(&offer).unwrap();
+    assert_eq!(
+        offer_json,
+        json!({
+            "type": "nativeOffer",
+            "publicKey": "pk-viewer",
+            "version": 1,
+            "candidates": ["192.0.2.1:50000"],
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(offer_json).unwrap(),
+        offer
+    );
+
+    let answer = SignalMessage::NativeAnswer {
+        public_key: "pk-host".into(),
+        version: 1,
+        candidates: vec![],
+    };
+    let answer_json = serde_json::to_value(&answer).unwrap();
+    assert_eq!(
+        answer_json,
+        json!({
+            "type": "nativeAnswer",
+            "publicKey": "pk-host",
+            "version": 1,
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(answer_json).unwrap(),
+        answer
+    );
+
+    let candidate = SignalMessage::NativeCandidate {
+        addr: "198.51.100.7:54321".into(),
+    };
+    let candidate_json = serde_json::to_value(&candidate).unwrap();
+    assert_eq!(
+        candidate_json,
+        json!({
+            "type": "nativeCandidate",
+            "addr": "198.51.100.7:54321",
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<SignalMessage>(candidate_json).unwrap(),
+        candidate
     );
 }
