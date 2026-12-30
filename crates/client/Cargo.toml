@@ -3,6 +3,7 @@ name = "raydesk-client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 portable-h264 = ["dep:openh264"]

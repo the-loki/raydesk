@@ -19,6 +19,7 @@ apps = {
     "raydesk-server": "Remote desktop broker and web controller",
 }
 guide = Path("docs/start.md")
+license = Path("LICENSE")
 
 
 def notices(target, path, portable=False, package=None):
@@ -75,7 +76,9 @@ def deb(app, binary, suite, work):
     (root/"usr/bin").mkdir()
     program = root/"usr/bin"/app
     shutil.copy2(binary,program)
-    notices("x86_64-unknown-linux-gnu",doc/"copyright",package=app)
+    copyright = doc/"copyright"
+    notices("x86_64-unknown-linux-gnu",copyright,package=app)
+    copyright.write_bytes(license.read_bytes()+b"\n"+copyright.read_bytes())
     shutil.copyfile(guide,doc/"README.md")
     dependencies = sp.check_output(["dpkg-shlibdeps","-O",program.relative_to(work)],
                                    cwd=work,text=True).strip().removeprefix("shlibs:Depends=")
@@ -122,6 +125,7 @@ def linux(work, portable=False):
                 deb(app,binary,suite,work)
             bundle.add(binary,f"{name}/bin/{app}")
         bundle.add(guide,f"{name}/README.md")
+        bundle.add(license,f"{name}/{license}")
         bundle.add(terms,f"{name}/{terms.name}")
 
 
@@ -134,6 +138,7 @@ def windows(work):
         for app in ("raydesk.exe","raydesk-host.exe"):
             bundle.write(Path("target")/target/"release"/app,f"{name}/{app}")
         bundle.write(guide,f"{name}/README.md")
+        bundle.write(license,f"{name}/{license}")
         bundle.write(terms,f"{name}/{terms.name}")
 
 
@@ -160,7 +165,7 @@ def services(work):
         bundle.add(recipe, f"{name}/deploy/compose.yml")
         bundle.add(terms, f"{name}/{terms.name}")
         bundle.add("docs/deploy.md", f"{name}/README.md")
-        for filename in ("deploy/init.sh", "deploy/.env.example", guide):
+        for filename in ("deploy/init.sh", "deploy/.env.example", guide, license):
             bundle.add(filename, f"{name}/{filename}", recursive=False)
 
 

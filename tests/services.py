@@ -10,7 +10,7 @@ import tomllib
 version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 name = f"raydesk-{version}-services-linux-amd64"
 with tempfile.TemporaryDirectory() as tmp, tarfile.open(Path("dist")/f"{name}.tar.gz") as archive:
-    files = ["images.tar", "README.md", "THIRD-PARTY.txt", "deploy/compose.yml", "deploy/init.sh",
+    files = ["images.tar", "README.md", "LICENSE", "THIRD-PARTY.txt", "deploy/compose.yml", "deploy/init.sh",
              "deploy/.env.example", "docs/start.md"]
     assert sorted(archive.getnames()) == sorted(f"{name}/{file}" for file in files)
     assert all(m.isfile() for m in archive.getmembers())
@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory() as tmp, tarfile.open(Path("dist")/f"{name}.ta
             assert all(images.getmember(layer).isfile() for layer in image["Layers"])
     sp.run(["deploy/init.sh", "desk.example.org", "203.0.113.5"], cwd=directory, check=True)
     assert (directory/"deploy/.env").stat().st_mode & 0o777 == 0o600
+    assert (directory/"LICENSE").read_bytes() == Path("LICENSE").read_bytes()
     terms = (directory/"THIRD-PARTY.txt").read_text()
     assert "axum " in terms and "gpui 0." not in terms and "webrtc 0." not in terms
     print("Offline images, non-root users, notices, Compose and setup passed.")

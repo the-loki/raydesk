@@ -12,6 +12,7 @@ import zipfile
 version=tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 dist=Path("dist")
 prefix=f"raydesk-{version}"
+license=Path("LICENSE").read_bytes()
 nvdec=(Path(os.getenv("RAYDESK_NVENC_INCLUDE","."))/"dynlink_nvcuvid.h").is_file()
 
 
@@ -58,7 +59,8 @@ if "windows" in sys.argv:
     with zipfile.ZipFile(dist/f"{name}.zip") as bundle:
         assert bundle.testzip() is None
         assert set(bundle.namelist())=={name+"/"+item for item in [
-            "raydesk.exe","raydesk-host.exe","THIRD-PARTY.txt","README.md"]}
+            "raydesk.exe","raydesk-host.exe","LICENSE","THIRD-PARTY.txt","README.md"]}
+        assert bundle.read(f"{name}/LICENSE")==license
         for app in ("raydesk.exe","raydesk-host.exe"):
             data=bundle.read(f"{name}/{app}")
             assert data[:2]==b"MZ"
@@ -82,6 +84,8 @@ elif Path("/etc/arch-release").exists():
             assert f"pkgname = {app}\n" in info and "depend = glibc\n" in info
             # The recorded library version stops pacman from pairing the package with another FFmpeg.
             assert ("depend = libavcodec.so=" in info) == (app!="raydesk-server")
+            assert "license = MIT\n" in info
+            assert (root/"usr/share/licenses"/app/"LICENSE").read_bytes()==license
             installed(root,app,bins,(root/"usr/share/licenses"/app/"THIRD-PARTY.txt").read_bytes())
 else:
     portable="portable" in sys.argv
@@ -90,6 +94,7 @@ else:
     bins=Path(os.getenv("CARGO_TARGET_DIR","target/portable" if portable else "target"))/"release"
     with tarfile.open(dist/f"{name}.tar.gz") as bundle:
         assert all(m.name.startswith(name+"/") and m.isfile() for m in bundle)
+        assert bundle.extractfile(name+"/LICENSE").read()==license
         terms=bundle.extractfile(name+"/THIRD-PARTY.txt").read()
         notices(terms)
         decoder(bundle.extractfile(name+"/bin/raydesk").read(),terms)
@@ -118,5 +123,7 @@ else:
             root=Path(tmp)
             sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
             assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
-            installed(root,app,bins,(root/"usr/share/doc"/app/"copyright").read_bytes())
+            terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
+            assert terms.startswith(license)
+            installed(root,app,bins,terms)
 print("Package integrity and metadata passed",name)

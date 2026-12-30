@@ -74,30 +74,8 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "ISC",
-    "LicenseRef-raydesk",
     "MIT",
     "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]
-
-# The project itself has not published licence terms.
-[[licenses.clarify]]
-crate = "raydesk-client"
-expression = "LicenseRef-raydesk"
-license-files = []
-
-[[licenses.clarify]]
-crate = "raydesk"
-expression = "LicenseRef-raydesk"
-license-files = []
-
-[[licenses.clarify]]
-crate = "raydesk-server"
-expression = "LicenseRef-raydesk"
-license-files = []
-
-[[licenses.clarify]]
-crate = "raydesk-shared"
-expression = "LicenseRef-raydesk"
-license-files = []

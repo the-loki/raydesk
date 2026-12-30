@@ -146,9 +146,9 @@ def addresses(root):
 # Packages
 
 EXECUTABLES = re.compile(r"(usr/bin|raydesk-[^/]+(/bin)?)/raydesk(-host|-server)?(\.exe)?")
-DATA = re.compile(r"""usr/share/(doc|licenses)/raydesk(-host|-server)?/(copyright|README\.md|THIRD-PARTY\.txt)
+DATA = re.compile(r"""usr/share/(doc|licenses)/raydesk(-host|-server)?/(copyright|LICENSE|README\.md|THIRD-PARTY\.txt)
     |usr/share/applications/raydesk\.desktop|usr/share/icons/hicolor/scalable/apps/raydesk\.svg
-    |usr/lib/systemd/user/raydesk-host\.service|raydesk-[^/]+/(README\.md|THIRD-PARTY\.txt)
+    |usr/lib/systemd/user/raydesk-host\.service|raydesk-[^/]+/(LICENSE|README\.md|THIRD-PARTY\.txt)
     |DEBIAN/(control|md5sums)|\.(PKGINFO|BUILDINFO|MTREE)""", re.X)
 
 

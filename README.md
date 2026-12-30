@@ -65,4 +65,8 @@ deploy/packages.sh 12
 
 单机试用可在兼容的 Linux 系统上运行 `raydesk-server`，打开 `http://127.0.0.1:9120`。默认只监听本机。部署到其他机器时使用可信的 HTTPS 服务。
 
+## 许可证
+
+源码以 [MIT 许可证](LICENSE)发布。安装包还包含第三方依赖，各自的许可证随包提供。
+
 [术语](GLOSSARY.md) · [授权决策](docs/adr/0001-session-boundary.md) · [媒体协商](docs/adr/0002-media.md) · [丢包修复](docs/adr/0003-repair.md) · [内置中继](docs/adr/0004-embedded-relay.md)

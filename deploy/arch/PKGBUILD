@@ -7,8 +7,7 @@ pkgver=$(cd "$_root" && python deploy/package.py version)
 pkgrel=1
 arch=(x86_64)
 url=https://github.com/the-loki/raydesk
-# The project has not published licence terms. Each package carries its third-party notices.
-license=(LicenseRef-unknown)
+license=(MIT)
 makedepends=(rust clang cmake nasm pkgconf python ffmpeg libpipewire libxcb libxkbcommon libxkbcommon-x11 fontconfig wayland)
 # Cargo already strips and optimises. C objects compiled for GCC LTO cannot be linked by rustc.
 options=(!strip !debug !lto)
@@ -23,7 +22,7 @@ _common() {
     cd "$_root"
     install -Dm755 "${CARGO_TARGET_DIR:-target}/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
     install -Dm644 docs/start.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-    install -d "$pkgdir/usr/share/licenses/$pkgname"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
     python deploy/package.py notices "$pkgname" "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY.txt"
 }
 
