@@ -17,10 +17,10 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UdpSocket},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, UdpSocket},
     sync::{Semaphore, mpsc, watch},
-    time::{interval, timeout},
+    time::{Instant, interval, timeout, timeout_at},
 };
 
 pub const NATIVE_MAGIC: u8 = 0xD2;
@@ -81,7 +81,10 @@ const VPORT_END: u16 = 65535;
 const MAX_TOTAL_ALLOCATIONS: usize = 256;
 const MAX_TCP_CONNS: usize = 256;
 const TCP_OUTBOUND_CAP: usize = 256;
-const TCP_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// From accept until Allocate or Register succeeds, whatever the client sends in between.
+const TCP_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// For the rest of a packet once an authenticated client has started it.
+const TCP_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TCP_MSG_LEN: usize = 16_384;
 const MAX_NATIVE_BODY_LEN: usize = 1320;
 const UDP_SOCKET_BUFFER: usize = 4 * 1024 * 1024;
@@ -1662,27 +1665,30 @@ async fn tcp_accept_loop(
         let Ok(permit) = state.tcp_limit.clone().try_acquire_owned() else {
             continue;
         };
+        let authenticate_by = Instant::now() + TCP_AUTH_TIMEOUT;
+        let _ = stream.set_nodelay(true);
+        let (reader, writer) = stream.into_split();
         let state = Arc::clone(&state);
         let shutdown = shutdown.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            handle_tcp_conn(state, stream, peer, shutdown).await;
+            handle_tcp_conn(state, reader, writer, peer, authenticate_by, shutdown).await;
         });
     }
 }
 
 async fn handle_tcp_conn(
     state: Arc<RelayState>,
-    stream: TcpStream,
+    mut reader: impl AsyncRead + Unpin,
+    mut writer: impl AsyncWrite + Unpin + Send + 'static,
     peer: SocketAddr,
+    authenticate_by: Instant,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    let _ = stream.set_nodelay(true);
-    let (mut reader, mut writer) = stream.into_split();
     let (out_tx, mut out_rx) = mpsc::channel::<Bytes>(TCP_OUTBOUND_CAP);
 
     let mut write_shutdown = shutdown.clone();
-    let writer_task = tokio::spawn(async move {
+    let mut writer_task = tokio::spawn(async move {
         loop {
             let item = tokio::select! {
                 _ = wait_true(&mut write_shutdown) => break,
@@ -1698,7 +1704,7 @@ async fn handle_tcp_conn(
     let mut head = [0u8; 4];
     let first = tokio::select! {
         _ = wait_true(&mut shutdown) => Err(()),
-        res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut head)) => {
+        res = timeout_at(authenticate_by, reader.read_exact(&mut head)) => {
             match res {
                 Ok(Ok(_)) => Ok(()),
                 _ => Err(()),
@@ -1715,6 +1721,7 @@ async fn handle_tcp_conn(
                     &out_tx,
                     peer,
                     head,
+                    authenticate_by,
                     &mut shutdown,
                 )
                 .await
@@ -1726,6 +1733,7 @@ async fn handle_tcp_conn(
                     &out_tx,
                     peer,
                     head,
+                    authenticate_by,
                     &mut shutdown,
                 )
                 .await
@@ -1739,18 +1747,18 @@ async fn handle_tcp_conn(
     state.cleanup_tcp_peer(peer);
     drop(out_tx);
     if flush {
-        let _ = timeout(Duration::from_secs(1), writer_task).await;
-    } else {
-        writer_task.abort();
+        let _ = timeout(Duration::from_secs(1), &mut writer_task).await;
     }
+    writer_task.abort();
 }
 
 async fn handle_tcp_native(
     state: &RelayState,
-    reader: &mut tokio::net::tcp::OwnedReadHalf,
+    reader: &mut (impl AsyncRead + Unpin),
     out_tx: &mpsc::Sender<Bytes>,
     peer: SocketAddr,
     initial_head: [u8; 4],
+    authenticate_by: Instant,
     shutdown: &mut watch::Receiver<bool>,
 ) -> bool {
     if initial_head[1] != NATIVE_OP_REGISTER {
@@ -1763,7 +1771,7 @@ async fn handle_tcp_native(
     let mut body = vec![0u8; 49];
     let ok = tokio::select! {
         _ = wait_true(shutdown) => false,
-        res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut body)) => matches!(res, Ok(Ok(_))),
+        res = timeout_at(authenticate_by, reader.read_exact(&mut body)) => matches!(res, Ok(Ok(_))),
     };
     if !ok {
         return false;
@@ -1803,7 +1811,7 @@ async fn handle_tcp_native(
         let body_res = tokio::select! {
             _ = wait_true(shutdown) => return false,
             _ = wait_true(&mut revoked) => return false,
-            res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut body)) => res,
+            res = timeout(TCP_BODY_TIMEOUT, reader.read_exact(&mut body)) => res,
         };
         if !matches!(body_res, Ok(Ok(_))) {
             return false;
@@ -1823,10 +1831,11 @@ async fn handle_tcp_native(
 
 async fn handle_tcp_turn(
     state: &RelayState,
-    reader: &mut tokio::net::tcp::OwnedReadHalf,
+    reader: &mut (impl AsyncRead + Unpin),
     out_tx: &mpsc::Sender<Bytes>,
     peer: SocketAddr,
     initial_head: [u8; 4],
+    authenticate_by: Instant,
     shutdown: &mut watch::Receiver<bool>,
 ) -> bool {
     let mut revoked: Option<watch::Receiver<bool>> = None;
@@ -1851,7 +1860,7 @@ async fn handle_tcp_turn(
                 } else {
                     tokio::select! {
                         _ = wait_true(shutdown) => return false,
-                        res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut h)) => {
+                        res = timeout_at(authenticate_by, reader.read_exact(&mut h)) => {
                             if !matches!(res, Ok(Ok(_))) {
                                 return true;
                             }
@@ -1870,10 +1879,14 @@ async fn handle_tcp_turn(
                 }
                 buf.resize(20 + msg_len, 0);
                 buf[..4].copy_from_slice(&head);
+                let deadline = match revoked {
+                    Some(_) => Instant::now() + TCP_BODY_TIMEOUT,
+                    None => authenticate_by,
+                };
                 let body_res = tokio::select! {
                     _ = wait_true(shutdown) => return false,
                     _ = wait_revoked(&mut revoked) => return false,
-                    res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut buf[4..])) => res,
+                    res = timeout_at(deadline, reader.read_exact(&mut buf[4..])) => res,
                 };
                 if !matches!(body_res, Ok(Ok(_))) {
                     return false;
@@ -1903,7 +1916,7 @@ async fn handle_tcp_turn(
                 let body_res = tokio::select! {
                     _ = wait_true(shutdown) => return false,
                     _ = wait_revoked(&mut revoked) => return false,
-                    res = timeout(TCP_IDLE_TIMEOUT, reader.read_exact(&mut buf)) => res,
+                    res = timeout(TCP_BODY_TIMEOUT, reader.read_exact(&mut buf)) => res,
                 };
                 if !matches!(body_res, Ok(Ok(_))) {
                     return false;
@@ -2222,4 +2235,159 @@ fn encode_data_indication(peer: SocketAddrV4, payload: &[u8]) -> Bytes {
     b.xor_addr(ATTR_XOR_PEER_ADDRESS, SocketAddr::V4(peer), &tx_id);
     b.attr(ATTR_DATA, payload);
     b.finish_indication()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ManualClock;
+    use tokio::io::{DuplexStream, ReadHalf, WriteHalf, duplex, split};
+
+    const SOON: Duration = Duration::from_millis(300);
+    const LATER: Duration = Duration::from_secs(60);
+
+    struct Client {
+        reader: ReadHalf<DuplexStream>,
+        writer: WriteHalf<DuplexStream>,
+        served: tokio::task::JoinHandle<()>,
+    }
+
+    impl Client {
+        /// A client whose unread replies fill a 64-byte transport buffer.
+        fn connect(hub: &RelayHub, authenticate_within: Duration) -> Self {
+            let (client, server) = duplex(64);
+            let (server_reader, server_writer) = split(server);
+            let shutdown = hub._shutdown.0.subscribe();
+            let state = Arc::clone(&hub.state);
+            let served = tokio::spawn(handle_tcp_conn(
+                state,
+                server_reader,
+                server_writer,
+                "192.0.2.1:40000".parse().unwrap(),
+                Instant::now() + authenticate_within,
+                shutdown,
+            ));
+            let (reader, writer) = split(client);
+            Self {
+                reader,
+                writer,
+                served,
+            }
+        }
+
+        async fn send(&mut self, packet: &[u8]) {
+            self.writer.write_all(packet).await.unwrap();
+        }
+
+        async fn receive(&mut self) -> Vec<u8> {
+            let mut packet = vec![0u8; 4];
+            let body = async {
+                self.reader.read_exact(&mut packet).await.unwrap();
+                let len = usize::from(u16::from_be_bytes([packet[2], packet[3]]));
+                packet.resize(if packet[0] == NATIVE_MAGIC { 4 } else { 20 } + len, 0);
+                self.reader.read_exact(&mut packet[4..]).await.unwrap();
+            };
+            timeout(Duration::from_secs(5), body)
+                .await
+                .expect("the relay must answer");
+            packet
+        }
+
+        /// Reads replies until the one that answers `tx_id`.
+        async fn receive_reply_to(&mut self, tx_id: [u8; 12]) -> u16 {
+            loop {
+                let reply = self.receive().await;
+                if reply[8..20] == tx_id {
+                    return u16::from_be_bytes([reply[0], reply[1]]);
+                }
+            }
+        }
+    }
+
+    fn hub() -> RelayHub {
+        let clock = Arc::new(ManualClock::new(1_700_000_000));
+        RelayHub::start("127.0.0.1:0".parse().unwrap(), None, clock).unwrap()
+    }
+
+    fn binding(tx_id: [u8; 12]) -> Bytes {
+        StunBuilder::new(BINDING_REQUEST, tx_id).finish(None)
+    }
+
+    fn signed(hub: &RelayHub, msg_type: u16, tx_id: [u8; 12], cred: &TurnCredential) -> Bytes {
+        let nonce = hub
+            .state
+            .make_nonce(1_700_000_000, "192.0.2.1".parse().unwrap());
+        let mut b = StunBuilder::new(msg_type, tx_id);
+        b.attr(ATTR_REQUESTED_TRANSPORT, &[17, 0, 0, 0]);
+        b.attr(ATTR_USERNAME, cred.username.as_bytes());
+        b.attr(ATTR_REALM, REALM.as_bytes());
+        b.attr(ATTR_NONCE, nonce.as_bytes());
+        b.finish(Some(&compute_ha1(&cred.username, &cred.password)))
+    }
+
+    fn native(ticket: &NativeTicket, opcode: u8, token: &[u8]) -> Bytes {
+        let mut body = ticket.session_id.to_vec();
+        body.push(RelayRole::Host as u8);
+        body.extend_from_slice(token);
+        encode_native_frame(opcode, &body)
+    }
+
+    #[tokio::test]
+    async fn an_anonymous_tcp_client_is_closed_at_the_deadline_even_if_it_keeps_sending() {
+        let hub = hub();
+        let mut client = Client::connect(&hub, SOON);
+        let chatter = async {
+            loop {
+                if client.writer.write_all(&binding([1; 12])).await.is_err() {
+                    return;
+                }
+                let _ = client.reader.read(&mut [0u8; 256]).await;
+                tokio::time::sleep(SOON / 6).await;
+            }
+        };
+        timeout(SOON * 4, chatter)
+            .await
+            .expect("traffic must not extend the time allowed for authentication");
+    }
+
+    #[tokio::test]
+    async fn an_authenticated_tcp_client_outlives_the_authentication_deadline() {
+        let hub = hub();
+        let ticket = hub.open_webrtc_session();
+        let native_ticket = hub.open_native_session();
+        let mut turn = Client::connect(&hub, SOON);
+        let mut raw = Client::connect(&hub, SOON);
+        turn.send(&signed(&hub, ALLOCATE_REQUEST, [1; 12], &ticket.host))
+            .await;
+        assert_eq!(turn.receive_reply_to([1; 12]).await, ALLOCATE_SUCCESS);
+        raw.send(&native(
+            &native_ticket,
+            NATIVE_OP_REGISTER,
+            &native_ticket.host_token,
+        ))
+        .await;
+        assert_eq!(raw.receive().await[20], 0);
+
+        tokio::time::sleep(SOON * 2).await;
+        turn.send(&signed(&hub, REFRESH_REQUEST, [2; 12], &ticket.host))
+            .await;
+        assert_eq!(turn.receive_reply_to([2; 12]).await, REFRESH_SUCCESS);
+        let keepalive = native(&native_ticket, NATIVE_OP_KEEPALIVE, &[]);
+        raw.send(&keepalive).await;
+        assert_eq!(raw.receive().await, keepalive);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_never_reads_cannot_hold_its_socket_after_the_connection_ends() {
+        let hub = hub();
+        let mut client = Client::connect(&hub, LATER);
+        for _ in 0..50 {
+            client.send(&binding([1; 12])).await;
+        }
+        client.writer.shutdown().await.unwrap();
+        client.served.await.unwrap();
+        let mut unread = Vec::new();
+        client.reader.read_to_end(&mut unread).await.unwrap();
+        assert!(unread.len() <= 64, "{} bytes arrived late", unread.len());
+    }
 }
