@@ -186,7 +186,6 @@ pub(crate) struct AssemblerStep {
     pub frames: Vec<Vec<u8>>,
     pub nack: Vec<u16>,
     pub send_pli: bool,
-    pub deadline: Option<Instant>,
     pub wire_bytes: u64,
 }
 
@@ -405,7 +404,6 @@ impl NativeVideoAssembler {
             }
             self.deadline = None;
         }
-        step.deadline = self.deadline;
     }
 
     fn try_recover_fec(&self, fec: &VideoFec) -> Option<VideoFrag> {
@@ -497,8 +495,7 @@ impl NativeVideoAssembler {
         }
 
         self.pending.insert(seq, frag);
-        let deadline = *self.deadline.get_or_insert_with(|| now + REORDER_WAIT);
-        step.deadline = Some(deadline);
+        self.deadline.get_or_insert(now + REORDER_WAIT);
         let gap = seq.wrapping_sub(self.end_reorder) as i16;
         if gap >= 0 {
             if (1..=32).contains(&gap) {
@@ -510,10 +507,7 @@ impl NativeVideoAssembler {
     }
 
     pub fn push_frag(&mut self, frag: VideoFrag, now: Instant) -> AssemblerStep {
-        let mut step = AssemblerStep {
-            deadline: self.deadline,
-            ..Default::default()
-        };
+        let mut step = AssemblerStep::default();
         self.insert_frag(frag, now, &mut step);
         if !self.pending_fec.is_empty() {
             self.drain_pending_fec(now, &mut step);
@@ -522,10 +516,7 @@ impl NativeVideoAssembler {
     }
 
     pub fn push_fec(&mut self, fec: VideoFec, now: Instant) -> AssemblerStep {
-        let mut step = AssemblerStep {
-            deadline: self.deadline,
-            ..Default::default()
-        };
+        let mut step = AssemblerStep::default();
         if let Some(recovered) = self.try_recover_fec(&fec) {
             self.insert_frag(recovered, now, &mut step);
             if !self.pending_fec.is_empty() {
@@ -541,10 +532,7 @@ impl NativeVideoAssembler {
     }
 
     pub fn on_timeout(&mut self, now: Instant) -> AssemblerStep {
-        let mut step = AssemblerStep {
-            deadline: self.deadline,
-            ..Default::default()
-        };
+        let mut step = AssemblerStep::default();
         let Some(deadline) = self.deadline else {
             return step;
         };
@@ -564,7 +552,6 @@ impl NativeVideoAssembler {
         if self.wait_idr && !self.assembly.idr && self.maybe_pli(now) {
             step.send_pli = true;
         }
-        step.deadline = self.deadline;
         step
     }
 }
@@ -664,7 +651,7 @@ mod tests {
         // #15 arrives -> triggers queued FEC to recover #5 and immediately emit full frame!
         let completed = asm.push_frag(p_frags[15].clone(), at(12));
         assert_eq!(completed.frames, vec![pf.to_vec()]);
-        assert!(!completed.send_pli && completed.deadline.is_none());
+        assert!(!completed.send_pli && asm.deadline().is_none());
 
         // Ack telemetry discounts recovered packet: 0 cumulative lost across 32 fragments!
         let stats = asm.take_ack_stats(at(125)).unwrap();
@@ -687,14 +674,14 @@ mod tests {
         assert!(asm.push_frag(frags[0].clone(), at(0)).nack.is_empty());
         let gap = asm.push_frag(frags[2].clone(), at(2));
         assert_eq!(gap.nack, vec![501]);
-        assert_eq!(gap.deadline, Some(at(57)));
+        assert_eq!(asm.deadline(), Some(at(57)));
 
         // Sender retransmits from history ring and completes frame cleanly.
         let retx = sender.retransmit(&gap.nack);
         assert_eq!(retx.len(), 1);
         let healed = asm.push_frag(retx[0].clone(), at(10));
         assert_eq!(healed.frames, vec![idr.to_vec()]);
-        assert!(healed.deadline.is_none());
+        assert!(asm.deadline().is_none());
 
         // Unrecovered loss times out at +55ms, re-enters wait_idr, and requests PLI.
         let p = p_frame(MAX_VIDEO_PAYLOAD + 10);
@@ -703,7 +690,7 @@ mod tests {
         assert_eq!(missing.nack, vec![pf[0].seq]);
         assert!(!asm.on_timeout(at(154)).send_pli);
         let timed_out = asm.on_timeout(at(155));
-        assert!(timed_out.send_pli && timed_out.frames.is_empty() && timed_out.deadline.is_none());
+        assert!(timed_out.send_pli && timed_out.frames.is_empty() && asm.deadline().is_none());
 
         let stats = asm.take_ack_stats(at(250)).unwrap();
         assert_eq!(stats.total_lost, 1);
