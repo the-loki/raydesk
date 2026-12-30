@@ -19,7 +19,7 @@ assets=dict(windows=f"{base}-windows-x86_64.zip", portable=f"{base}-debian12-amd
             services=f"{base}-services-linux-amd64.tar.gz", tests=f"{base}-tests.zip", report=f"{base}-report.html")
 for suite in (12,13):
     assets[f"linux{suite}"]=f"{base}-debian{suite}-amd64.tar.gz"
-    for label,binary in [("app","raydesk"),("host","raydesk-host"),("server","raydesk-server")]:
+    for label,binary in [("app","raydesk"),("server","raydesk-server")]:
         assets[f"{label}{suite}"]=f"{binary}_{version}-1~deb{suite}_amd64.deb"
 
 sizes={f"{key}_size":f"{(dist/path).stat().st_size/1048576:.1f} MiB" for key,path in assets.items()}

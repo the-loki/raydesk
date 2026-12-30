@@ -24,7 +24,7 @@ printf '%s\n' "$2" | awk -F . 'NF!=4 {exit 1} {for(i=1;i<=4;i++) if ($i=="" || l
     exit 2
 }
 umask 077
-signup=$(openssl rand -hex 32)
+key=$(openssl rand -hex 32)
 printf '%s\n' "RAYDESK_DOMAIN=$1" "RAYDESK_PUBLIC_IP=$2" \
-    "RAYDESK_SIGNUP_KEY=$signup" 'RAYDESK_RELAY_ONLY=0' >.env
+    "RAYDESK_SERVER_KEY=$key" 'RAYDESK_RELAY_ONLY=0' >.env
 echo "Created .env. Keep it private."

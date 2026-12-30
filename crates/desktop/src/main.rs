@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod command;
 mod desk;
 mod field;
 mod hub;
@@ -11,6 +12,7 @@ mod surface;
 mod theme;
 mod ui;
 
+use clap::Parser;
 use desk::Desk;
 use gpui::{prelude::*, *};
 use std::{borrow::Cow, time::Duration};
@@ -50,9 +52,12 @@ impl log::Log for Diagnostics {
     fn flush(&self) {}
 }
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     // SAFETY: the runtime and desktop have not been started yet.
     unsafe { raydesk_client::configure_video_memory() };
+    if let Some(result) = command::Args::parse().run() {
+        return result;
+    }
     if std::env::var_os("RAYDESK_RENDER_LOG").is_some() {
         let _ = log::set_logger(&Diagnostics);
         log::set_max_level(log::LevelFilter::Info);
@@ -92,4 +97,5 @@ fn main() {
         });
     drop(_guard);
     runtime.shutdown_timeout(Duration::from_secs(2));
+    Ok(())
 }

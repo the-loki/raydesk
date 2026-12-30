@@ -42,7 +42,8 @@ impl Desk {
                     .items_center()
                     .gap(px(6.))
                     .pb(px(2.))
-                    .child(brand_emblem(44., 11.))
+                    // The lowest window has no room for both the emblem and the server settings.
+                    .when(!self.server_expanded, |el| el.child(brand_emblem(44., 11.)))
                     .child(
                         div()
                             .pt(px(2.))
@@ -64,7 +65,6 @@ impl Desk {
             )
             .child(self.user.clone())
             .child(self.password.clone())
-            .when(sign, |el| el.child(self.signup.clone()))
             .when(!status.is_empty(), |el| {
                 el.child(alert("auth-alert", status.to_owned()))
             })
@@ -94,70 +94,11 @@ impl Desk {
 
         div()
             .size_full()
-            .relative()
             .bg(backdrop)
             .flex()
             .items_center()
             .justify_center()
-            .child(self.sharing_corner(pal, cx))
             .child(card)
-    }
-
-    /// The entry to this machine's own sharing, reachable without an account.
-    fn sharing_corner(&self, pal: &Palette, cx: &Context<Self>) -> Stateful<Div> {
-        let sharing_live = self.sharing.is_active();
-        let hover_glass = pal.bg_surface_2_hover;
-        let hover_border = pal.accent_border;
-        div()
-            .id("host")
-            .role(Role::Button)
-            .aria_label(if sharing_live {
-                "共享中"
-            } else {
-                "本机共享"
-            })
-            .absolute()
-            .top(px(14.))
-            .right(px(16.))
-            .w(px(92.))
-            .h(px(30.))
-            .px(px(10.))
-            .rounded(px(8.))
-            .bg(rgba(pal.bg_hud_glass))
-            .border_1()
-            .border_color(rgba(pal.border_strong))
-            .shadow(card_shadow())
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgb(hover_glass)).border_color(rgba(hover_border)))
-            .when(sharing_live, |el| el.child(dot(6., pal.status_online_fg)))
-            .child(icon(
-                "icon/cast.svg",
-                13.,
-                if sharing_live {
-                    pal.status_online_fg
-                } else {
-                    pal.text_secondary
-                },
-            ))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(pal.text_primary))
-                    .child(if sharing_live {
-                        "共享中"
-                    } else {
-                        "本机共享"
-                    }),
-            )
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.open_sharing(w, cx);
-                cx.notify();
-            }))
     }
 
     fn login_switch(sign: bool, pal: &Palette, cx: &Context<Self>) -> Div {
@@ -213,7 +154,7 @@ impl Desk {
                             div()
                                 .id("server-collapse")
                                 .role(Role::Button)
-                                .aria_label("收起服务器地址")
+                                .aria_label("收起服务器设置")
                                 .text_size(px(11.))
                                 .text_color(rgb(pal.accent_text))
                                 .cursor_pointer()
@@ -226,13 +167,20 @@ impl Desk {
                         ),
                 )
                 .child(self.server.clone())
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(pal.text_muted))
+                        .child("服务器密钥"),
+                )
+                .child(self.server_key.clone())
         } else {
             let pill_hover = pal.bg_surface_2;
             div().w_full().flex().justify_center().child(
                 div()
                     .id("server-toggle")
                     .role(Role::Button)
-                    .aria_label("修改服务器地址")
+                    .aria_label("修改服务器设置")
                     .h(px(26.))
                     .px(px(11.))
                     .rounded_full()

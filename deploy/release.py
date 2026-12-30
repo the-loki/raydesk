@@ -14,7 +14,7 @@ version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"][
 source, release = map(Path, sys.argv[1:])
 expected = {f"raydesk-{version}-windows-x86_64.zip",
             *(f"raydesk-{version}-debian{suite}-amd64.tar.gz" for suite in (12, 13))}
-for app in ("raydesk", "raydesk-host", "raydesk-server"):
+for app in ("raydesk", "raydesk-server"):
     expected.add(f"{app}-{version}-1-x86_64.pkg.tar.zst")
     expected.update(f"{app}_{version}-1~deb{suite}_amd64.deb" for suite in (12, 13))
 

@@ -147,10 +147,6 @@ def centered_origin(
     return ((screen_width - window_width) // 2, (screen_height - window_height) // 2)
 
 
-def auth_host_sharing_point(width=LAUNCHER_SIZE[0]):
-    return (width - 62, 29)
-
-
 def rail_tab_point(tab, height=LAUNCHER_SIZE[1]):
     cx = RAIL_WIDTH // 2
     top_tabs = {
@@ -217,27 +213,27 @@ def modal_confirm_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
     return (width // 2 + 130, height // 2 + 34)
 
 
-def sharing_fps_point(fps, width=LAUNCHER_SIZE[0], has_rail=False):
-    dx = {30: 41, 60: 167, 120: 293} if has_rail else {30: 18, 60: 144, 120: 270}
+def sharing_fps_point(fps, width=LAUNCHER_SIZE[0]):
+    dx = {30: 41, 60: 167, 120: 293}
     if fps not in dx:
         raise ValueError(f"unknown sharing fps preset: {fps}")
     return (width // 2 + dx[fps], 162)
 
 
-def sharing_unattended_point(width=LAUNCHER_SIZE[0], has_rail=False):
-    return (width // 2 + (167 if has_rail else 144), 262)
+def sharing_unattended_point(width=LAUNCHER_SIZE[0]):
+    return (width // 2 + 167, 262)
 
 
-def sharing_start_point(width=LAUNCHER_SIZE[0], has_rail=False):
-    return (width // 2 + (167 if has_rail else 144), 444)
+def sharing_start_point(width=LAUNCHER_SIZE[0]):
+    return (width // 2 + 167, 444)
 
 
 def sharing_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 - 213, 450)
+    return (width // 2 - 186, 450)
 
 
 def sharing_confirm_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 - 245, 449)
+    return (width // 2 - 218, 449)
 
 
 def floating_window_origin(screen_width, kind="pill", screen_height=800):

@@ -32,7 +32,6 @@ x25519-dalek = { version = "3.0", default-features = false, features = ["static_
 url = "2"
 dirs = "6"
 tokio-util = { version = "0.7", features = ["rt"] }
-clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

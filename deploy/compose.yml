@@ -14,7 +14,7 @@ services:
     image: raydesk-server
     environment:
       RAYDESK_ORIGIN: https://${RAYDESK_DOMAIN:?}
-      RAYDESK_SIGNUP_KEY: ${RAYDESK_SIGNUP_KEY:?}
+      RAYDESK_SERVER_KEY: ${RAYDESK_SERVER_KEY:?rename RAYDESK_SIGNUP_KEY in .env}
       RAYDESK_RELAY_LISTEN: 0.0.0.0:3478
       RAYDESK_PUBLIC_IP: ${RAYDESK_PUBLIC_IP:?}
       RAYDESK_RELAY_ONLY: ${RAYDESK_RELAY_ONLY:-0}

@@ -51,7 +51,7 @@ impl SharingPillWindow {
                     .child("主窗")
                     .on_click(move |_, _, cx| {
                         desk_for_open.update(cx, |d, cx| {
-                            d.view_sharing = true;
+                            d.view_sharing = d.hub.is_authenticated();
                             d.activate_main_window(cx);
                             cx.notify();
                         });

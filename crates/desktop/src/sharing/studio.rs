@@ -207,12 +207,10 @@ impl Sharing {
     pub(super) fn render_enrolled_studio(
         &self,
         view: &EnrolledView,
-        has_rail: bool,
         header: Div,
         cx: &Context<Desk>,
     ) -> Div {
         let pal = palette();
-        let (panel_w, studio_w) = if has_rail { (264., 690.) } else { (274., 700.) };
         col().size_full().bg(rgb(pal.bg_app)).child(header).child(
             div()
                 .flex()
@@ -222,11 +220,11 @@ impl Sharing {
                 .justify_center()
                 .child(
                     row()
-                        .w(px(studio_w))
+                        .w(px(690.))
                         .h(px(388.))
                         .gap(px(14.))
                         .items_stretch()
-                        .child(Self::machine_panel(view, panel_w, cx))
+                        .child(Self::machine_panel(view, cx))
                         .child(self.settings_panel(view, cx)),
                 ),
         )
@@ -289,7 +287,7 @@ impl Sharing {
             )
     }
 
-    fn machine_panel(view: &EnrolledView, width: f32, cx: &Context<Desk>) -> Div {
+    fn machine_panel(view: &EnrolledView, cx: &Context<Desk>) -> Div {
         let pal = palette();
         let inbox_label = view
             .inbox
@@ -300,7 +298,7 @@ impl Sharing {
         let inbox_reveal = view.inbox.clone();
         let inbox_hover = pal.bg_surface_2;
         col()
-            .w(px(width))
+            .w(px(264.))
             .h_full()
             .p(px(16.))
             .rounded(px(14.))
@@ -561,7 +559,7 @@ impl Sharing {
                     } else {
                         studio_button(
                             "start",
-                            "开始本机共享",
+                            "启用本机共享",
                             Some("icon/cast.svg"),
                             BtnKind::Primary,
                             cx,

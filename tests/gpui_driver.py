@@ -12,7 +12,6 @@ from gpui_geometry import (
     FULLSCREEN_TOP_PROBE,
     LAUNCHER_SIZE,
     add_device_point,
-    auth_host_sharing_point,
     canvas_point,
     clamp_fab_pos,
     compute_overlay_layout,
@@ -322,29 +321,27 @@ class GpuiDriver:
                 return True
         return False
 
-    def open_host_sharing(self, pause=0.35):
-        x, y = auth_host_sharing_point(width=self.size[0])
-        self.click_point(x, y, pause=pause)
-
-    def enroll_local_host(self, name, code, delay_ms=3, pause=0.6):
+    def enroll_local_host(self, name, code=None, pause=0.6):
+        """Enroll this machine. Only members need a code from an owner of the organization."""
         self.xdo("type", name)
-        self.xdo("key", "Tab")
-        self.xdo("type", "--delay", str(delay_ms), "--", code)
+        if code is not None:
+            self.xdo("key", "Tab")
+            self.xdo("type", "--delay", "3", "--", code)
         self.xdo("key", "Return")
         if pause > 0:
             time.sleep(pause)
 
-    def select_sharing_fps(self, fps=120, pause=0.3, has_rail=False):
-        x, y = sharing_fps_point(fps, width=self.size[0], has_rail=has_rail)
+    def select_sharing_fps(self, fps=120, pause=0.3):
+        x, y = sharing_fps_point(fps, width=self.size[0])
         self.click_point(x, y, pause=pause)
 
-    def toggle_unattended(self, pause=0.3, has_rail=False):
-        x, y = sharing_unattended_point(width=self.size[0], has_rail=has_rail)
+    def toggle_unattended(self, pause=0.3):
+        x, y = sharing_unattended_point(width=self.size[0])
         self.click_point(x, y, pause=pause)
 
-    def start_host_sharing(self, via_click=False, pause=0.5, has_rail=False):
+    def start_host_sharing(self, via_click=False, pause=0.5):
         if via_click:
-            x, y = sharing_start_point(width=self.size[0], has_rail=has_rail)
+            x, y = sharing_start_point(width=self.size[0])
             self.click_point(x, y, pause=pause)
         else:
             self.xdo("key", "Return")

@@ -9,7 +9,7 @@ import tempfile
 import tomllib
 
 version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
-apps = ("raydesk", "raydesk-host", "raydesk-server")
+apps = ("raydesk", "raydesk-server")
 packages = [f"raydesk-{version}-windows-x86_64.zip"]
 packages += [f"{app}-{version}-1-x86_64.pkg.tar.zst" for app in apps]
 for suite in (12, 13):
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run.returncode == 0, run.stderr
     assets = {p.name: p.read_bytes() for p in (release/"assets").iterdir()}
     # GitHub replaces "~" in the names of uploaded files, which would break the checksum list.
-    assert f"raydesk-host_{version}-1.deb13_amd64.deb" in assets
+    assert f"raydesk-server_{version}-1.deb13_amd64.deb" in assets
     assert not any("~" in name for name in assets)
     listed = dict(reversed(line.split("  ")) for line in assets["SHA256SUMS"].decode().splitlines())
     assert set(listed) == set(assets) - {"SHA256SUMS"} and len(listed) == len(packages) + 1

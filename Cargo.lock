@@ -5341,6 +5341,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "clap",
  "gpui",
  "gpui_platform",
  "image",
@@ -5369,7 +5370,6 @@ dependencies = [
  "bytes",
  "cc",
  "chacha20poly1305",
- "clap",
  "crc32fast",
  "dirs",
  "futures-util",

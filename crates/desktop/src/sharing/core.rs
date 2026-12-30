@@ -4,7 +4,7 @@ use crate::{
     theme::{CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH},
     ui::format_bytes,
 };
-use raydesk_client::{api::Machine, host::HostOptions};
+use raydesk_client::{api::Machine, host::HostOptions, settings::Settings};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -139,10 +139,15 @@ pub(crate) struct HostSharingCore {
 }
 
 impl HostSharingCore {
-    pub(crate) fn new(machine: Option<Arc<Machine>>, status: String) -> Self {
+    pub(crate) fn new(machine: Option<Arc<Machine>>, status: String, settings: &Settings) -> Self {
         Self {
             machine,
-            options: HostOptions::default(),
+            options: HostOptions {
+                unattended: settings.share && settings.unattended,
+                fps: settings.fps,
+                mbps: settings.mbps,
+                ..Default::default()
+            },
             active: false,
             confirm_remove: false,
             status,
@@ -163,6 +168,14 @@ impl HostSharingCore {
 
     pub(crate) fn options(&self) -> &HostOptions {
         &self.options
+    }
+
+    /// Puts the choices that the next start has to resume into the settings.
+    pub(crate) fn store(&self, settings: &mut Settings) {
+        settings.share = self.active;
+        settings.unattended = self.options.unattended;
+        settings.fps = self.options.fps;
+        settings.mbps = self.options.mbps;
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -503,7 +516,7 @@ mod tests {
     use crate::theme::{
         CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH,
     };
-    use raydesk_client::api::Machine;
+    use raydesk_client::{api::Machine, settings::Settings};
     use raydesk_shared::Enrollment;
     use std::{
         path::PathBuf,
@@ -520,6 +533,10 @@ mod tests {
                 organization: "4K 渲染集群".into(),
             },
         })
+    }
+
+    fn sharing(settings: &Settings) -> HostSharingCore {
+        HostSharingCore::new(Some(enrolled_machine()), String::new(), settings)
     }
 
     fn enrolled(page: MainSharingView) -> EnrolledView {
@@ -539,7 +556,7 @@ mod tests {
     #[test]
     fn three_window_projections_enforce_cooldown_and_sixty_second_timeout_consistently() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         let initial = core.projection(t0);
         assert_eq!(initial.rail_dot, Some(RailDotTone::Enrolled));
         assert!(initial.pill_window.is_none());
@@ -623,7 +640,7 @@ mod tests {
     #[test]
     fn a_connection_error_stays_visible_while_sharing_waits_to_retry() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         assert!(core.start_sharing());
         core.on_connection_ended(Some("信令中断".into()));
         let waiting = enrolled(core.projection(t0).main_page);
@@ -637,7 +654,7 @@ mod tests {
     #[test]
     fn inbox_file_expands_pill_for_ten_seconds_and_stopping_resets_unattended_mode() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         core.toggle_unattended();
         assert!(core.options().unattended);
         assert!(core.start_sharing());
@@ -696,5 +713,32 @@ mod tests {
         assert!(stopped.pill_window.is_none());
         assert!(stopped.consent_window.is_none());
         assert_eq!(stopped.rail_dot, Some(RailDotTone::Enrolled));
+    }
+
+    #[test]
+    fn a_restart_resumes_the_saved_choices_and_unattended_mode_ends_with_sharing() {
+        let mut settings = Settings {
+            unattended: true,
+            fps: 120,
+            mbps: 30,
+            ..Default::default()
+        };
+        let mut core = sharing(&settings);
+        assert!(
+            !core.options().unattended,
+            "unattended mode came back without sharing"
+        );
+        assert_eq!((core.options().fps, core.options().mbps), (120, 30));
+
+        core.toggle_unattended();
+        assert!(core.start_sharing());
+        core.store(&mut settings);
+        assert!(settings.share && settings.unattended);
+        assert!(sharing(&settings).options().unattended);
+
+        core.stop_sharing();
+        core.store(&mut settings);
+        assert!(!settings.share && !settings.unattended);
+        assert_eq!(settings.fps, 120);
     }
 }

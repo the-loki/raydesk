@@ -79,7 +79,7 @@ pub struct Config {
     pub relay_listen: Option<SocketAddr>,
     pub public_ip: Option<String>,
     pub relay_only: bool,
-    pub signup_key: Option<String>,
+    pub server_key: Option<String>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -91,7 +91,7 @@ impl Config {
             relay_listen: None,
             public_ip: None,
             relay_only: false,
-            signup_key: None,
+            server_key: None,
             clock: Arc::new(SystemClock),
         }
     }
@@ -287,13 +287,22 @@ async fn password_task<T: Send + 'static>(
     .map_err(|_| INTERNAL)?
 }
 
-async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
+/// Turns away callers without this server's key before they cost a password check or a try.
+fn check_server_key(app: &App, input: &Credentials) -> Result<()> {
     // Comparing digests keeps the time of a refusal from revealing how much of a guess was right.
-    if let Some(key) = &app.config.signup_key
-        && input.signup_key.as_deref().map(digest) != Some(digest(key))
+    if let Some(key) = &app.config.server_key
+        && input.server_key.as_deref().map(digest) != Some(digest(key))
     {
-        return Err(Error(StatusCode::FORBIDDEN, "请向服务管理员索取注册码"));
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "服务器密钥不正确，请向服务管理员索取",
+        ));
     }
+    Ok(())
+}
+
+async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
+    check_server_key(&app, &input)?;
     let name = validate_account_name(&input.name).map_err(bad_request)?;
     validate_password(&input.password).map_err(bad_request)?;
     let hash = password_task(app.capacity(name)?, move || hash_password(&input.password)).await?;
@@ -394,6 +403,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
 }
 
 async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
+    check_server_key(&app, &input)?;
     let permit = app.capacity(&input.name)?;
     let account: Option<(i64, String)> = app
         .db

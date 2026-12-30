@@ -88,8 +88,8 @@ pub struct Enrollment {
 pub struct Credentials {
     pub name: String,
     pub password: String,
-    #[serde(rename = "signupKey", default, skip_serializing_if = "Option::is_none")]
-    pub signup_key: Option<String>,
+    #[serde(rename = "serverKey", default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

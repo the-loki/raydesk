@@ -18,9 +18,11 @@ use self::{
 use crate::{desk::Desk, field::Field, theme::Palette};
 use gpui::{prelude::*, *};
 use raydesk_client::{
-    api::{Machine, Server, machine_path},
+    api::{Machine, machine_path},
     host::{HostEvent, serve_once},
+    settings::Settings,
 };
+use raydesk_shared::Org;
 use std::{sync::Arc, time::Instant};
 use tokio::sync::{mpsc, oneshot};
 
@@ -39,7 +41,7 @@ pub(crate) struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(cx: &mut Context<Desk>) -> Self {
+    pub fn new(settings: &Settings, cx: &mut Context<Desk>) -> Self {
         let desk = cx.weak_entity();
         cx.on_window_closed(move |cx, closed| {
             let desk = desk.clone();
@@ -86,7 +88,7 @@ impl Sharing {
         Self {
             name,
             code,
-            core: HostSharingCore::new(machine, status),
+            core: HostSharingCore::new(machine, status, settings),
             pending_reply: None,
             task: None,
             wake_timer: None,
@@ -169,11 +171,7 @@ impl Desk {
             return;
         }
         self.view_sharing = false;
-        if self.hub.is_authenticated() {
-            self.focus.focus(w, cx);
-        } else {
-            self.user.read(cx).focus_handle().focus(w, cx);
-        }
+        self.focus.focus(w, cx);
     }
 
     pub(super) fn sharing_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
@@ -190,16 +188,11 @@ impl Desk {
             }
             "escape" => self.leave_sharing(w, cx),
             "tab" if self.sharing.core.machine().is_none() => {
-                let fields = [&self.server, &self.sharing.name, &self.sharing.code];
-                let n = fields
-                    .iter()
-                    .position(|f| f.read(cx).active(w))
-                    .unwrap_or(0);
-                fields[(n + if k.modifiers.shift { 2 } else { 1 }) % 3]
-                    .read(cx)
-                    .focus_handle()
-                    .focus(w, cx);
-                w.prevent_default();
+                let mut fields = vec![&self.sharing.name];
+                if self.owned_org().is_none() {
+                    fields.push(&self.sharing.code);
+                }
+                Self::tab(&fields, k.modifiers.shift, w, cx);
             }
             "enter" if self.sharing.core.machine().is_none() => self.pair(w, cx),
             "enter" if !self.sharing.is_active() && !self.sharing.core.is_confirming_remove() => {
@@ -214,19 +207,28 @@ impl Desk {
         if self.hub.is_busy() || self.sharing.core.machine().is_some() {
             return;
         }
-        let server = self.server.read(cx).value.trim().to_owned();
+        let Some(user) = self.hub.client().cloned() else {
+            return;
+        };
+        let owned = self.owned_org().map(|org| org.id);
         let name = self.sharing.name.read(cx).value.trim().to_owned();
         let code = self.sharing.code.read(cx).value.trim().to_owned();
-        if name.is_empty() || code.is_empty() {
-            self.sharing.core.set_status("请填写本机名称和一次性配对码");
+        if name.is_empty() || owned.is_none() && code.is_empty() {
+            self.sharing.core.set_status(if owned.is_some() {
+                "请填写本机名称"
+            } else {
+                "请填写本机名称和一次性配对码"
+            });
             return;
         }
         self.focus.focus(w, cx);
         self.hub.set_busy(true);
         let pair = tokio::spawn(async move {
-            Server::new(&server)?
-                .pair(&name, &code, &machine_path()?)
-                .await
+            let code = match owned {
+                Some(org) => user.issue_pairing(org).await?.code,
+                None => code,
+            };
+            user.server().pair(&name, &code, &machine_path()?).await
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = pair.await.unwrap_or_else(|e| Err(e.into()));
@@ -241,7 +243,12 @@ impl Desk {
                     }
                     Err(e) => {
                         s.sharing.core.set_status(e.to_string());
-                        s.sharing.code.read(cx).focus_handle().focus(w, cx);
+                        let field = if owned.is_some() {
+                            &s.sharing.name
+                        } else {
+                            &s.sharing.code
+                        };
+                        field.read(cx).focus_handle().focus(w, cx);
                     }
                 }
                 cx.notify()
@@ -342,17 +349,48 @@ impl Desk {
         }));
     }
 
+    /// The organization that this machine can join without asking anyone for a code.
+    pub(crate) fn owned_org(&self) -> Option<&Org> {
+        self.hub.active_org().filter(|org| org.role.is_owner())
+    }
+
+    /// Shares this machine again when it was shared as the program ended.
+    pub(crate) fn resume_sharing(&mut self, cx: &mut Context<Self>) {
+        if self.settings.share {
+            self.share(cx);
+        }
+    }
+
     fn start_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() || !self.sharing.core.start_sharing() {
+        if self.hub.is_busy() {
+            return;
+        }
+        self.focus.focus(w, cx);
+        self.share(cx);
+        self.remember_sharing();
+    }
+
+    fn remember_sharing(&mut self) {
+        let core = &self.sharing.core;
+        core.store(&mut self.settings);
+        if let Err(e) = self.save_settings() {
+            self.sharing
+                .core
+                .set_status(format!("无法保存共享设置：{e:#}"));
+        }
+    }
+
+    fn share(&mut self, cx: &mut Context<Self>) {
+        if !self.sharing.core.start_sharing() {
             return;
         }
         let Some(machine) = self.sharing.core.machine().cloned() else {
             return;
         };
         let options = self.sharing.core.options().clone();
-        self.focus.focus(w, cx);
         self.sync_sharing_windows(Instant::now(), cx);
-        self.sharing.task = Some(cx.spawn_in(w, async move |this, cx| {
+        // Sharing goes on while no window is open, so nothing here may depend on one.
+        self.sharing.task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (tx, mut rx) = mpsc::unbounded_channel();
                 let m = machine.clone();
@@ -366,7 +404,7 @@ impl Desk {
                 });
                 while let Some(event) = rx.recv().await {
                     if this
-                        .update_in(cx, |s, _, cx| {
+                        .update(cx, |s, cx| {
                             let now = Instant::now();
                             match event {
                                 HostEvent::Ready => {
@@ -417,6 +455,7 @@ impl Desk {
         }
         self.sharing.pending_reply = None;
         self.sharing.task = None;
+        self.remember_sharing();
         self.sync_sharing_windows(Instant::now(), cx);
         self.activate_main_window(cx);
         cx.notify();
@@ -469,6 +508,7 @@ impl Desk {
                 let err = result.err().map(|e| e.to_string());
                 let unpaired = err.is_none();
                 s.sharing.core.finish_unpair(err);
+                s.remember_sharing();
                 if unpaired {
                     s.sharing.name.read(cx).focus_handle().focus(w, cx);
                 }

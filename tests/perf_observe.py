@@ -26,7 +26,7 @@ from perf_options import (
     WIDTH,
     HEIGHT,
 )
-from usage import CpuLoad, Usage, named, udp_receive_drops
+from usage import CpuLoad, Usage, desktop, named, udp_receive_drops
 
 
 def interrupt_link():
@@ -58,8 +58,9 @@ def transmitted_bytes():
 
 
 def start_usage():
-    return {"system":CpuLoad(), "host":Usage(named("raydesk-host")),
-            "controller":Usage(named("raydesk" if "--native" in sys.argv else "firefox" if FIREFOX else "chromium"))}
+    return {"system":CpuLoad(), "host":Usage(desktop(sharing=True)),
+            "controller":Usage(desktop(sharing=False) if "--native" in sys.argv else
+                                named("firefox" if FIREFOX else "chromium"))}
 
 
 def finish_usage(usage):

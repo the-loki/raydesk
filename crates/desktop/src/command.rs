@@ -1,3 +1,5 @@
+//! Sharing this machine from a terminal or a script, without any window.
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use raydesk_client::{
@@ -11,12 +13,13 @@ use tokio::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Raydesk 被控端 · 关闭本程序即可停止共享")]
-struct Args {
+#[command(version, about = "Raydesk 远程桌面 · 不带命令时打开桌面应用")]
+pub(crate) struct Args {
+    /// 改用指定的配对文件，只对命令有效
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
-    action: Action,
+    action: Option<Action>,
 }
 
 #[derive(Subcommand)]
@@ -34,7 +37,7 @@ enum Action {
         #[arg(long)]
         local: bool,
     },
-    /// 在当前用户的图形会话中共享桌面
+    /// 在当前用户的图形会话中共享桌面，关闭程序即停止
     Run {
         /// 允许已配对组织的成员在本进程运行期间免确认控制
         #[arg(long)]
@@ -69,20 +72,21 @@ fn answers(unattended: bool) -> mpsc::Receiver<(Instant, bool)> {
     rx
 }
 
-fn main() -> Result<()> {
-    // SAFETY: the runtime and desktop have not been started yet.
-    unsafe { raydesk_client::configure_video_memory() };
-    run()
+impl Args {
+    /// Runs the command of this call. Without one the desktop application should start.
+    pub(crate) fn run(self) -> Option<Result<()>> {
+        let action = self.action?;
+        Some(run(action, self.config))
+    }
 }
 
 #[tokio::main(worker_threads = 3)]
-async fn run() -> Result<()> {
-    let args = Args::parse();
-    let path = match args.config {
+async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
+    let path = match config {
         Some(p) => p,
         None => machine_path()?,
     };
-    match args.action {
+    match action {
         Action::Pair { server, name } => {
             let server = Server::new(&server)?;
             eprintln!("请输入配对码。登记后，所在组织的成员可以请求控制本机。");
@@ -175,5 +179,28 @@ async fn share(machine: &Machine, options: HostOptions) {
             eprintln!("已断开");
             sleep(Duration::from_millis(250)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Args};
+    use clap::Parser;
+
+    #[test]
+    fn only_a_command_keeps_the_desktop_application_from_starting() {
+        assert!(Args::parse_from(["raydesk"]).run().is_none());
+        let args = Args::parse_from(["raydesk", "--config", "x.json", "run", "--unattended"]);
+        assert_eq!(args.config.as_deref(), Some("x.json".as_ref()));
+        assert!(matches!(
+            args.action,
+            Some(Action::Run {
+                unattended: true,
+                fps: 60,
+                mbps: 15,
+                ..
+            })
+        ));
+        assert!(Args::try_parse_from(["raydesk", "run", "--fps", "0"]).is_err());
     }
 }

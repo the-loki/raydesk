@@ -19,17 +19,15 @@ export WINEPREFIX=$(mktemp -d) WINEDEBUG=-all WINEDLLOVERRIDES="d3dcompiler_47=n
 )
 export CXXSTDLIB_x86_64_pc_windows_gnu=""
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,-Bstatic,--start-group,-lstdc++,-lwinpthread,-lgcc,-lgcc_eh,-lmingwex,-lmsvcrt,-lkernel32,--end-group"
-cargo build --locked --release --target x86_64-pc-windows-gnu -p raydesk-client -p raydesk
-for binary in raydesk raydesk-host; do
-    path="target/x86_64-pc-windows-gnu/release/$binary.exe"
-    test -s "$path"
-    if x86_64-w64-mingw32-objdump -p "$path" | grep -Ei 'DLL Name: (lib(stdc\+\+|gcc|winpthread)|nvcuda|nvencodeapi|nvcuvid)'; then
-        echo "Unexpected MinGW runtime or NVIDIA driver dependency in $path" >&2
-        exit 1
-    fi
-    # Older GNU ld versions mark thread-local offsets as addresses. Windows then changes them when it moves the program.
-    if x86_64-w64-mingw32-objdump -p "$path" | grep -q ' HIGHLOW$'; then
-        echo "$path contains 32-bit addresses and would crash on Windows" >&2
-        exit 1
-    fi
-done
+cargo build --locked --release --target x86_64-pc-windows-gnu -p raydesk
+path=target/x86_64-pc-windows-gnu/release/raydesk.exe
+test -s "$path"
+if x86_64-w64-mingw32-objdump -p "$path" | grep -Ei 'DLL Name: (lib(stdc\+\+|gcc|winpthread)|nvcuda|nvencodeapi|nvcuvid)'; then
+    echo "Unexpected MinGW runtime or NVIDIA driver dependency in $path" >&2
+    exit 1
+fi
+# Older GNU ld versions mark thread-local offsets as addresses. Windows then changes them when it moves the program.
+if x86_64-w64-mingw32-objdump -p "$path" | grep -q ' HIGHLOW$'; then
+    echo "$path contains 32-bit addresses and would crash on Windows" >&2
+    exit 1
+fi

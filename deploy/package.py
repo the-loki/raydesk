@@ -15,7 +15,6 @@ dist = Path("dist")
 dist.mkdir(exist_ok=True)
 apps = {
     "raydesk": "Remote desktop controller and sharing application",
-    "raydesk-host": "Command-line desktop sharing host",
     "raydesk-server": "Remote desktop broker and web controller",
 }
 guide = Path("docs/start.md")
@@ -28,8 +27,7 @@ def notices(target, path, portable=False, package=None):
         "--format-version","1","--filter-platform",target,*flags]))
     # A Linux test dependency can also be a Windows runtime dependency. Let
     # Cargo filter both the target and the dependency kind for each artifact.
-    crate = "raydesk-client" if package=="raydesk-host" else package
-    selection = ["-p",crate] if package else ["--workspace"]
+    selection = ["-p",package] if package else ["--workspace"]
     tree = sp.check_output(["cargo","tree","--locked","--offline","--target",target,
         "--edges","normal","--prefix","none","--format","{p}",*selection,*flags],text=True)
     included = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
@@ -83,7 +81,7 @@ def deb(app, binary, suite, work):
     dependencies = sp.check_output(["dpkg-shlibdeps","-O",program.relative_to(work)],
                                    cwd=work,text=True).strip().removeprefix("shlibs:Depends=")
     dependencies += ", ca-certificates"
-    recommends = ""
+    relations = ""
     if app=="raydesk":
         applications = root/"usr/share/applications"
         icons = root/"usr/share/icons/hicolor/scalable/apps"
@@ -92,18 +90,18 @@ def deb(app, binary, suite, work):
         shutil.copy("deploy/raydesk.desktop",applications)
         shutil.copy("web/logo.svg",icons/"raydesk.svg")
         dependencies += ", libfontconfig1, libwayland-client0, libegl1, libgl1, libvulkan1"
-        recommends = "Recommends: fonts-noto-cjk, wl-clipboard, xdg-desktop-portal\n"
-    if app=="raydesk-host":
+        # Earlier versions shared a machine with a program of its own.
+        relations = ("Recommends: fonts-noto-cjk, wl-clipboard, xdg-desktop-portal\n"
+                     "Conflicts: raydesk-host\nReplaces: raydesk-host\n")
         units = root/"usr/lib/systemd/user"
         units.mkdir(parents=True)
-        shutil.copy("deploy/raydesk-host.service",units)
-        recommends = "Recommends: xdg-desktop-portal\n"
+        shutil.copy("deploy/raydesk.service",units)
     release = f"{version}-1~deb{suite}"
     kib = sum((p.stat().st_size+1023)//1024 for p in root.rglob("*") if p.is_file())
     (root/"DEBIAN/control").write_text(
         f"Package: {app}\nVersion: {release}\nArchitecture: amd64\nSection: net\nPriority: optional\n"
         "Maintainer: Raydesk Development <raydesk-development@users.noreply.github.com>\n"
-        f"Installed-Size: {kib}\nDepends: {dependencies}\n{recommends}"
+        f"Installed-Size: {kib}\nDepends: {dependencies}\n{relations}"
         "Homepage: https://github.com/the-loki/raydesk\n"
         f"Description: {apps[app]}\n")
     sp.run(["dpkg-deb","--build","--root-owner-group","-Zxz","-z4",root,
@@ -135,8 +133,7 @@ def windows(work):
     terms = work/"THIRD-PARTY.txt"
     notices(target,terms,package="raydesk")
     with zipfile.ZipFile(dist/f"{name}.zip","w",compression=zipfile.ZIP_DEFLATED) as bundle:
-        for app in ("raydesk.exe","raydesk-host.exe"):
-            bundle.write(Path("target")/target/"release"/app,f"{name}/{app}")
+        bundle.write(Path("target")/target/"release/raydesk.exe",f"{name}/raydesk.exe")
         bundle.write(guide,f"{name}/README.md")
         bundle.write(license,f"{name}/{license}")
         bundle.write(terms,f"{name}/{terms.name}")

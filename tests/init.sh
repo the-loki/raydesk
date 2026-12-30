@@ -15,10 +15,10 @@ test ! -e .env
 test "$(stat -c %a .env)" = 600
 grep -q '^RAYDESK_DOMAIN=desk.example.org$' .env
 grep -q '^RAYDESK_PUBLIC_IP=203.0.113.5$' .env
-grep -q '^RAYDESK_SIGNUP_KEY=[a-f0-9]\{64\}$' .env
+grep -q '^RAYDESK_SERVER_KEY=[a-f0-9]\{64\}$' .env
 grep -q '^RAYDESK_RELAY_ONLY=0$' .env
 test "$(wc -l < .env)" -eq 4
 cp .env original
 if ./init.sh other.example.org 203.0.113.6 2>/dev/null; then exit 1; fi
 cmp .env original
-echo "Signup credential, private permissions and existing configuration passed."
+echo "Server key, private permissions and existing configuration passed."

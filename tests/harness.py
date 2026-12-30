@@ -49,8 +49,8 @@ def free_port(bind_host="127.0.0.1"):
 
 
 @contextmanager
-def server(work, env=None):
-    addr = free_port()
+def server(work, env=None, addr=None):
+    addr = addr or free_port()
     with process(
         BIN / "raydesk-server",
         env={
@@ -102,7 +102,7 @@ def verify_assets(url, context=None):
 
 def pair_host(work, url, code, name="Studio Linux"):
     config = Path(work) / "machine.json"
-    app = [BIN / "raydesk-host", "--config", config]
+    app = [BIN / "raydesk", "--config", config]
     sp.run(
         [*app, "pair", "--server", url, "--name", name],
         input=code + "\n",
@@ -261,15 +261,15 @@ class AccountClient:
                 err.close()
 
     @classmethod
-    def register(cls, base_url, name="alice", password=DEFAULT_PASSWORD):
+    def register(cls, base_url, name="alice", password=DEFAULT_PASSWORD, key=None):
         client = cls(base_url)
-        client.post("register", {"name": name, "password": password})
+        client.post("register", {"name": name, "password": password, "serverKey": key})
         return client
 
     @classmethod
-    def login(cls, base_url, name="alice", password=DEFAULT_PASSWORD):
+    def login(cls, base_url, name="alice", password=DEFAULT_PASSWORD, key=None):
         client = cls(base_url)
-        client.post("login", {"name": name, "password": password})
+        client.post("login", {"name": name, "password": password, "serverKey": key})
         return client
 
     def me(self):

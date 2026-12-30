@@ -540,11 +540,11 @@ export function createWorkbench({request} = {}) {
         markRendered() {
             rendered = true
         },
-        async authenticate({signup, name, password, signupKey}) {
+        async authenticate({signup, name, password, serverKey}) {
             await request(signup ? 'register' : 'login', {
                 name: String(name || '').trim(),
                 password,
-                signupKey: signup ? signupKey : undefined,
+                serverKey: String(serverKey || '').trim() || undefined,
             })
         },
         async logout() {

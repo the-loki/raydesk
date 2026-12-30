@@ -3,7 +3,7 @@ use raydesk_shared::{
     CreatedEntity, Credentials, Enrollment, IssuedCode, Named, PairRequest, PasswordChange,
     Profile, RedeemCode,
 };
-use reqwest::{Client, Response, header};
+use reqwest::{Client, Response, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -31,11 +31,15 @@ pub struct Machine {
     pub enrollment: Enrollment,
 }
 
-pub fn machine_path() -> Result<PathBuf> {
+pub(crate) fn config_file(name: &str) -> Result<PathBuf> {
     Ok(dirs::config_dir()
         .context("未找到配置目录")?
         .join("raydesk")
-        .join("machine.json"))
+        .join(name))
+}
+
+pub fn machine_path() -> Result<PathBuf> {
+    config_file("machine.json")
 }
 
 pub fn default_inbox_dir() -> PathBuf {
@@ -80,6 +84,18 @@ impl Machine {
     }
 }
 
+/// The server only talks to clients that know its key, and this one did not send it.
+#[derive(Debug)]
+pub struct ServerKeyRefused(String);
+
+impl std::fmt::Display for ServerKeyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServerKeyRefused {}
+
 async fn checked(response: Response) -> Result<Response> {
     let status = response.status();
     if !status.is_success() {
@@ -113,25 +129,34 @@ impl Server {
         })
     }
 
-    pub async fn auth(&self, name: &str, password: &str, signup: Option<&str>) -> Result<User> {
-        let action = if signup.is_some() {
-            "register"
-        } else {
-            "login"
-        };
+    pub async fn login(&self, name: &str, password: &str, key: &str) -> Result<User> {
+        self.auth("login", name, password, key).await
+    }
+
+    pub async fn register(&self, name: &str, password: &str, key: &str) -> Result<User> {
+        self.auth("register", name, password, key).await
+    }
+
+    async fn auth(&self, action: &str, name: &str, password: &str, key: &str) -> Result<User> {
         let payload = Credentials {
             name: name.to_owned(),
             password: password.to_owned(),
-            signup_key: signup.map(str::to_owned),
+            server_key: Some(key.trim().to_owned()).filter(|k| !k.is_empty()),
         };
-        let resp = checked(
-            self.client
-                .post(format!("{}/api/{action}", self.origin))
-                .json(&payload)
-                .send()
-                .await?,
-        )
-        .await?;
+        let resp = self
+            .client
+            .post(format!("{}/api/{action}", self.origin))
+            .json(&payload)
+            .send()
+            .await?;
+        let key_refused = resp.status() == StatusCode::FORBIDDEN;
+        let resp = checked(resp).await.map_err(|e| {
+            if key_refused {
+                ServerKeyRefused(e.to_string()).into()
+            } else {
+                e
+            }
+        })?;
         let cookie = resp
             .headers()
             .get(header::SET_COOKIE)
@@ -180,6 +205,11 @@ impl Server {
 }
 
 impl User {
+    /// The server that this account signed in to.
+    pub fn server(&self) -> &Server {
+        &self.server
+    }
+
     pub async fn profile(&self) -> Result<Profile> {
         self.current_profile().await?.context("请重新登录")
     }

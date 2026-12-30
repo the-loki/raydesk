@@ -1,4 +1,4 @@
-# Scan the Windows download with Microsoft Defender, then start both programs.
+# Scan the Windows download with Microsoft Defender, then start the program.
 param([Parameter(Mandatory)][string]$Archive)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) "raydesk-check-$PID"
@@ -32,8 +32,9 @@ foreach ($path in $work, (Resolve-Path -LiteralPath $Archive).Path) {
 
 $folder = (Get-ChildItem -LiteralPath $work -Directory).FullName
 foreach ($flag in '--version', '--help') {
-    & "$folder\raydesk-host.exe" $flag
-    if ($LASTEXITCODE -ne 0) { throw "raydesk-host.exe $flag exited with $LASTEXITCODE" }
+    # A pipe makes the shell wait for a program that has windows.
+    & "$folder\raydesk.exe" $flag | Out-String | Write-Host
+    if ($LASTEXITCODE -ne 0) { throw "raydesk.exe $flag exited with $LASTEXITCODE" }
 }
 
 $errors = Join-Path $work 'stderr.txt'
@@ -53,4 +54,4 @@ try {
     if (-not $desktop.HasExited) { $desktop.Kill() }
     Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue
 }
-Write-Host 'Defender found nothing and both programs start.'
+Write-Host 'Defender found nothing and the program starts.'

@@ -90,7 +90,6 @@ footer { margin:22px 0 40px }
       <a class="get" href="$app12" download>获取桌面应用 <span>$app12_size ↓</span></a>
       <pre>sudo apt install ./$app12</pre>
       <details><summary>命令行工具与独立服务</summary>
-        <a href="$host12" download>命令行被控端 · $host12_size</a>
         <a href="$server12" download>账号与网页服务 · $server12_size</a>
         <a href="$linux12" download>三个程序的解压包 · $linux12_size</a>
       </details>
@@ -100,13 +99,12 @@ footer { margin:22px 0 40px }
       <a class="get" href="$app13" download>获取桌面应用 <span>$app13_size ↓</span></a>
       <pre>sudo apt install ./$app13</pre>
       <details><summary>命令行工具与独立服务</summary>
-        <a href="$host13" download>命令行被控端 · $host13_size</a>
         <a href="$server13" download>账号与网页服务 · $server13_size</a>
         <a href="$linux13" download>三个程序的解压包 · $linux13_size</a>
       </details>
     </div>
     <div class="package win">
-      <p>解压后打开 <code>raydesk.exe</code>。命令行被控端为 <code>raydesk-host.exe</code>。</p>
+      <p>解压后打开 <code>raydesk.exe</code>。</p>
       <a class="get" href="$windows" download>获取 Windows 版 <span>$windows_size ↓</span></a>
       <p>已在 Linux 容器中交叉构建，尚未在 Windows 实机验证。只面向已登录的交互桌面。浏览器需要支持 WebRTC H.264。</p>
     </div>
@@ -138,7 +136,7 @@ footer { margin:22px 0 40px }
 deploy/init.sh desk.example.com 203.0.113.5
 cd deploy
 docker compose up -d --no-build</pre>
-      <small>注册密钥为 deploy/.env 中的 RAYDESK_SIGNUP_KEY。请妥善保管该文件。</small>
+      <small>服务器密钥为 deploy/.env 中的 RAYDESK_SERVER_KEY，注册和登录都需要。请妥善保管该文件。</small>
     </details>
   </section>
   <section>

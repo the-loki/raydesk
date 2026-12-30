@@ -7,6 +7,7 @@ mod native;
 mod peer;
 pub mod platform;
 mod rate;
+pub mod settings;
 mod signal;
 pub mod transfer;
 pub mod viewer;

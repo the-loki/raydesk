@@ -24,11 +24,13 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
         return {}
     })
     if (!response.ok) {
-        throw new Error(
+        const error = new Error(
             response.status === 401 && path === 'login'
                 ? '用户名或密码不正确'
                 : result.error || '请求失败，请重试'
         )
+        error.status = response.status
+        throw error
     }
     return result
 }

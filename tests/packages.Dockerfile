@@ -27,4 +27,4 @@ RUN if [ -f /pkgs/*.tar.gz ]; then \
 USER ${TEST_UID}
 WORKDIR /src
 ENV PATH="/opt/qa/bin:${PATH}" HOME=/tmp EXPECT_XSHM=1 VK_ICD_FILENAMES=/dev/null
-CMD ["sh","-ec","export XDG_RUNTIME_DIR=$(mktemp -d); if [ -d /opt/raydesk/bin ]; then export BIN=/opt/raydesk/bin; else export BIN=/usr/bin; dbus-run-session -- systemd-analyze --user verify /usr/lib/systemd/user/raydesk-host.service; fi; xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py"]
+CMD ["sh","-ec","export XDG_RUNTIME_DIR=$(mktemp -d); if [ -d /opt/raydesk/bin ]; then export BIN=/opt/raydesk/bin; else export BIN=/usr/bin; dbus-run-session -- systemd-analyze --user verify /usr/lib/systemd/user/raydesk.service; fi; xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py"]

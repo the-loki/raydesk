@@ -155,16 +155,41 @@ async fn browser_can_bootstrap_without_spurious_login_errors() {
 }
 
 #[tokio::test]
-async fn registration_can_require_an_invitation_and_login_attempts_are_bounded() {
+async fn a_server_key_keeps_strangers_from_registering_signing_in_and_using_up_tries() {
     let mut config = Config::local(Path::new(":memory:"));
-    config.signup_key = Some("test-registration".into());
+    config.server_key = Some("test-server-key".into());
     let s = Server::configured(config).await;
-    let mut input = json!({"name":"alice","password":"test-passphrase-long"});
+    let input = json!({"name":"alice","password":"test-passphrase-long"});
+    let mut keyed = input.clone();
+    keyed["serverKey"] = json!("test-server-key");
+    let mut wrong = input.clone();
+    wrong["serverKey"] = json!("test-server-kez");
+    for refused in [&input, &wrong] {
+        assert_eq!(
+            s.post("/api/register", "", refused.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
     assert_eq!(
-        s.post("/api/register", "", input.clone()).await.status(),
-        StatusCode::FORBIDDEN
+        s.post("/api/register", "", keyed.clone()).await.status(),
+        StatusCode::OK
     );
-    input["signupKey"] = json!("test-registration");
+    for refused in [&input, &wrong].into_iter().cycle().take(12) {
+        assert_eq!(
+            s.post("/api/login", "", refused.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        s.post("/api/login", "", keyed).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn login_attempts_are_bounded_and_a_needless_server_key_is_ignored() {
+    let s = Server::configured(Config::local(Path::new(":memory:"))).await;
+    let input = json!({"name":"alice","password":"test-passphrase-long","serverKey":"left over"});
     assert_eq!(
         s.post("/api/register", "", input).await.status(),
         StatusCode::OK

@@ -77,6 +77,5 @@ pe winmm.dll timers
 pe ws2_32.dll sockets
 
 program raydesk released program
-program raydesk-host released program
 program raydesk-server released program
 program timeout stops the observed program

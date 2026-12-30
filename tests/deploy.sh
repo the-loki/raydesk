@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export COMPOSE_PROJECT_NAME="raydesk-deploy-$$"
 export RAYDESK_DOMAIN=desk.internal RAYDESK_PUBLIC_IP=server RAYDESK_RELAY_ONLY=1
 export TEST_UID=$(id -u) TEST_GID=$(id -g)
-export RAYDESK_SIGNUP_KEY="$(docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm alpine:3.22 sh -c 'head -c32 /dev/urandom|base64')"
+export RAYDESK_SERVER_KEY="$(docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm alpine:3.22 sh -c 'head -c32 /dev/urandom|base64')"
 test_stack() {
     docker compose --project-directory "$PWD/deploy" -f "${RAYDESK_COMPOSE:-deploy/compose.yml}" -f tests/deploy.yml "$@"
 }

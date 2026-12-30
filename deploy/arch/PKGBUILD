@@ -2,7 +2,7 @@
 # Packages the checkout that contains this file, so there is nothing to download or verify.
 _root=$startdir/../..
 pkgbase=raydesk
-pkgname=(raydesk raydesk-host raydesk-server)
+pkgname=(raydesk raydesk-server)
 pkgver=$(cd "$_root" && python deploy/package.py version)
 pkgrel=1
 arch=(x86_64)
@@ -35,19 +35,14 @@ package_raydesk() {
         'wl-clipboard: clipboard on Wayland'
         'xdg-desktop-portal: share a GNOME or Plasma Wayland desktop'
         'nvidia-utils: hardware encoding and decoding on NVIDIA')
+    # Earlier versions shared a machine with a program of its own.
+    provides=(raydesk-host)
+    conflicts=(raydesk-host)
+    replaces=(raydesk-host)
     _common
+    install -Dm644 deploy/raydesk.service "$pkgdir/usr/lib/systemd/user/raydesk.service"
     install -Dm644 deploy/raydesk.desktop "$pkgdir/usr/share/applications/raydesk.desktop"
     install -Dm644 web/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/raydesk.svg"
-}
-
-package_raydesk-host() {
-    pkgdesc='Command-line desktop sharing host'
-    depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libpipewire libxkbcommon ca-certificates)
-    optdepends=('wl-clipboard: clipboard on Wayland'
-        'xdg-desktop-portal: share a GNOME or Plasma Wayland desktop'
-        'nvidia-utils: hardware encoding on NVIDIA')
-    _common
-    install -Dm644 deploy/raydesk-host.service "$pkgdir/usr/lib/systemd/user/raydesk-host.service"
 }
 
 package_raydesk-server() {
