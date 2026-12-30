@@ -54,7 +54,7 @@ pub(super) fn produce(
         let grabbed = Instant::now();
         if raw.is_none() && !scheduler.has_picture() {
             if start.elapsed() > Duration::from_secs(10) {
-                bail!("桌面未返回画面")
+                bail!(t!("error.capture.no_picture"))
             }
             continue;
         }

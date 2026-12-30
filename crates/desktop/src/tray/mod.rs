@@ -34,9 +34,9 @@ impl TrayState {
 
     fn summary(&self) -> String {
         match self {
-            Self::NotEnrolled | Self::NotShared => "本机未共享".into(),
-            Self::Shared => "本机已共享，等待连接".into(),
-            Self::Controlled(user) => format!("{user} 正在控制本机"),
+            Self::NotEnrolled | Self::NotShared => t!("tray.not_shared").into(),
+            Self::Shared => t!("tray.shared").into(),
+            Self::Controlled(user) => t!("tray.controlled", user = user).into(),
         }
     }
 

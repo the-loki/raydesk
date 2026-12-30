@@ -13,7 +13,7 @@ pub(super) fn routes() -> Router<App> {
         .route("/api/orgs/{org}/members/{user}", delete(remove))
 }
 
-const DENIED: Error = Error(StatusCode::FORBIDDEN, "仅组织所有者可执行此操作");
+const DENIED: Error = Error(StatusCode::FORBIDDEN, "error.org.owners_only");
 
 fn owner(db: &Connection, headers: &HeaderMap, org: i64, now: i64) -> Result<()> {
     let user = account(db, headers, now)?;
@@ -78,7 +78,7 @@ fn consume(db: &Connection, code: &str, kind: &str, now: i64) -> Result<i64> {
         |r| r.get(0),
     )
     .optional()?
-    .ok_or(bad_request("代码无效、已用或已过期"))
+    .ok_or(bad_request("error.org.code"))
 }
 
 async fn join(
@@ -96,7 +96,7 @@ async fn join(
         [org, user],
     )? == 0
     {
-        return Err(Error(StatusCode::CONFLICT, "你已加入该组织"));
+        return Err(Error(StatusCode::CONFLICT, "error.org.already_member"));
     }
     tx.commit()?;
     Ok(Json(CreatedEntity { id: org }))
@@ -116,7 +116,7 @@ async fn remove(
             [org, user],
         )? == 0
         {
-            return Err(Error(StatusCode::NOT_FOUND, "找不到可移除的成员"));
+            return Err(Error(StatusCode::NOT_FOUND, "error.org.no_member"));
         }
     }
     app.notify_auth_changed();

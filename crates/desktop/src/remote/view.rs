@@ -236,9 +236,9 @@ impl Remote {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(pal.text_primary))
                     .child(if self.core.is_ready() {
-                        "等待远端首帧…"
+                        t!("session.waiting_picture")
                     } else {
-                        "等待被控机授权…"
+                        t!("session.waiting_approval")
                     }),
             )
             .child(
@@ -250,7 +250,7 @@ impl Remote {
             .child(
                 studio_button(
                     "cancel-session",
-                    "取消连接",
+                    t!("session.cancel_connection"),
                     None,
                     BtnKind::Secondary,
                     cx,
@@ -290,7 +290,7 @@ fn render_drop_overlay(pal: &Palette) -> Stateful<Div> {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(pal.text_primary))
-                        .child("松开以发送至远端收件箱"),
+                        .child(t!("session.drop_files")),
                 ),
         )
 }

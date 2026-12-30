@@ -141,13 +141,13 @@ impl HostRegistry {
                     return entry
                         .slot
                         .take()
-                        .ok_or(Error(StatusCode::CONFLICT, "已有成员正在使用这台设备"));
+                        .ok_or(Error(StatusCode::CONFLICT, "error.device.busy"));
                 }
                 notified.await;
             }
         })
         .await
-        .map_err(|_| Error(StatusCode::NOT_FOUND, "设备离线"))?
+        .map_err(|_| Error(StatusCode::NOT_FOUND, "error.device.offline"))?
     }
 
     pub(super) fn evict(&self, device: i64) -> bool {
@@ -388,7 +388,7 @@ fn viewer(db: &Connection, device: i64, session: [u8; 32], now: i64) -> Result<S
         |r| r.get(0),
     )
     .optional()?
-    .ok_or(Error(StatusCode::FORBIDDEN, "没有这台设备的访问权限"))
+    .ok_or(Error(StatusCode::FORBIDDEN, "error.device.denied"))
 }
 
 async fn control(
@@ -401,7 +401,9 @@ async fn control(
     let transport = match query.transport.as_deref() {
         None | Some("webrtc") => TransportMode::WebRtc,
         Some("native") => TransportMode::Native,
-        Some(_) => return Err(bad_request("不支持的传输方式")),
+        Some(_) => {
+            return Err(bad_request("error.device.transport"));
+        }
     };
     let session = session(&headers)?;
     let now = app.now();

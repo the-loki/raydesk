@@ -1,4 +1,5 @@
 import {$, action, notice} from './dom.js'
+import {t} from './i18n.js'
 import {setOrgPopoverOpen} from './org_view.js'
 
 export function mountDialogs({workbench, refresh}) {
@@ -57,9 +58,9 @@ export function mountDialogs({workbench, refresh}) {
     function openPasswordModal() {
         const accountName = workbench.snapshot().account?.name || ''
         edit({
-            title: '修改密码',
+            title: t('account.change_password'),
             password: true,
-            submit: '保存并退出',
+            submit: t('account.save_and_sign_out'),
             async apply() {
                 await workbench.changePassword({
                     currentPassword: $('current-password').value,
@@ -67,25 +68,25 @@ export function mountDialogs({workbench, refresh}) {
                     confirmPassword: $('confirm-password').value,
                 })
                 $('username').value = accountName
-                notice('密码已修改，请重新登录')
+                notice(t('account.password_changed'))
             },
         })
     }
 
     function openCreateOrgModal() {
         edit({
-            title: '创建组织',
-            label: '组织名称',
-            submit: '创建',
+            title: t('org.create'),
+            label: t('org.name'),
+            submit: t('org.create_submit'),
             apply: name => workbench.createOrg(name),
         })
     }
 
     function openJoinOrgModal() {
         edit({
-            title: '加入组织',
-            label: '邀请码',
-            submit: '加入',
+            title: t('org.join'),
+            label: t('code.invite'),
+            submit: t('org.join_submit'),
             apply: code => workbench.joinOrg(code),
         })
     }
@@ -108,7 +109,7 @@ export function mountDialogs({workbench, refresh}) {
         $('code-desc').textContent = issued.description
         $('pair-code').value = issued.code
         $('code-label').textContent = issued.label
-        $('copy-code-label').textContent = '复制' + issued.label
+        $('copy-code-label').textContent = issued.copyLabel
         $('pairing').showModal()
     }
 
@@ -124,18 +125,18 @@ export function mountDialogs({workbench, refresh}) {
     }
     action('copy-code', async () => {
         $('pair-code').select()
-        const defaultText = '复制' + ($('code-label').textContent || '代码')
+        const defaultText = $('copy-code-label').textContent
         try {
             await navigator.clipboard.writeText($('pair-code').value)
             $('copy-code').classList.add('btn-copied')
-            $('copy-code-label').textContent = '已复制至剪贴板'
+            $('copy-code-label').textContent = t('code.copied')
             clearTimeout(copyResetTimer)
             copyResetTimer = setTimeout(() => {
                 $('copy-code').classList.remove('btn-copied')
                 $('copy-code-label').textContent = defaultText
             }, 1800)
         } catch {
-            $('copy-code-label').textContent = '请按 Ctrl+C 复制'
+            $('copy-code-label').textContent = t('code.copy_by_hand')
         }
     })
 

@@ -23,7 +23,7 @@ pub(super) fn open() -> Result<Desktop> {
     let backend = match Duplication::new(w as u32, h as u32) {
         Ok(capture) => Some(capture),
         Err(e) => {
-            eprintln!("主显示器不支持桌面复制，使用 GDI，{e}");
+            eprintln!("{}", t!("status.windows.gdi", reason = e));
             None
         }
     };
@@ -76,7 +76,7 @@ impl Duplication {
                 None,
                 Some(&mut context),
             )?;
-            let device = device.context("D3D11 设备不可用")?;
+            let device = device.context(t!("error.windows.device"))?;
             let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
             let mut i = 0;
             let monitor = loop {
@@ -113,8 +113,8 @@ impl Duplication {
             device.CreateTexture2D(&desc, None, Some(&mut staging))?;
             Ok(Self {
                 output,
-                context: context.context("D3D11 上下文不可用")?,
-                staging: staging.context("无法创建桌面纹理")?,
+                context: context.context(t!("error.windows.context"))?,
+                staging: staging.context(t!("error.windows.texture"))?,
             })
         }
     }
@@ -128,11 +128,11 @@ impl Duplication {
                 if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
                     return Ok(None);
                 }
-                return Err(e).context("无法读取主显示器，桌面或显示模式可能已切换");
+                return Err(e).context(t!("error.windows.screen"));
             }
             // Queue the GPU copy before releasing the acquired surface, even on errors.
             let result = resource
-                .context("桌面资源为空")
+                .context(t!("error.windows.resource"))
                 .and_then(|r| Ok(r.cast::<ID3D11Texture2D>()?));
             if let Ok(texture) = &result {
                 self.context.CopyResource(&self.staging, texture);
@@ -156,7 +156,7 @@ impl Duplication {
                 }
             }
             self.context.Unmap(&self.staging, 0);
-            ensure!(valid, "无效的桌面纹理行宽");
+            ensure!(valid, t!("error.windows.row_size"));
         }
         Ok(Some(info.PointerPosition.Visible.as_bool()))
     }
@@ -209,7 +209,7 @@ struct Primary(HDC);
 impl Primary {
     fn acquire() -> Result<Self> {
         let dc = unsafe { GetDC(None) };
-        ensure!(!dc.is_invalid(), "无法获取当前用户桌面");
+        ensure!(!dc.is_invalid(), t!("error.windows.desktop"));
         Ok(Self(dc))
     }
 }
@@ -246,13 +246,13 @@ impl Canvas {
                     let _ = DeleteDC(dc);
                 }
                 let _ = DeleteObject(bitmap.into());
-                bail!("无法创建桌面位图");
+                bail!(t!("error.windows.bitmap"));
             }
             let previous = SelectObject(dc, bitmap.into());
             if previous.is_invalid() {
                 let _ = DeleteDC(dc);
                 let _ = DeleteObject(bitmap.into());
-                bail!("无法选择桌面位图");
+                bail!(t!("error.windows.select_bitmap"));
             }
             Ok(Self {
                 width,
@@ -316,7 +316,7 @@ impl Canvas {
     fn frame(&self) -> Result<Captured> {
         let size = frame_len(self.width, self.height)?;
         unsafe {
-            ensure!(GdiFlush().as_bool(), "无法完成桌面绘制");
+            ensure!(GdiFlush().as_bool(), t!("error.windows.draw"));
             let bgra = std::slice::from_raw_parts(self.pixels, size).to_vec();
             Ok(Captured {
                 width: self.width,
@@ -342,7 +342,7 @@ struct KeyboardMouse;
 fn send(input: INPUT) -> Result<()> {
     ensure!(
         unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } == 1,
-        "当前桌面未接受输入"
+        t!("error.windows.input")
     );
     Ok(())
 }
@@ -379,7 +379,7 @@ impl Inject for KeyboardMouse {
             (1, false) => MOUSEEVENTF_MIDDLEUP,
             (2, true) => MOUSEEVENTF_RIGHTDOWN,
             (2, false) => MOUSEEVENTF_RIGHTUP,
-            _ => bail!("无效鼠标按钮"),
+            _ => bail!(t!("error.capture.mouse_button")),
         };
         mouse(flag, 0, 0, 0)
     }
@@ -388,7 +388,7 @@ impl Inject for KeyboardMouse {
         if code == 119 {
             key.wVk = VK_PAUSE;
         } else {
-            let (scan, extended) = scan_code(code).context("无效键位")?;
+            let (scan, extended) = scan_code(code).context(t!("error.windows.key"))?;
             key.wScan = scan;
             key.dwFlags = KEYEVENTF_SCANCODE;
             if extended {

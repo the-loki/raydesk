@@ -79,7 +79,7 @@ impl Desk {
         });
         cx.spawn(async move |this, cx| {
             if let Err(e) = window.await {
-                eprintln!("无法打开窗口：{e:#}");
+                eprintln!("{}", t!("error.window.open", reason = e : {:#}));
                 let _ = this.update(cx, |s, cx| s.main_window_gone(cx));
             }
         })

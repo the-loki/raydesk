@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use raydesk_shared::Org;
+use std::borrow::Cow;
 
 impl Desk {
     pub(super) fn org_switcher_pill(
@@ -22,7 +23,7 @@ impl Desk {
         div()
             .id("org-switcher")
             .role(Role::Button)
-            .aria_label("切换组织")
+            .aria_label(t!("org.switch"))
             .h(px(28.))
             .px(px(9.))
             .rounded(px(8.))
@@ -88,7 +89,7 @@ impl Desk {
         let mut menu = col()
             .id("org-menu-card")
             .role(Role::Menu)
-            .aria_label("切换组织")
+            .aria_label(t!("org.switch"))
             .occlude()
             .absolute()
             .top(px(46.))
@@ -117,14 +118,14 @@ impl Desk {
             )
             .child(Self::org_action(
                 "org-menu-create",
-                "创建组织",
+                t!("org.create"),
                 icon("icon/plus.svg", 12., pal.accent_text),
                 Action::Create,
                 cx,
             ))
             .child(Self::org_action(
                 "org-menu-join",
-                "加入组织",
+                t!("org.join"),
                 icon("icon/key.svg", 12., pal.text_secondary),
                 Action::Join,
                 cx,
@@ -215,14 +216,14 @@ impl Desk {
 
     fn org_action(
         id: &'static str,
-        label: &'static str,
+        label: Cow<'static, str>,
         glyph: Svg,
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let pal = palette();
         let hover_item = pal.bg_surface_2;
-        menu_row(id, Role::MenuItem, label, 28.)
+        menu_row(id, Role::MenuItem, label.clone(), 28.)
             .gap(px(7.))
             .hover(move |s| s.bg(rgb(hover_item)))
             .child(glyph)

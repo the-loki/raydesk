@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
@@ -32,9 +32,9 @@ fn rtt_health_color(rtt_ms: Option<f32>) -> u32 {
 impl Remote {
     pub(super) fn render_perf_bar(&self, pal: &Palette) -> Stateful<Div> {
         let route_label = if self.core.is_relayed() {
-            "TURN 中继"
+            t!("session.route_relay")
         } else {
-            "ICE 直连"
+            t!("session.route_direct")
         };
         let route_col = if self.core.is_relayed() {
             pal.status_warn_fg
@@ -63,7 +63,7 @@ impl Remote {
         };
 
         let sep = || div().w(px(1.)).h(px(11.)).bg(rgba(0xffffff24));
-        let seg = |label: &'static str, value: String, color: u32| {
+        let seg = |label: Cow<'static, str>, value: String, color: u32| {
             row()
                 .gap(px(4.))
                 .when(!label.is_empty(), |el| {
@@ -115,17 +115,25 @@ impl Remote {
                         ),
                     )
                     .child(sep())
-                    .child(seg("", codec_label, pal.text_primary))
+                    .child(seg("".into(), codec_label, pal.text_primary))
                     .child(sep())
-                    .child(seg("解码", decode_text, decode_col))
+                    .child(seg(t!("session.decode"), decode_text, decode_col))
                     .child(sep())
-                    .child(seg("网络", rtt_text, rtt_col))
+                    .child(seg(t!("session.network"), rtt_text, rtt_col))
                     .child(sep())
-                    .child(seg("", res_text, pal.text_primary))
+                    .child(seg("".into(), res_text, pal.text_primary))
                     .child(sep())
-                    .child(seg("", format!("{} FPS", stats.fps), pal.text_primary))
+                    .child(seg(
+                        "".into(),
+                        format!("{} FPS", stats.fps),
+                        pal.text_primary,
+                    ))
                     .child(sep())
-                    .child(seg("", format_mbps(stats.bitrate_kbps), pal.text_primary)),
+                    .child(seg(
+                        "".into(),
+                        format_mbps(stats.bitrate_kbps),
+                        pal.text_primary,
+                    )),
             )
     }
 
@@ -148,7 +156,7 @@ impl Remote {
         let mut btn = div()
             .id("session-fab")
             .role(Role::Button)
-            .aria_label("会话菜单")
+            .aria_label(t!("session.menu"))
             .occlude()
             .absolute()
             .left(px(fab.x))

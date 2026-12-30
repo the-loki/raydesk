@@ -43,8 +43,8 @@ pub(crate) struct Sharing {
 impl Sharing {
     pub fn new(settings: &Settings, cx: &mut Context<Desk>) -> Self {
         let name = Field::new_styled(
-            "本机名称",
-            "Studio Linux",
+            "sharing.name",
+            "sharing.name_example",
             String::new(),
             false,
             false,
@@ -52,8 +52,8 @@ impl Sharing {
             cx,
         );
         let code = Field::new_styled(
-            "配对码",
-            "一次性配对码",
+            "code.pairing",
+            "code.pairing_hint",
             String::new(),
             false,
             true,
@@ -210,9 +210,9 @@ impl Desk {
         let code = self.sharing.code.read(cx).value.trim().to_owned();
         if name.is_empty() || owned.is_none() && code.is_empty() {
             self.sharing.core.set_status(if owned.is_some() {
-                "请填写本机名称"
+                t!("sharing.name_missing")
             } else {
-                "请填写本机名称和一次性配对码"
+                t!("sharing.name_or_code_missing")
             });
             return;
         }
@@ -385,7 +385,7 @@ impl Desk {
         if let Err(e) = self.save_settings() {
             self.sharing
                 .core
-                .set_status(format!("无法保存共享设置：{e:#}"));
+                .set_status(t!("sharing.save_failed", reason = e : {:#}));
         }
     }
 

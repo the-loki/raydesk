@@ -55,7 +55,7 @@ impl Stream {
     pub fn open(fd: OwnedFd, node: u32, fps: u32) -> Result<Self> {
         let stream = unsafe { rd_pw_open(fd.into_raw_fd(), node, fps) };
         Ok(Self {
-            raw: NonNull::new(stream).ok_or_else(|| anyhow::anyhow!("无法打开 PipeWire 桌面流"))?,
+            raw: NonNull::new(stream).ok_or_else(|| anyhow::anyhow!(t!("error.pipewire.open")))?,
             frames: Frames::default(),
         })
     }
@@ -76,7 +76,7 @@ impl Stream {
         if format == 0 {
             return Ok(None);
         }
-        ensure!(format > 0, "PipeWire 已停止或像素格式不兼容");
+        ensure!(format > 0, t!("error.pipewire.stopped"));
         let _buffer = Borrowed(&mut self.raw);
         let step = stride.unsigned_abs() as usize;
         // The native side checks the full extent and holds the loop lock until release.

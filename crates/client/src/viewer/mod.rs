@@ -103,7 +103,7 @@ pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
             result = session.run(user, device, inbox) => result,
         };
         let message = match outcome {
-            Ok(()) => "连接已结束".to_owned(),
+            Ok(()) => t!("status.session.ended").into(),
             Err(err) => err.to_string(),
         };
         let _ = tx.send(Event::Closed(message));
@@ -120,8 +120,11 @@ impl Session {
     async fn run(self, user: User, device: i64, inbox: PathBuf) -> Result<()> {
         let mut signal = Signal::connect_viewer(&user, device)
             .await
-            .context("无法连接设备，可能已离线或正在使用")?;
-        let start = signal.wait_viewer_start().await.context("远端未接受连接")?;
+            .context(t!("error.session.unavailable"))?;
+        let start = signal
+            .wait_viewer_start()
+            .await
+            .context(t!("error.session.not_accepted"))?;
 
         let (stream_channel, stream_engine) = native::stream_pair();
         let wire = Wire::from_channel(stream_channel);

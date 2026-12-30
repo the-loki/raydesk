@@ -1,4 +1,8 @@
+#[macro_use]
+extern crate rust_i18n;
+
 mod attempts;
+mod language;
 mod orgs;
 pub mod relay;
 mod signal;
@@ -6,20 +10,20 @@ mod web;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use language::{ErrorKey, requested_locale, translate_error};
 use rand::{RngCore, rngs::OsRng};
 use raydesk_shared::{
     CreatedEntity, Credentials, Device, Member, Org, PasswordChange, Profile, Role,
     validate_account_name, validate_password,
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     net::SocketAddr,
@@ -30,6 +34,8 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+
+i18n!("../../locales", fallback = "en");
 
 pub trait Clock: Send + Sync + 'static {
     fn unix_seconds(&self) -> i64;
@@ -168,10 +174,12 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         .route("/api/me", get(me))
         .route("/api/session", get(current_session))
         .merge(web::routes())
+        .merge(language::routes())
         .merge(orgs::routes())
         .merge(signal::routes())
         .layer(axum::extract::DefaultBodyLimit::max(8192))
         .layer(axum::middleware::from_fn_with_state(origin, boundary))
+        .layer(axum::middleware::from_fn(translate_error))
         .with_state(app))
 }
 
@@ -189,14 +197,15 @@ fn open_database(path: &Path) -> anyhow::Result<Connection> {
     Ok(Connection::open(path)?)
 }
 
+/// A refusal, with the key of the text that explains it.
 struct Error(StatusCode, &'static str);
 type Result<T> = std::result::Result<T, Error>;
-const AUTH: Error = Error(StatusCode::UNAUTHORIZED, "请重新登录");
-const INTERNAL: Error = Error(StatusCode::INTERNAL_SERVER_ERROR, "暂时无法处理请求");
+const AUTH: Error = Error(StatusCode::UNAUTHORIZED, "error.account.signed_out");
+const INTERNAL: Error = Error(StatusCode::INTERNAL_SERVER_ERROR, "error.server.internal");
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error": self.1}))).into_response()
+        (self.0, Extension(ErrorKey(self.1))).into_response()
     }
 }
 
@@ -293,15 +302,16 @@ fn check_server_key(app: &App, input: &Credentials) -> Result<()> {
     if let Some(key) = &app.config.server_key
         && input.server_key.as_deref().map(digest) != Some(digest(key))
     {
-        return Err(Error(
-            StatusCode::FORBIDDEN,
-            "服务器密钥不正确，请向服务管理员索取",
-        ));
+        return Err(Error(StatusCode::FORBIDDEN, "error.server.key"));
     }
     Ok(())
 }
 
-async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
+async fn register(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<Credentials>,
+) -> Result<Response> {
     check_server_key(&app, &input)?;
     let name = validate_account_name(&input.name).map_err(bad_request)?;
     validate_password(&input.password).map_err(bad_request)?;
@@ -314,13 +324,15 @@ async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Res
         params![name, hash],
     )? == 0
     {
-        return Err(Error(StatusCode::CONFLICT, "账号已存在"));
+        return Err(Error(StatusCode::CONFLICT, "error.account.taken"));
     }
     let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO orgs(name) VALUES (?)",
-        [format!("{name} 的设备")],
-    )?;
+    let organization = t!(
+        "org.first_name",
+        locale = &requested_locale(&headers),
+        account = name
+    );
+    tx.execute("INSERT INTO orgs(name) VALUES (?)", [organization])?;
     tx.execute(
         "INSERT INTO members VALUES (?,?,'owner')",
         [tx.last_insert_rowid(), id],
@@ -454,11 +466,14 @@ async fn change_password(
     };
     validate_password(&input.new_password).map_err(bad_request)?;
     if input.current_password == input.new_password {
-        return Err(bad_request("新密码应与当前密码不同"));
+        return Err(bad_request("error.account.same_password"));
     }
     let replacement = password_task(app.capacity(&name)?, move || {
         if !matches_password(&input.current_password, &hash)? {
-            return Err(Error(StatusCode::FORBIDDEN, "当前密码不正确"));
+            return Err(Error(
+                StatusCode::FORBIDDEN,
+                "error.account.current_password",
+            ));
         }
         hash_password(&input.new_password)
     })
@@ -505,13 +520,13 @@ async fn boundary(
     next: axum::middleware::Next,
 ) -> Result<Response> {
     use axum::http::{HeaderValue, uri::Authority};
-    let blocked = Error(StatusCode::FORBIDDEN, "请求来源无效");
+    let blocked = Error(StatusCode::FORBIDDEN, "error.server.origin");
     let host = req
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<Authority>().ok())
-        .ok_or(Error(StatusCode::FORBIDDEN, "主机名无效"))?;
+        .ok_or(Error(StatusCode::FORBIDDEN, "error.server.host"))?;
     let expected = match &origin {
         Some(public) if public == &format!("https://{host}") => public.clone(),
         None if matches!(host.host(), "127.0.0.1" | "[::1]" | "localhost") => {
@@ -559,7 +574,7 @@ impl App {
     }
 
     fn capacity(&self, name: &str) -> Result<tokio::sync::OwnedSemaphorePermit> {
-        const BUSY: Error = Error(StatusCode::TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
+        const BUSY: Error = Error(StatusCode::TOO_MANY_REQUESTS, "error.server.attempts");
         if name.len() > 128 {
             return Err(BUSY);
         }

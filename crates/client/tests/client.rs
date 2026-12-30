@@ -34,7 +34,7 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     s.pair("Studio", &invite.code, &path).await.unwrap();
     let d = Machine::load(&path).unwrap();
     assert_eq!(d.enrollment.id, 1);
-    assert_eq!(d.enrollment.organization, "alice 的设备");
+    assert_eq!(d.enrollment.organization, "alice's devices");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -374,6 +374,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
     let saved = Settings {
         server: "https://desk.example".into(),
         key: "test-server-key".into(),
+        language: Some("en".into()),
         share: true,
         unattended: true,
         fps: 120,

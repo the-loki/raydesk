@@ -10,7 +10,7 @@ use raydesk_client::{
     api::default_inbox_dir,
     viewer::{FileInfo, Transfer},
 };
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 impl Remote {
     pub(super) fn render_active_popover(
@@ -22,22 +22,30 @@ impl Remote {
     ) -> Stateful<Div> {
         let at = layout.popover;
         match popover {
-            SessionPopover::Keys => {
-                popover_frame("popover-keys", "组合键", at, POPOVER_KEYS_SIZE.0, pal)
-                    .gap(px(6.))
-                    .child(Self::render_popover_title("组合键", pal, cx))
-                    .child(Self::render_combo_grid(pal, cx))
-            }
-            SessionPopover::Clipboard => {
-                popover_frame("popover-clipboard", "剪贴板", at, POPOVER_CLIP_SIZE.0, pal)
-                    .gap(px(8.))
-                    .child(Self::render_popover_title("剪贴板", pal, cx))
-                    .child(Self::render_clipboard_buttons(pal, cx))
-            }
+            SessionPopover::Keys => popover_frame(
+                "popover-keys",
+                t!("session.shortcuts"),
+                at,
+                POPOVER_KEYS_SIZE.0,
+                pal,
+            )
+            .gap(px(6.))
+            .child(Self::render_popover_title(t!("session.shortcuts"), pal, cx))
+            .child(Self::render_combo_grid(pal, cx)),
+            SessionPopover::Clipboard => popover_frame(
+                "popover-clipboard",
+                t!("session.clipboard"),
+                at,
+                POPOVER_CLIP_SIZE.0,
+                pal,
+            )
+            .gap(px(8.))
+            .child(Self::render_popover_title(t!("session.clipboard"), pal, cx))
+            .child(Self::render_clipboard_buttons(pal, cx)),
             SessionPopover::Files => self.render_files(
                 popover_frame(
                     "popover-files",
-                    "文件与收件箱",
+                    t!("session.files"),
                     at,
                     POPOVER_FILES_WIDTH,
                     pal,
@@ -49,7 +57,7 @@ impl Remote {
         }
     }
 
-    fn render_popover_title(title: &'static str, pal: &Palette, cx: &Context<Desk>) -> Div {
+    fn render_popover_title(title: Cow<'static, str>, pal: &Palette, cx: &Context<Desk>) -> Div {
         let chip_hover = pal.bg_surface_2_hover;
         row()
             .h(px(20.))
@@ -65,7 +73,7 @@ impl Remote {
                 div()
                     .id("popover-close")
                     .role(Role::Button)
-                    .aria_label("关闭")
+                    .aria_label(t!("dialog.close"))
                     .size(px(18.))
                     .rounded(px(5.))
                     .flex()
@@ -134,23 +142,26 @@ impl Remote {
             .grid_cols(2)
             .gap(px(6.))
             .child(
-                clipboard_button("push", "发送剪贴板", "icon/upload.svg", pal).on_click(
-                    cx.listener(|s, _, _, cx| {
+                clipboard_button("push", t!("session.send_clipboard"), "icon/upload.svg", pal)
+                    .on_click(cx.listener(|s, _, _, cx| {
                         s.push_clipboard(false, cx);
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .child(
-                clipboard_button("pull", "取回剪贴板", "icon/download.svg", pal).on_click(
-                    cx.listener(|s, _, _, cx| {
-                        if let Some(r) = &mut s.remote {
-                            r.core.dismiss_all();
-                            r.request(Transfer::Pull, Instant::now(), cx);
-                        }
-                        cx.notify();
-                    }),
-                ),
+                clipboard_button(
+                    "pull",
+                    t!("session.fetch_clipboard"),
+                    "icon/download.svg",
+                    pal,
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.dismiss_all();
+                        r.request(Transfer::Pull, Instant::now(), cx);
+                    }
+                    cx.notify();
+                })),
             )
     }
 
@@ -174,13 +185,13 @@ impl Remote {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_primary))
-                            .child("文件与收件箱"),
+                            .child(t!("session.files")),
                     )
                     .child(
                         div()
                             .id("upload")
                             .role(Role::Button)
-                            .aria_label("发送文件")
+                            .aria_label(t!("session.send_files"))
                             .h(px(24.))
                             .px(px(8.))
                             .rounded(px(6.))
@@ -197,7 +208,7 @@ impl Remote {
                             .cursor_pointer()
                             .hover(move |s| s.bg(upload_hover))
                             .child(icon("icon/upload.svg", 11., pal.text_on_accent))
-                            .child("发送文件")
+                            .child(t!("session.send_files"))
                             .on_click(cx.listener(|s, _, w, cx| {
                                 s.upload(w, cx);
                                 cx.notify();
@@ -214,7 +225,7 @@ impl Remote {
                         div()
                             .id("list")
                             .role(Role::Button)
-                            .aria_label("刷新收件箱")
+                            .aria_label(t!("session.refresh_inbox"))
                             .flex()
                             .items_center()
                             .gap(px(4.))
@@ -223,7 +234,7 @@ impl Remote {
                             .cursor_pointer()
                             .hover(move |s| s.text_color(rgb(foot_hover)))
                             .child(icon("icon/refresh.svg", 11., pal.text_muted))
-                            .child("刷新")
+                            .child(t!("session.refresh"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if let Some(r) = &mut s.remote {
                                     r.request(Transfer::List, Instant::now(), cx);
@@ -235,7 +246,7 @@ impl Remote {
                         div()
                             .id("open-local-inbox")
                             .role(Role::Button)
-                            .aria_label("打开本机目录")
+                            .aria_label(t!("session.open_folder"))
                             .flex()
                             .items_center()
                             .gap(px(4.))
@@ -244,7 +255,7 @@ impl Remote {
                             .cursor_pointer()
                             .hover(move |s| s.text_color(rgb(foot_hover)))
                             .child(icon("icon/folder.svg", 11., pal.text_muted))
-                            .child("打开本机目录")
+                            .child(t!("session.open_folder"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.reveal_path(&reveal_dir);
                             })),
@@ -269,7 +280,7 @@ impl Remote {
                     .items_center()
                     .text_size(px(11.))
                     .text_color(rgb(pal.text_muted))
-                    .child("收件箱为空"),
+                    .child(t!("session.inbox_empty")),
             );
         } else {
             let mut rows_box = col()
@@ -316,7 +327,7 @@ impl Remote {
                 div()
                     .id(("download", i))
                     .role(Role::Button)
-                    .aria_label(format!("下载 {}", file.name))
+                    .aria_label(t!("session.download", name = file.name))
                     .size(px(20.))
                     .rounded(px(5.))
                     .bg(rgb(pal.bg_surface_2))
@@ -341,7 +352,7 @@ impl Remote {
 
 fn popover_frame(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     at: Point<f32>,
     width: f32,
     pal: &Palette,
@@ -366,7 +377,7 @@ fn popover_frame(
 
 fn clipboard_button(
     id: &'static str,
-    label: &'static str,
+    label: Cow<'static, str>,
     ic: &'static str,
     pal: &Palette,
 ) -> Stateful<Div> {
@@ -374,7 +385,7 @@ fn clipboard_button(
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .h(px(32.))
         .rounded(px(7.))
         .bg(rgb(pal.bg_surface_2))

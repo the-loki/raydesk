@@ -1,7 +1,8 @@
 import {mountAuth} from './auth.js'
 import {mountDevices} from './devices_view.js'
 import {mountDialogs} from './dialogs.js'
-import {$, notice} from './dom.js'
+import {$, element, notice} from './dom.js'
+import {locale, otherLanguages, switchLanguage, t, translatePage} from './i18n.js'
 import {mountOrgs, setOrgPopoverOpen} from './org_view.js'
 import {mountPalette} from './palette_view.js'
 import {connect} from './session.js'
@@ -10,12 +11,12 @@ import {createWorkbench} from './workbench.js'
 async function api(path, data, method = data ? 'POST' : 'GET') {
     const response = await fetch('/api/' + path, {
         method,
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', 'Accept-Language': locale},
         body: data ? JSON.stringify(data) : undefined,
         // Refreshes wait for one another, so one that the network swallowed has to end.
         signal: path === 'session' ? AbortSignal.timeout(15000) : undefined,
     }).catch(error => {
-        throw error.name === 'TimeoutError' ? new Error('服务器没有响应，请检查网络') : error
+        throw error.name === 'TimeoutError' ? new Error(t('error.server.no_response')) : error
     })
     if (response.status === 204) return
     const result = await response.json().catch(error => {
@@ -26,8 +27,8 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
     if (!response.ok) {
         const error = new Error(
             response.status === 401 && path === 'login'
-                ? '用户名或密码不正确'
-                : result.error || '请求失败，请重试'
+                ? t('error.account.credentials')
+                : result.error || t('error.server.retry')
         )
         error.status = response.status
         throw error
@@ -35,6 +36,14 @@ async function api(path, data, method = data ? 'POST' : 'GET') {
     return result
 }
 
+translatePage()
+for (const language of otherLanguages) {
+    const link = element('button', language.name, 'text-link')
+    link.type = 'button'
+    link.lang = language.locale
+    link.onclick = () => switchLanguage(language.locale)
+    $('languages').append(link)
+}
 const workbench = createWorkbench({request: api})
 const dialogs = mountDialogs({workbench, refresh})
 const orgs = mountOrgs({workbench, switchOrg, edit: dialogs.edit})

@@ -18,7 +18,7 @@ struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("对端拒绝或取消传输")
+        f.write_str(&t!("error.transfer.refused"))
     }
 }
 
@@ -80,24 +80,24 @@ impl Wire {
 
     async fn message(&mut self, value: Value) -> Result<()> {
         let text = value.to_string();
-        ensure!(text.len() <= CHUNK, "文件消息过大");
+        ensure!(text.len() <= CHUNK, t!("error.transfer.message_large"));
         self.channel.send_text(text).await
     }
 
     async fn read(&mut self) -> Result<WirePacket> {
         let data = timeout(TIMEOUT, self.channel.recv())
             .await?
-            .context("文件通道已断开")?;
-        ensure!(data.data.len() <= CHUNK, "数据分片过大");
+            .context(t!("error.transfer.channel_lost"))?;
+        ensure!(data.data.len() <= CHUNK, t!("error.transfer.data_large"));
         Ok(data)
     }
 
     async fn reply(&mut self, kind: &str) -> Result<Value> {
         let packet = self.read().await?;
-        ensure!(packet.is_string, "需要传输状态消息");
+        ensure!(packet.is_string, t!("error.transfer.expected_status"));
         let data: Value = serde_json::from_slice(&packet.data)?;
         ensure!(data["type"] != "error", Cancelled);
-        ensure!(data["type"] == kind, "传输顺序异常");
+        ensure!(data["type"] == kind, t!("error.transfer.order"));
         Ok(data)
     }
 
@@ -125,7 +125,7 @@ impl Wire {
                 self.message(json!({"type":"sync"})).await?;
                 ensure!(
                     self.reply("written").await?["bytes"] == sent,
-                    "接收进度不符"
+                    t!("error.transfer.progress")
                 );
                 written = sent;
             }
@@ -143,7 +143,7 @@ impl Wire {
     ) -> Result<(String, Option<PathBuf>)> {
         ensure!(
             receiver.batch.len() < 32 && (receiver.batch.is_empty() || offer.kind == Kind::Copy),
-            "一次最多复制 32 个文件"
+            t!("error.clipboard.file_count")
         );
         let mut target = receiver.inbox.begin(offer.clone())?;
         self.message(json!({"type":"ready","sync":true})).await?;
@@ -159,7 +159,7 @@ impl Wire {
                     continue;
                 }
                 ensure!(value["type"] != "error", Cancelled);
-                ensure!(value["type"] == "end", "传输顺序异常");
+                ensure!(value["type"] == "end", t!("error.transfer.order"));
                 break;
             }
             target.push(&packet.data)?;
@@ -178,7 +178,7 @@ impl Wire {
         on_file: &mut impl FnMut(IncomingFile),
     ) -> Result<()> {
         if request["type"].as_str() != Some("send") {
-            ensure!(receiver.batch.is_empty(), "无效的文件批次");
+            ensure!(receiver.batch.is_empty(), t!("error.transfer.batch"));
         }
         match request["type"].as_str() {
             Some("send") => {
@@ -190,9 +190,11 @@ impl Wire {
                 }
             }
             Some("get") => {
-                let file = receiver
-                    .inbox
-                    .open(request["name"].as_str().context("缺少文件名")?)?;
+                let file = receiver.inbox.open(
+                    request["name"]
+                        .as_str()
+                        .context(t!("error.transfer.no_name"))?,
+                )?;
                 self.send(file, |_, _| {}).await?;
             }
             Some("list") => {
@@ -212,7 +214,7 @@ impl Wire {
                     self.send(source, |_, _| {}).await?;
                 }
             }
-            _ => bail!("未知文件操作"),
+            _ => bail!(t!("error.transfer.operation")),
         }
         Ok(())
     }
@@ -247,8 +249,8 @@ impl Wire {
                 if !self.channel.is_open() {
                     return Ok(());
                 }
-                eprintln!("内容交换失败，{error}");
-                self.message(json!({"type":"error","message":"内容交换失败，请确认文件名、大小、收件箱权限或剪贴板格式"}))
+                eprintln!("{}", t!("error.transfer.failed", reason = error));
+                self.message(json!({"type":"error","message":t!("error.transfer.failed_hint")}))
                     .await?;
             }
         }

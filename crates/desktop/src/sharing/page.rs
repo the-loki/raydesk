@@ -33,15 +33,15 @@ impl Sharing {
                 };
                 let badge = match &view.phase {
                     EnrolledPhase::Standby => {
-                        pill(22., 9., Tone::accent()).child(label("已登记被控机"))
+                        pill(22., 9., Tone::accent()).child(label(t!("sharing.enrolled")))
                     }
                     EnrolledPhase::ConfirmUnpair => {
-                        pill(22., 9., Tone::danger()).child(label("确认解除配对"))
+                        pill(22., 9., Tone::danger()).child(label(t!("sharing.confirm_unpair")))
                     }
                     EnrolledPhase::Live { .. } => pill(22., 9., Tone::online())
                         .gap(px(5.))
                         .child(dot(5.5, pal.status_online_fg))
-                        .child(label("正在共享")),
+                        .child(label(t!("sharing.live"))),
                 };
                 let header = Self::page_header(Some(badge));
                 self.render_enrolled_studio(&view, header, cx)
@@ -59,7 +59,7 @@ impl Sharing {
             .gap(px(10.))
             .border_b_1()
             .border_color(rgba(pal.border_subtle))
-            .child(heading("本机共享", pal))
+            .child(heading(t!("sharing.title"), pal))
             .children(badge)
     }
 
@@ -97,14 +97,14 @@ impl Sharing {
                     .child(
                         col()
                             .gap(px(2.))
-                            .child(heading("登记本机为被控机", pal))
+                            .child(heading(t!("sharing.enroll_title"), pal))
                             .child(
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(pal.text_secondary))
                                     .child(match owned_org {
-                                        Some(org) => format!("「{org}」的成员可以请求控制本机"),
-                                        None => "使用组织所有者签发的一次性配对码登记".into(),
+                                        Some(org) => t!("sharing.enroll_owner", organization = org),
+                                        None => t!("sharing.enroll_member"),
                                     }),
                             ),
                     ),
@@ -115,7 +115,11 @@ impl Sharing {
             .child(
                 studio_button(
                     "pair",
-                    if busy { "登记中…" } else { "登记本机" },
+                    if busy {
+                        t!("sharing.enrolling")
+                    } else {
+                        t!("sharing.enroll")
+                    },
                     Some("icon/check.svg"),
                     BtnKind::Primary,
                     cx,

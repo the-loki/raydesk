@@ -212,7 +212,7 @@ impl Desk {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("发送到远端收件箱".into()),
+            prompt: Some(t!("transfer.pick_files").into()),
         });
         cx.spawn(async move |this, cx| match request.await {
             Ok(Ok(Some(paths))) => {
@@ -223,7 +223,8 @@ impl Desk {
                 let _ = this.update(cx, |s, cx| {
                     if let Some(r) = &mut s.remote {
                         let now = Instant::now();
-                        r.core.show_toast("无法打开文件选择器", true, now);
+                        r.core
+                            .show_toast(t!("error.transfer.file_picker"), true, now);
                         r.schedule_wake(now, cx);
                         cx.notify()
                     }
@@ -288,7 +289,7 @@ impl Remote {
         let now = Instant::now();
         let needed = 1 + codes.len() * 2;
         let Ok(mut slots) = self.input.try_reserve_many(needed) else {
-            self.core.show_toast("队列繁忙", true, now);
+            self.core.show_toast(t!("transfer.queue_busy"), true, now);
             self.schedule_wake(now, cx);
             return;
         };
@@ -343,7 +344,7 @@ impl Remote {
             return;
         }
         if self.files.try_send(op).is_err() {
-            self.core.show_toast("传输队列已满", true, now);
+            self.core.show_toast(t!("transfer.queue_full"), true, now);
             self.schedule_wake(now, cx);
         }
     }
@@ -356,7 +357,7 @@ impl Remote {
             self.core.pulse_fab_dot(now);
             self.schedule_wake(now, cx);
         } else {
-            self.core.show_toast("传输队列已满", true, now);
+            self.core.show_toast(t!("transfer.queue_full"), true, now);
             self.schedule_wake(now, cx);
         }
     }
@@ -413,7 +414,7 @@ mod tests {
         assert!(core.on_file_drop(&paths, now).is_empty());
         assert_eq!(
             core.active_toast(now),
-            Some(("会话尚未建立，文件未发送", true))
+            Some(("Not connected yet, the files were not sent", true))
         );
 
         core.on_ready(false);

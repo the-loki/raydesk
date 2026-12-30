@@ -9,7 +9,7 @@ use tray_icon::{
 pub(crate) struct Tray {
     /// Lives on the thread that owns the windows, whose message loop also serves the icon.
     icon: Option<TrayIcon>,
-    state: TrayState,
+    shown: (TrayState, String),
 }
 
 fn image(state: &TrayState) -> Option<Icon> {
@@ -20,18 +20,18 @@ fn menu(state: &TrayState) -> tray_icon::menu::Result<Menu> {
     let menu = Menu::new();
     menu.append(&MenuItem::new(state.summary(), false, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id("open", "打开 Raydesk", true, None))?;
+    menu.append(&MenuItem::with_id("open", t!("tray.open"), true, None))?;
     if *state != TrayState::NotEnrolled {
         let shared = state.is_shared();
         menu.append(&CheckMenuItem::with_id(
             "share",
-            "共享本机",
+            t!("tray.share"),
             true,
             shared,
             None,
         ))?;
     }
-    menu.append(&MenuItem::with_id("quit", "退出", true, None))?;
+    menu.append(&MenuItem::with_id("quit", t!("tray.quit"), true, None))?;
     Ok(menu)
 }
 
@@ -59,6 +59,7 @@ impl Tray {
             }
         }));
         let state = TrayState::default();
+        let shown = (state.clone(), rust_i18n::locale().to_string());
         let mut builder = TrayIconBuilder::new()
             .with_tooltip("Raydesk")
             .with_menu_on_left_click(false);
@@ -73,18 +74,20 @@ impl Tray {
             .inspect_err(|e| log::warn!("No tray: {e}"))
             .ok();
         let _ = requests.send(Request::TrayShown(icon.is_some()));
-        Self { icon, state }
+        Self { icon, shown }
     }
 
     pub(crate) fn show(&mut self, state: TrayState) {
-        if state == self.state {
+        let next = (state, rust_i18n::locale().to_string());
+        if next == self.shown {
             return;
         }
-        self.state = state;
+        self.shown = next;
+        let state = &self.shown.0;
         let Some(icon) = &self.icon else { return };
-        let _ = icon.set_icon(image(&self.state));
-        let _ = icon.set_tooltip(Some(format!("Raydesk · {}", self.state.summary())));
-        if let Ok(menu) = menu(&self.state) {
+        let _ = icon.set_icon(image(state));
+        let _ = icon.set_tooltip(Some(format!("Raydesk · {}", state.summary())));
+        if let Ok(menu) = menu(state) {
             icon.set_menu(Some(Box::new(menu)));
         }
     }

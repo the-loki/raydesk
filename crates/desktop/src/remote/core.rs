@@ -617,7 +617,7 @@ impl SessionCore {
     pub(crate) fn on_file_drop(&mut self, paths: &[PathBuf], now: Instant) -> Vec<Transfer> {
         self.drag_active = false;
         if !self.ready {
-            self.show_toast("会话尚未建立，文件未发送", true, now);
+            self.show_toast(t!("transfer.not_connected"), true, now);
             return Vec::new();
         }
         paths.iter().cloned().map(Transfer::Upload).collect()
@@ -871,7 +871,7 @@ impl SessionCore {
     pub(crate) fn complete_combo(&mut self, label_name: &str, now: Instant) {
         self.modifiers = KeyModifiers::default();
         self.overlay = SessionOverlay::None;
-        self.show_toast(format!("已发送 {label_name}"), false, now);
+        self.show_toast(t!("transfer.sent", name = label_name), false, now);
     }
 }
 

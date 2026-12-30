@@ -1,4 +1,6 @@
 fn main() {
+    // The compiler does not notice changes of the texts by itself.
+    println!("cargo:rerun-if-changed=../../locales");
     println!("cargo:rustc-check-cfg=cfg(ffmpeg)");
     println!("cargo:rustc-check-cfg=cfg(direct_nvenc)");
     println!("cargo:rustc-check-cfg=cfg(nvdec)");

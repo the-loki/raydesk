@@ -124,7 +124,7 @@ def reviewed(kind):
 
 
 def addresses(root):
-    for folder in ("crates", "web", "deploy", "tests", ".github"):
+    for folder in ("crates", "web", "locales", "deploy", "tests", ".github"):
         hosts = reviewed("web" if folder == "web" else "source")
         for file in sorted((root/folder).rglob("*")):
             if not file.is_file() or "__pycache__" in file.parts or file.name == "allowed.txt":

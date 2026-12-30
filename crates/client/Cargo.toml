@@ -10,6 +10,8 @@ portable-h264 = ["dep:openh264"]
 
 [dependencies]
 raydesk-shared.workspace = true
+rust-i18n.workspace = true
+sys-locale = "0.3"
 anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true

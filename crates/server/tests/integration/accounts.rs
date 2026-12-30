@@ -155,6 +155,63 @@ async fn browser_can_bootstrap_without_spurious_login_errors() {
 }
 
 #[tokio::test]
+async fn answers_and_a_first_organization_come_in_the_language_that_the_request_asks_for() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let chinese = ("请重新登录", "zh", "alice 的设备");
+    let english = ("Sign in again", "en", "alice's devices");
+    for (n, (wanted, (refusal, locale, organization))) in [
+        (Some("en-US,en;q=0.9,zh;q=0.8"), english),
+        (Some("ZH-Hans-CN,en;q=0.8"), chinese),
+        (Some("fr-FR, zh;q=0.8, en;q=0.7"), chinese),
+        (Some("fr-FR"), english),
+        (None, chinese),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ask = |request: reqwest::RequestBuilder| match wanted {
+            Some(wanted) => request.header(header::ACCEPT_LANGUAGE, wanted),
+            None => request,
+        };
+        let get = |path| ask(s.client.get(format!("{}{path}", s.url))).send();
+
+        let refused = get("/api/me").await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(refused.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(
+            refused.json::<Value>().await.unwrap(),
+            json!({"error": refusal}),
+            "{wanted:?}"
+        );
+
+        let texts: Value = get("/locale.json").await.unwrap().json().await.unwrap();
+        assert_eq!(texts["locale"], locale);
+        assert_eq!(texts["messages"]["error.account.signed_out"], refusal);
+        assert_eq!(
+            texts["languages"],
+            json!([
+                {"locale": "en", "name": "English", "switch": "Switch to English"},
+                {"locale": "zh", "name": "中文", "switch": "切换到中文"},
+            ])
+        );
+
+        let name = format!("alice{n}");
+        let input = json!({"name": name, "password": "test-passphrase-long"});
+        let registered = ask(s
+            .client
+            .post(format!("{}/api/register", s.url))
+            .json(&input));
+        let registered = registered.send().await.unwrap();
+        let cookie = registered.headers()[header::SET_COOKIE].to_str().unwrap();
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        assert_eq!(
+            s.me(&cookie).await["orgs"][0]["name"],
+            organization.replace("alice", &name)
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_server_key_keeps_strangers_from_registering_signing_in_and_using_up_tries() {
     let mut config = Config::local(Path::new(":memory:"));
     config.server_key = Some("test-server-key".into());

@@ -53,7 +53,7 @@ impl Clipboard {
         }
         match &self.access {
             Access::Controller | Access::Local => Ok(None),
-            Access::Disabled => bail!("本次桌面会话未授权访问剪贴板"),
+            Access::Disabled => bail!(t!("error.clipboard.denied")),
             Access::Remote(portal) => Ok(Some(SelectionAccess::Portal(portal))),
             Access::Tools => Ok(Some(SelectionAccess::Tools)),
         }
@@ -67,7 +67,7 @@ impl Clipboard {
                 Access::Local
             }
             Err(error) => {
-                eprintln!("无法请求桌面剪贴板授权，{error}");
+                eprintln!("{}", t!("error.clipboard.ask", reason = error));
                 Access::Disabled
             }
         };
@@ -135,8 +135,11 @@ impl Portal {
             while let Some((_, mime, serial)) = transfers.next().await {
                 let value = current.borrow().clone();
                 let write = async {
-                    let value = value.context("剪贴板为空")?;
-                    ensure!(value.types.contains(&mime.as_str()), "剪贴板格式不符");
+                    let value = value.context(t!("error.clipboard.empty"))?;
+                    ensure!(
+                        value.types.contains(&mime.as_str()),
+                        t!("error.clipboard.other_format")
+                    );
                     let fd = writer.selection_write(&grant, serial).await?;
                     let mut pipe = pipe::Sender::from_owned_fd(fd.into())?;
                     pipe.write_all(&value.data).await?;
@@ -162,7 +165,7 @@ impl SelectionAccess<'_> {
         let mut list = String::new();
         for path in paths {
             let url = Url::from_file_path(path.canonicalize()?)
-                .map_err(|_| anyhow::anyhow!("无效文件路径"))?;
+                .map_err(|_| anyhow::anyhow!(t!("error.clipboard.path")))?;
             list.push_str(url.as_str());
             list.push_str("\r\n");
         }
@@ -174,7 +177,7 @@ impl SelectionAccess<'_> {
             Kind::Text => TEXT,
             Kind::Png => PNG,
             Kind::Copy => URI,
-            _ => bail!("剪贴板格式无效"),
+            _ => bail!(t!("error.clipboard.format")),
         };
         let Self::Portal(portal) = self else {
             return timeout(LIMIT, super::tools::copy(types[0], &data)).await?;
@@ -203,7 +206,7 @@ impl SelectionAccess<'_> {
             }
         };
         let (kind, mime) = Clipboard::format(|mime| offered.iter().any(|v| v == mime))
-            .context("剪贴板中没有文本、图片或文件")?;
+            .context(t!("error.clipboard.nothing"))?;
         match self {
             Self::Portal(portal) => {
                 let fd = portal.proxy.selection_read(&portal.session, mime).await?;
@@ -244,8 +247,11 @@ impl Clipboard {
     }
 }
 fn contents(kind: Kind, data: Vec<u8>) -> Result<Vec<Outgoing>> {
-    ensure!(!data.is_empty(), "剪贴板为空");
-    ensure!(data.len() as u64 <= limit(kind), "内容超出大小限制");
+    ensure!(!data.is_empty(), t!("error.clipboard.empty"));
+    ensure!(
+        data.len() as u64 <= limit(kind),
+        t!("error.transfer.too_large")
+    );
     if kind == Kind::Copy {
         let paths = std::str::from_utf8(&data)?
             .lines()
@@ -254,7 +260,7 @@ fn contents(kind: Kind, data: Vec<u8>) -> Result<Vec<Outgoing>> {
             .map(|v| {
                 Url::parse(v)?
                     .to_file_path()
-                    .map_err(|_| anyhow::anyhow!("只允许本地文件"))
+                    .map_err(|_| anyhow::anyhow!(t!("error.clipboard.local_only")))
             })
             .collect::<Result<Vec<_>>>()?;
         return files(paths);

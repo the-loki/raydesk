@@ -28,7 +28,9 @@ pub(crate) fn claim(dir: &Path, open: bool, requests: UnboundedSender<Request>) 
             }
             return Ok(false);
         }
-        Err(TryLockError::Error(e)) => return Err(e).context("无法锁定配置目录"),
+        Err(TryLockError::Error(e)) => {
+            return Err(e).context(t!("error.config.lock"));
+        }
     }
     let mut callers = platform::Callers::new(dir)?;
     tokio::spawn(async move {
@@ -58,7 +60,9 @@ fn ask_to_open(dir: &Path) -> Result<()> {
             Err(_) if started.elapsed() < Duration::from_secs(3) => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return Err(e).context("Raydesk 已在运行，但没有响应"),
+            Err(e) => {
+                return Err(e).context(t!("error.config.not_answering"));
+            }
         }
     }
 }

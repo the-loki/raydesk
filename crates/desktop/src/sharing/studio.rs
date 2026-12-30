@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
+use std::borrow::Cow;
 
 impl Sharing {
     fn video_options(selected_fps: u32, locked: bool, pal: &Palette, cx: &Context<Desk>) -> Div {
@@ -112,27 +113,27 @@ impl Sharing {
         };
         let (pill_label, dot_col, pill_bg, pill_border) = if let Some(user) = controller {
             (
-                format!("{user} 控制中"),
+                t!("sharing.controlled", user = user),
                 pal.status_online_fg,
                 (pal.status_online_bg << 8) | 0xe6,
                 pal.status_online_border,
             )
         } else if active {
             (
-                "正在共享".into(),
+                t!("sharing.live"),
                 pal.status_online_fg,
                 (pal.status_online_bg << 8) | 0xe6,
                 pal.status_online_border,
             )
         } else if unattended {
             (
-                "无人值守待命".into(),
+                t!("sharing.unattended_ready"),
                 pal.status_warn_fg,
                 (pal.status_warn_bg << 8) | 0xe6,
                 pal.status_warn_border,
             )
         } else {
-            ("待机就绪".into(), pal.ring_focus, 0x253252e6, 0x3e5791)
+            (t!("sharing.ready"), pal.ring_focus, 0x253252e6, 0x3e5791)
         };
         let ring_color = if active {
             rgba(0x5eead43d)
@@ -293,8 +294,7 @@ impl Sharing {
             .inbox
             .file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("收件箱")
-            .to_owned();
+            .map_or_else(|| t!("sharing.inbox"), |name| Cow::from(name.to_owned()));
         let inbox_reveal = view.inbox.clone();
         let inbox_hover = pal.bg_surface_2;
         col()
@@ -322,7 +322,7 @@ impl Sharing {
                                         div()
                                             .text_size(px(11.))
                                             .text_color(rgb(pal.text_muted))
-                                            .child("所属组织"),
+                                            .child(t!("sharing.organization")),
                                     )
                                     .child(
                                         div()
@@ -353,7 +353,7 @@ impl Sharing {
                         div()
                             .id("open-host-inbox")
                             .role(Role::Button)
-                            .aria_label("打开本机收件箱")
+                            .aria_label(t!("sharing.open_own_inbox"))
                             .w_full()
                             .h(px(34.))
                             .px(px(10.))
@@ -378,7 +378,7 @@ impl Sharing {
                                         div()
                                             .text_size(px(12.))
                                             .text_color(rgb(pal.text_primary))
-                                            .child("打开本机收件箱"),
+                                            .child(t!("sharing.open_own_inbox")),
                                     ),
                             )
                             .child(
@@ -409,7 +409,7 @@ impl Sharing {
                     div()
                         .text_size(px(11.))
                         .text_color(rgb(pal.danger_ghost_fg))
-                        .child("将从组织移除本机并清除本地凭据"),
+                        .child(t!("sharing.unpair_note")),
                 )
                 .child(
                     row()
@@ -418,7 +418,7 @@ impl Sharing {
                         .child(
                             studio_button(
                                 "remove",
-                                "确认解除配对",
+                                t!("sharing.confirm_unpair"),
                                 None,
                                 BtnKind::Danger,
                                 cx,
@@ -431,7 +431,7 @@ impl Sharing {
                         .child(
                             studio_button(
                                 "cancel-remove",
-                                "取消",
+                                t!("dialog.cancel"),
                                 None,
                                 BtnKind::Secondary,
                                 cx,
@@ -450,7 +450,7 @@ impl Sharing {
                     div()
                         .id("unlink")
                         .role(Role::Button)
-                        .aria_label("解除配对")
+                        .aria_label(t!("sharing.unpair"))
                         .w_full()
                         .h(px(28.))
                         .px(px(6.))
@@ -463,7 +463,7 @@ impl Sharing {
                         .text_color(rgb(pal.text_muted))
                         .hover(move |s| s.bg(rgb(unlink_hover_bg)).text_color(rgb(unlink_hover_fg)))
                         .child(icon("icon/trash.svg", 13., pal.text_muted))
-                        .child("解除配对")
+                        .child(t!("sharing.unpair"))
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.remove_pairing(w, cx);
                             cx.notify();
@@ -501,7 +501,7 @@ impl Sharing {
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(pal.text_primary))
-                                            .child("画面帧率与码率"),
+                                            .child(t!("sharing.video")),
                                     )
                                     .child(
                                         div()
@@ -509,9 +509,9 @@ impl Sharing {
                                             .text_size(px(11.))
                                             .text_color(rgb(pal.text_muted))
                                             .child(if active {
-                                                "共享中锁定"
+                                                t!("sharing.video_locked")
                                             } else {
-                                                "H.264 · 自动编码"
+                                                t!("sharing.video_codec")
                                             }),
                                     ),
                             )
@@ -526,7 +526,7 @@ impl Sharing {
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(pal.text_primary))
-                                    .child("接入授权策略"),
+                                    .child(t!("sharing.access")),
                             )
                             .child(Self::unattended_switch(view.unattended, active, cx))
                             .child(self.status_strip(view, cx)),
@@ -546,7 +546,7 @@ impl Sharing {
                     .child(if active {
                         studio_button(
                             "stop",
-                            "停止共享 (Esc)",
+                            t!("sharing.stop_key"),
                             Some("icon/power.svg"),
                             BtnKind::Danger,
                             cx,
@@ -559,7 +559,7 @@ impl Sharing {
                     } else {
                         studio_button(
                             "start",
-                            "启用本机共享",
+                            t!("sharing.start"),
                             Some("icon/cast.svg"),
                             BtnKind::Primary,
                             cx,
@@ -579,7 +579,7 @@ impl Sharing {
         div()
             .id("unattended")
             .role(Role::Switch)
-            .aria_label("无人值守")
+            .aria_label(t!("sharing.unattended"))
             .w_full()
             .h(px(56.))
             .px(px(12.))
@@ -647,7 +647,7 @@ impl Sharing {
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(pal.text_primary))
-                                    .child("无人值守"),
+                                    .child(t!("sharing.unattended")),
                             )
                             .child(
                                 div()
@@ -659,11 +659,11 @@ impl Sharing {
                                     }))
                                     .truncate()
                                     .child(if unattended {
-                                        "免确认接入 · 停止共享后自动关闭"
+                                        t!("sharing.unattended_on")
                                     } else if active {
-                                        "已关闭 · 每次接入弹窗授权确认"
+                                        t!("sharing.unattended_off")
                                     } else {
-                                        "允许组织成员免确认接入"
+                                        t!("sharing.unattended_note")
                                     }),
                             ),
                     ),
@@ -728,9 +728,10 @@ impl Sharing {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(pal.status_warn_fg))
                                 .truncate()
-                                .child(format!(
-                                    "待处理授权 · {} · {}s",
-                                    consent.user, consent.remaining_secs
+                                .child(t!(
+                                    "sharing.pending",
+                                    user = consent.user,
+                                    seconds = consent.remaining_secs
                                 )),
                         ),
                 )
@@ -738,7 +739,7 @@ impl Sharing {
                     div()
                         .id("focus-consent")
                         .role(Role::Button)
-                        .aria_label("聚焦授权卡")
+                        .aria_label(t!("sharing.show_request"))
                         .h(px(26.))
                         .px(px(9.))
                         .rounded(px(7.))
@@ -753,7 +754,7 @@ impl Sharing {
                         .text_color(rgb(pal.text_primary))
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(focus_hover)))
-                        .child("聚焦授权卡")
+                        .child(t!("sharing.show_request"))
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.focus_consent_window(cx);
                         })),
@@ -776,9 +777,10 @@ impl Sharing {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(pal.status_warn_fg))
                         .truncate()
-                        .child(format!(
-                            "{} 请求连接 · {}s",
-                            consent.user, consent.remaining_secs
+                        .child(t!(
+                            "consent.request",
+                            user = consent.user,
+                            seconds = consent.remaining_secs
                         )),
                 )
                 .child(
@@ -787,7 +789,7 @@ impl Sharing {
                         .child(
                             studio_button(
                                 "decline",
-                                "拒绝",
+                                t!("consent.decline"),
                                 None,
                                 BtnKind::Secondary,
                                 cx,
@@ -799,7 +801,7 @@ impl Sharing {
                         .child(
                             studio_button(
                                 "approve",
-                                "允许",
+                                t!("consent.allow_short"),
                                 None,
                                 BtnKind::Primary,
                                 cx,
@@ -871,9 +873,9 @@ impl Sharing {
                             .text_size(px(12.))
                             .text_color(rgb(pal.text_secondary))
                             .child(if unattended {
-                                "就绪 · 成员接入时免确认"
+                                t!("sharing.ready_unattended")
                             } else {
-                                "就绪 · 接入时弹出授权卡片确认"
+                                t!("sharing.ready_asks")
                             }),
                     ),
             )
@@ -889,9 +891,9 @@ impl Sharing {
                 )
                 .text_size(px(11.))
                 .child(if unattended {
-                    "免确认"
+                    t!("sharing.approval_none")
                 } else {
-                    "逐次授权"
+                    t!("sharing.approval_each")
                 }),
             )
     }

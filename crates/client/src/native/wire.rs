@@ -140,11 +140,11 @@ impl Frame {
             Frame::VideoFrag(f) => {
                 ensure!(
                     !f.payload.is_empty() && f.payload.len() <= MAX_VIDEO_PAYLOAD,
-                    "视频分片长度无效"
+                    t!("error.wire.video_length")
                 );
                 ensure!(
                     f.frag_count > 0 && f.frag_idx < f.frag_count,
-                    "视频分片索引无效"
+                    t!("error.wire.video_index")
                 );
                 buf.reserve(20 + f.payload.len());
                 buf.put_u8(TYPE_VIDEO_FRAG);
@@ -162,7 +162,7 @@ impl Frame {
                         && !f.parity.is_empty()
                         && f.parity.len() <= MAX_VIDEO_PAYLOAD
                         && f.frag_count > 0,
-                    "视频纠错分片无效"
+                    t!("error.wire.repair")
                 );
                 buf.reserve(23 + f.parity.len());
                 buf.put_u8(TYPE_VIDEO_FEC);
@@ -179,7 +179,7 @@ impl Frame {
             Frame::VideoNack(seqs) => {
                 ensure!(
                     !seqs.is_empty() && seqs.len() <= MAX_NACK_SEQS,
-                    "NACK 数量无效"
+                    t!("error.wire.nack_count")
                 );
                 buf.put_u8(TYPE_VIDEO_NACK);
                 buf.put_u8(seqs.len() as u8);
@@ -244,7 +244,7 @@ impl Frame {
                     }
                     Input::Key { code, down } => {
                         let bytes = code.as_bytes();
-                        ensure!((1..=32).contains(&bytes.len()), "按键编码长度无效");
+                        ensure!((1..=32).contains(&bytes.len()), t!("error.wire.key_code"));
                         buf.put_u8(4);
                         buf.put_u8(u8::from(*down));
                         buf.put_u8(bytes.len() as u8);
@@ -264,17 +264,26 @@ impl Frame {
                 buf.put_u64(*echo_ts_us);
             }
             Frame::StreamData(s) => {
-                ensure!(s.msg_len <= MAX_STREAM_MSG_LEN, "流消息过大");
-                ensure!(s.payload.len() <= MAX_STREAM_PAYLOAD, "流分片过大");
+                ensure!(
+                    s.msg_len <= MAX_STREAM_MSG_LEN,
+                    t!("error.wire.stream_message_large")
+                );
+                ensure!(
+                    s.payload.len() <= MAX_STREAM_PAYLOAD,
+                    t!("error.wire.stream_part_large")
+                );
                 if s.msg_len == 0 {
-                    ensure!(s.offset == 0 && s.payload.is_empty(), "空流消息偏移无效");
+                    ensure!(
+                        s.offset == 0 && s.payload.is_empty(),
+                        t!("error.wire.empty_offset")
+                    );
                 } else {
                     ensure!(
                         !s.payload.is_empty()
                             && s.offset
                                 .checked_add(s.payload.len() as u32)
                                 .is_some_and(|e| e <= s.msg_len),
-                        "流分片范围无效"
+                        t!("error.wire.stream_range")
                     );
                 }
                 buf.reserve(14 + s.payload.len());
@@ -286,7 +295,7 @@ impl Frame {
                 buf.put_slice(&s.payload);
             }
             Frame::StreamAck(ack) => {
-                ensure!(ack.sacks.len() <= MAX_SACKS, "SACK 数量超出限制");
+                ensure!(ack.sacks.len() <= MAX_SACKS, t!("error.wire.sack_count"));
                 buf.put_u8(TYPE_STREAM_ACK);
                 buf.put_u32(ack.cum_msg_seq);
                 buf.put_u32(ack.next_offset);
@@ -298,16 +307,19 @@ impl Frame {
                 }
             }
         }
-        ensure!(buf.len() <= MAX_PLAINTEXT, "内部帧超出 MTU 上限");
+        ensure!(buf.len() <= MAX_PLAINTEXT, t!("error.wire.frame_large"));
         Ok(buf.freeze())
     }
 
     pub fn decode(mut raw: Bytes) -> Result<Self> {
-        ensure!(!raw.is_empty() && raw.len() <= MAX_PLAINTEXT, "帧长度无效");
+        ensure!(
+            !raw.is_empty() && raw.len() <= MAX_PLAINTEXT,
+            t!("error.wire.frame_length")
+        );
         let kind = raw.get_u8();
         match kind {
             TYPE_PING => {
-                ensure!(raw.len() == 13, "Ping 长度无效");
+                ensure!(raw.len() == 13, t!("error.wire.ping"));
                 Ok(Frame::Ping {
                     probe_id: raw.get_u32(),
                     sent_ts_us: raw.get_u64(),
@@ -315,7 +327,7 @@ impl Frame {
                 })
             }
             TYPE_PONG => {
-                ensure!(raw.len() == 13, "Pong 长度无效");
+                ensure!(raw.len() == 13, t!("error.wire.pong"));
                 Ok(Frame::Pong {
                     probe_id: raw.get_u32(),
                     echo_ts_us: raw.get_u64(),
@@ -323,7 +335,7 @@ impl Frame {
                 })
             }
             TYPE_VIDEO_FRAG => {
-                ensure!(raw.len() > 19, "视频分片过短");
+                ensure!(raw.len() > 19, t!("error.wire.video_short"));
                 let frame_id = raw.get_u32();
                 let seq = raw.get_u16();
                 let frag_idx = raw.get_u16();
@@ -335,7 +347,7 @@ impl Frame {
                         && frag_idx < frag_count
                         && !raw.is_empty()
                         && raw.len() <= MAX_VIDEO_PAYLOAD,
-                    "视频分片参数无效"
+                    t!("error.wire.video_part")
                 );
                 Ok(Frame::VideoFrag(VideoFrag {
                     frame_id,
@@ -348,7 +360,7 @@ impl Frame {
                 }))
             }
             TYPE_VIDEO_FEC => {
-                ensure!(raw.len() > 22, "纠错分片过短");
+                ensure!(raw.len() > 22, t!("error.wire.repair_short"));
                 let frame_id = raw.get_u32();
                 let first_seq = raw.get_u16();
                 let group_count = raw.get_u8();
@@ -362,7 +374,7 @@ impl Frame {
                         && frag_count > 0
                         && !raw.is_empty()
                         && raw.len() <= MAX_VIDEO_PAYLOAD,
-                    "纠错分片参数无效"
+                    t!("error.wire.repair_part")
                 );
                 Ok(Frame::VideoFec(VideoFec {
                     frame_id,
@@ -377,11 +389,11 @@ impl Frame {
                 }))
             }
             TYPE_VIDEO_NACK => {
-                ensure!(!raw.is_empty(), "NACK 过短");
+                ensure!(!raw.is_empty(), t!("error.wire.nack_short"));
                 let count = usize::from(raw.get_u8());
                 ensure!(
                     (1..=MAX_NACK_SEQS).contains(&count) && raw.len() == count * 2,
-                    "NACK 长度无效"
+                    t!("error.wire.nack_length")
                 );
                 let mut seqs = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -390,13 +402,13 @@ impl Frame {
                 Ok(Frame::VideoNack(seqs))
             }
             TYPE_VIDEO_PLI => {
-                ensure!(raw.len() == 4, "PLI 长度无效");
+                ensure!(raw.len() == 4, t!("error.wire.pli"));
                 Ok(Frame::VideoPli {
                     last_good_frame_id: raw.get_u32(),
                 })
             }
             TYPE_VIDEO_ACK => {
-                ensure!(raw.len() == 16, "VideoAck 长度无效");
+                ensure!(raw.len() == 16, t!("error.wire.video_ack"));
                 Ok(Frame::VideoAck {
                     highest_seq: raw.get_u32(),
                     total_lost: raw.get_u32(),
@@ -405,14 +417,14 @@ impl Frame {
                 })
             }
             TYPE_INPUT => {
-                ensure!(raw.len() >= 18, "输入帧过短");
+                ensure!(raw.len() >= 18, t!("error.wire.input_short"));
                 let flags = raw.get_u8();
                 let order = raw.get_u64();
                 let sent_ts_us = raw.get_u64();
                 let kind = raw.get_u8();
                 let input = match kind {
                     0 => {
-                        ensure!(raw.len() == 8, "Move 长度无效");
+                        ensure!(raw.len() == 8, t!("error.wire.move"));
                         Input::Move {
                             x: raw.get_u16(),
                             y: raw.get_u16(),
@@ -420,13 +432,13 @@ impl Frame {
                         }
                     }
                     1 => {
-                        ensure!(raw.len() == 10, "Button 长度无效");
+                        ensure!(raw.len() == 10, t!("error.wire.button"));
                         let x = raw.get_u16();
                         let y = raw.get_u16();
                         let seq = raw.get_u32();
                         let button = raw.get_u8();
                         let down = raw.get_u8();
-                        ensure!(down <= 1, "按键状态无效");
+                        ensure!(down <= 1, t!("error.wire.button_state"));
                         Input::Button {
                             x,
                             y,
@@ -436,14 +448,14 @@ impl Frame {
                         }
                     }
                     2 => {
-                        ensure!(raw.len() == 4, "Wheel 长度无效");
+                        ensure!(raw.len() == 4, t!("error.wire.wheel"));
                         Input::Wheel {
                             dx: raw.get_i16(),
                             dy: raw.get_i16(),
                         }
                     }
                     3 => {
-                        ensure!(raw.len() == 12, "WheelAt 长度无效");
+                        ensure!(raw.len() == 12, t!("error.wire.wheel_at"));
                         Input::WheelAt {
                             x: raw.get_u16(),
                             y: raw.get_u16(),
@@ -453,12 +465,12 @@ impl Frame {
                         }
                     }
                     4 => {
-                        ensure!(raw.len() >= 3, "Key 长度无效");
+                        ensure!(raw.len() >= 3, t!("error.wire.key_length"));
                         let down = raw.get_u8();
                         let code_len = usize::from(raw.get_u8());
                         ensure!(
                             down <= 1 && (1..=32).contains(&code_len) && raw.len() == code_len,
-                            "Key 内容无效"
+                            t!("error.wire.key_content")
                         );
                         let code = std::str::from_utf8(&raw)?.to_owned();
                         Input::Key {
@@ -467,10 +479,10 @@ impl Frame {
                         }
                     }
                     5 => {
-                        ensure!(raw.is_empty(), "Reset 长度无效");
+                        ensure!(raw.is_empty(), t!("error.wire.reset"));
                         Input::Reset
                     }
-                    _ => bail!("未知输入类型"),
+                    _ => bail!(t!("error.wire.input_type")),
                 };
                 Ok(Frame::Input(InputFrame {
                     flags,
@@ -480,31 +492,31 @@ impl Frame {
                 }))
             }
             TYPE_INPUT_ACK => {
-                ensure!(raw.len() == 16, "InputAck 长度无效");
+                ensure!(raw.len() == 16, t!("error.wire.input_ack"));
                 Ok(Frame::InputAck {
                     ack_order: raw.get_u64(),
                     echo_ts_us: raw.get_u64(),
                 })
             }
             TYPE_STREAM_DATA => {
-                ensure!(raw.len() >= 13, "流帧过短");
+                ensure!(raw.len() >= 13, t!("error.wire.stream_short"));
                 let msg_seq = raw.get_u32();
                 let offset = raw.get_u32();
                 let msg_len = raw.get_u32();
                 let flags = raw.get_u8();
                 ensure!(
                     msg_len <= MAX_STREAM_MSG_LEN && raw.len() <= MAX_STREAM_PAYLOAD,
-                    "流分片长度无效"
+                    t!("error.wire.stream_part_length")
                 );
                 if msg_len == 0 {
-                    ensure!(offset == 0 && raw.is_empty(), "空流分片无效");
+                    ensure!(offset == 0 && raw.is_empty(), t!("error.wire.empty_part"));
                 } else {
                     ensure!(
                         !raw.is_empty()
                             && offset
                                 .checked_add(raw.len() as u32)
                                 .is_some_and(|e| e <= msg_len),
-                        "流分片越界"
+                        t!("error.wire.stream_part_range")
                     );
                 }
                 Ok(Frame::StreamData(StreamData {
@@ -516,14 +528,14 @@ impl Frame {
                 }))
             }
             TYPE_STREAM_ACK => {
-                ensure!(raw.len() >= 13, "StreamAck 过短");
+                ensure!(raw.len() >= 13, t!("error.wire.stream_ack_short"));
                 let cum_msg_seq = raw.get_u32();
                 let next_offset = raw.get_u32();
                 let window_bytes = raw.get_u32();
                 let count = usize::from(raw.get_u8());
                 ensure!(
                     count <= MAX_SACKS && raw.len() == count * 6,
-                    "StreamAck 长度无效"
+                    t!("error.wire.stream_ack_length")
                 );
                 let mut sacks = Vec::with_capacity(count);
                 for _ in 0..count {
@@ -536,7 +548,7 @@ impl Frame {
                     sacks,
                 }))
             }
-            _ => bail!("未知内部帧类型"),
+            _ => bail!(t!("error.wire.frame_type")),
         }
     }
 }

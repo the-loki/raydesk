@@ -6,21 +6,22 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
+use std::borrow::Cow;
 
 impl Desk {
     pub(super) fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         self.hub.open_dialog(action.clone());
         let fields = match &action {
             Action::Password => [
-                ("当前密码", "当前密码"),
-                ("新密码", "至少 12 位"),
-                ("确认新密码", "再次输入"),
+                ("account.current_password", "account.current_password"),
+                ("account.new_password", "account.new_password_hint"),
+                ("account.confirm_password", "account.confirm_password_hint"),
             ]
             .map(|(lbl, ph)| Field::new_styled(lbl, ph, String::new(), true, false, false, cx))
             .into(),
             Action::Create => vec![Field::new_styled(
-                "组织名称",
-                "组织名称",
+                "org.name",
+                "org.name",
                 String::new(),
                 false,
                 false,
@@ -28,8 +29,8 @@ impl Desk {
                 cx,
             )],
             Action::Join => vec![Field::new_styled(
-                "邀请码",
-                "一次性邀请码",
+                "code.invite",
+                "code.invite_hint",
                 String::new(),
                 false,
                 true,
@@ -37,8 +38,8 @@ impl Desk {
                 cx,
             )],
             Action::Rename(device) => vec![Field::new_styled(
-                "设备名称",
-                "设备名称",
+                "devices.name",
+                "devices.name",
                 device.name.clone(),
                 false,
                 false,
@@ -69,7 +70,7 @@ impl Desk {
     fn copy_code(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(code) = self.hub.dialog_code().map(str::to_owned) {
             cx.write_to_clipboard(ClipboardItem::new_string(code));
-            self.hub.set_status("已复制");
+            self.hub.set_status(t!("code.copied_short"));
         }
     }
 
@@ -131,38 +132,38 @@ impl Desk {
         let is_code_sheet = matches!(dialog.action, Action::Pair(_) | Action::Invite(_));
         let is_destructive = matches!(dialog.action, Action::Remove { .. } | Action::Forget(_));
         let (title, subtitle, confirm) = match &dialog.action {
-            Action::Password => ("修改密码", None, "保存"),
-            Action::Create => ("创建组织", None, "创建"),
-            Action::Join => ("加入组织", None, "加入"),
-            Action::Rename(_) => ("重命名被控机", None, "保存"),
+            Action::Password => (t!("account.change_password"), None, t!("dialog.save")),
+            Action::Create => (t!("org.create"), None, t!("org.create_submit")),
+            Action::Join => (t!("org.join"), None, t!("org.join_submit")),
+            Action::Rename(_) => (t!("devices.rename_title"), None, t!("dialog.save")),
             Action::Forget(d) => (
-                "忘记被控机",
-                Some(format!("确定移除被控机「{}」？", d.name)),
-                "忘记",
+                t!("devices.forget_title"),
+                Some(t!("devices.forget_question", name = d.name)),
+                t!("devices.forget"),
             ),
             Action::Remove { name, .. } => (
-                "移除成员",
-                Some(format!("确定移除成员「{name}」？")),
-                "移除",
+                t!("members.remove_title"),
+                Some(t!("members.remove_question", name = name)),
+                t!("members.remove"),
             ),
             Action::Invite(_) => (
-                "邀请成员",
-                Some("对方在「加入组织」输入此一次性邀请码即可接入本组织。".into()),
-                "重新生成",
+                t!("members.invite"),
+                Some(t!("code.invite_help")),
+                t!("code.renew"),
             ),
             Action::Pair(_) => (
-                "添加设备",
-                Some("在目标主机「本机共享」输入此一次性配对码即可登记。".into()),
-                "重新生成",
+                t!("devices.add"),
+                Some(t!("code.pairing_help_app")),
+                t!("code.renew"),
             ),
         };
 
-        let copied = status.contains("已复制");
+        let copied = status.contains(&*t!("code.copied_short"));
 
         let mut card = col()
             .id("modal-card")
             .role(Role::Dialog)
-            .aria_label(title)
+            .aria_label(title.clone())
             .w(px(if is_code_sheet { 396. } else { 368. }))
             .p(px(18.))
             .gap(px(12.))
@@ -240,13 +241,17 @@ impl Desk {
             .child(card.child(footer))
     }
 
-    fn dialog_header(&self, title: &'static str, is_code_sheet: bool, cx: &Context<Self>) -> Div {
+    fn dialog_header(
+        &self,
+        title: impl Into<SharedString>,
+        is_code_sheet: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let pal = palette();
         let org_name = self
             .hub
             .active_org()
-            .map(|o| o.name.as_str())
-            .unwrap_or("当前组织");
+            .map_or_else(|| t!("org.current"), |org| Cow::from(org.name.clone()));
         let hover_close = pal.bg_surface_2;
         row()
             .h(px(24.))
@@ -260,13 +265,13 @@ impl Desk {
                             pill(20., 7., Tone::accent())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(org_name.to_owned()),
+                                .child(org_name),
                         )
                         .child(
                             pill(20., 7., Tone::warn())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("10m 有效"),
+                                .child(t!("code.valid")),
                         )
                     }),
             )
@@ -274,7 +279,7 @@ impl Desk {
                 div()
                     .id("dismiss-x")
                     .role(Role::Button)
-                    .aria_label("关闭")
+                    .aria_label(t!("dialog.close"))
                     .size(px(24.))
                     .rounded(px(6.))
                     .flex()
@@ -293,11 +298,11 @@ impl Desk {
     fn copy_button(action: &Action, copied: bool, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
         let copy_label = if copied {
-            "已复制"
+            t!("code.copied_short")
         } else if matches!(action, Action::Pair(_)) {
-            "复制配对码"
+            t!("code.copy_pairing")
         } else {
-            "复制邀请码"
+            t!("code.copy_invite")
         };
         let copy_icon = if copied {
             "icon/check.svg"
@@ -308,7 +313,7 @@ impl Desk {
             div()
                 .id("copy")
                 .role(Role::Button)
-                .aria_label("已复制")
+                .aria_label(t!("code.copied_short"))
                 .w_full()
                 .h(px(36.))
                 .rounded(px(9.))
@@ -347,7 +352,7 @@ impl Desk {
 
     fn dialog_buttons(
         &self,
-        confirm: &'static str,
+        confirm: impl Into<SharedString>,
         is_destructive: bool,
         cx: &Context<Self>,
     ) -> Div {
@@ -358,7 +363,7 @@ impl Desk {
             .child(
                 studio_button(
                     "dismiss",
-                    "取消",
+                    t!("dialog.cancel"),
                     None,
                     BtnKind::Secondary,
                     cx,
@@ -371,9 +376,9 @@ impl Desk {
                 studio_button(
                     "submit",
                     if self.hub.is_busy() {
-                        "处理中…"
+                        t!("dialog.working").into()
                     } else {
-                        confirm
+                        confirm.into()
                     },
                     None,
                     if is_destructive {

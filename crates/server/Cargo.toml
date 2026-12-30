@@ -16,6 +16,7 @@ hmac = "0.12"
 md-5 = "0.10"
 rand.workspace = true
 raydesk-shared.workspace = true
+rust-i18n.workspace = true
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

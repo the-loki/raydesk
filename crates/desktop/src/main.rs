@@ -1,5 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate rust_i18n;
+
+i18n!("../../locales", fallback = "en");
+
 mod command;
 mod desk;
 mod field;
@@ -18,7 +23,7 @@ mod ui;
 use clap::Parser;
 use desk::Desk;
 use gpui::{prelude::*, *};
-use raydesk_client::settings::settings_path;
+use raydesk_client::settings::{settings_path, use_saved_language};
 use std::{borrow::Cow, time::Duration};
 use tray::Tray;
 
@@ -59,6 +64,7 @@ impl log::Log for Diagnostics {
 fn main() -> anyhow::Result<()> {
     // SAFETY: the runtime and desktop have not been started yet.
     unsafe { raydesk_client::configure_video_memory() };
+    use_saved_language();
     let args = command::Args::parse();
     let window = !args.tray;
     if let Some(result) = args.run() {

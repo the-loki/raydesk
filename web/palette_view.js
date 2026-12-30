@@ -1,4 +1,5 @@
 import {$, element, icon, notice} from './dom.js'
+import {switchLanguage, t} from './i18n.js'
 import {setOrgPopoverOpen} from './org_view.js'
 
 export function mountPalette({workbench, startSession, switchOrg, showView, dialogs}) {
@@ -33,6 +34,9 @@ export function mountPalette({workbench, startSession, switchOrg, showView, dial
             case 'change-password':
                 dialogs.openPasswordModal()
                 break
+            case 'switch-language':
+                switchLanguage(entry.locale)
+                break
         }
     }
 
@@ -54,7 +58,7 @@ export function mountPalette({workbench, startSession, switchOrg, showView, dial
         paletteButtons = []
 
         if (palette.deviceItems.length) {
-            list.append(element('div', '被控机', 'palette-group'))
+            list.append(element('div', t('palette.devices'), 'palette-group'))
             for (const entry of palette.deviceItems) {
                 const btn = element('button', '', 'palette-row')
                 btn.type = 'button'
@@ -68,7 +72,7 @@ export function mountPalette({workbench, startSession, switchOrg, showView, dial
                 const right = element('span', '', 'palette-row-right')
                 right.append(
                     entry.actionable
-                        ? element('span', '直连 ↵', 'palette-hint-primary mono')
+                        ? element('span', t('palette.connect'), 'palette-hint-primary mono')
                         : element('span', entry.status.label, 'palette-hint-muted')
                 )
                 btn.append(left, right)
@@ -81,7 +85,7 @@ export function mountPalette({workbench, startSession, switchOrg, showView, dial
         }
 
         if (palette.commandItems.length) {
-            list.append(element('div', '工作空间命令', 'palette-group'))
+            list.append(element('div', t('palette.workspace_commands'), 'palette-group'))
             for (const cmd of palette.commandItems) {
                 const btn = element('button', '', 'palette-row')
                 btn.type = 'button'
@@ -97,7 +101,7 @@ export function mountPalette({workbench, startSession, switchOrg, showView, dial
         }
 
         if (palette.isEmpty) {
-            list.append(element('div', '无匹配结果', 'palette-empty'))
+            list.append(element('div', t('palette.no_results'), 'palette-empty'))
         }
 
         syncPaletteHighlight()

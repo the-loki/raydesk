@@ -56,8 +56,8 @@ impl Desk {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| "http://127.0.0.1:9120".into());
         let user = Field::new_styled(
-            "用户名",
-            "输入账号用户名",
+            "auth.username",
+            "auth.username_hint",
             String::new(),
             false,
             false,
@@ -78,8 +78,8 @@ impl Desk {
             focus: cx.focus_handle(),
             user,
             server: Field::new_styled(
-                "服务器地址",
-                "http://127.0.0.1:9120",
+                "server.address",
+                "server.address_example",
                 endpoint,
                 false,
                 true,
@@ -87,8 +87,8 @@ impl Desk {
                 cx,
             ),
             server_key: Field::new_styled(
-                "服务器密钥",
-                "服务器没有密钥时留空",
+                "server.key",
+                "server.key_hint",
                 settings.key.clone(),
                 true,
                 true,
@@ -97,8 +97,8 @@ impl Desk {
             ),
             server_expanded: false,
             password: Field::new_styled(
-                "密码",
-                "输入账号密码",
+                "auth.password",
+                "auth.password_hint",
                 String::new(),
                 true,
                 false,
@@ -179,7 +179,8 @@ impl Desk {
                         s.settings.server = url;
                         s.settings.key = key;
                         if let Err(e) = s.save_settings() {
-                            s.hub.set_status(format!("无法保存服务器设置：{e:#}"));
+                            s.hub
+                                .set_status(t!("server.save_failed", reason = e : {:#}));
                         }
                         s.password.update(cx, |f, cx| f.clear(cx));
                         s.focus.focus(w, cx);
@@ -199,6 +200,17 @@ impl Desk {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn switch_language(&mut self, locale: &str, cx: &mut Context<Self>) {
+        rust_i18n::set_locale(locale);
+        self.settings.language = Some(locale.to_owned());
+        self.hub.clear_status();
+        if let Err(e) = self.save_settings() {
+            self.hub.set_status(format!("{e:#}"));
+        }
+        cx.notify();
+        cx.refresh_windows();
     }
 
     pub(crate) fn save_settings(&self) -> anyhow::Result<()> {

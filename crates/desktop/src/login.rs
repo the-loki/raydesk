@@ -1,5 +1,6 @@
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
+use raydesk_client::settings::other_languages;
 
 fn short_server_label(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -9,7 +10,7 @@ fn short_server_label(raw: &str) -> String {
         .unwrap_or(trimmed)
         .trim_end_matches('/');
     if stripped.is_empty() {
-        "未配置".into()
+        t!("server.not_set").into()
     } else {
         stripped.to_owned()
     }
@@ -57,9 +58,9 @@ impl Desk {
                             .text_size(px(12.))
                             .text_color(rgb(pal.text_secondary))
                             .child(if sign {
-                                "创建新账号"
+                                t!("auth.create_title")
                             } else {
-                                "登录到工作空间"
+                                t!("auth.sign_in_title")
                             }),
                     ),
             )
@@ -72,11 +73,11 @@ impl Desk {
                 studio_button(
                     "auth",
                     if busy {
-                        "连接中…"
+                        t!("auth.connecting")
                     } else if sign {
-                        "创建账号"
+                        t!("auth.create_account")
                     } else {
-                        "登录"
+                        t!("auth.sign_in")
                     },
                     None,
                     BtnKind::Primary,
@@ -112,22 +113,30 @@ impl Desk {
                     .text_size(px(12.))
                     .text_color(rgb(pal.text_secondary))
                     .child(if sign {
-                        "已有账号？"
+                        t!("auth.have_account")
                     } else {
-                        "还没有账号？"
+                        t!("auth.no_account")
                     }),
             )
             .child(
                 div()
                     .id("switch")
                     .role(Role::Button)
-                    .aria_label(if sign { "返回登录" } else { "注册账号" })
+                    .aria_label(if sign {
+                        t!("auth.back_to_sign_in")
+                    } else {
+                        t!("auth.register")
+                    })
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(pal.accent_text))
                     .cursor_pointer()
                     .hover(move |s| s.text_color(rgb(hover_link)))
-                    .child(if sign { "返回登录" } else { "注册账号" })
+                    .child(if sign {
+                        t!("auth.back_to_sign_in")
+                    } else {
+                        t!("auth.register")
+                    })
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.hub.toggle_registering();
                         cx.notify();
@@ -148,17 +157,17 @@ impl Desk {
                             div()
                                 .text_size(px(11.))
                                 .text_color(rgb(pal.text_muted))
-                                .child("服务器地址"),
+                                .child(t!("server.address")),
                         )
                         .child(
                             div()
                                 .id("server-collapse")
                                 .role(Role::Button)
-                                .aria_label("收起服务器设置")
+                                .aria_label(t!("server.hide_settings"))
                                 .text_size(px(11.))
                                 .text_color(rgb(pal.accent_text))
                                 .cursor_pointer()
-                                .child("收起")
+                                .child(t!("server.hide"))
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.server_expanded = false;
                                     s.user.read(cx).focus_handle().focus(w, cx);
@@ -171,41 +180,60 @@ impl Desk {
                     div()
                         .text_size(px(11.))
                         .text_color(rgb(pal.text_muted))
-                        .child("服务器密钥"),
+                        .child(t!("server.key")),
                 )
                 .child(self.server_key.clone())
         } else {
             let pill_hover = pal.bg_surface_2;
-            div().w_full().flex().justify_center().child(
-                div()
-                    .id("server-toggle")
-                    .role(Role::Button)
-                    .aria_label("修改服务器设置")
-                    .h(px(26.))
-                    .px(px(11.))
-                    .rounded_full()
-                    .bg(rgb(pal.bg_input))
-                    .border_1()
-                    .border_color(rgba(pal.border_subtle))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(pill_hover)))
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.server_expanded = true;
-                        s.server.read(cx).focus_handle().focus(w, cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.text_muted))
-                            .child(format!("服务器 · {server_label}")),
-                    )
-                    .child(icon("icon/edit.svg", 10.5, pal.text_muted)),
-            )
+            let link_hover = pal.text_primary;
+            row()
+                .w_full()
+                .justify_center()
+                .gap(px(12.))
+                .child(
+                    row()
+                        .id("server-toggle")
+                        .role(Role::Button)
+                        .aria_label(t!("server.change_settings"))
+                        .min_w_0()
+                        .h(px(26.))
+                        .px(px(11.))
+                        .rounded_full()
+                        .bg(rgb(pal.bg_input))
+                        .border_1()
+                        .border_color(rgba(pal.border_subtle))
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(pill_hover)))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.server_expanded = true;
+                            s.server.read(cx).focus_handle().focus(w, cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(FONT_MONO)
+                                .text_size(px(11.))
+                                .text_color(rgb(pal.text_muted))
+                                .child(t!("server.current", address = server_label)),
+                        )
+                        .child(icon("icon/edit.svg", 10.5, pal.text_muted)),
+                )
+                .children(other_languages().into_iter().map(|locale| {
+                    div()
+                        .id(SharedString::from(format!("language-{locale}")))
+                        .role(Role::Button)
+                        .aria_label(t!("language.switch", locale = locale))
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(rgb(pal.accent_text))
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(rgb(link_hover)))
+                        .child(t!("language.name", locale = locale))
+                        .on_click(cx.listener(move |s, _, _, cx| s.switch_language(&locale, cx)))
+                }))
         }
     }
 }

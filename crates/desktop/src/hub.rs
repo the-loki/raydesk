@@ -1,6 +1,6 @@
-use raydesk_client::api::User;
+use raydesk_client::{api::User, settings::other_languages};
 use raydesk_shared::{CreatedEntity, Device, IssuedCode, Org, Profile, Role};
-use std::future::Future;
+use std::{borrow::Cow, future::Future};
 
 pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> bool {
     let q = query.trim();
@@ -158,6 +158,8 @@ pub(crate) enum PaletteItem {
     JoinOrg,
     OpenSharing,
     ChangePassword,
+    /// To the language of this locale.
+    SwitchLanguage(Cow<'static, str>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +167,7 @@ pub(crate) enum PaletteCommand {
     Connect(Device),
     OpenDialog(Action),
     OpenSharing,
+    SwitchLanguage(Cow<'static, str>),
 }
 
 pub(crate) enum MutationOutcome {
@@ -361,7 +364,7 @@ impl<C: AccountClient> DesktopHub<C> {
         self.account.take().map(|(c, _)| c)
     }
 
-    pub(crate) fn sign_out(&mut self, message: &str) {
+    pub(crate) fn sign_out(&mut self, message: impl Into<String>) {
         self.account = None;
         self.status = message.into();
         self.active_org = 0;
@@ -402,7 +405,7 @@ impl<C: AccountClient> DesktopHub<C> {
             self.update_profile(next, None);
             false
         } else if !self.busy && !sharing_or_remote_active {
-            self.sign_out("登录已失效，请重新登录");
+            self.sign_out(t!("auth.expired"));
             true
         } else {
             false
@@ -533,12 +536,13 @@ impl<C: AccountClient> DesktopHub<C> {
             PaletteItem::JoinOrg => Some(PaletteCommand::OpenDialog(Action::Join)),
             PaletteItem::OpenSharing => Some(PaletteCommand::OpenSharing),
             PaletteItem::ChangePassword => Some(PaletteCommand::OpenDialog(Action::Password)),
+            PaletteItem::SwitchLanguage(locale) => Some(PaletteCommand::SwitchLanguage(locale)),
         }
     }
 
     fn gate_device_connection(&mut self, device: &Device) -> Option<Device> {
         if device.busy {
-            self.status = "该被控机占用中".into();
+            self.status = t!("devices.busy_notice").into();
             None
         } else {
             self.overlay = Overlay::None;
@@ -621,18 +625,18 @@ impl<C: AccountClient> DesktopHub<C> {
             first = first.trim();
         }
         if expects_input && first.is_empty() {
-            self.status = "请填写完整信息".into();
+            self.status = t!("dialog.incomplete").into();
             return None;
         }
         let new_password = if is_password {
             let new_pw = inputs.get(1).map(String::as_str).unwrap_or_default();
             let confirm_pw = inputs.get(2).map(String::as_str).unwrap_or_default();
             if new_pw.is_empty() {
-                self.status = "请填写完整信息".into();
+                self.status = t!("dialog.incomplete").into();
                 return None;
             }
             if new_pw != confirm_pw {
-                self.status = "两次输入的新密码不一致".into();
+                self.status = t!("account.password_mismatch").into();
                 return None;
             }
             Some(new_pw.to_owned())
@@ -656,7 +660,7 @@ impl<C: AccountClient> DesktopHub<C> {
         self.busy = false;
         match result {
             Ok(MutationOutcome::PasswordChanged) => {
-                self.sign_out("密码已修改，请重新登录");
+                self.sign_out(t!("account.password_changed"));
                 SubmitEffect::SignedOut
             }
             Ok(MutationOutcome::IssuedCode(code)) => {
@@ -676,7 +680,7 @@ impl<C: AccountClient> DesktopHub<C> {
                 if let Some(profile) = profile {
                     self.update_profile(profile, selected_org);
                 } else {
-                    self.status = "操作已完成".into();
+                    self.status = t!("dialog.done").into();
                 }
                 SubmitEffect::Completed
             }
@@ -707,7 +711,7 @@ fn palette_entries(profile: &Profile, active_org: usize, query: &str) -> Vec<Pal
             if org_index == active_org {
                 continue;
             }
-            let haystack = format!("切换组织 {} org", org.name);
+            let haystack = t!("palette.keywords.switch_org", name = org.name);
             if fuzzy_match(query, &haystack) {
                 items.push(PaletteItem::SwitchOrg {
                     org_index,
@@ -721,26 +725,45 @@ fn palette_entries(profile: &Profile, active_org: usize, query: &str) -> Vec<Pal
         .orgs
         .get(active_org)
         .is_some_and(|o| o.role.is_owner());
-    let actions: &[(&str, PaletteItem, bool)] = &[
+    let actions: &[(Cow<str>, PaletteItem, bool)] = &[
         (
-            "添加设备 配对码 pair",
+            t!("palette.keywords.add_device"),
             PaletteItem::PairCurrentOrg,
             is_owner,
         ),
         (
-            "邀请成员 邀请码 invite",
+            t!("palette.keywords.invite"),
             PaletteItem::InviteCurrentOrg,
             is_owner,
         ),
-        ("创建组织 新建 create org", PaletteItem::CreateOrg, true),
-        ("加入组织 邀请码 join org", PaletteItem::JoinOrg, true),
-        ("本机共享 被控机 host share", PaletteItem::OpenSharing, true),
-        ("修改密码 账号 password", PaletteItem::ChangePassword, true),
+        (
+            t!("palette.keywords.create_org"),
+            PaletteItem::CreateOrg,
+            true,
+        ),
+        (t!("palette.keywords.join_org"), PaletteItem::JoinOrg, true),
+        (
+            t!("palette.keywords.sharing"),
+            PaletteItem::OpenSharing,
+            true,
+        ),
+        (
+            t!("palette.keywords.password"),
+            PaletteItem::ChangePassword,
+            true,
+        ),
     ];
     for (keywords, item, allowed) in actions {
         if *allowed && fuzzy_match(query, keywords) {
             items.push(item.clone());
         }
+    }
+    if fuzzy_match(query, &t!("palette.keywords.language")) {
+        items.extend(
+            other_languages()
+                .into_iter()
+                .map(PaletteItem::SwitchLanguage),
+        );
     }
     items
 }

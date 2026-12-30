@@ -1,4 +1,5 @@
 import {$, action} from './dom.js'
+import {t} from './i18n.js'
 
 const SERVER_KEY = 'raydesk-server-key'
 
@@ -13,12 +14,12 @@ export function mountAuth({workbench, refresh}) {
     function authMode(signup) {
         registration = signup
         setAuthError('')
-        $('auth-sub').textContent = signup ? '创建新账号' : '登录到工作空间'
+        $('auth-sub').textContent = signup ? t('auth.create_title') : t('auth.sign_in_title')
         $('password').autocomplete = signup ? 'new-password' : 'current-password'
         $('password').minLength = signup ? 12 : 1
-        $('submit').textContent = signup ? '创建账号' : '登录'
-        $('switch-note').textContent = signup ? '已有账号？' : '还没有账号？'
-        $('switch-auth').textContent = signup ? '返回登录' : '注册账号'
+        $('submit').textContent = signup ? t('auth.create_account') : t('auth.sign_in')
+        $('switch-note').textContent = signup ? t('auth.have_account') : t('auth.no_account')
+        $('switch-auth').textContent = signup ? t('auth.back_to_sign_in') : t('auth.register')
     }
 
     $('server-key').value = localStorage.getItem(SERVER_KEY) || ''

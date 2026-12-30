@@ -10,7 +10,7 @@ failures=0
 
 copy() {
     mkdir "$work/$1"
-    cp -r Cargo.toml Cargo.lock crates deploy tests web "$work/$1/"
+    cp -r Cargo.toml Cargo.lock crates deploy locales tests web "$work/$1/"
 }
 # expect <name> <expected text> <log>: the text must be in the log of a check that failed
 expect() {

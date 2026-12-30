@@ -59,10 +59,18 @@ pub(crate) enum ActivePath {
 
 #[derive(Debug)]
 pub(crate) enum PathAction {
-    SendDirect { to: SocketAddr, frame: Frame },
-    SendRelay { frame: Frame },
+    SendDirect {
+        to: SocketAddr,
+        frame: Frame,
+    },
+    SendRelay {
+        frame: Frame,
+    },
     SendRelayKeepalive,
-    Ready { relay: bool },
+    Ready {
+        relay: bool,
+    },
+    /// Carries the key of the text that explains it.
     Failed(&'static str),
 }
 
@@ -325,7 +333,7 @@ impl PathState {
                     return actions;
                 }
                 if now.saturating_duration_since(self.started) >= CONNECT_TIMEOUT {
-                    actions.push(PathAction::Failed("媒体连接超时，请检查中继配置"));
+                    actions.push(PathAction::Failed("error.session.media_timeout"));
                     return actions;
                 }
                 if !self.relay_only
@@ -348,7 +356,7 @@ impl PathState {
             }
             ActivePath::Relay { last_recv, .. } => {
                 if now.saturating_duration_since(last_recv) >= ACTIVE_SILENCE_TIMEOUT {
-                    actions.push(PathAction::Failed("媒体连接已断开"));
+                    actions.push(PathAction::Failed("error.session.media_lost"));
                     return actions;
                 }
                 if now >= self.next_relay_probe && self.relay_mode.is_ready() {
@@ -369,7 +377,7 @@ impl PathState {
                 peer, last_recv, ..
             } => {
                 if now.saturating_duration_since(last_recv) >= ACTIVE_SILENCE_TIMEOUT {
-                    actions.push(PathAction::Failed("媒体连接已断开"));
+                    actions.push(PathAction::Failed("error.session.media_lost"));
                     return actions;
                 }
                 if now >= self.next_direct_probe {

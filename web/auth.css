@@ -60,6 +60,10 @@
   margin-top: 2px;
 }
 
+#languages .text-link {
+  margin-left: 14px;
+}
+
 .auth-switch {
   text-align: center;
   font-size: 12px;

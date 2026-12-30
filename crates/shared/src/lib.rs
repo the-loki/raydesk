@@ -40,7 +40,7 @@ impl FromStr for Role {
         match value {
             "owner" => Ok(Self::Owner),
             "member" => Ok(Self::Member),
-            _ => Err("无效的组织角色"),
+            _ => Err("error.account.role"),
         }
     }
 }
@@ -133,14 +133,14 @@ pub fn validate_account_name(name: &str) -> Result<&str, &'static str> {
             .chars()
             .all(|c| c.is_alphanumeric() || "-_.".contains(c))
     {
-        return Err("账号需要 3 到 32 个字母、数字、汉字或 ._-");
+        return Err("error.account.name");
     }
     Ok(name)
 }
 
 pub fn validate_password(password: &str) -> Result<(), &'static str> {
     if password.chars().count() < 12 || password.len() > 256 {
-        return Err("密码至少需要 12 个字符，最多 256 字节");
+        return Err("error.account.password");
     }
     Ok(())
 }
@@ -148,7 +148,7 @@ pub fn validate_password(password: &str) -> Result<(), &'static str> {
 pub fn validate_label(name: &str) -> Result<&str, &'static str> {
     let name = name.trim();
     if !(1..=64).contains(&name.chars().count()) || name.chars().any(char::is_control) {
-        return Err("名称需要 1 到 64 个可见字符");
+        return Err("error.account.label");
     }
     Ok(name)
 }

@@ -34,6 +34,7 @@ pub(super) fn routes() -> Router<App> {
         "/devices_view.js" => "devices_view.js", JS;
         "/dialogs.js" => "dialogs.js", JS;
         "/dom.js" => "dom.js", JS;
+        "/i18n.js" => "i18n.js", JS;
         "/input_channel.js" => "input_channel.js", JS;
         "/org_view.js" => "org_view.js", JS;
         "/palette_view.js" => "palette_view.js", JS;

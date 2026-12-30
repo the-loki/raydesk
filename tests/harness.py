@@ -1,5 +1,6 @@
 """Process, display, TURN relay, and HTTP account/enrollment test harness."""
 from contextlib import contextmanager
+from functools import partialmethod
 import http.cookiejar
 import json
 import os
@@ -16,6 +17,18 @@ BIN = Path(os.getenv("BIN", "target/debug"))
 ART = Path("target/qa")
 ART.mkdir(parents=True, exist_ok=True)
 DEFAULT_PASSWORD = "test-passphrase-long"
+
+# Tests look for the Chinese texts. Without this, programs and pages follow the machine that runs them.
+os.environ["LC_MESSAGES"] = "zh_CN.UTF-8"
+for name in ("LC_ALL", "LANGUAGE"):
+    os.environ.pop(name, None)
+try:
+    from playwright.sync_api import Browser
+except ImportError:  # Some packages are tested without a browser.
+    pass
+else:
+    Browser.new_page = partialmethod(Browser.new_page, locale="zh-CN")
+    Browser.new_context = partialmethod(Browser.new_context, locale="zh-CN")
 
 
 @contextmanager

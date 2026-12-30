@@ -3,7 +3,10 @@ use ksni::{
     Icon, MenuItem, OfflineReason, ToolTip, TrayMethods,
     menu::{CheckmarkItem, StandardItem},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    borrow::Cow,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
 struct Item {
@@ -53,7 +56,7 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let entry = |label: &str, request| {
+        let entry = |label: Cow<str>, request| {
             StandardItem {
                 label: label.into(),
                 activate: Box::new(move |item: &mut Self| item.ask(request)),
@@ -69,12 +72,12 @@ impl ksni::Tray for Item {
             }
             .into(),
             MenuItem::Separator,
-            entry("打开 Raydesk", Request::Open),
+            entry(t!("tray.open"), Request::Open),
         ];
         if self.state != TrayState::NotEnrolled {
             menu.push(
                 CheckmarkItem {
-                    label: "共享本机".into(),
+                    label: t!("tray.share").into(),
                     checked: self.state.is_shared(),
                     activate: Box::new(|item: &mut Self| item.ask(Request::ToggleSharing)),
                     ..Default::default()
@@ -82,7 +85,7 @@ impl ksni::Tray for Item {
                 .into(),
             );
         }
-        menu.push(entry("退出", Request::Quit));
+        menu.push(entry(t!("tray.quit"), Request::Quit));
         menu
     }
 
@@ -98,13 +101,14 @@ impl ksni::Tray for Item {
 }
 
 pub(crate) struct Tray {
-    states: watch::Sender<TrayState>,
+    states: watch::Sender<(TrayState, String)>,
 }
 
 impl Tray {
     /// Registers the icon. The desktop may offer its tray later or never, which `requests` tells.
     pub(crate) fn new(requests: UnboundedSender<Request>) -> Self {
-        let (states, mut changes) = watch::channel(TrayState::default());
+        let (states, mut changes) =
+            watch::channel((TrayState::default(), rust_i18n::locale().to_string()));
         tokio::spawn(async move {
             let item = Item {
                 state: TrayState::default(),
@@ -120,7 +124,7 @@ impl Tray {
                 .await;
             let _ = requests.send(Request::TrayShown(shown == Some(true)));
             while changes.changed().await.is_ok() {
-                let state = changes.borrow_and_update().clone();
+                let (state, _) = changes.borrow_and_update().clone();
                 handle.update(|item| item.state = state).await;
             }
         });
@@ -128,9 +132,10 @@ impl Tray {
     }
 
     pub(crate) fn show(&mut self, state: TrayState) {
+        let next = (state, rust_i18n::locale().to_string());
         self.states.send_if_modified(|shown| {
-            let changed = *shown != state;
-            *shown = state;
+            let changed = *shown != next;
+            *shown = next;
             changed
         });
     }

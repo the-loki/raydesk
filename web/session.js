@@ -1,4 +1,5 @@
 import {$} from './dom.js'
+import {t} from './i18n.js'
 import {createInputChannel} from './input_channel.js'
 import {DEFAULT_MENU_SIZE, POPOVER_FALLBACK_SIZES, applyLayoutVars} from './session_layout.js'
 import {POPOVER_NAMES, createSessionOverlay} from './session_overlay.js'
@@ -14,9 +15,11 @@ function measured(el, fallback) {
 
 function showFullscreenState(view, isFullscreen) {
     view.dataset.fullscreen = String(isFullscreen)
-    const label = isFullscreen ? '退出全屏' : '全屏'
+    const label = isFullscreen ? t('session.exit_full_screen') : t('session.full_screen_short')
     $('fullscreen').setAttribute('aria-label', label)
-    $('fullscreen-label').textContent = isFullscreen ? '退出全屏' : '全屏模式'
+    $('fullscreen-label').textContent = isFullscreen
+        ? t('session.exit_full_screen')
+        : t('session.full_screen')
     const use = $('fullscreen').querySelector('use')
     if (use) use.setAttribute('href', isFullscreen ? '#i-minimize' : '#i-maximize')
 }
@@ -65,7 +68,8 @@ function mountOverlay({view, video, on, notice, onStatusShown, onFilesOpened, on
         drawn = overlay.snapshot()
         draw()
         if (before.menuOpen && !drawn.menuOpen) focusVideo()
-        if ((!before.menuOpen && drawn.menuOpen) || (!before.perfVisible && drawn.perfVisible)) onStatusShown()
+        if ((!before.menuOpen && drawn.menuOpen) || (!before.perfVisible && drawn.perfVisible))
+            onStatusShown()
         if (before.popover !== 'files' && drawn.popover === 'files') onFilesOpened()
     }
 
@@ -125,7 +129,7 @@ function mountOverlay({view, video, on, notice, onStatusShown, onFilesOpened, on
     })
     on($('fullscreen'), 'click', () => {
         if (document.fullscreenElement) document.exitFullscreen()
-        else view.requestFullscreen().catch(() => notice('浏览器不支持全屏'))
+        else view.requestFullscreen().catch(() => notice(t('error.session.full_screen')))
         act(overlay.closeMenu)
     })
     on(window, 'resize', relayout)
@@ -164,7 +168,17 @@ function mountOverlay({view, video, on, notice, onStatusShown, onFilesOpened, on
 }
 
 // The media connection and data channels of one session, set up by the signalling messages.
-function createPeer({signal, on, ended, inputChannel, onOpening, onConnected, onFailed, onTrack, onFiles}) {
+function createPeer({
+    signal,
+    on,
+    ended,
+    inputChannel,
+    onOpening,
+    onConnected,
+    onFailed,
+    onTrack,
+    onFiles,
+}) {
     let pc, control, pointer
     const candidates = []
 
@@ -321,18 +335,18 @@ export function connect(device, finish, notice) {
         ended,
         inputChannel,
         onOpening() {
-            pending.textContent = '正在建立加密连接…'
+            pending.textContent = t('session.encrypting')
             statusTimer = setInterval(refreshStatus, 1000)
         },
         onConnected() {
-            pending.textContent = '等待远端画面…'
-            $('route').textContent = '已连接'
+            pending.textContent = t('session.waiting_remote')
+            $('route').textContent = t('session.connected')
             refreshStatus()
         },
-        onFailed: () => close('媒体连接失败，请检查中继配置'),
+        onFailed: () => close(t('error.session.media_failed')),
         onTrack(track) {
             video.srcObject = new MediaStream([track])
-            video.play().catch(() => notice('请点击视频播放'))
+            video.play().catch(() => notice(t('session.click_to_play')))
         },
         onFiles(channel) {
             files = transfers(channel, on, notice, ev => inputChannel.send(ev), ended, {
@@ -378,7 +392,7 @@ export function connect(device, finish, notice) {
         view.dataset.pulse = 'idle'
         delete $('stage').dataset.drop
         for (const id of ['device-title', 'file-status', 'transfer-meta']) $(id).textContent = ''
-        $('inbox-toggle-label').textContent = '文件与收件箱'
+        $('inbox-toggle-label').textContent = t('session.files')
         $('inbox').replaceChildren()
         $('inbox-empty').hidden = false
         $('progress').hidden = true
@@ -403,7 +417,7 @@ export function connect(device, finish, notice) {
 
     view.hidden = false
     resetView()
-    pending.textContent = '等待被控端授权…'
+    pending.textContent = t('session.waiting_host')
     pending.hidden = false
     $('device-title').textContent = device.name
     overlay.focusVideo()
@@ -415,10 +429,11 @@ export function connect(device, finish, notice) {
             .catch(error => {
                 if (ended.aborted) return
                 console.error(error.message)
-                close('无法建立连接，请检查两端的媒体支持')
+                close(t('error.session.media_support'))
             })
     }
-    signal.onclose = () => close(peer.started() ? '远程会话已结束' : '连接未获批准，或设备正在使用中')
+    signal.onclose = () =>
+        close(peer.started() ? t('session.ended') : t('error.session.not_approved'))
 
     on(video, 'playing', () => {
         pending.hidden = true

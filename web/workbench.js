@@ -1,9 +1,11 @@
+import {otherLanguages, t} from './i18n.js'
+
 export function deviceStatus(device) {
     if (!device.online) {
         return {
             key: 'offline',
             state: 'offline',
-            label: '离线',
+            label: t('devices.offline'),
             dot: 'dot-offline',
             badge: 'stage-badge-offline',
         }
@@ -12,7 +14,7 @@ export function deviceStatus(device) {
         return {
             key: 'busy',
             state: 'busy',
-            label: '占用中',
+            label: t('devices.busy'),
             dot: 'dot-warn',
             badge: 'stage-badge-busy',
         }
@@ -20,7 +22,7 @@ export function deviceStatus(device) {
     return {
         key: 'online',
         state: 'idle',
-        label: '空闲',
+        label: t('devices.available'),
         dot: 'dot-online',
         badge: 'stage-badge-idle',
     }
@@ -156,7 +158,15 @@ export function createWorkbench({request} = {}) {
         for (const itemOrg of profile.orgs) {
             for (const device of sortedDevices(itemOrg.devices)) {
                 const status = deviceStatus(device)
-                if (!fuzzyMatch(paletteQuery, device.name, '#' + device.id, itemOrg.name, status.label)) {
+                if (
+                    !fuzzyMatch(
+                        paletteQuery,
+                        device.name,
+                        '#' + device.id,
+                        itemOrg.name,
+                        status.label
+                    )
+                ) {
                     continue
                 }
                 const actionable = Boolean(device.online && !device.busy)
@@ -183,10 +193,10 @@ export function createWorkbench({request} = {}) {
                     action: 'switch-org',
                     orgId: targetOrg.id,
                     orgName: targetOrg.name,
-                    title: `切换组织 ${targetOrg.name}`,
-                    keywords: `切换组织 ${targetOrg.name} org`,
+                    title: t('palette.switch_org', {name: targetOrg.name}),
+                    keywords: t('palette.keywords.switch_org', {name: targetOrg.name}),
                     iconName: 'building',
-                    meta: '组织',
+                    meta: t('palette.organization'),
                 })
             }
         }
@@ -194,17 +204,17 @@ export function createWorkbench({request} = {}) {
             rawCommands.push(
                 {
                     action: 'pair-device',
-                    title: '添加设备（签发配对码）',
-                    keywords: '添加设备 配对码 pair',
+                    title: t('palette.add_device'),
+                    keywords: t('palette.keywords.add_device'),
                     iconName: 'plus',
-                    meta: '所有者',
+                    meta: t('members.owner'),
                 },
                 {
                     action: 'invite-member',
-                    title: '邀请成员（签发邀请码）',
-                    keywords: '邀请成员 邀请码 invite',
+                    title: t('palette.invite_member'),
+                    keywords: t('palette.keywords.invite'),
                     iconName: 'users',
-                    meta: '所有者',
+                    meta: t('members.owner'),
                 }
             )
         }
@@ -212,32 +222,40 @@ export function createWorkbench({request} = {}) {
         rawCommands.push(
             {
                 action: 'create-org',
-                title: '创建组织',
-                keywords: '创建组织 org',
+                title: t('org.create'),
+                keywords: t('palette.keywords.create_org'),
                 iconName: 'building',
-                meta: '工作空间',
+                meta: t('palette.workspace'),
             },
             {
                 action: 'join-org',
-                title: '加入组织',
-                keywords: '加入组织 邀请码 join',
+                title: t('org.join'),
+                keywords: t('palette.keywords.join_org'),
                 iconName: 'plus',
-                meta: '工作空间',
+                meta: t('palette.workspace'),
             },
             {
                 action: 'toggle-view',
-                title: inTeam ? '切换到我的设备' : '切换到组织管理',
-                keywords: inTeam ? '我的设备' : '组织管理',
+                title: inTeam ? t('palette.go_devices') : t('palette.go_org'),
+                keywords: inTeam ? t('devices.title') : t('org.title'),
                 iconName: inTeam ? 'monitor' : 'users',
-                meta: '导航',
+                meta: t('palette.navigation'),
             },
             {
                 action: 'change-password',
-                title: '修改密码',
-                keywords: '修改密码 password',
+                title: t('account.change_password'),
+                keywords: t('palette.keywords.password'),
                 iconName: 'key',
-                meta: '账号',
-            }
+                meta: t('palette.account'),
+            },
+            ...otherLanguages.map(language => ({
+                action: 'switch-language',
+                locale: language.locale,
+                title: language.switch,
+                keywords: t('palette.keywords.language'),
+                iconName: 'edit',
+                meta: language.name,
+            }))
         )
 
         const commandItems = []
@@ -300,7 +318,7 @@ export function createWorkbench({request} = {}) {
                 name: item.name,
                 role: item.role,
                 isOwner: item.role === 'owner',
-                roleLabel: item.role === 'owner' ? '所有者' : '成员',
+                roleLabel: item.role === 'owner' ? t('members.owner') : t('members.member'),
                 idleCount,
                 totalCount: item.devices.length,
                 active: Boolean(org && item.id === org.id),
@@ -332,7 +350,7 @@ export function createWorkbench({request} = {}) {
         }
 
         const isOwner = org.role === 'owner'
-        const roleLabel = isOwner ? '所有者' : '成员'
+        const roleLabel = isOwner ? t('members.owner') : t('members.member')
         const stats = {
             all: org.devices.length,
             online: org.devices.filter(d => d.online && !d.busy).length,
@@ -465,7 +483,9 @@ export function createWorkbench({request} = {}) {
             convergeSelection()
         },
         setFilterQuery(query) {
-            filterQuery = String(query || '').trim().toLowerCase()
+            filterQuery = String(query || '')
+                .trim()
+                .toLowerCase()
             convergeSelection()
         },
         resetFilters,
@@ -553,7 +573,7 @@ export function createWorkbench({request} = {}) {
         },
         async changePassword({currentPassword, newPassword, confirmPassword}) {
             if (newPassword !== confirmPassword) {
-                throw new Error('两次输入的新密码不一致')
+                throw new Error(t('account.password_mismatch'))
             }
             await request('password', {currentPassword, newPassword})
         },
@@ -576,15 +596,14 @@ export function createWorkbench({request} = {}) {
             const org = currentOrg()
             if (!org) return null
             const {code} = await request('orgs/' + org.id + (pair ? '/pairings' : '/invites'), {})
-            const label = pair ? '配对码' : '邀请码'
+            const label = pair ? t('code.pairing') : t('code.invite')
             return {
                 code,
                 orgName: org.name,
                 label,
-                title: pair ? '添加设备' : '邀请成员',
-                description: pair
-                    ? '在被控机「本机共享 → 登记本机」输入此一次性配对码。'
-                    : '对方在「加入组织」输入此一次性邀请码即可接入本组织。',
+                copyLabel: pair ? t('code.copy_pairing') : t('code.copy_invite'),
+                title: pair ? t('devices.add') : t('members.invite'),
+                description: pair ? t('code.pairing_help') : t('code.invite_help'),
             }
         },
     }
