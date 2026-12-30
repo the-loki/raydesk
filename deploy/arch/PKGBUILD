@@ -29,9 +29,10 @@ _common() {
 
 package_raydesk() {
     pkgdesc='Remote desktop controller and sharing application'
+    # The window toolkit exits when none of its Latin fonts is installed.
     depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libpipewire libxcb libxkbcommon libxkbcommon-x11
-        fontconfig wayland libglvnd vulkan-icd-loader ca-certificates hicolor-icon-theme)
-    optdepends=('noto-fonts-cjk: Chinese interface text'
+        fontconfig ttf-dejavu wayland libglvnd vulkan-icd-loader ca-certificates hicolor-icon-theme)
+    optdepends=('noto-fonts-cjk: Chinese interface text, unless another CJK font is installed'
         'wl-clipboard: clipboard on Wayland'
         'xdg-desktop-portal: share a GNOME or Plasma Wayland desktop'
         'nvidia-utils: hardware encoding and decoding on NVIDIA')
