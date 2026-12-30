@@ -30,6 +30,29 @@ def notices(data):
     assert b"/src/.cache/" not in data and b"Apache License" in data
 
 
+def installed(root, app, bins, terms):
+    """Check the files that one Debian or Arch package puts on the system."""
+    assert not any(root.rglob("*.wants"))
+    binary=root/"usr"/"bin"/app
+    assert binary.stat().st_mode & 0o111
+    matches(binary.read_bytes(),bins/app)
+    links=sp.check_output(["ldd",binary],text=True)
+    assert all(name not in links for name in ("not found","libnvcuvid","libcuda.so"))
+    assert (root/"usr/share/doc"/app/"README.md").read_bytes()==Path("docs/start.md").read_bytes()
+    assert b"/src/.cache/" not in terms and b"Apache License" in terms
+    assert (b"gpui 0." in terms) == (app=="raydesk")
+    assert (b"webrtc 0." in terms) == (app!="raydesk-server")
+    assert b"openh264-sys2" not in terms
+    if app=="raydesk":
+        decoder(binary.read_bytes(),terms)
+        assert (root/"usr/share/applications/raydesk.desktop").exists()
+        assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()
+    if app=="raydesk-host":
+        assert version in sp.check_output([binary,"--version"],text=True)
+        unit=root/"usr/lib/systemd/user/raydesk-host.service"
+        assert "ExecStart=/usr/bin/raydesk-host run --unattended" in unit.read_text()
+
+
 if "windows" in sys.argv:
     name=f"{prefix}-windows-x86_64"
     with zipfile.ZipFile(dist/f"{name}.zip") as bundle:
@@ -46,6 +69,20 @@ if "windows" in sys.argv:
         decoder(bundle.read(f"{name}/raydesk.exe"),terms)
         assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
         assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
+elif Path("/etc/arch-release").exists():
+    name="Arch Linux"
+    bins=Path(os.getenv("CARGO_TARGET_DIR","target"))/"release"
+    for app in ["raydesk","raydesk-host","raydesk-server"]:
+        package=dist/f"{app}-{version}-1-x86_64.pkg.tar.zst"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            sp.run(["bsdtar","-xf",package,"-C",root],check=True)
+            assert {p.name for p in root.iterdir()}=={".BUILDINFO",".MTREE",".PKGINFO","usr"}
+            info=(root/".PKGINFO").read_text()
+            assert f"pkgname = {app}\n" in info and "depend = glibc\n" in info
+            # The recorded library version stops pacman from pairing the package with another FFmpeg.
+            assert ("depend = libavcodec.so=" in info) == (app!="raydesk-server")
+            installed(root,app,bins,(root/"usr/share/licenses"/app/"THIRD-PARTY.txt").read_bytes())
 else:
     portable="portable" in sys.argv
     debian=Path("/etc/debian_version").read_text().split(".")[0]
@@ -81,21 +118,5 @@ else:
             root=Path(tmp)
             sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
             assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
-            assert not any(root.rglob("*.wants"))
-            binary=root/"usr"/"bin"/app
-            matches(binary.read_bytes(),bins/app)
-            links=sp.check_output(["ldd",binary],text=True)
-            assert all(name not in links for name in ("not found","libnvcuvid","libcuda.so"))
-            terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
-            assert (b"gpui 0." in terms) == (app=="raydesk")
-            assert (b"webrtc 0." in terms) == (app!="raydesk-server")
-            assert b"openh264-sys2" not in terms
-            if app=="raydesk":
-                decoder(binary.read_bytes(),terms)
-                assert (root/"usr/share/applications/raydesk.desktop").exists()
-                assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()
-            if app=="raydesk-host":
-                assert version in sp.check_output([binary,"--version"],text=True)
-                unit=root/"usr/lib/systemd/user/raydesk-host.service"
-                assert "ExecStart=/usr/bin/raydesk-host run --unattended" in unit.read_text()
+            installed(root,app,bins,(root/"usr/share/doc"/app/"copyright").read_bytes())
 print("Package integrity and metadata passed",name)

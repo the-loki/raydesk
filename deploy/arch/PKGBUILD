@@ -1,0 +1,57 @@
+# Maintainer: Raydesk Development <raydesk-development@users.noreply.github.com>
+# Packages the checkout that contains this file, so there is nothing to download or verify.
+_root=$startdir/../..
+pkgbase=raydesk
+pkgname=(raydesk raydesk-host raydesk-server)
+pkgver=$(cd "$_root" && python deploy/package.py version)
+pkgrel=1
+arch=(x86_64)
+url=https://github.com/the-loki/raydesk
+# The project has not published licence terms. Each package carries its third-party notices.
+license=(custom)
+makedepends=(rust clang cmake nasm pkgconf python ffmpeg libpipewire libxcb libxkbcommon libxkbcommon-x11 fontconfig wayland)
+# Cargo already strips and optimises. C objects compiled for GCC LTO cannot be linked by rustc.
+options=(!strip !debug !lto)
+
+build() {
+    cd "$_root"
+    cargo fetch --locked --target x86_64-unknown-linux-gnu
+    cargo build --release --locked --workspace --bins
+}
+
+_common() {
+    cd "$_root"
+    install -Dm755 "${CARGO_TARGET_DIR:-target}/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 docs/start.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -d "$pkgdir/usr/share/licenses/$pkgname"
+    python deploy/package.py notices "$pkgname" "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY.txt"
+}
+
+package_raydesk() {
+    pkgdesc='Remote desktop controller and sharing application'
+    depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libpipewire libxcb libxkbcommon libxkbcommon-x11
+        fontconfig wayland libglvnd vulkan-icd-loader ca-certificates hicolor-icon-theme)
+    optdepends=('noto-fonts-cjk: Chinese interface text'
+        'wl-clipboard: clipboard on Wayland'
+        'xdg-desktop-portal: share a GNOME or Plasma Wayland desktop'
+        'nvidia-utils: hardware encoding and decoding on NVIDIA')
+    _common
+    install -Dm644 deploy/raydesk.desktop "$pkgdir/usr/share/applications/raydesk.desktop"
+    install -Dm644 web/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/raydesk.svg"
+}
+
+package_raydesk-host() {
+    pkgdesc='Command-line desktop sharing host'
+    depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libpipewire libxkbcommon ca-certificates)
+    optdepends=('wl-clipboard: clipboard on Wayland'
+        'xdg-desktop-portal: share a GNOME or Plasma Wayland desktop'
+        'nvidia-utils: hardware encoding on NVIDIA')
+    _common
+    install -Dm644 deploy/raydesk-host.service "$pkgdir/usr/lib/systemd/user/raydesk-host.service"
+}
+
+package_raydesk-server() {
+    pkgdesc='Remote desktop broker and web controller'
+    depends=(glibc libgcc ca-certificates)
+    _common
+}
