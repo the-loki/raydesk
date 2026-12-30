@@ -4,7 +4,7 @@ pub use crate::transfer::{FileInfo, Transfer};
 use crate::{
     api::User,
     codec::Captured,
-    native::{self, ViewerSessionIo},
+    native::{self, ViewerSessionIo, ViewerSinks},
     platform::Input,
     signal::Signal,
     transfer::{TransferEvent, wire::Wire},
@@ -156,15 +156,17 @@ impl Session {
         let rtt_frame = self.frame.clone();
         let io = ViewerSessionIo {
             input_rx: self.input,
-            frame_tx: decoder.frames,
             decode_loss_rx: decoder.lost,
-            wire_bytes,
             on_ready: Box::new(move |relay| {
                 let _ = ready_events.send(Event::Ready { relay });
             }),
-            on_rtt: Box::new(move |ms| {
-                rtt_frame.lock().unwrap().rtt_ms = Some(ms);
-            }),
+            sinks: ViewerSinks {
+                frame_tx: decoder.frames,
+                wire_bytes,
+                on_rtt: Box::new(move |ms| {
+                    rtt_frame.lock().unwrap().rtt_ms = Some(ms);
+                }),
+            },
         };
 
         let result = {

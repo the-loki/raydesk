@@ -1,5 +1,4 @@
-use super::{crypto::Role, relay::encode_relay_keepalive, wire::Frame};
-use bytes::Bytes;
+use super::wire::Frame;
 use std::{
     net::SocketAddr,
     time::{Duration, Instant},
@@ -19,11 +18,10 @@ const DIRECT_DEMOTE_SILENCE: Duration = Duration::from_millis(1500);
 const DEMOTE_PROBE_INTERVAL: Duration = Duration::from_millis(200);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVE_SILENCE_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const UDP_RELAY_FALLBACK_TIMEOUT: Duration = Duration::from_millis(350);
 
-pub(crate) const PATH_TAG_DIRECT: u8 = 0;
-pub(crate) const PATH_TAG_RELAY_UDP: u8 = 1;
-pub(crate) const PATH_TAG_RELAY_TCP: u8 = 2;
+const PATH_TAG_DIRECT: u8 = 0;
+const PATH_TAG_RELAY_UDP: u8 = 1;
+const PATH_TAG_RELAY_TCP: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RelayMode {
@@ -37,11 +35,7 @@ impl RelayMode {
         !matches!(self, Self::None)
     }
 
-    pub fn via_tcp(self) -> bool {
-        matches!(self, Self::Tcp)
-    }
-
-    pub fn path_tag(self) -> u8 {
+    fn path_tag(self) -> u8 {
         match self {
             Self::Tcp => PATH_TAG_RELAY_TCP,
             Self::Udp | Self::None => PATH_TAG_RELAY_UDP,
@@ -53,7 +47,6 @@ impl RelayMode {
 pub(crate) enum ActivePath {
     Connecting,
     Relay {
-        via_tcp: bool,
         last_recv: Instant,
         rtt_us: u32,
     },
@@ -84,7 +77,7 @@ pub(crate) struct PathState {
     next_relay_probe: Instant,
     next_relay_keepalive: Instant,
     upgrade_until: Instant,
-    pending_relay_ready: Option<(Instant, bool, u32)>,
+    pending_relay_ready: Option<(Instant, u32)>,
     direct_pong_streak: Option<(SocketAddr, u8)>,
     demote_probing: bool,
     next_demote_probe: Instant,
@@ -136,9 +129,6 @@ impl PathState {
             self.next_relay_probe = now;
             self.next_relay_keepalive = now + RELAY_KEEPALIVE_INTERVAL;
         }
-        if let ActivePath::Relay { via_tcp, .. } = &mut self.active {
-            *via_tcp = mode.via_tcp();
-        }
     }
 
     pub fn add_candidate(&mut self, addr: SocketAddr, now: Instant) {
@@ -153,10 +143,16 @@ impl PathState {
         }
     }
 
-    pub fn on_direct_recv(&mut self, peer: SocketAddr, now: Instant) -> bool {
-        if self.relay_only {
-            return false;
+    /// Whether frames to the peer travel this way: directly to an address, or by relay.
+    pub fn uses(&self, direct: Option<SocketAddr>) -> bool {
+        match self.active {
+            ActivePath::Direct { peer, .. } => direct == Some(peer),
+            ActivePath::Relay { .. } => direct.is_none(),
+            ActivePath::Connecting => false,
         }
+    }
+
+    pub fn on_direct_recv(&mut self, peer: SocketAddr, now: Instant) {
         self.add_candidate(peer, now);
         if let ActivePath::Direct {
             peer: cur,
@@ -168,17 +164,10 @@ impl PathState {
             *last_recv = now;
             self.demote_probing = false;
         }
-        true
     }
 
-    pub fn on_relay_recv(&mut self, via_tcp: bool, now: Instant) {
-        if let ActivePath::Relay {
-            via_tcp: active_tcp,
-            last_recv,
-            ..
-        } = &mut self.active
-        {
-            *active_tcp = via_tcp;
+    pub fn on_relay_recv(&mut self, now: Instant) {
+        if let ActivePath::Relay { last_recv, .. } = &mut self.active {
             *last_recv = now;
         }
     }
@@ -239,17 +228,11 @@ impl PathState {
         }
     }
 
-    pub fn on_relay_pong(
-        &mut self,
-        via_tcp: bool,
-        rtt_us: u32,
-        now: Instant,
-    ) -> Option<PathAction> {
+    pub fn on_relay_pong(&mut self, rtt_us: u32, now: Instant) -> Option<PathAction> {
         match &mut self.active {
             ActivePath::Connecting => {
                 if self.relay_only {
                     self.active = ActivePath::Relay {
-                        via_tcp,
                         last_recv: now,
                         rtt_us,
                     };
@@ -257,17 +240,15 @@ impl PathState {
                     Some(PathAction::Ready { relay: true })
                 } else {
                     if self.pending_relay_ready.is_none() {
-                        self.pending_relay_ready = Some((now + DIRECT_TIE_BREAK, via_tcp, rtt_us));
+                        self.pending_relay_ready = Some((now + DIRECT_TIE_BREAK, rtt_us));
                     }
                     None
                 }
             }
             ActivePath::Relay {
-                via_tcp: active_tcp,
                 last_recv,
                 rtt_us: cur_rtt,
             } => {
-                *active_tcp = via_tcp;
                 *last_recv = now;
                 *cur_rtt = rtt_us;
                 None
@@ -276,7 +257,6 @@ impl PathState {
                 self.demote_probing = false;
                 self.direct_pong_streak = None;
                 self.active = ActivePath::Relay {
-                    via_tcp,
                     last_recv: now,
                     rtt_us,
                 };
@@ -298,7 +278,7 @@ impl PathState {
                 if self.relay_mode.is_ready() {
                     d = d.min(self.next_relay_probe);
                 }
-                if let Some((tie, _, _)) = self.pending_relay_ready {
+                if let Some((tie, _)) = self.pending_relay_ready {
                     d = d.min(tie);
                 }
                 d
@@ -332,12 +312,11 @@ impl PathState {
         let mut actions = Vec::new();
         match self.active {
             ActivePath::Connecting => {
-                if let Some((tie, via_tcp, rtt_us)) = self.pending_relay_ready
+                if let Some((tie, rtt_us)) = self.pending_relay_ready
                     && now >= tie
                 {
                     self.pending_relay_ready = None;
                     self.active = ActivePath::Relay {
-                        via_tcp,
                         last_recv: now,
                         rtt_us,
                     };
@@ -359,30 +338,12 @@ impl PathState {
                         DIRECT_SLOW_PROBE
                     };
                     self.next_direct_probe = now + gap;
-                    for &cand in &self.direct_candidates {
-                        let id = self.next_probe_id;
-                        self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                        actions.push(PathAction::SendDirect {
-                            to: cand,
-                            frame: Frame::Ping {
-                                probe_id: id,
-                                sent_ts_us: now_us,
-                                path_tag: PATH_TAG_DIRECT,
-                            },
-                        });
-                    }
+                    self.probe_candidates(now_us, &mut actions);
                 }
                 if self.relay_mode.is_ready() && now >= self.next_relay_probe {
                     self.next_relay_probe = now + RELAY_CONNECT_PROBE;
-                    let id = self.next_probe_id;
-                    self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                    actions.push(PathAction::SendRelay {
-                        frame: Frame::Ping {
-                            probe_id: id,
-                            sent_ts_us: now_us,
-                            path_tag: self.relay_mode.path_tag(),
-                        },
-                    });
+                    let frame = self.ping(self.relay_mode.path_tag(), now_us);
+                    actions.push(PathAction::SendRelay { frame });
                 }
             }
             ActivePath::Relay { last_recv, .. } => {
@@ -392,34 +353,16 @@ impl PathState {
                 }
                 if now >= self.next_relay_probe && self.relay_mode.is_ready() {
                     self.next_relay_probe = now + ACTIVE_PING_INTERVAL;
-                    let id = self.next_probe_id;
-                    self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                    actions.push(PathAction::SendRelay {
-                        frame: Frame::Ping {
-                            probe_id: id,
-                            sent_ts_us: now_us,
-                            path_tag: self.relay_mode.path_tag(),
-                        },
-                    });
+                    let frame = self.ping(self.relay_mode.path_tag(), now_us);
+                    actions.push(PathAction::SendRelay { frame });
                 }
                 if !self.relay_only
                     && !self.direct_candidates.is_empty()
-                    && now <= self.upgrade_until
+                    && self.next_direct_probe <= self.upgrade_until
                     && now >= self.next_direct_probe
                 {
                     self.next_direct_probe = now + DIRECT_SLOW_PROBE;
-                    for &cand in &self.direct_candidates {
-                        let id = self.next_probe_id;
-                        self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                        actions.push(PathAction::SendDirect {
-                            to: cand,
-                            frame: Frame::Ping {
-                                probe_id: id,
-                                sent_ts_us: now_us,
-                                path_tag: PATH_TAG_DIRECT,
-                            },
-                        });
-                    }
+                    self.probe_candidates(now_us, &mut actions);
                 }
             }
             ActivePath::Direct {
@@ -431,16 +374,8 @@ impl PathState {
                 }
                 if now >= self.next_direct_probe {
                     self.next_direct_probe = now + ACTIVE_PING_INTERVAL;
-                    let id = self.next_probe_id;
-                    self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                    actions.push(PathAction::SendDirect {
-                        to: peer,
-                        frame: Frame::Ping {
-                            probe_id: id,
-                            sent_ts_us: now_us,
-                            path_tag: PATH_TAG_DIRECT,
-                        },
-                    });
+                    let frame = self.ping(PATH_TAG_DIRECT, now_us);
+                    actions.push(PathAction::SendDirect { to: peer, frame });
                 }
                 if self.relay_mode.is_ready() {
                     if now >= self.next_relay_keepalive {
@@ -454,15 +389,8 @@ impl PathState {
                         }
                         if now >= self.next_demote_probe {
                             self.next_demote_probe = now + DEMOTE_PROBE_INTERVAL;
-                            let id = self.next_probe_id;
-                            self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
-                            actions.push(PathAction::SendRelay {
-                                frame: Frame::Ping {
-                                    probe_id: id,
-                                    sent_ts_us: now_us,
-                                    path_tag: self.relay_mode.path_tag(),
-                                },
-                            });
+                            let frame = self.ping(self.relay_mode.path_tag(), now_us);
+                            actions.push(PathAction::SendRelay { frame });
                         }
                     }
                 }
@@ -471,8 +399,22 @@ impl PathState {
         actions
     }
 
-    pub fn relay_keepalive_bytes(session_id: &[u8; 16], role: Role) -> Bytes {
-        encode_relay_keepalive(session_id, role)
+    fn ping(&mut self, path_tag: u8, sent_ts_us: u64) -> Frame {
+        let probe_id = self.next_probe_id;
+        self.next_probe_id = self.next_probe_id.wrapping_add(1).max(1);
+        Frame::Ping {
+            probe_id,
+            sent_ts_us,
+            path_tag,
+        }
+    }
+
+    fn probe_candidates(&mut self, now_us: u64, actions: &mut Vec<PathAction>) {
+        for i in 0..self.direct_candidates.len() {
+            let to = self.direct_candidates[i];
+            let frame = self.ping(PATH_TAG_DIRECT, now_us);
+            actions.push(PathAction::SendDirect { to, frame });
+        }
     }
 }
 
@@ -501,19 +443,16 @@ mod tests {
         );
 
         // Direct packets/pongs are ignored in relay-only mode.
-        assert!(!path.on_direct_recv("192.0.2.10:50000".parse().unwrap(), at(5)));
+        path.on_direct_recv("192.0.2.10:50000".parse().unwrap(), at(5));
         assert!(
             path.on_direct_pong("192.0.2.10:50000".parse().unwrap(), 500, at(5))
                 .is_none()
         );
 
         // First relay pong enters Ready immediately without 60ms tie-breaker.
-        let ready = path.on_relay_pong(false, 2_000, at(10)).unwrap();
+        let ready = path.on_relay_pong(2_000, at(10)).unwrap();
         assert!(matches!(ready, PathAction::Ready { relay: true }));
-        assert!(matches!(
-            path.active(),
-            ActivePath::Relay { via_tcp: false, .. }
-        ));
+        assert!(matches!(path.active(), ActivePath::Relay { .. }));
     }
 
     #[test]
@@ -527,7 +466,7 @@ mod tests {
         let mut path = PathState::new(start, false);
         path.set_relay_mode(RelayMode::Udp, at(0));
         path.add_candidate(peer, at(0));
-        assert!(path.on_relay_pong(false, 12_000, at(5)).is_none());
+        assert!(path.on_relay_pong(12_000, at(5)).is_none());
         assert!(!path.is_ready());
         assert!(
             path.poll(at(64), 64_000)
@@ -554,7 +493,7 @@ mod tests {
                 .iter()
                 .all(|a| !matches!(a, PathAction::SendRelay { .. }))
         );
-        assert!(path.on_direct_recv(peer, at(1_650)));
+        path.on_direct_recv(peer, at(1_650));
 
         // 3) Sustained >= 1500ms silence on Direct probes relay and demotes cleanly on relay pong.
         let demote_actions = path.poll(at(3_200), 3_200_000);
@@ -563,12 +502,9 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, PathAction::SendRelay { .. }))
         );
-        let demoted = path.on_relay_pong(true, 25_000, at(3_230)).unwrap();
+        let demoted = path.on_relay_pong(25_000, at(3_230)).unwrap();
         assert!(matches!(demoted, PathAction::Ready { relay: true }));
-        assert!(matches!(
-            path.active(),
-            ActivePath::Relay { via_tcp: true, .. }
-        ));
+        assert!(matches!(path.active(), ActivePath::Relay { .. }));
     }
 
     #[test]
@@ -580,9 +516,26 @@ mod tests {
         path.set_relay_mode(RelayMode::Udp, at(0));
         path.add_candidate(peer, at(0));
 
-        assert!(path.on_relay_pong(false, 4_000, at(5)).is_none());
+        assert!(path.on_relay_pong(4_000, at(5)).is_none());
         let ready = path.on_direct_pong(peer, 300, at(12)).unwrap();
         assert!(matches!(ready, PathAction::Ready { relay: false }));
         assert!(matches!(path.active(), ActivePath::Direct { .. }));
+    }
+
+    #[test]
+    fn direct_probing_that_ends_during_a_stall_leaves_no_deadline_behind() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut path = PathState::new(start, false);
+        path.set_relay_mode(RelayMode::Udp, at(0));
+        path.add_candidate("198.51.100.4:40000".parse().unwrap(), at(0));
+        assert!(path.on_relay_pong(12_000, at(0)).is_none());
+        for ms in (400..9_900).step_by(50) {
+            path.on_relay_recv(at(ms));
+            path.poll(at(ms), ms * 1000);
+        }
+        path.on_relay_recv(at(12_000));
+        path.poll(at(12_000), 12_000_000);
+        assert!(path.next_deadline() > at(12_000));
     }
 }

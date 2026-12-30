@@ -10,8 +10,10 @@ mod video;
 mod viewer;
 mod wire;
 
-pub(crate) use host::{EncodedFrame, HostNativeHooks, run_host};
-pub(crate) use viewer::{ViewerSessionIo, run_viewer};
+pub(crate) use host::{
+    BURST_GAP, BURST_PACKETS, EncodedFrame, HostControls, HostNativeHooks, run_host,
+};
+pub(crate) use viewer::{ViewerSessionIo, ViewerSinks, run_viewer};
 
 use std::time::Instant;
 use stream::{NativeStream, StreamEngine};
@@ -23,10 +25,18 @@ pub(crate) fn stream_pair() -> (NativeStream, StreamEngine) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::{
+        host::HostSession,
+        viewer::ViewerSession,
+        wire::{Frame, InputFrame},
+    };
     use crate::{
         platform::Input,
         signal::{Signal, StartNative},
-        transfer::{Clipboard, Transfer, TransferEvent, wire::Wire},
+        transfer::{
+            Clipboard, Transfer, TransferEvent,
+            wire::{Wire, WireChannel},
+        },
     };
     use anyhow::Result;
     use bytes::Bytes;
@@ -61,12 +71,14 @@ mod tests {
         let (encoded, encoded_rx) = mpsc::channel(4);
         let (input_tx, inputs) = mpsc::channel(queue);
         let hooks = HostNativeHooks {
-            ready_tx: Some(ready_tx),
+            ready_tx,
             encoded_rx,
-            input_tx,
-            force_keyframe: Arc::new(AtomicBool::new(false)),
-            target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
-            max_bitrate: 15_000_000,
+            controls: HostControls {
+                input_tx,
+                force_keyframe: Arc::new(AtomicBool::new(false)),
+                target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
+                max_bitrate: 15_000_000,
+            },
         };
         HostEnd {
             ready,
@@ -99,13 +111,15 @@ mod tests {
         let last_rtt = rtt.clone();
         let io = ViewerSessionIo {
             input_rx,
-            frame_tx,
             decode_loss_rx,
-            wire_bytes: wire_bytes.clone(),
             on_ready: Box::new(move |relay| {
                 let _ = ready_tx.send(relay);
             }),
-            on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
+            sinks: ViewerSinks {
+                frame_tx,
+                wire_bytes: wire_bytes.clone(),
+                on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
+            },
         };
         ViewerEnd {
             ready,
@@ -292,5 +306,123 @@ mod tests {
             let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
             assert!(is_key(&input, code), "expected {code}, got {input:?}");
         }
+    }
+
+    fn host_session(now: Instant) -> (NativeStream, HostSession, Arc<AtomicU32>) {
+        let (stream, engine) = stream_pair();
+        let target_bitrate = Arc::new(AtomicU32::new(0));
+        let controls = HostControls {
+            input_tx: mpsc::channel(8).0,
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            target_bitrate: target_bitrate.clone(),
+            max_bitrate: 15_000_000,
+        };
+        (
+            stream,
+            HostSession::new(now, engine, controls),
+            target_bitrate,
+        )
+    }
+
+    fn picture(packets: usize) -> Bytes {
+        let mut data = vec![7; packets * wire::MAX_VIDEO_PAYLOAD];
+        data[..5].copy_from_slice(&[0, 0, 0, 1, 0x65]);
+        data.into()
+    }
+
+    fn names(frames: &[Frame]) -> Vec<String> {
+        frames
+            .iter()
+            .map(|frame| match frame {
+                Frame::VideoFrag(frag) => format!("video {}", frag.seq),
+                Frame::VideoFec(_) => "parity".into(),
+                Frame::InputAck { ack_order, .. } => format!("ack {ack_order}"),
+                Frame::StreamData(_) => "file".into(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn acknowledgements_pass_video_repairs_pass_new_pictures_and_files_go_last() {
+        let start = Instant::now();
+        let at = |us| start + Duration::from_micros(us);
+        let (mut files, mut host, _) = host_session(start);
+        files.send_binary(vec![1; 1_000].into()).await.unwrap();
+        host.on_encoded(picture(40), at(0), 0);
+
+        let first: Vec<_> = (1..=32).map(|seq| format!("video {seq}")).collect();
+        assert_eq!(names(&host.poll(at(0))), first);
+        assert_eq!(host.deadline(at(0)), Some(at(1_000)));
+
+        host.on_frame(Frame::VideoNack(vec![2, 3]), at(200));
+        host.on_frame(
+            Frame::Input(InputFrame {
+                flags: wire::INPUT_FLAG_ORDERED,
+                order: 1,
+                sent_ts_us: 100,
+                input: key("KeyA"),
+            }),
+            at(200),
+        );
+        assert_eq!(names(&host.poll(at(200))), ["ack 1"]);
+
+        let mut second = vec!["video 2".to_owned(), "video 3".to_owned()];
+        second.extend((33..=40).map(|seq| format!("video {seq}")));
+        second.push("file".to_owned());
+        assert_eq!(names(&host.poll(at(1_000))), second);
+
+        // Pictures carry parity after every group for a while after a loss.
+        host.on_encoded(picture(18), at(20_000), 0);
+        let mut repaired: Vec<_> = (41..=56).map(|seq| format!("video {seq}")).collect();
+        repaired.extend(["parity", "video 57", "video 58", "parity"].map(String::from));
+        assert_eq!(names(&host.poll(at(20_000))), repaired);
+        host.on_encoded(picture(1), at(5_000_200), 0);
+        let mut last = names(&host.poll(at(5_000_200)));
+        last.retain(|name| name != "file");
+        assert_eq!(last, ["video 59"]);
+    }
+
+    #[test]
+    fn one_delayed_ping_keeps_the_bitrate_and_lasting_delay_reduces_it() {
+        let start = Instant::now();
+        let (_files, mut host, target) = host_session(start);
+        let (_downloads, engine) = stream_pair();
+        let (frame_tx, _frames) = mpsc::channel(8);
+        let sinks = ViewerSinks {
+            frame_tx,
+            wire_bytes: Arc::new(AtomicU64::new(0)),
+            on_rtt: Box::new(|_| {}),
+        };
+        let mut viewer = ViewerSession::new(start, engine, sinks);
+
+        // Pings come back every 500 ms, pictures flow at 50 fps.
+        let mut last = 0;
+        let mut reduced = |pings: &[u64], from: u64| {
+            let mut reduced = false;
+            for ms in from..from + pings.len() as u64 * 500 {
+                let now = start + Duration::from_millis(ms);
+                if ms % 500 == 0 {
+                    let rtt = pings[((ms - from) / 500) as usize];
+                    viewer.on_rtt(Duration::from_millis(rtt));
+                }
+                if ms % 20 == 0 {
+                    host.on_encoded(picture(1), now, ms * 1000);
+                }
+                for frame in host.poll(now) {
+                    viewer.on_frame(frame, now, ms * 1000);
+                }
+                for frame in viewer.poll(now, ms * 1000) {
+                    host.on_frame(frame, now);
+                }
+                let bitrate = target.load(Ordering::Relaxed);
+                reduced |= bitrate < last;
+                last = bitrate;
+            }
+            reduced
+        };
+        assert!(!reduced(&[20; 8], 0));
+        assert!(!reduced(&[60, 20, 20, 60, 20], 4_000));
+        assert!(reduced(&[60, 60, 60], 6_500));
     }
 }

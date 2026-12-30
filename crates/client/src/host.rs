@@ -2,7 +2,7 @@ use crate::{
     api::{Machine, Server, default_inbox_dir},
     codec::{Acceleration, Encoder, VideoFormat},
     input_wire::{self, InboundFrame, Message, Sequence},
-    native::{self, EncodedFrame, HostNativeHooks},
+    native::{self, BURST_GAP, BURST_PACKETS, EncodedFrame, HostControls, HostNativeHooks},
     peer::{self, Peer, RemoteOffer},
     platform::{self, Capture, Input},
     signal::{Signal, StartNative, StartSession, StartWebRtc},
@@ -21,11 +21,12 @@ use tokio::sync::{mpsc, oneshot};
 use webrtc::{
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
     rtcp::receiver_report::ReceiverReport,
-    rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack,
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
     rtp_transceiver::rtp_sender::RTCRtpSender,
     track::track_local::track_local_static_rtp::TrackLocalStaticRTP,
 };
+
+const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Clone)]
 pub struct HostOptions {
@@ -121,17 +122,19 @@ async fn serve_native(
     let (input_tx, mut input_rx) = mpsc::channel::<Input>(256);
 
     let limit = options.mbps.clamp(1, 100) * 1_000_000;
-    let initial_bitrate = crate::rate::Rate::new(limit).initial();
+    let initial_bitrate = crate::rate::Rate::new(Instant::now(), limit).initial();
     let force_keyframe = Arc::new(AtomicBool::new(true));
     let target_bitrate = Arc::new(AtomicU32::new(initial_bitrate));
 
     let hooks = HostNativeHooks {
-        ready_tx: Some(ready_tx),
+        ready_tx,
         encoded_rx,
-        input_tx,
-        force_keyframe: force_keyframe.clone(),
-        target_bitrate: target_bitrate.clone(),
-        max_bitrate: limit,
+        controls: HostControls {
+            input_tx,
+            force_keyframe: force_keyframe.clone(),
+            target_bitrate: target_bitrate.clone(),
+            max_bitrate: limit,
+        },
     };
 
     let run = async {
@@ -352,7 +355,7 @@ async fn stream_webrtc(
     mut refresh: mpsc::Receiver<()>,
     format: VideoFormat,
 ) -> Result<()> {
-    let mut pacer = crate::rate::SendPacer::default();
+    let mut next_refresh = Instant::now();
     let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
         1200,
@@ -366,7 +369,7 @@ async fn stream_webrtc(
     let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
     let limit = options.mbps.clamp(1, 100) * 1_000_000;
-    let mut rate = crate::rate::Rate::new(limit);
+    let mut rate = crate::rate::Rate::new(Instant::now(), limit);
     let target = Arc::new(AtomicU32::new(rate.initial()));
     let bitrate = target.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
@@ -376,7 +379,9 @@ async fn stream_webrtc(
         tokio::select! {
             result=&mut worker=>return result?,
             Some(())=refresh.recv()=>{
-                if pacer.allow_browser_refresh(Instant::now()) {
+                let now = Instant::now();
+                if now >= next_refresh {
+                    next_refresh = now + REFRESH_INTERVAL;
                     keyframe.store(true, Ordering::Relaxed);
                 }
             }
@@ -385,11 +390,8 @@ async fn stream_webrtc(
                 for p in &packets {
                     if let Some(rr)=p.as_any().downcast_ref::<ReceiverReport>()
                         && let Some(report)=rr.reports.first() {
-                        target.store(rate.feedback(report),Ordering::Relaxed);
+                        target.store(rate.feedback(Instant::now(), report),Ordering::Relaxed);
                     }
-                }
-                if packets.iter().any(|p|p.as_any().is::<TransportLayerNack>()) {
-                    pacer.on_nack(Instant::now());
                 }
                 if packets.iter().any(|p|p.as_any().is::<PictureLossIndication>()) {
                     keyframe.store(true,Ordering::Relaxed);
@@ -403,22 +405,17 @@ async fn stream_webrtc(
                 // Timestamp this picture at capture time, including gaps between repaints.
                 packets.skip_samples((sample.duration.as_secs_f64()*f64::from(codec.clock_rate)).round() as u32);
                 let picture = packets.packetize(&sample.data, 0)?;
-                let uses_relay = if crate::rate::SendPacer::needs_relay_check(picture.len()) {
-                    peer::uses_relay(sender.transport().ice_transport()).await
-                } else {
-                    None
-                };
-                let mut bursts = crate::rate::SendPacer::plan_bursts(
-                    Instant::now(),
-                    picture.len(),
-                    false,
-                    uses_relay,
-                );
-                for burst in picture.chunks(crate::rate::BURST_PACKETS) {
-                    if let Some(until) = bursts.wait_until(Instant::now()) {
-                        tokio::time::sleep_until(until.into()).await;
+                // A large picture must not overrun the receive buffer of a relay.
+                let paced = picture.len() > BURST_PACKETS
+                    && peer::uses_relay(sender.transport().ice_transport())
+                        .await
+                        .unwrap_or(true);
+                let mut next_burst = Instant::now();
+                for burst in picture.chunks(BURST_PACKETS) {
+                    if paced && next_burst > Instant::now() {
+                        tokio::time::sleep_until(next_burst.into()).await;
                     }
-                    bursts.mark_batch_started(Instant::now());
+                    next_burst = Instant::now() + BURST_GAP;
                     for packet in burst {
                         track
                             .write_rtp_with_extensions(

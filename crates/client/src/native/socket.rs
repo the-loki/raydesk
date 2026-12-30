@@ -1,9 +1,14 @@
 use anyhow::Result;
 use socket2::{Domain, Protocol, Socket, Type};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    time::{Duration, Instant},
+};
 use tokio::net::UdpSocket;
 
 const UDP_SOCKET_BUFFER: usize = 4 * 1024 * 1024;
+const ERRORS_BEFORE_PAUSE: u32 = 64;
+const ERROR_PAUSE: Duration = Duration::from_millis(1);
 
 pub(crate) fn bind_udp_socket() -> Result<UdpSocket> {
     let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
@@ -78,4 +83,57 @@ pub(crate) fn discover_local_candidates(
         }
     }
     non_loopback
+}
+
+#[derive(Default)]
+pub(crate) struct ReceiveErrors {
+    run: u32,
+    paused_until: Option<Instant>,
+}
+
+/// Wait for the next datagram. An error concerns a single one: Windows reports an
+/// unreachable port or an oversized datagram this way. A socket that does nothing
+/// but fail is retried at a limited rate. Dropping the future loses nothing.
+pub(crate) async fn receive(
+    udp: &UdpSocket,
+    buf: &mut [u8],
+    errors: &mut ReceiveErrors,
+) -> (usize, SocketAddr) {
+    loop {
+        if let Some(until) = errors.paused_until {
+            tokio::time::sleep_until(until.into()).await;
+            errors.paused_until = None;
+        }
+        match udp.recv_from(buf).await {
+            Ok(received) => {
+                errors.run = 0;
+                return received;
+            }
+            Err(_) => {
+                errors.run += 1;
+                if errors.run.is_multiple_of(ERRORS_BEFORE_PAUSE) {
+                    errors.paused_until = Some(Instant::now() + ERROR_PAUSE);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_socket_that_only_fails_does_not_keep_the_processor_busy() {
+        // A stream socket without a peer fails every receive.
+        let broken = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        broken.set_nonblocking(true).unwrap();
+        let udp = UdpSocket::from_std(broken.into()).unwrap();
+        let mut errors = ReceiveErrors::default();
+        let mut buf = [0; 16];
+        let received = receive(&udp, &mut buf, &mut errors);
+        let waited = tokio::time::timeout(Duration::from_millis(100), received).await;
+        assert!(waited.is_err());
+        assert!((1..10_000).contains(&errors.run), "{} attempts", errors.run);
+    }
 }

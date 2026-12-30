@@ -141,13 +141,10 @@ impl NativeInputSender {
         out
     }
 
-    pub fn on_ack(&mut self, ack_order: u64, echo_ts_us: u64, now_us: u64) -> Option<f32> {
-        let removed = self.unacked.remove(&ack_order).is_some();
-        if !removed || echo_ts_us == 0 || now_us < echo_ts_us {
-            return None;
-        }
-        let rtt_us = now_us - echo_ts_us;
-        (rtt_us < 10_000_000).then_some(rtt_us as f32 / 1000.0)
+    /// Stop repeating the event. The first acknowledgement also measures the round trip.
+    pub fn on_ack(&mut self, order: u64, echo_ts_us: u64, now_us: u64) -> Option<Duration> {
+        self.unacked.remove(&order)?;
+        now_us.checked_sub(echo_ts_us).map(Duration::from_micros)
     }
 }
 
@@ -360,7 +357,8 @@ mod tests {
         link.push(0, key("KeyA", true));
         let sent: Vec<u64> = (0..120).filter(|&ms| !link.poll(ms).is_empty()).collect();
         assert_eq!(sent, [0, 4, 39, 74, 109]);
-        assert!((link.sender.on_ack(1, 109_000, 109_850).unwrap() - 0.85).abs() < 0.01);
+        let rtt = link.sender.on_ack(1, 109_000, 109_850);
+        assert_eq!(rtt, Some(Duration::from_micros(850)));
         assert_eq!(link.sender.on_ack(1, 109_000, 110_000), None);
         assert_eq!(link.sender.next_deadline(), None);
 

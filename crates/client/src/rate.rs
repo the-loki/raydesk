@@ -3,11 +3,6 @@ use anyhow::{Result, ensure};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use webrtc::rtcp::reception_report::ReceptionReport;
 
-pub(crate) const BURST_PACKETS: usize = 32;
-const BURST_GAP: Duration = Duration::from_millis(1);
-const REPAIR_WINDOW: Duration = Duration::from_secs(5);
-const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
-
 // A sparse comparison decides whether to spend extra frames on fine detail.
 // Never suppress an update based on this estimate.
 pub(crate) fn large_change(frame: &Captured, previous: &Captured) -> bool {
@@ -242,63 +237,6 @@ impl CaptureScheduler {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct SendPacer {
-    repair_until: Option<Instant>,
-    allow_refresh: Option<Instant>,
-}
-
-pub(crate) struct BurstClock {
-    paced: bool,
-    next_burst: Instant,
-}
-
-impl SendPacer {
-    pub fn allow_browser_refresh(&mut self, now: Instant) -> bool {
-        if self.allow_refresh.is_none_or(|allow| now >= allow) {
-            self.allow_refresh = Some(now + REFRESH_INTERVAL);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn on_nack(&mut self, now: Instant) {
-        self.repair_until = Some(now + REPAIR_WINDOW);
-    }
-
-    pub fn repair_active(&self, now: Instant) -> bool {
-        self.repair_until.is_some_and(|until| now < until)
-    }
-
-    pub fn needs_relay_check(packet_count: usize) -> bool {
-        packet_count > BURST_PACKETS
-    }
-
-    pub fn plan_bursts(
-        now: Instant,
-        packet_count: usize,
-        pace_always: bool,
-        uses_relay: Option<bool>,
-    ) -> BurstClock {
-        let paced = packet_count > BURST_PACKETS && (pace_always || uses_relay.unwrap_or(true));
-        BurstClock {
-            paced,
-            next_burst: now,
-        }
-    }
-}
-
-impl BurstClock {
-    pub fn wait_until(&self, now: Instant) -> Option<Instant> {
-        (self.paced && now < self.next_burst).then_some(self.next_burst)
-    }
-
-    pub fn mark_batch_started(&mut self, now: Instant) {
-        self.next_burst = now + BURST_GAP;
-    }
-}
-
 // Some encoders exceed the target even at maximum quantization. Defer the
 // next capture rather than dropping encoded frames other pictures depend on.
 pub(crate) struct VideoBudget {
@@ -382,14 +320,14 @@ pub struct Rate {
     recent_min: u32,
     window: Instant,
     elevated: bool,
+    unused_rtt: Option<u32>,
     previous: Option<Sample>,
     changed: Instant,
     pressure: Option<Instant>,
 }
 
 impl Rate {
-    pub fn new(limit: u32) -> Self {
-        let now = Instant::now();
+    pub fn new(now: Instant, limit: u32) -> Self {
         Self {
             limit,
             current: limit.min(4_000_000),
@@ -397,6 +335,7 @@ impl Rate {
             recent_min: u32::MAX,
             window: now,
             elevated: false,
+            unused_rtt: None,
             previous: None,
             changed: now,
             pressure: None,
@@ -407,19 +346,29 @@ impl Rate {
         self.current
     }
 
-    pub fn feedback(&mut self, report: &ReceptionReport) -> u32 {
+    pub fn feedback(&mut self, now: Instant, report: &ReceptionReport) -> u32 {
         self.feedback_stats(
+            now,
             report.last_sequence_number,
             report.total_lost,
             round_trip(report),
         )
     }
 
-    pub fn feedback_stats(&mut self, sequence: u32, total_lost: u32, rtt: Option<u32>) -> u32 {
-        let now = Instant::now();
+    pub fn feedback_stats(
+        &mut self,
+        now: Instant,
+        sequence: u32,
+        total_lost: u32,
+        rtt: Option<u32>,
+    ) -> u32 {
+        // A report may come too soon to judge losses. Its round trip still counts.
+        let rtt = self.unused_rtt.into_iter().chain(rtt).min();
+        self.unused_rtt = rtt;
         let Some(loss) = self.loss(now, sequence, total_lost) else {
             return self.current;
         };
+        self.unused_rtt = None;
         let previous = self.current;
         let target = self.update(now, loss, rtt);
         if previous != target {
@@ -471,7 +420,9 @@ impl Rate {
             ms - self.baseline
         });
         let sustained = self.elevated && queue > 22;
-        self.elevated = queue > 22;
+        if rtt.is_some() {
+            self.elevated = queue > 22;
+        }
         let prior = self.current;
         let since = now.duration_since(self.changed);
         if loss >= 8 || sustained || queue > 48 {
@@ -591,7 +542,7 @@ mod tests {
 
     #[test]
     fn congestion_shrinks_the_rate_and_recovery_is_gradual_and_bounded() {
-        let mut rate = Rate::new(30_000_000);
+        let mut rate = Rate::new(Instant::now(), 30_000_000);
         let mut now = Instant::now();
         assert_eq!(rate.current, 4_000_000);
         assert_eq!(rate.update(now, 0, None), 4_000_000);
@@ -617,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_single_delayed_report_never_restarts_the_encoder() {
-        let mut rate = Rate::new(15_000_000);
+        let mut rate = Rate::new(Instant::now(), 15_000_000);
         let mut now = Instant::now();
         let stable = rate.update(now, 0, Some(20));
         now += Duration::from_millis(250);
@@ -632,7 +583,7 @@ mod tests {
 
     #[test]
     fn severe_queueing_reduces_immediately_and_does_not_oscillate() {
-        let mut rate = Rate::new(30_000_000);
+        let mut rate = Rate::new(Instant::now(), 30_000_000);
         let mut now = Instant::now();
         let top = rate.update(now, 0, Some(2));
         now += Duration::from_millis(250);
@@ -649,24 +600,24 @@ mod tests {
 
     #[test]
     fn one_lost_packet_in_a_short_report_does_not_collapse_picture_quality() {
-        let mut rate = Rate::new(30_000_000);
+        let mut rate = Rate::new(Instant::now(), 30_000_000);
         let mut report = ReceptionReport {
             last_sequence_number: 1000,
             ..Default::default()
         };
-        let initial = rate.feedback(&report);
+        let initial = rate.feedback(Instant::now(), &report);
         report.last_sequence_number += 3;
         report.fraction_lost = 85;
         report.total_lost = 1;
-        assert_eq!(rate.feedback(&report), initial);
+        assert_eq!(rate.feedback(Instant::now(), &report), initial);
         report.last_sequence_number += 300;
         report.fraction_lost = 0;
-        assert_eq!(rate.feedback(&report), initial);
+        assert_eq!(rate.feedback(Instant::now(), &report), initial);
     }
 
     #[test]
     fn feedback_uses_cumulative_loss_and_discounts_recovered_packets() {
-        let mut rate = Rate::new(15_000_000);
+        let mut rate = Rate::new(Instant::now(), 15_000_000);
         let mut now = Instant::now();
         assert_eq!(rate.loss(now, u32::MAX - 9, 0), Some(0));
         assert_eq!(rate.loss(now, u32::MAX - 4, 1), None);
@@ -677,8 +628,8 @@ mod tests {
         now += Duration::from_millis(250);
         assert_eq!(rate.loss(now, 420, 1), Some(2));
 
-        let mut native = Rate::new(30_000_000);
-        assert_eq!(native.feedback_stats(100, 0, Some(2)), 30_000_000);
+        let mut native = Rate::new(Instant::now(), 30_000_000);
+        assert_eq!(native.feedback_stats(now, 100, 0, Some(2)), 30_000_000);
     }
 
     fn solid_frame(width: u32, height: u32, fill: u8) -> Captured {
@@ -813,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn stationary_refine_input_borrow_and_burst_pacer_transition_deterministically() {
+    fn stationary_refine_and_input_borrow_transition_deterministically() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut sched = CaptureScheduler::new(start, 50, 10, 1_500_000).unwrap();
@@ -903,34 +854,5 @@ mod tests {
         };
         assert!(!up_changed);
         let _ = sched.complete_encode(at(600), ut, false, 1_500);
-
-        // SendPacer: 250ms browser refresh cooldown, 5s NACK repair window, and 32-packet burst pacing.
-        let mut pacer = SendPacer::default();
-        assert!(pacer.allow_browser_refresh(at(0)));
-        assert!(!pacer.allow_browser_refresh(at(249)));
-        assert!(pacer.allow_browser_refresh(at(250)));
-
-        assert!(!pacer.repair_active(at(0)));
-        pacer.on_nack(at(100));
-        assert!(pacer.repair_active(at(5_099)));
-        assert!(!pacer.repair_active(at(5_100)));
-
-        assert!(!SendPacer::needs_relay_check(32));
-        assert!(SendPacer::needs_relay_check(33));
-
-        // Direct browser session with >32 packets is unpaced; native/relay session paces at 1ms per 32-packet batch.
-        let unpaced = SendPacer::plan_bursts(at(0), 80, false, Some(false));
-        assert_eq!(unpaced.wait_until(at(0)), None);
-
-        let mut paced = SendPacer::plan_bursts(at(0), 80, true, Some(false));
-        assert_eq!(paced.wait_until(at(0)), None);
-        paced.mark_batch_started(at(0));
-        assert_eq!(
-            paced.wait_until(start + Duration::from_micros(300)),
-            Some(at(1))
-        );
-        paced.mark_batch_started(at(1));
-        // If batch I/O already took >= 1ms, no additional wait is scheduled.
-        assert_eq!(paced.wait_until(at(3)), None);
     }
 }
