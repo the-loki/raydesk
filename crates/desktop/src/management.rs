@@ -304,7 +304,7 @@ impl<C: AccountClient> DialogMutation<C> {
 pub(crate) struct DesktopHub<C = User> {
     account: Option<(C, Profile)>,
     active_org: usize,
-    selected_device: Option<usize>,
+    selected_device: Option<i64>,
     tab: HubTab,
     overlay: Overlay,
     registering: bool,
@@ -485,10 +485,6 @@ impl<C: AccountClient> DesktopHub<C> {
                 .position(|org| Some(org.id) == id)
                 .unwrap_or(0);
             *current = next;
-            let len = self.active_org().map_or(0, |o| o.devices.len());
-            if let Some(sel) = self.selected_device {
-                self.selected_device = (len > 0).then_some(sel.min(len - 1));
-            }
         }
     }
 
@@ -504,29 +500,20 @@ impl<C: AccountClient> DesktopHub<C> {
     }
 
     pub(crate) fn selected_device_index(&self) -> Option<usize> {
-        let len = self.active_org()?.devices.len();
-        self.selected_device.filter(|&i| i < len)
+        let id = self.selected_device?;
+        let devices = &self.active_org()?.devices;
+        devices.iter().position(|d| d.id == id)
     }
 
     pub(crate) fn move_device_selection(&mut self, delta: isize) {
-        let Some(len) = self.active_org().map(|o| o.devices.len()) else {
-            return;
+        let current = self.selected_device_index();
+        let devices = self.active_org().map_or(&[][..], |o| &o.devices);
+        let next = match current {
+            Some(i) => (i as isize + delta).rem_euclid(devices.len() as isize) as usize,
+            None if delta < 0 => devices.len().saturating_sub(1),
+            None => 0,
         };
-        if len == 0 {
-            self.selected_device = None;
-            return;
-        }
-        let next = match self.selected_device {
-            Some(cur) => (cur as isize + delta).rem_euclid(len as isize) as usize,
-            None => {
-                if delta < 0 {
-                    len - 1
-                } else {
-                    0
-                }
-            }
-        };
-        self.selected_device = Some(next);
+        self.selected_device = devices.get(next).map(|d| d.id);
     }
 
     pub(crate) fn toggle_org_menu(&mut self) {
@@ -592,7 +579,7 @@ impl<C: AccountClient> DesktopHub<C> {
             PaletteItem::Connect {
                 org_index, device, ..
             } => {
-                self.active_org = org_index;
+                self.select_org(org_index);
                 self.tab = HubTab::Devices;
                 self.gate_device_connection(&device)
                     .map(PaletteCommand::Connect)
@@ -653,7 +640,7 @@ impl<C: AccountClient> DesktopHub<C> {
         }
         let candidate = {
             let org = self.active_org()?;
-            if let Some(sel) = self.selected_device.and_then(|i| org.devices.get(i)) {
+            if let Some(sel) = self.selected_device_index().map(|i| &org.devices[i]) {
                 sel.clone()
             } else {
                 org.devices
@@ -3550,6 +3537,48 @@ mod tests {
         assert_eq!(hub.active_org_index(), 0);
         assert_eq!(hub.tab(), HubTab::Devices);
         assert_eq!(hub.status(), "");
+    }
+
+    #[test]
+    fn the_selected_device_stays_selected_when_the_list_changes_around_it() {
+        let listing = |ids: &[i64]| {
+            let mut profile = sample_profile();
+            profile.orgs[0].devices = ids.iter().map(|&id| dev(id, "Node", true, false)).collect();
+            profile
+        };
+        let client = MemoryAccountClient::new(sample_profile(), "secret-pass-12");
+        let mut hub = DesktopHub::new();
+        hub.sign_in(client, listing(&[11, 12, 13]));
+        hub.move_device_selection(1);
+        hub.move_device_selection(1);
+        assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(12));
+
+        hub.update_profile(listing(&[12, 13]), None);
+        assert_eq!(hub.selected_device_index(), Some(0));
+        assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(12));
+
+        hub.update_profile(listing(&[13]), None);
+        assert_eq!(hub.selected_device_index(), None);
+    }
+
+    #[test]
+    fn connecting_from_the_palette_leaves_no_selection_behind_in_the_other_organization() {
+        let mut profile = sample_profile();
+        profile.orgs[1].devices[1].busy = false;
+        let client = MemoryAccountClient::new(profile.clone(), "secret-pass-12");
+        let mut hub = DesktopHub::new();
+        hub.sign_in(client, profile);
+        hub.move_device_selection(1);
+        assert_eq!(hub.selected_device_index(), Some(0));
+
+        hub.open_palette();
+        hub.set_palette_query("Render Node");
+        assert!(matches!(
+            hub.execute_palette_selection(),
+            Some(PaletteCommand::Connect(d)) if d.id == 22
+        ));
+        assert_eq!(hub.active_org_index(), 1);
+        assert_eq!(hub.selected_device_index(), None);
     }
 
     #[tokio::test]
