@@ -1,6 +1,7 @@
 use crate::{
     field::Field,
-    management::{DesktopHub, HubTab, Overlay, RailSection},
+    hub::{DesktopHub, HubTab, Overlay},
+    management::RailSection,
     remote::Remote,
     sharing::Sharing,
     surface,

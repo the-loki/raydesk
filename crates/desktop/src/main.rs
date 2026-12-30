@@ -2,6 +2,7 @@
 
 mod desk;
 mod field;
+mod hub;
 mod login;
 mod management;
 mod remote;
