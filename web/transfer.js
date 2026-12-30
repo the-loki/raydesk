@@ -104,8 +104,8 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         onError: err => console.error('文件交换异常', err.message),
         onInbox(files) {
             $('inbox-toggle-label').textContent = files.length
-                ? `收件箱 (${files.length})`
-                : '收件箱'
+                ? `文件与收件箱 (${files.length})`
+                : '文件与收件箱'
             $('inbox').replaceChildren(
                 ...files.map(file => {
                     const row = document.createElement('li')
@@ -130,6 +130,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
                 })
             )
             $('inbox-empty').hidden = Boolean(files.length)
+            hooks.relayout?.()
         },
         async openWriter(file) {
             if (!window.showSaveFilePicker) {
@@ -160,9 +161,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
             else await navigator.clipboard.write([new ClipboardItem({'image/png': blob})])
         },
         onClipboardFallback({text}) {
-            hooks.openMenu?.()
-            view.dataset.manualClip = 'open'
-            $('toggle-manual-clip').setAttribute('aria-expanded', 'true')
+            hooks.openClipboardFallback?.()
             $('clip-text').value = text
             $('clip-text').select()
         },
@@ -197,6 +196,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         const opening = view.dataset.manualClip !== 'open'
         view.dataset.manualClip = opening ? 'open' : 'closed'
         $('toggle-manual-clip').setAttribute('aria-expanded', String(opening))
+        hooks.relayout?.()
         if (opening) $('clip-text').focus()
     })
     on($('send-text'), 'click', async () => {
@@ -228,13 +228,6 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         {capture: true, signal: session}
     )
 
-    on($('inbox-toggle'), 'click', () => {
-        const opening = view.dataset.inbox !== 'open'
-        view.dataset.inbox = opening ? 'open' : 'closed'
-        $('inbox-toggle').setAttribute('aria-expanded', String(opening))
-        $('inbox-toggle').classList.toggle('is-active', opening)
-        if (opening) refresh()
-    })
     on($('reload-files'), 'click', refresh)
     on($('upload'), 'change', event => {
         const files = [...event.target.files]
@@ -267,4 +260,6 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         if (!files.length) return
         protocol.uploadFiles(files)
     })
+
+    return {refreshInbox: refresh}
 }

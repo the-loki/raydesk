@@ -139,7 +139,7 @@ export function createWorkbench({request} = {}) {
         selectedDeviceId = firstIdle.id
     }
 
-    function buildPalette({theme = 'dark'} = {}) {
+    function buildPalette() {
         if (!profile) {
             return {
                 open: false,
@@ -214,13 +214,6 @@ export function createWorkbench({request} = {}) {
         const inTeam = activeView === 'team'
         rawCommands.push(
             {
-                action: 'toggle-theme',
-                title: '切换外观主题（深色 / 浅色）',
-                keywords: '切换浅色 / 深色主题 主题 theme dark light',
-                iconName: theme === 'dark' ? 'sun' : 'moon',
-                meta: '主题',
-            },
-            {
                 action: 'create-org',
                 title: '创建组织',
                 keywords: '创建组织 org',
@@ -281,7 +274,7 @@ export function createWorkbench({request} = {}) {
         }
     }
 
-    function snapshot({theme = 'dark'} = {}) {
+    function snapshot() {
         if (!profile) {
             return {
                 authenticated: false,
@@ -299,7 +292,7 @@ export function createWorkbench({request} = {}) {
                 showEmptyFleet: false,
                 showFilterEmpty: false,
                 showListHeader: false,
-                palette: buildPalette({theme}),
+                palette: buildPalette(),
             }
         }
 
@@ -339,7 +332,7 @@ export function createWorkbench({request} = {}) {
                 showEmptyFleet: true,
                 showFilterEmpty: false,
                 showListHeader: false,
-                palette: buildPalette({theme}),
+                palette: buildPalette(),
             }
         }
 
@@ -392,7 +385,7 @@ export function createWorkbench({request} = {}) {
             showEmptyFleet: stats.all === 0,
             showFilterEmpty: stats.all > 0 && visibleDevices.length === 0,
             showListHeader: viewMode === 'list' && visibleDevices.length > 0,
-            palette: buildPalette({theme}),
+            palette: buildPalette(),
         }
     }
 
@@ -502,8 +495,8 @@ export function createWorkbench({request} = {}) {
             paletteQuery = String(query || '').trim()
             paletteCursor = 0
         },
-        movePalette(delta, options) {
-            const pal = buildPalette(options)
+        movePalette(delta) {
+            const pal = buildPalette()
             if (!pal.actionableCount) {
                 paletteCursor = 0
                 return 0
@@ -513,8 +506,8 @@ export function createWorkbench({request} = {}) {
                 pal.actionableCount
             return paletteCursor
         },
-        activePaletteItem(options) {
-            const pal = buildPalette(options)
+        activePaletteItem() {
+            const pal = buildPalette()
             return pal.actionableItems[pal.activeActionIndex] || null
         },
         async refresh(preferredOrgId, {sessionOpen = false} = {}) {

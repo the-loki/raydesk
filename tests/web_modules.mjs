@@ -8,10 +8,12 @@ import {
 import {createInputChannel, mapViewportPoint} from '../web/input_channel.js'
 import {createTransferProtocol, prettyBytes} from '../web/transfer_protocol.js'
 import {
-    DOCKS,
+    DRAG_THRESHOLD,
+    EDGE_MARGIN,
+    FAB_SIZE,
+    clampFabPos,
+    computeOverlayLayout,
     decodeHealth,
-    nearestDock,
-    nextDock,
     parseCodecName,
     rttHealth,
     summarizeTelemetry,
@@ -247,8 +249,11 @@ test('workbench formats unified device status, monograms, art keys, and cross-or
     let pal = wb.snapshot().palette
     assert.equal(pal.open, true)
     assert.equal(pal.deviceItems.length, 4)
-    const themeCmd = pal.commandItems.find(cmd => cmd.action === 'toggle-theme')
-    assert.equal(themeCmd.iconName, 'sun', 'Dark-first default theme command should show sun icon')
+    assert.equal(
+        pal.commandItems.some(cmd => cmd.action === 'toggle-theme'),
+        false,
+        'Single Twilight Slate theme must not expose a theme toggle command'
+    )
     assert.ok(
         pal.commandItems.some(cmd => cmd.action === 'switch-org' && cmd.orgId === 20 && cmd.title.includes('渲染集群')),
         'Expected cross-organization switch command for inactive organization'
@@ -332,23 +337,87 @@ test('workbench ignores stale concurrent refreshes and projects member-role perm
     assert.equal(sent.at(-1).data.name, '新团队')
 })
 
-test('session docking snaps across 6 magnetic anchors and summarizes real WebRTC telemetry honestly', () => {
-    assert.deepEqual(DOCKS, [
-        'top-left',
-        'top-center',
-        'top-right',
-        'bottom-left',
-        'bottom-center',
-        'bottom-right',
-    ])
-    assert.equal(nearestDock(20, 20, 1280, 800), 'top-left')
-    assert.equal(nearestDock(640, 20, 1280, 800), 'top-center')
-    assert.equal(nearestDock(1250, 20, 1280, 800), 'top-right')
-    assert.equal(nearestDock(20, 780, 1280, 800), 'bottom-left')
-    assert.equal(nearestDock(640, 780, 1280, 800), 'bottom-center')
-    assert.equal(nearestDock(1250, 780, 1280, 800), 'bottom-right')
-    assert.equal(nextDock('top-left'), 'top-center')
-    assert.equal(nextDock('bottom-right'), 'top-left')
+test('session overlay clamps free-form logo coordinates, flips menu and popovers inside viewport, and summarizes telemetry', () => {
+    assert.equal(FAB_SIZE, 36)
+    assert.equal(EDGE_MARGIN, 8)
+    assert.equal(DRAG_THRESHOLD, 4)
+
+    // Clamping preserves interior coordinates and restricts out-of-bounds or resized positions.
+    assert.deepEqual(clampFabPos(820, 460, 1280, 800), {x: 820, y: 460})
+    assert.deepEqual(clampFabPos(-40, -10, 1280, 800), {x: 8, y: 8})
+    assert.deepEqual(clampFabPos(2000, 1500, 1280, 800), {x: 1236, y: 756})
+    // Viewport shrink clamps previously parked bottom-right position cleanly inside 8px margin.
+    assert.deepEqual(clampFabPos(1236, 756, 800, 600), {x: 756, y: 556})
+
+    const menuSize = {width: 188, height: 244}
+    const popoverSizes = [
+        {width: 216, height: 106},
+        {width: 232, height: 168},
+        {width: 256, height: 236},
+    ]
+    const viewports = [
+        {width: 1280, height: 800},
+        {width: 640, height: 480},
+        {width: 420, height: 380},
+    ]
+    const rawPoints = [
+        {x: 12, y: 12},
+        {x: 620, y: 12},
+        {x: 1230, y: 12},
+        {x: 12, y: 400},
+        {x: 820, y: 460},
+        {x: 1230, y: 400},
+        {x: 12, y: 760},
+        {x: 620, y: 760},
+        {x: 1230, y: 760},
+        {x: -50, y: -50},
+        {x: 5000, y: 5000},
+    ]
+
+    for (const vp of viewports) {
+        for (const popSize of popoverSizes) {
+            for (const raw of rawPoints) {
+                const {fab, menu, popover} = computeOverlayLayout(raw, vp, menuSize, popSize)
+                assert.ok(fab.x >= EDGE_MARGIN && fab.x + FAB_SIZE <= vp.width - EDGE_MARGIN)
+                assert.ok(fab.y >= EDGE_MARGIN && fab.y + FAB_SIZE <= vp.height - EDGE_MARGIN)
+                assert.ok(menu.x >= EDGE_MARGIN && menu.x + menuSize.width <= vp.width - EDGE_MARGIN)
+                assert.ok(menu.y >= EDGE_MARGIN && menu.y + menuSize.height <= vp.height - EDGE_MARGIN)
+                assert.ok(
+                    popover.x >= EDGE_MARGIN && popover.x + popSize.width <= vp.width - EDGE_MARGIN
+                )
+                assert.ok(
+                    popover.y >= EDGE_MARGIN && popover.y + popSize.height <= vp.height - EDGE_MARGIN
+                )
+            }
+        }
+    }
+
+    // Specific quadrant flipping checks at 1280x800:
+    // Top-left -> menu below FAB, popover to the right of menu.
+    const tl = computeOverlayLayout({x: 12, y: 12}, {width: 1280, height: 800}, menuSize, {
+        width: 256,
+        height: 180,
+    })
+    assert.deepEqual(tl.menu, {x: 12, y: 56})
+    assert.deepEqual(tl.popover, {x: 208, y: 56})
+
+    // Bottom-right -> menu flips above & right-aligned with FAB, popover flips left of menu.
+    const br = computeOverlayLayout({x: 1236, y: 756}, {width: 1280, height: 800}, menuSize, {
+        width: 256,
+        height: 180,
+    })
+    assert.equal(br.menu.x + menuSize.width, 1236 + FAB_SIZE)
+    assert.equal(br.menu.y + menuSize.height, 756 - 8)
+    assert.equal(br.popover.x + 256, br.menu.x - 8)
+    assert.equal(br.popover.y, br.menu.y)
+
+    // Center-right near right edge -> menu below FAB, popover flips to left of menu.
+    const cr = computeOverlayLayout({x: 1050, y: 120}, {width: 1280, height: 800}, menuSize, {
+        width: 256,
+        height: 180,
+    })
+    assert.equal(cr.menu.x, 1050)
+    assert.equal(cr.popover.x + 256, cr.menu.x - 8)
 
     assert.equal(parseCodecName('video/H264'), 'H.264')
     assert.equal(parseCodecName('video/VP8'), 'VP8')

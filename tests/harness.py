@@ -118,6 +118,10 @@ def verify_assets(url, context=None):
             continue
         path = "/" if asset.name == "index.html" else "/" + asset.name
         with urllib.request.urlopen(url + path, context=context, timeout=3) as response:
+            if asset.suffix == ".png":
+                assert response.headers.get_content_type() == "image/png", (
+                    f"Expected image/png for {path}, got {response.headers.get_content_type()}"
+                )
             assert response.read() == asset.read_bytes(), f"Outdated web asset at {path}"
 
 

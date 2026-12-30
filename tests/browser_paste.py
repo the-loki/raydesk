@@ -9,7 +9,13 @@ import tempfile
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from browser import close_session_menu, enroll, open_session_menu, pixel
+from browser import (
+    close_session_menu,
+    enroll,
+    open_session_inbox,
+    open_session_popover,
+    pixel,
+)
 from harness import host, network, process, server, wait_for, x11_display
 
 
@@ -57,7 +63,7 @@ def exercise(page, work, viewer):
     assert pasted.read_bytes() == b"remote selection"
     assert read("UTF8_STRING", viewer) == text
 
-    open_session_menu(page)
+    open_session_popover(page, "clipboard")
     page.locator("#toggle-manual-clip").click()
     local = page.locator("#clip-text")
     local.focus()
@@ -92,7 +98,7 @@ def exercise(page, work, viewer):
     expect(page.locator("#toast")).to_have_text(f"已发送 {len(copies)} 个文件到远端剪贴板", timeout=1500)
     print("Files exposed by the system paste event", len(copies))
 
-    open_session_menu(page)
+    open_session_inbox(page)
     page.get_by_label("发送文件", exact=True).set_input_files([
         {"name": "batch-" + p.name, "mimeType": "application/octet-stream", "buffer": p.read_bytes()}
         for p in files])

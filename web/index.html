@@ -1,21 +1,16 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Raydesk</title>
-  <link rel="icon" href="/logo.svg">
+  <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
     <defs>
-      <symbol id="i-logo" viewBox="0 0 24 24">
-        <rect x="2.5" y="3.5" width="19" height="17" rx="4.2" fill="none" stroke="currentColor" stroke-width="1.85"></rect>
-        <path d="M8.5 8.5L13.6 12L8.5 15.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"></path>
-        <path d="M14.2 8.5L17.4 12L14.2 15.5" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" opacity="0.72"></path>
-      </symbol>
       <symbol id="i-monitor" viewBox="0 0 24 24">
         <rect x="3" y="4" width="18" height="12" rx="2.2"></rect>
         <path d="M8 20h8M12 16v4"></path>
@@ -29,13 +24,6 @@
         <circle cx="11" cy="11" r="6.5"></circle>
         <path d="M16 16l4.5 4.5"></path>
       </symbol>
-      <symbol id="i-sun" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="4"></circle>
-        <path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
-      </symbol>
-      <symbol id="i-moon" viewBox="0 0 24 24">
-        <path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7Z"></path>
-      </symbol>
       <symbol id="i-key" viewBox="0 0 24 24">
         <circle cx="8.5" cy="14.5" r="4"></circle>
         <path d="M11.5 11.5L19.5 3.5M16.5 6.5l2.5 2.5M14 9l2 2"></path>
@@ -48,6 +36,9 @@
       </symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24">
         <path d="M6.5 9.5L12 15l5.5-5.5"></path>
+      </symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24">
+        <path d="M9.5 6.5L15 12l-5.5 5.5"></path>
       </symbol>
       <symbol id="i-check" viewBox="0 0 24 24">
         <path d="M5 12.5l4.5 4.5L19 7.5"></path>
@@ -76,6 +67,15 @@
       <symbol id="i-activity" viewBox="0 0 24 24">
         <path d="M3 12h4l2.4-6.5L14.2 18.5 16.8 12H21"></path>
       </symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24">
+        <rect x="2.5" y="5.5" width="19" height="13" rx="2.5"></rect>
+        <path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14.5h8"></path>
+      </symbol>
+      <symbol id="i-clipboard" viewBox="0 0 24 24">
+        <rect x="5" y="5.5" width="14" height="15" rx="2"></rect>
+        <path d="M9 5.5v-1a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4.5v1"></path>
+        <path d="M9 11h6M9 15h4"></path>
+      </symbol>
       <symbol id="i-upload" viewBox="0 0 24 24">
         <path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M4.5 18.5h15"></path>
       </symbol>
@@ -94,10 +94,6 @@
       <symbol id="i-minimize" viewBox="0 0 24 24">
         <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"></path>
       </symbol>
-      <symbol id="i-dock" viewBox="0 0 24 24">
-        <rect x="4" y="4" width="16" height="16" rx="2.5"></rect>
-        <rect x="7" y="7" width="4" height="4" rx="1" fill="currentColor" stroke="none"></rect>
-      </symbol>
       <symbol id="i-power" viewBox="0 0 24 24">
         <path d="M12 3.5v7.5M6.8 6.4a7.5 7.5 0 1 0 10.4 0"></path>
       </symbol>
@@ -112,20 +108,11 @@
     </defs>
   </svg>
 
-  <!-- Centered Obsidian Glass Auth Card -->
+  <!-- Centered Twilight Slate Auth Card -->
   <main id="entry" class="auth-stage" hidden>
-    <div class="corner-actions">
-      <button type="button" id="theme-auth" class="icon-btn icon-btn-glass theme-toggle" aria-label="切换主题" title="切换外观主题">
-        <svg class="icon icon-sm theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
-        <svg class="icon icon-sm theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
-      </button>
-    </div>
-
     <section class="auth-card" aria-labelledby="auth-title">
       <div class="auth-head">
-        <div class="brand-mark brand-mark-lg" aria-hidden="true">
-          <svg class="icon icon-lg"><use href="#i-logo"></use></svg>
-        </div>
+        <img src="/logo.png" class="brand-logo brand-logo-lg" width="44" height="44" alt="" draggable="false">
         <h1 id="auth-title" class="auth-title">Raydesk</h1>
         <p id="auth-sub" class="auth-sub">登录到工作空间</p>
       </div>
@@ -158,13 +145,11 @@
     </section>
   </main>
 
-  <!-- 2-Zone Obsidian Studio Hub Shell (56px Icon Rail + Fluid Deck) -->
+  <!-- 2-Zone Twilight Slate Hub Shell (56px Icon Rail + Fluid Deck) -->
   <main id="desk" class="shell" hidden>
     <aside class="rail" aria-label="主导航">
       <div class="rail-top">
-        <div class="brand-mark brand-mark-sm rail-brand" aria-hidden="true">
-          <svg class="icon"><use href="#i-logo"></use></svg>
-        </div>
+        <img src="/logo.png" class="brand-logo brand-logo-sm rail-brand" width="32" height="32" alt="" draggable="false">
         <button type="button" id="devices-tab" class="rail-btn is-active" aria-label="我的设备" title="我的设备" aria-pressed="true">
           <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
         </button>
@@ -177,10 +162,6 @@
       </div>
 
       <div class="rail-bottom">
-        <button type="button" id="theme-rail" class="rail-btn theme-toggle" aria-label="切换主题" title="切换外观主题">
-          <svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
-          <svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
-        </button>
         <button type="button" id="change-password" class="rail-btn" aria-label="修改密码" title="修改密码">
           <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
         </button>
@@ -346,8 +327,8 @@
     </div>
   </main>
 
-  <!-- Active Remote Control Session (100% Zero-Chrome Canvas + 34x34 FAB + 256px Menu + Perf Bar) -->
-  <main id="session" data-dock="top-left" data-menu="closed" data-inbox="closed" data-manual-clip="closed" data-perf="hidden" data-toast="hidden" data-route="connecting" data-fullscreen="false" data-pulse="idle" hidden>
+  <!-- Active Remote Control Session (100% Zero-Chrome Canvas + Free-Drag 36x36 Logo + 188px Compact Parsec Menu + On-Demand Popovers) -->
+  <main id="session" data-menu="closed" data-popover="none" data-manual-clip="closed" data-perf="hidden" data-toast="hidden" data-toast-side="right" data-route="connecting" data-fullscreen="false" data-pulse="idle" hidden>
     <section id="stage">
       <video id="screen" autoplay muted playsinline tabindex="0" aria-label="远程桌面"></video>
 
@@ -363,7 +344,7 @@
       </div>
     </section>
 
-    <!-- Toggleable Parsec-Style 26px Translucent Single-Line Top Performance Bar (OFF by default) -->
+    <!-- Toggleable Parsec-Style 26px Frosted Twilight Slate Performance Bar (OFF by default) -->
     <div class="perf-bar mono" id="perf-bar" role="status" aria-label="性能指标条">
       <span class="perf-seg">
         <span id="perf-route-dot" class="status-dot dot-accent" aria-hidden="true"></span>
@@ -397,131 +378,132 @@
       </span>
     </div>
 
-    <!-- 34x34 Translucent Floating Raydesk Emblem Button + 256px Hug-Content Popover Menu -->
-    <div class="fab-anchor">
-      <button type="button" class="session-fab" id="session-fab" aria-label="会话菜单" aria-expanded="false" aria-controls="session-menu" title="Raydesk 会话菜单（可拖动至 6 个停靠位）">
-        <svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg>
-        <span class="fab-status-dot" aria-hidden="true"></span>
+    <!-- Direct Sibling Overlays (Zero-Inline CSSOM translate3d, preserves backdrop-filter) -->
+    <button type="button" class="session-fab" id="session-fab" aria-label="会话菜单" aria-expanded="false" aria-controls="session-menu" title="Raydesk 会话菜单（可自由拖动）">
+      <img src="/logo.png" class="fab-logo" width="28" height="28" alt="" draggable="false">
+      <span class="fab-status-dot" aria-hidden="true"></span>
+    </button>
+
+    <!-- 188px Single-Column Compact Parsec Popup Menu -->
+    <div class="session-menu" id="session-menu" role="menu" aria-label="控制会话菜单">
+      <div class="menu-host">
+        <div class="menu-host-name">
+          <span class="status-dot menu-host-dot" aria-hidden="true"></span>
+          <span id="device-title"></span>
+        </div>
+        <span id="route" class="menu-route-badge mono" data-health="neutral">正在连接</span>
+      </div>
+
+      <div class="menu-sep"></div>
+
+      <div class="menu-toggle-row" id="menu-perf-row">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-activity"></use></svg>
+          <span>性能指标条</span>
+        </span>
+        <button type="button" class="switch" id="perf-switch" role="switch" aria-checked="false" aria-label="性能指标" title="性能指标条 (Ctrl+Shift+M)"></button>
+      </div>
+
+      <button type="button" class="menu-item" id="menu-keys" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-keys">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-keyboard"></use></svg>
+          <span>组合键</span>
+        </span>
+        <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
       </button>
 
-      <div class="session-menu" id="session-menu" role="dialog" aria-label="控制会话菜单">
-        <div class="menu-host">
-          <div class="menu-host-row">
-            <div class="menu-host-name">
-              <span class="status-dot menu-host-dot" aria-hidden="true"></span>
-              <span id="device-title"></span>
-            </div>
-            <span id="route" class="menu-route-badge" data-health="neutral">正在连接</span>
-          </div>
-          <div id="menu-summary" class="menu-telemetry-mini mono">等待远端画面…</div>
-        </div>
+      <button type="button" class="menu-item" id="menu-clipboard" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-clipboard">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+          <span>剪贴板</span>
+        </span>
+        <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      </button>
 
-        <div class="menu-sep"></div>
+      <button type="button" class="menu-item" id="menu-files" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-files">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-folder"></use></svg>
+          <span id="inbox-toggle-label">文件与收件箱</span>
+        </span>
+        <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+      </button>
 
-        <div class="menu-toggle-row">
-          <div class="menu-toggle-left">
-            <svg class="icon icon-sm" aria-hidden="true"><use href="#i-activity"></use></svg>
-            <span>性能指标条</span>
-          </div>
-          <div class="menu-toggle-right">
-            <span class="menu-shortcut mono">Ctrl+Shift+M</span>
-            <button type="button" class="switch" id="perf-switch" role="switch" aria-checked="false" aria-label="性能指标"></button>
-          </div>
-        </div>
+      <button type="button" class="menu-item" id="fullscreen" aria-label="全屏">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-maximize"></use></svg>
+          <span id="fullscreen-label">全屏模式</span>
+        </span>
+      </button>
 
-        <div class="menu-sep"></div>
+      <div class="menu-sep"></div>
 
-        <div class="menu-section">
-          <div class="menu-section-head">
-            <span>组合键</span>
-          </div>
-          <div class="menu-grid-2">
-            <button type="button" class="menu-chip mono" data-combo="ControlLeft,AltLeft,Delete">Ctrl+Alt+Del</button>
-            <button type="button" class="menu-chip mono" data-combo="MetaLeft">Win / Super</button>
-            <button type="button" class="menu-chip mono" data-combo="AltLeft,Tab">Alt + Tab</button>
-            <button type="button" class="menu-chip mono" data-combo="PrintScreen">PrintScreen</button>
-          </div>
-        </div>
+      <button type="button" class="menu-item menu-item-danger" id="end" aria-label="断开" title="断开会话 (Ctrl+Alt+Esc)">
+        <span class="menu-item-left">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-power"></use></svg>
+          <span>断开会话</span>
+        </span>
+      </button>
+    </div>
 
-        <div class="menu-sep"></div>
+    <!-- On-Demand Floating Feature Popover 1: Keys (216px) -->
+    <div class="session-popover popover-keys" id="popover-keys" role="dialog" aria-label="组合键">
+      <div class="popover-head">
+        <span>组合键</span>
+      </div>
+      <div class="menu-grid-2">
+        <button type="button" class="menu-chip mono" data-combo="ControlLeft,AltLeft,Delete">Ctrl+Alt+Del</button>
+        <button type="button" class="menu-chip mono" data-combo="MetaLeft">Win / Super</button>
+        <button type="button" class="menu-chip mono" data-combo="AltLeft,Tab">Alt + Tab</button>
+        <button type="button" class="menu-chip mono" data-combo="PrintScreen">PrintScreen</button>
+      </div>
+    </div>
 
-        <div class="menu-section">
-          <div class="menu-section-head">
-            <span>剪贴板</span>
-            <button type="button" class="menu-micro-link" id="toggle-manual-clip" aria-expanded="false" aria-label="手动输入剪贴板">
-              <span>手动</span>
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-edit"></use></svg>
-            </button>
-          </div>
-          <div class="menu-grid-2">
-            <button type="button" id="send-clip" class="menu-chip">
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
-              <span>发送剪贴板</span>
-            </button>
-            <button type="button" id="pull-clip" class="menu-chip">
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-download"></use></svg>
-              <span>取回剪贴板</span>
-            </button>
-          </div>
-          <div class="menu-manual-clip">
-            <textarea id="clip-text" rows="2" aria-label="手动传递文本" placeholder="粘贴需发送至被控机的纯文本…"></textarea>
-            <button type="button" id="send-text" class="btn btn-primary btn-sm btn-block">发送文本</button>
-          </div>
-        </div>
-
-        <div class="menu-sep"></div>
-
-        <div class="menu-section">
-          <div class="menu-section-head">
-            <span>文件与收件箱</span>
-          </div>
-          <div class="menu-grid-2">
-            <label class="menu-chip file-pick">
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
-              <span>发送文件</span>
-              <input type="file" multiple id="upload" class="sr-only">
-            </label>
-            <button type="button" id="inbox-toggle" class="menu-chip" aria-expanded="false" aria-label="收件箱">
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-folder"></use></svg>
-              <span id="inbox-toggle-label">收件箱</span>
-              <svg class="icon icon-xs" aria-hidden="true"><use href="#i-chevron"></use></svg>
-            </button>
-          </div>
-
-          <div class="menu-inbox-panel">
-            <div class="inbox-rows-scroll">
-              <ul id="inbox" class="inbox-list"></ul>
-              <p id="inbox-empty" class="inbox-empty">收件箱为空</p>
-            </div>
-            <div class="inbox-foot">
-              <button type="button" id="reload-files" class="inbox-foot-btn" aria-label="刷新">
-                <svg class="icon icon-xs" aria-hidden="true"><use href="#i-refresh"></use></svg>
-                <span>刷新</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="menu-sep"></div>
-
-        <div class="menu-util-row">
-          <button type="button" id="fullscreen" class="menu-util-btn" aria-label="全屏">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-maximize"></use></svg>
-            <span id="fullscreen-label">全屏模式</span>
-          </button>
-          <button type="button" id="dock-cycle" class="menu-util-btn" aria-label="切换停靠位置">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-dock"></use></svg>
-            <span>停靠位置</span>
-          </button>
-        </div>
-
-        <button type="button" id="end" class="btn btn-danger menu-disconnect" aria-label="断开">
-          <span class="menu-disconnect-left">
-            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-power"></use></svg>
-            <span>断开会话</span>
-          </span>
-          <span class="menu-disconnect-kbd mono">Ctrl+Alt+Esc</span>
+    <!-- On-Demand Floating Feature Popover 2: Clipboard (232px) -->
+    <div class="session-popover popover-clipboard" id="popover-clipboard" role="dialog" aria-label="剪贴板">
+      <div class="popover-head">
+        <span>剪贴板</span>
+        <button type="button" class="menu-micro-link" id="toggle-manual-clip" aria-expanded="false" aria-label="手动输入剪贴板">
+          <span>手动</span>
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#i-edit"></use></svg>
         </button>
+      </div>
+      <div class="menu-grid-2">
+        <button type="button" id="send-clip" class="menu-chip">
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
+          <span>发送剪贴板</span>
+        </button>
+        <button type="button" id="pull-clip" class="menu-chip">
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#i-download"></use></svg>
+          <span>取回剪贴板</span>
+        </button>
+      </div>
+      <div class="menu-manual-clip">
+        <textarea id="clip-text" rows="2" aria-label="手动传递文本" placeholder="粘贴需发送至被控机的纯文本…"></textarea>
+        <button type="button" id="send-text" class="btn btn-primary btn-sm btn-block">发送文本</button>
+      </div>
+    </div>
+
+    <!-- On-Demand Floating Feature Popover 3: Files & Inbox (256px) -->
+    <div class="session-popover popover-files" id="popover-files" role="dialog" aria-label="文件与收件箱">
+      <div class="popover-head">
+        <span>文件与收件箱</span>
+        <label class="popover-upload-btn file-pick">
+          <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
+          <span>发送文件</span>
+          <input type="file" multiple id="upload" class="sr-only">
+        </label>
+      </div>
+      <div class="inbox-well">
+        <div class="inbox-rows-scroll">
+          <ul id="inbox" class="inbox-list"></ul>
+          <p id="inbox-empty" class="inbox-empty">收件箱为空</p>
+        </div>
+        <div class="inbox-foot">
+          <button type="button" id="reload-files" class="inbox-foot-btn" aria-label="刷新">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            <span>刷新</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -538,7 +520,7 @@
     </div>
   </main>
 
-  <!-- Spotlight Ctrl+K Command Palette (460px Obsidian Glass) -->
+  <!-- Spotlight Ctrl+K Command Palette (460px Twilight Slate Glass) -->
   <dialog id="palette" class="palette-dialog" aria-label="快速命令面板">
     <div class="palette">
       <div class="palette-head">

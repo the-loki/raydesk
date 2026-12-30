@@ -65,13 +65,18 @@ def close_session_menu(page):
     if page.locator("#session").get_attribute("data-menu") == "open":
         page.locator("#session-fab").click()
     expect(page.locator("#session-menu")).to_be_hidden()
+    expect(page.locator("#session")).to_have_attribute("data-popover", "none")
+
+
+def open_session_popover(page, name):
+    open_session_menu(page)
+    if page.locator("#session").get_attribute("data-popover") != name:
+        page.locator(f"#menu-{name}").click()
+    expect(page.locator(f"#popover-{name}")).to_be_visible()
 
 
 def open_session_inbox(page):
-    open_session_menu(page)
-    if page.locator("#session").get_attribute("data-inbox") != "open":
-        page.locator("#inbox-toggle").click()
-    expect(page.locator(".menu-inbox-panel")).to_be_visible()
+    open_session_popover(page, "files")
 
 
 def exchange_files(page, work):
@@ -127,7 +132,7 @@ def exchange_clipboard(page,work,wayland=False):
         if wayland:
             return sp.run(["wl-copy","-t",mime(fmt)],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-    open_session_menu(page)
+    open_session_popover(page, "clipboard")
     send=page.get_by_role("button",name="发送剪贴板",exact=True)
     pull=page.get_by_role("button",name="取回剪贴板",exact=True)
     status=page.locator("#file-status")
@@ -457,7 +462,7 @@ def operate(page,work):
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.
-    open_session_menu(page)
+    open_session_popover(page, "clipboard")
     sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],
            input=b"pending remote clipboard", stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
     page.evaluate("""() => {

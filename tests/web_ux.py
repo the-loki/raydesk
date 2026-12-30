@@ -1,4 +1,4 @@
-"""Verify Obsidian Studio dark-first UX, 2-zone shell, 6-dock FAB, compact menu, perf bar, and strict zero-inline CSP."""
+"""Verify Twilight Slate single theme, bespoke logo, free-form FAB drag, Parsec compact popup menu, and zero-inline CSP."""
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -11,6 +11,7 @@ from browser import (
     host,
     open_session_inbox,
     open_session_menu,
+    open_session_popover,
     pixel,
     process,
     server,
@@ -19,8 +20,8 @@ from browser import (
     wait_for,
 )
 
-OBSIDIAN_DARK_BG = "rgb(13, 16, 24)"
-CLOUD_SLATE_LIGHT_BG = "rgb(242, 244, 248)"
+TWILIGHT_APP_BG = "rgb(44, 52, 72)"
+TWILIGHT_CANVAS_BG = "rgb(30, 36, 51)"
 
 
 def check_no_inline_styles(page):
@@ -39,26 +40,61 @@ def body_bg(page):
     return page.evaluate("() => getComputedStyle(document.body).backgroundColor")
 
 
-def assert_theme_toggle(page, surface_label):
-    html = page.locator("html")
-    expect(html).to_have_attribute("data-theme", "dark")
-    assert body_bg(page) == OBSIDIAN_DARK_BG, (
-        f"Expected Obsidian Dark default bg on {surface_label}, got {body_bg(page)}"
+def assert_twilight_theme_only(page, surface_label):
+    assert page.locator("html").get_attribute("data-theme") is None, (
+        f"Single Twilight Slate theme must not set data-theme on {surface_label}"
     )
-
-    toggle = page.get_by_role("button", name="切换主题", exact=True)
-    expect(toggle).to_be_visible()
-    toggle.click()
-    expect(html).to_have_attribute("data-theme", "light")
-    assert body_bg(page) == CLOUD_SLATE_LIGHT_BG, (
-        f"Expected Cloud Slate light bg on {surface_label}, got {body_bg(page)}"
+    assert page.locator(".theme-toggle, #theme-auth, #theme-rail").count() == 0, (
+        f"Theme toggle controls must not exist on {surface_label}"
+    )
+    assert body_bg(page) == TWILIGHT_APP_BG, (
+        f"Expected Twilight Slate bg {TWILIGHT_APP_BG} on {surface_label}, got {body_bg(page)}"
     )
     check_no_inline_styles(page)
 
-    toggle.click()
-    expect(html).to_have_attribute("data-theme", "dark")
-    assert body_bg(page) == OBSIDIAN_DARK_BG
-    check_no_inline_styles(page)
+
+def assert_logo_image(page, selector, expected_px):
+    loc = page.locator(selector)
+    expect(loc).to_be_visible()
+    info = loc.evaluate(
+        "img => ({src: img.getAttribute('src'), draggable: img.getAttribute('draggable'), complete: img.complete, nw: img.naturalWidth, nh: img.naturalHeight})"
+    )
+    assert info == {
+        "src": "/logo.png",
+        "draggable": "false",
+        "complete": True,
+        "nw": 128,
+        "nh": 128,
+    }, f"Unexpected logo image state for {selector}: {info}"
+    box = loc.bounding_box()
+    assert round(box["width"]) == expected_px and round(box["height"]) == expected_px, (
+        f"Expected {expected_px}x{expected_px} logo for {selector}, got {box}"
+    )
+
+
+def assert_inside_viewport(box, viewport, label, margin=8):
+    assert box["x"] >= margin - 1, f"{label} clipped left edge: {box} in {viewport}"
+    assert box["y"] >= margin - 1, f"{label} clipped top edge: {box} in {viewport}"
+    assert box["x"] + box["width"] <= viewport["width"] - margin + 1, (
+        f"{label} clipped right edge: {box} in {viewport}"
+    )
+    assert box["y"] + box["height"] <= viewport["height"] - margin + 1, (
+        f"{label} clipped bottom edge: {box} in {viewport}"
+    )
+
+
+def drag_fab_to(page, target_x, target_y, steps=6):
+    fab = page.locator("#session-fab")
+    before = fab.bounding_box()
+    cx = before["x"] + before["width"] / 2
+    cy = before["y"] + before["height"] / 2
+    dx = target_x - before["x"]
+    dy = target_y - before["y"]
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + dx, cy + dy, steps=steps)
+    page.mouse.up()
+    return fab.bounding_box()
 
 
 def register_account(page, url, username, password="test-passphrase-long"):
@@ -81,49 +117,138 @@ def verify_session_fab_menu_perf_and_toast(page, work):
         "height": viewport["height"],
     }, f"Video did not occupy 100% zero-chrome viewport: {video_box}"
 
-    # Zero permanent toolbar and zero big file drawer!
+    # Zero legacy chrome, zero dock controls, zero embedded inbox toggles!
     assert page.locator(".toolbar").count() == 0, "Legacy permanent toolbar must not exist"
     assert page.locator("#tools").count() == 0, "Legacy big file drawer must not exist"
+    assert page.locator("#dock-cycle").count() == 0, "Legacy dock-cycle button must be removed"
+    assert page.locator("#inbox-toggle").count() == 0, "Legacy embedded inbox toggle must be removed"
+    assert session.get_attribute("data-dock") is None, "Legacy data-dock attribute must be removed"
 
-    # Session overlays stay Obsidian Dark Glass even when app theme is Light!
-    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    # Session canvas uses deep Twilight Slate (#1E2433), never pitch-black.
     session_bg = page.evaluate("() => getComputedStyle(document.getElementById('session')).backgroundColor")
-    assert session_bg == "rgb(6, 8, 13)", f"Session canvas must stay obsidian dark, got {session_bg}"
+    assert session_bg == TWILIGHT_CANVAS_BG, (
+        f"Expected Twilight Slate canvas {TWILIGHT_CANVAS_BG}, got {session_bg}"
+    )
 
-    # 34x34 translucent floating Raydesk emblem button, default top-left, perf bar OFF by default.
-    expect(session).to_have_attribute("data-dock", "top-left")
+    # 36x36 floating Raydesk logo emblem at default (12, 12), menu closed, popovers hidden, perf bar OFF.
     expect(session).to_have_attribute("data-menu", "closed")
+    expect(session).to_have_attribute("data-popover", "none")
     expect(session).to_have_attribute("data-perf", "hidden")
     expect(page.locator("#perf-bar")).to_be_hidden()
 
     fab = page.locator("#session-fab")
     expect(fab).to_be_visible()
     fab_box = fab.bounding_box()
-    assert round(fab_box["width"]) == 34 and round(fab_box["height"]) == 34, (
-        f"Expected 34x34 floating Raydesk emblem button, got {fab_box}"
+    assert round(fab_box["width"]) == 36 and round(fab_box["height"]) == 36, (
+        f"Expected 36x36 floating logo button, got {fab_box}"
+    )
+    assert abs(fab_box["x"] - 12) <= 1 and abs(fab_box["y"] - 12) <= 1, (
+        f"Expected initial FAB at (12, 12), got {fab_box}"
+    )
+    assert_logo_image(page, "#session-fab .fab-logo", 28)
+
+    # Micro-movement <= 4px (3px jitter) still counts as a click and opens ONLY the 188px compact popup menu!
+    cx = fab_box["x"] + fab_box["width"] / 2
+    cy = fab_box["y"] + fab_box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 3, cy)
+    page.mouse.up()
+    expect(session).to_have_attribute("data-menu", "open")
+    expect(session).to_have_attribute("data-popover", "none")
+
+    menu = page.locator("#session-menu")
+    expect(menu).to_be_visible()
+    menu_box = menu.bounding_box()
+    assert menu_box["width"] <= 200 and abs(menu_box["width"] - 188) <= 2, (
+        f"Expected compact 188px Parsec popup menu, got {menu_box}"
+    )
+    assert menu_box["height"] <= 270, f"Compact popup menu height bloated: {menu_box}"
+    expect(page.locator("#popover-keys")).to_be_hidden()
+    expect(page.locator("#popover-clipboard")).to_be_hidden()
+    expect(page.locator("#popover-files")).to_be_hidden()
+
+    # Disconnect row must be subtle crimson text/icon (transparent resting fill, not a solid red brick).
+    end_bg = page.locator("#end").evaluate("el => getComputedStyle(el).backgroundColor")
+    assert end_bg == "rgba(0, 0, 0, 0)", f"Disconnect menu item should have transparent resting bg, got {end_bg}"
+
+    # Mutually exclusive on-demand floating feature popovers + stepped Escape dismissal.
+    page.locator("#menu-keys").click()
+    expect(page.locator("#popover-keys")).to_be_visible()
+    expect(page.locator("#popover-clipboard")).to_be_hidden()
+    expect(page.locator("#popover-files")).to_be_hidden()
+    assert page.locator("#popover-keys").bounding_box()["width"] <= 224
+
+    page.locator("#menu-clipboard").click()
+    expect(page.locator("#popover-clipboard")).to_be_visible()
+    expect(page.locator("#popover-keys")).to_be_hidden()
+    expect(page.locator("#popover-files")).to_be_hidden()
+    expect(page.locator("#clip-text")).to_be_hidden()
+    page.locator("#toggle-manual-clip").click()
+    expect(page.locator("#clip-text")).to_be_visible()
+    page.locator("#toggle-manual-clip").click()
+    expect(page.locator("#clip-text")).to_be_hidden()
+
+    before_video = page.locator("#screen").bounding_box()
+    page.locator("#menu-files").click()
+    expect(page.locator("#popover-files")).to_be_visible()
+    expect(page.locator("#popover-clipboard")).to_be_hidden()
+    expect(page.locator("#inbox-empty")).to_be_visible()
+    files_box = page.locator("#popover-files").bounding_box()
+    assert files_box["width"] <= 264 and files_box["height"] <= 240, f"Files popover oversized: {files_box}"
+    assert page.locator("#screen").bounding_box() == before_video, "Files popover must never squeeze video"
+
+    # Stepped Escape: 1st Esc closes active feature popover only; 2nd Esc closes compact menu.
+    page.keyboard.press("Escape")
+    expect(session).to_have_attribute("data-popover", "none")
+    expect(page.locator("#popover-files")).to_be_hidden()
+    expect(menu).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(session).to_have_attribute("data-menu", "closed")
+    expect(menu).to_be_hidden()
+    check_no_inline_styles(page)
+
+    # Free-form arbitrary (x, y) dragging (> 4px threshold):
+    # Open menu first, drag to arbitrary center-right (820, 460) -> closes menu and does NOT toggle open on release!
+    open_session_menu(page)
+    dragged_center_right = drag_fab_to(page, 820, 460)
+    expect(session).to_have_attribute("data-menu", "closed")
+    assert abs(dragged_center_right["x"] - 820) <= 3 and abs(dragged_center_right["y"] - 460) <= 3, (
+        f"FAB did not move freely to arbitrary (820, 460): {dragged_center_right}"
+    )
+    check_no_inline_styles(page)
+
+    # Drag to bottom-left (28, 730) and verify free positioning.
+    dragged_bl = drag_fab_to(page, 28, 730)
+    assert abs(dragged_bl["x"] - 28) <= 3 and abs(dragged_bl["y"] - 730) <= 3, (
+        f"FAB did not move freely to bottom-left (28, 730): {dragged_bl}"
     )
 
-    # Drag FAB across all 6 magnetic dock anchors with zero inline styles.
-    targets = [
-        ("top-center", viewport["width"] // 2, 24, lambda b: abs((b["x"] + b["width"] / 2) - viewport["width"] / 2) < 40 and b["y"] < 60),
-        ("top-right", viewport["width"] - 24, 24, lambda b: b["x"] + b["width"] > viewport["width"] - 40 and b["y"] < 60),
-        ("bottom-right", viewport["width"] - 24, viewport["height"] - 24, lambda b: b["x"] + b["width"] > viewport["width"] - 40 and b["y"] + b["height"] > viewport["height"] - 40),
-        ("bottom-center", viewport["width"] // 2, viewport["height"] - 24, lambda b: abs((b["x"] + b["width"] / 2) - viewport["width"] / 2) < 40 and b["y"] + b["height"] > viewport["height"] - 40),
-        ("bottom-left", 24, viewport["height"] - 24, lambda b: b["x"] < 40 and b["y"] + b["height"] > viewport["height"] - 40),
-        ("top-left", 24, 24, lambda b: b["x"] < 40 and b["y"] < 60),
-    ]
-    for expected_dock, tx, ty, check_box in targets:
-        box_before = fab.bounding_box()
-        page.mouse.move(box_before["x"] + box_before["width"] / 2, box_before["y"] + box_before["height"] / 2)
-        page.mouse.down()
-        page.mouse.move(tx, ty, steps=5)
-        page.mouse.up()
-        expect(session).to_have_attribute("data-dock", expected_dock)
-        box_after = fab.bounding_box()
-        assert check_box(box_after), f"FAB box {box_after} did not snap to {expected_dock}"
-        check_no_inline_styles(page)
+    # Drag past bottom-right corner -> clamps at 8px edge margin, flips toast side, flips menu & files popover inside viewport!
+    dragged_br = drag_fab_to(page, viewport["width"] + 80, viewport["height"] + 80)
+    assert abs(dragged_br["x"] - (viewport["width"] - 36 - 8)) <= 2, f"Right edge clamp failed: {dragged_br}"
+    assert abs(dragged_br["y"] - (viewport["height"] - 36 - 8)) <= 2, f"Bottom edge clamp failed: {dragged_br}"
+    expect(session).to_have_attribute("data-toast-side", "left")
 
-    # Toggle Parsec single-line top performance bar via Ctrl+Shift+M.
+    open_session_inbox(page)
+    assert_inside_viewport(menu.bounding_box(), viewport, "bottom-right flipped menu")
+    assert_inside_viewport(page.locator("#popover-files").bounding_box(), viewport, "bottom-right flipped files popover")
+    check_no_inline_styles(page)
+    close_session_menu(page)
+
+    # Viewport resize clamping: shrink from 1280x800 to 800x600 while parked at bottom-right -> FAB re-clamps inside 8px!
+    page.set_viewport_size({"width": 800, "height": 600})
+    wait_for(lambda: fab.bounding_box()["x"] <= 800 - 36 - 8 + 1, timeout=3)
+    assert_inside_viewport(fab.bounding_box(), {"width": 800, "height": 600}, "resized FAB")
+    check_no_inline_styles(page)
+    page.set_viewport_size(viewport)
+
+    # Drag past top-left negative coords -> clamps cleanly to (8, 8).
+    dragged_tl = drag_fab_to(page, -60, -60)
+    assert abs(dragged_tl["x"] - 8) <= 2 and abs(dragged_tl["y"] - 8) <= 2, f"Top-left clamp failed: {dragged_tl}"
+    check_no_inline_styles(page)
+
+    # Toggle Parsec single-line top performance bar via Ctrl+Shift+M and menu inline switch.
     page.locator("#screen").focus()
     page.keyboard.press("Control+Shift+M")
     expect(session).to_have_attribute("data-perf", "visible")
@@ -136,23 +261,15 @@ def verify_session_fab_menu_perf_and_toast(page, work):
     expect(page.locator("#perf-route")).to_contain_text("直连")
     expect(page.locator("#perf-res")).to_have_text("1280×800", timeout=5000)
 
-    # Click FAB -> 256px hug-content dark-glass popover menu.
     open_session_menu(page)
-    menu = page.locator("#session-menu")
-    menu_box = menu.bounding_box()
-    assert 248 <= round(menu_box["width"]) <= 264, f"Expected 256px session popover menu, got {menu_box}"
-    menu_bg = menu.evaluate("el => getComputedStyle(el).backgroundColor")
-    assert "14, 18, 28" in menu_bg, f"Session menu must stay Obsidian Dark Glass in light theme, got {menu_bg}"
     expect(page.locator("#perf-switch")).to_have_attribute("aria-checked", "true")
-
-    # Toggle perf switch inside menu OFF then ON.
     page.locator("#perf-switch").click()
     expect(perf_bar).to_be_hidden()
     page.locator("#perf-switch").click()
     expect(perf_bar).to_be_visible()
-
-    # Special Keys inside popover menu deliver real X11 events.
     close_session_menu(page)
+
+    # Real X11 Special Keys delivered from on-demand Keys popover!
     page.locator("#screen").click()
     pixel(page, 1)
     x11 = display.Display()
@@ -177,38 +294,22 @@ def verify_session_fab_menu_perf_and_toast(page, work):
                     pressed_details.append(ev.detail)
             return pressed_details
 
-        open_session_menu(page)
-        menu.locator("[data-combo='MetaLeft']").click()
+        open_session_popover(page, "keys")
+        page.locator("#popover-keys [data-combo='MetaLeft']").click()
         expect(menu).to_be_hidden()
+        expect(page.locator("#popover-keys")).to_be_hidden()
         wait_for(lambda: 133 in collect_keys(), timeout=4)
         pressed_details.clear()
 
-        open_session_menu(page)
-        menu.locator("[data-combo='ControlLeft,AltLeft,Delete']").click()
+        open_session_popover(page, "keys")
+        page.locator("#popover-keys [data-combo='ControlLeft,AltLeft,Delete']").click()
         wait_for(lambda: [37, 64, 119] == collect_keys()[:3], timeout=4)
     finally:
         x11.ungrab_keyboard(X.CurrentTime)
         x11.sync()
         x11.close()
 
-    # Manual clipboard toggle reveals compact 2-line textarea inside menu.
-    open_session_menu(page)
-    expect(page.locator("#clip-text")).to_be_hidden()
-    page.locator("#toggle-manual-clip").click()
-    expect(page.locator("#clip-text")).to_be_visible()
-    page.locator("#toggle-manual-clip").click()
-    expect(page.locator("#clip-text")).to_be_hidden()
-
-    # Hug-content inline inbox expands compactly without squeezing video.
-    before = page.locator("#screen").bounding_box()
-    open_session_inbox(page)
-    expect(page.locator("#inbox-empty")).to_be_visible()
-    inbox_box = page.locator(".menu-inbox-panel").bounding_box()
-    assert inbox_box["height"] <= 140, f"Inline inbox must hug content, got height={inbox_box['height']}px"
-    assert page.locator("#screen").bounding_box() == before, "Inline inbox must never squeeze video"
-
-    # Drag-and-drop halo on canvas + corner micro-toast upload with native <progress> and zero inline styles.
-    close_session_menu(page)
+    # Direct drag-and-drop onto canvas uploads WITHOUT opening any menu or popover (corner micro-toast only).
     page.evaluate("""() => {
         const stage = document.getElementById('stage')
         const dt = new DataTransfer()
@@ -225,13 +326,16 @@ def verify_session_fab_menu_perf_and_toast(page, work):
     }""")
     assert page.locator("#stage").get_attribute("data-drop") is None
     wait_for(lambda: (work / "inbox" / "drag-note.txt").exists(), timeout=5)
+    expect(session).to_have_attribute("data-menu", "closed")
+    expect(session).to_have_attribute("data-popover", "none")
     expect(page.locator("#transfer-toast")).to_be_visible()
     expect(page.locator("#file-status")).to_have_text("已发送 drag-note.txt")
     check_no_inline_styles(page)
 
-    # Confirm inline inbox lists the uploaded file compactly.
+    # Opening Files & Inbox popover lists the uploaded file compactly and updates menu row counter.
     open_session_inbox(page)
     expect(page.get_by_role("button", name="下载 drag-note.txt", exact=True)).to_be_visible()
+    expect(page.locator("#inbox-toggle-label")).to_have_text("文件与收件箱 (1)")
     check_no_inline_styles(page)
 
 
@@ -254,17 +358,18 @@ def verify_all_ux_flows(pw, work, url):
         page.set_default_timeout(6000)
 
     try:
-        # 1. Mobile Auth (360x740): Obsidian dark default, zero showcase mockup, zero overflow.
+        # 1. Mobile Auth (360x740): Twilight Slate single theme, bespoke logo, zero overflow.
         mobile_ctx = browser.new_context(viewport={"width": 360, "height": 740})
         mobile_page = mobile_ctx.new_page()
         attach_guards(mobile_page)
         mobile_page.goto(url, wait_until="networkidle")
-        assert mobile_page.locator(".auth-showcase").count() == 0, "Fake mini-dashboard showcase must not exist"
-        assert_theme_toggle(mobile_page, "mobile auth")
+        assert mobile_page.locator(".auth-showcase").count() == 0
+        assert mobile_page.locator("link[rel='icon']").get_attribute("href") == "/logo.png"
+        assert_twilight_theme_only(mobile_page, "mobile auth")
+        assert_logo_image(mobile_page, "#entry .brand-logo-lg", 44)
         auth_box = mobile_page.locator(".auth-card").bounding_box()
         assert auth_box["width"] <= 344, f"Mobile auth card width {auth_box['width']}px exceeded 344px"
         check_no_horizontal_overflow(mobile_page, "mobile auth")
-        check_no_inline_styles(mobile_page)
 
         allow_unauthorized = True
         mobile_page.get_by_label("用户名", exact=True).fill("nobody")
@@ -275,7 +380,7 @@ def verify_all_ux_flows(pw, work, url):
         check_no_horizontal_overflow(mobile_page, "mobile auth error")
         mobile_ctx.close()
 
-        # 2. Desktop Auth + 2-Zone Obsidian Studio Hub at 1280x800.
+        # 2. Desktop Auth + 2-Zone Twilight Slate Hub at 1280x800.
         owner_ctx = browser.new_context(
             viewport={"width": 1280, "height": 800},
             permissions=["clipboard-read", "clipboard-write"],
@@ -286,19 +391,19 @@ def verify_all_ux_flows(pw, work, url):
         assert owner.locator(".auth-showcase").count() == 0
         desktop_auth_box = owner.locator(".auth-card").bounding_box()
         assert 340 <= desktop_auth_box["width"] <= 380, (
-            f"Expected centered 364px auth glass card, got {desktop_auth_box}"
+            f"Expected centered 364px auth card, got {desktop_auth_box}"
         )
-        assert_theme_toggle(owner, "desktop auth")
+        assert_twilight_theme_only(owner, "desktop auth")
+        assert_logo_image(owner, "#entry .brand-logo-lg", 44)
 
         register_account(owner, url, "alice")
-        assert_theme_toggle(owner, "desktop hub")
-        check_no_inline_styles(owner)
+        assert_twilight_theme_only(owner, "desktop hub")
+        assert_logo_image(owner, ".rail .brand-logo-sm", 32)
 
-        # Verify 2-zone shell geometry: 56px dark icon rail, ZERO right ERP inspector, ZERO bottom statusbar, ZERO <select>.
-        assert owner.locator("#inspector").count() == 0, "ERP right inspector must be removed"
-        assert owner.locator(".workbench-statusbar").count() == 0, "Bottom ERP statusbar must be removed"
-        assert owner.locator("select#org").count() == 0, "Duplicate <select id='org'> must be removed"
-        assert owner.locator("#org-list").count() == 0, "Duplicate sidebar #org-list must be removed"
+        assert owner.locator("#inspector").count() == 0
+        assert owner.locator(".workbench-statusbar").count() == 0
+        assert owner.locator("select#org").count() == 0
+        assert owner.locator("#org-list").count() == 0
 
         rail_box = owner.locator("aside.rail").bounding_box()
         assert rail_box["x"] == 0 and 52 <= rail_box["width"] <= 60, (
@@ -331,7 +436,7 @@ def verify_all_ux_flows(pw, work, url):
         expect(owner.locator("#copy-code-label")).to_have_text("已复制至剪贴板")
         owner.keyboard.press("Escape")
 
-        # Enroll 3 devices (1 live + 2 offline) to verify 3-column 16:10 hero machine cards at 1280x800!
+        # Enroll 3 devices (1 live + 2 offline) to verify 3-column 16:10 hero machine cards at 1280x800.
         owner.get_by_role("button", name="我的设备", exact=True).click()
         owner.locator("#pair").click()
         pair_input = owner.get_by_label("配对码", exact=True)
@@ -365,7 +470,7 @@ def verify_all_ux_flows(pw, work, url):
         expect(member.locator("#membership")).to_contain_text("4K 渲染集群")
         check_no_horizontal_overflow(member, "mobile member org view")
 
-        # Verify owner org member row has single role pill and ghost remove button.
+        # Owner org member row has single role pill and ghost remove button.
         owner.get_by_role("button", name="组织管理", exact=True).click()
         expect(owner.get_by_role("button", name="移除 bobby", exact=True)).to_be_visible(timeout=7000)
         bobby_row = owner.locator(".member-row").filter(has_text="bobby")
@@ -380,7 +485,6 @@ def verify_all_ux_flows(pw, work, url):
             expect(live_card).to_have_count(1, timeout=8000)
             expect(offline_cards).to_have_count(2)
 
-            # Verify 3 columns at 1280x800, atmospheric SVG art, untruncated machine names, unified 离线 CTA.
             boxes = [cards.nth(i).bounding_box() for i in range(3)]
             distinct_cols = {round(b["x"]) for b in boxes}
             assert len(distinct_cols) == 3, f"Expected 3 hero card columns at 1280px, got {boxes}"
@@ -389,9 +493,8 @@ def verify_all_ux_flows(pw, work, url):
                 clipped = cards.nth(i).locator(".card-name").evaluate("el => el.scrollWidth > el.clientWidth")
                 assert not clipped, f"Machine card #{i} name truncated unexpectedly"
             expect(offline_cards.first.get_by_role("button", name="离线", exact=True)).to_be_disabled()
-            assert owner.locator(".enroll-tile").count() == 0, "Obsolete enroll tile must be removed"
+            assert owner.locator(".enroll-tile").count() == 0
 
-            # Hover-only micro-actions stay calm (opacity 0) at rest and appear on card hover.
             resting_opacity = float(
                 live_card.locator(".micro-action").first.evaluate("el => getComputedStyle(el).opacity")
             )
@@ -412,7 +515,7 @@ def verify_all_ux_flows(pw, work, url):
             expect(r_dialog).to_have_count(0)
             expect(owner.get_by_role("heading", name="Studio-Node")).to_be_visible()
 
-            # Direct 1-click connect on hero card visual stage!
+            # Direct 1-click connect on hero card visual stage.
             owner.locator("article.machine").filter(has_text="Studio-Node").locator(".card-stage").click()
             pixel(owner, 2)
             open_session_menu(owner)
@@ -441,8 +544,8 @@ def verify_all_ux_flows(pw, work, url):
             expect(member.locator("article.machine")).to_have_count(3, timeout=8000)
             check_no_horizontal_overflow(member, "mobile populated cards")
 
-            # Switch org via unified Org Switcher Popover to empty default org, then switch theme to Light
-            # via Ctrl+K palette, and launch Studio-Node across orgs via Command Palette!
+            # Switch org via unified Org Switcher Popover to empty default org, verify NO theme command in Ctrl+K,
+            # and launch Studio-Node across orgs via Command Palette.
             owner.locator("#org-trigger").click()
             expect(owner.locator("#org-popover")).to_be_visible()
             owner.locator("#org-options button").first.click()
@@ -452,12 +555,8 @@ def verify_all_ux_flows(pw, work, url):
             palette = owner.locator("#palette")
             expect(palette).to_be_visible()
             owner.locator("#palette-input").fill("切换外观主题")
-            owner.keyboard.press("Enter")
-            expect(palette).to_be_hidden()
-            expect(owner.locator("html")).to_have_attribute("data-theme", "light")
+            expect(palette.locator(".palette-empty")).to_be_visible()
 
-            owner.locator("#open-palette").click()
-            expect(palette).to_be_visible()
             owner.locator("#palette-input").fill("Studio-Node")
             active_item = palette.locator(".palette-row[data-active='true']")
             expect(active_item).to_contain_text("Studio-Node")
@@ -466,7 +565,6 @@ def verify_all_ux_flows(pw, work, url):
             expect(palette).to_be_hidden()
             pixel(owner, 2)
 
-            # Verify Active Session FAB, 6-dock snapping, 256px menu, Perf Bar, Special Keys, Inbox, Drag-Drop Toast, Dark Glass lock!
             verify_session_fab_menu_perf_and_toast(owner, work)
 
             owner.get_by_role("button", name="断开", exact=True).click()
@@ -484,7 +582,7 @@ def verify_all_ux_flows(pw, work, url):
             expect(owner.locator("#empty")).to_be_visible()
 
         assert not warnings_and_errors, f"Browser emitted warnings/errors: {warnings_and_errors}"
-        print("All Obsidian Studio UX, 6-dock FAB, compact menu, perf bar, and zero-inline CSP checks passed.")
+        print("All Twilight Slate UX, bespoke logo, free-drag FAB, compact Parsec menu, and zero-inline CSP checks passed.")
     finally:
         browser.close()
 

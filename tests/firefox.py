@@ -6,7 +6,15 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import delayed_drag, delayed_wheel, enroll, exchange_files, letterbox, open_session_menu, pixel
+from browser import (
+    delayed_drag,
+    delayed_wheel,
+    enroll,
+    exchange_files,
+    letterbox,
+    open_session_popover,
+    pixel,
+)
 from harness import ART, host, network, process, server
 
 
@@ -27,7 +35,7 @@ def control(page, work):
     letterbox(page,work)
     delayed_wheel(page,work)
     exchange_files(page,work)
-    open_session_menu(page)
+    open_session_popover(page, "clipboard")
     page.locator("#toggle-manual-clip").click()
     text = "火狐测试 • Firefox"
     page.locator("#clip-text").fill(text)
