@@ -765,8 +765,8 @@ pub(crate) async fn run_viewer(
                     return Ok(());
                 };
                 let at = Instant::now();
-                let frame = inputs.send(ev, at, transport.now_us(at));
-                p0_queue.push_back(Frame::Input(frame));
+                inputs.push(ev, at);
+                p0_queue.extend(inputs.poll(at, transport.now_us(at)).into_iter().map(Frame::Input));
             }
 
             lost = io.decode_loss_rx.recv(), if transport.is_ready() && loss_open => {
