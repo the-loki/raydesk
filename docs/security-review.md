@@ -41,8 +41,7 @@
 | --- | --- | --- | --- | --- |
 | 低 | `crates/server/src/lib.rs:156` | 整个服务器同时最多计算 4 个密码哈希。持续的大量登录请求仍会使正常登录收到「请稍后再试」，也能把某个名称的失败计数挤出记录 | 服务器 | 公开部署时在反向代理按来源地址限流 |
 | 低 | `crates/server/src/attempts.rs` | 每个名称每分钟最多尝试 8 次。知道账号名的人可以持续占满次数，使该账号无法登录 | 服务器 | 同上。需要更强保护时，按名称和来源地址共同计数 |
-| 低 | `deploy/server.Dockerfile`、`deploy/edge.Dockerfile` | 基础镜像和 Alpine 的 Caddy 没有固定摘要。本次发布不含服务器镜像，但自行构建的人会用到 | 自建镜像 | 按摘要固定镜像 |
-| 低 | `deploy/desktops.Dockerfile`、`tests/*.Dockerfile` | 测试用的 Playwright 只固定版本，桌面测试镜像没有固定摘要 | 否 | 按摘要固定，Python 包使用 `--require-hashes` |
+| 低 | `deploy/edge.Dockerfile`、测试镜像 | Alpine 的 Caddy 和测试用的 Playwright 只固定版本来源，没有固定摘要。本次发布不含服务镜像，但自行构建的人会用到 | 自建镜像 | 固定 Caddy 的包版本，Python 包使用 `--require-hashes` |
 | 提示 | `crates/server/src/lib.rs:179` | 新数据库只允许所有者读写，已有数据库保留原来的权限 | 服务器 | 升级后对旧数据库文件执行 `chmod 600` |
 | 提示 | `ttf-parser`、`zvariant`、`zbus_names`、`zvariant_derive` | 上游已停止维护或并入其他包，没有可直接升级的版本，例外写在 `deny.toml` | 是 | 随 GPUI 升级替换 |
 | 提示 | 依赖更新节奏 | 基线中约 100 个版本发布不足 30 天，194 个包只有一位所有者 | 是 | 除安全修复外，新版本发布满两周再采用 |
@@ -52,6 +51,7 @@
 
 - `zbus` 和 `zvariant` 的 RUSTSEC-2026-0724、0740、0741。同一总线上的程序可用一条消息断开连接或耗尽内存。
 - `libsqlite3-sys` 的 RUSTSEC-2026-0459，随 SQLite 3.54.1 修复。
+- 服务镜像、桌面测试镜像和构建镜像的基础层全部按摘要固定。
 - Windows 选择本机地址时不再使用第三方地址 `1.1.1.1`，改用保留地址 `192.0.2.1`。UDP `connect` 不发送数据。
 - 登录尝试表填满后不再拒绝所有人，改为淘汰最早的名称。
 - 不存在的账号也会计算一次密码哈希，响应时间不再暴露账号是否存在。
