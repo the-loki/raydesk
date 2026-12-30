@@ -1,7 +1,7 @@
 use crate::{
     api::{Machine, Server, default_inbox_dir},
     codec::{Acceleration, Encoder, VideoFormat},
-    input_wire::{self, InboundFrame, Message, Receiver},
+    input_wire::{self, InboundFrame, Message, Sequence},
     native::{self, EncodedFrame, HostNativeHooks},
     peer::{self, Peer, RemoteOffer},
     platform::{self, Capture, Input},
@@ -241,7 +241,7 @@ async fn serve_webrtc(
             }
             let reply = Arc::downgrade(&dc);
             dc.on_message(Box::new(move |msg| {
-                let Some(decoded) = Receiver::decode_frame(pointer, msg.is_string, &msg.data)
+                let Some(decoded) = input_wire::decode_frame(pointer, msg.is_string, &msg.data)
                 else {
                     return Box::pin(async {});
                 };
@@ -291,7 +291,7 @@ async fn serve_webrtc(
         let (redraw, wake) = std::sync::mpsc::sync_channel(1);
         let mut inputs = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
-            let mut receiver = Receiver::default();
+            let mut sequence = Sequence::default();
             while let Some(message) = runtime.block_on(async {
                 tokio::select! {
                     biased;
@@ -299,12 +299,12 @@ async fn serve_webrtc(
                     event=input.recv()=>event,
                 }
             }) {
-                receiver.deliver(message, |event| {
+                sequence.accept(message);
+                while let Some(event) = sequence.pop() {
                     if controls.apply(event)? {
                         let _ = redraw.try_send(Instant::now());
                     }
-                    Ok(())
-                })?;
+                }
             }
             Ok::<(), anyhow::Error>(())
         });

@@ -1,18 +1,19 @@
 use super::wire::{INPUT_FLAG_BARRIER, INPUT_FLAG_ORDERED, InputFrame};
-use crate::platform::Input;
-use anyhow::Result;
+use crate::{
+    input_wire::{Copy, Message, Sequence, WINDOW},
+    platform::Input,
+};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
 
-const WINDOW: u64 = 64;
 const FIRST_COPY_DELAY: Duration = Duration::from_millis(4);
 const FAST_RETRY_PERIOD: Duration = Duration::from_millis(35);
 const SLOW_RETRY_PERIOD: Duration = Duration::from_millis(90);
 const RETRY_LIFETIME: Duration = Duration::from_millis(900);
 const MOTION_COPY_GAPS: &[u64] = &[20, 80, 450];
-const RECEIVER_GAP_TIMEOUT: Duration = Duration::from_millis(1000);
+const GAP_TIMEOUT: Duration = Duration::from_millis(1000);
 
 struct PendingOrdered {
     input: Input,
@@ -150,109 +151,54 @@ impl NativeInputSender {
     }
 }
 
+/// Orders incoming events and says which ones may be acknowledged.
 #[derive(Default)]
 pub(crate) struct NativeInputReceiver {
-    applied: u64,
-    pending: BTreeMap<u64, Input>,
-    motion: BTreeMap<u64, Input>,
+    sequence: Sequence,
     gap_since: Option<Instant>,
 }
 
 impl NativeInputReceiver {
-    pub fn next_deadline(&self) -> Option<Instant> {
-        self.gap_since.map(|t| t + RECEIVER_GAP_TIMEOUT)
-    }
-
-    pub fn on_frame(
-        &mut self,
-        frame: InputFrame,
-        now: Instant,
-        mut emit: impl FnMut(Input) -> Result<()>,
-    ) -> Result<Option<(u64, u64)>> {
-        if matches!(frame.input, Input::Move { .. }) {
-            let barrier = if (frame.flags & INPUT_FLAG_BARRIER) != 0 {
-                frame.order
-            } else {
-                0
-            };
-            if barrier <= self.applied {
-                emit(frame.input)?;
-                return Ok(None);
-            }
-            if barrier - self.applied <= WINDOW {
-                if let (Input::Move { seq, .. }, Some(Input::Move { seq: old, .. })) =
-                    (&frame.input, self.motion.get(&barrier))
-                    && seq.wrapping_sub(*old) as i32 <= 0
-                {
-                    return Ok(None);
-                }
-                self.motion.insert(barrier, frame.input);
-            }
-            return Ok(None);
-        }
-
-        if (frame.flags & INPUT_FLAG_ORDERED) == 0 || frame.order == 0 {
-            return Ok(None);
-        }
-        let ack = Some((frame.order, frame.sent_ts_us));
-        if frame.order <= self.applied || frame.order - self.applied > WINDOW {
-            return Ok(ack);
-        }
-        if frame.order != self.applied + 1 {
-            self.pending.entry(frame.order).or_insert(frame.input);
-            self.gap_since.get_or_insert(now);
-            return Ok(ack);
-        }
-
-        self.apply_from(frame.input, now, &mut emit)?;
-        Ok(ack)
-    }
-
-    pub fn on_timeout(
-        &mut self,
-        now: Instant,
-        mut emit: impl FnMut(Input) -> Result<()>,
-    ) -> Result<()> {
-        let Some(since) = self.gap_since else {
-            return Ok(());
+    /// Returns the acknowledgement for an ordered event that `pop` will yield, or
+    /// already did. Without one the viewer sends the event again.
+    pub fn on_frame(&mut self, frame: InputFrame) -> Option<(u64, u64)> {
+        let copy = Copy {
+            order: frame.order,
+            input: frame.input,
         };
-        if now.saturating_duration_since(since) < RECEIVER_GAP_TIMEOUT {
-            return Ok(());
+        if matches!(copy.input, Input::Move { .. }) {
+            let barrier = (frame.flags & INPUT_FLAG_BARRIER) != 0;
+            self.sequence.accept(Message::Motion(Copy {
+                order: if barrier { copy.order } else { 0 },
+                input: copy.input,
+            }));
+            return None;
         }
-        let Some((&next_order, _)) = self.pending.first_key_value() else {
+        if (frame.flags & INPUT_FLAG_ORDERED) == 0 || copy.order == 0 {
+            return None;
+        }
+        let ack = (copy.order, frame.sent_ts_us);
+        self.sequence.accept(Message::Numbered(copy)).then_some(ack)
+    }
+
+    /// The next event to apply. A gap that stays open turns into a reset.
+    pub fn pop(&mut self, now: Instant) -> Option<Input> {
+        let event = self.sequence.pop();
+        if event.is_some() || !self.sequence.has_gap() {
             self.gap_since = None;
-            return Ok(());
-        };
-        // The missing events may include releases, so let go of everything that is
-        // held before moving on. Motions behind the gap are obsolete.
-        emit(Input::Reset)?;
-        self.motion.retain(|&barrier, _| barrier >= next_order);
-        self.applied = next_order - 1;
-        let first = self.pending.remove(&next_order).unwrap();
-        self.apply_from(first, now, &mut emit)
+            return event;
+        }
+        let since = *self.gap_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < GAP_TIMEOUT {
+            return None;
+        }
+        self.gap_since = None;
+        self.sequence.skip_gap();
+        Some(Input::Reset)
     }
 
-    fn apply_from(
-        &mut self,
-        first: Input,
-        now: Instant,
-        emit: &mut impl FnMut(Input) -> Result<()>,
-    ) -> Result<()> {
-        let mut next = Some(first);
-        while let Some(ev) = next {
-            emit(ev)?;
-            self.applied += 1;
-            if let Some(motion) = self.motion.remove(&self.applied) {
-                emit(motion)?;
-            }
-            next = self.pending.remove(&(self.applied + 1));
-        }
-        self.gap_since = if self.pending.is_empty() {
-            None
-        } else {
-            Some(now)
-        };
-        Ok(())
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.gap_since.map(|since| since + GAP_TIMEOUT)
     }
 }
 
@@ -312,14 +258,15 @@ mod tests {
         }
 
         fn receive(&mut self, ms: u64, frame: InputFrame) -> Option<(u64, u64)> {
-            let now = self.at(ms);
-            let applied = &mut self.applied;
-            self.receiver
-                .on_frame(frame, now, |ev| {
-                    applied.push(ev);
-                    Ok(())
-                })
-                .unwrap()
+            let ack = self.receiver.on_frame(frame);
+            self.apply(ms);
+            ack
+        }
+
+        fn apply(&mut self, ms: u64) {
+            while let Some(event) = self.receiver.pop(self.at(ms)) {
+                self.applied.push(event);
+            }
         }
 
         /// Exchange everything that falls due in the period, or lose it all while the link is down.
@@ -330,14 +277,7 @@ mod tests {
                         self.sender.on_ack(order, echo, ms * 1000 + 500);
                     }
                 }
-                let now = self.at(ms);
-                let applied = &mut self.applied;
-                self.receiver
-                    .on_timeout(now, |ev| {
-                        applied.push(ev);
-                        Ok(())
-                    })
-                    .unwrap();
+                self.apply(ms);
             }
         }
 
@@ -418,11 +358,9 @@ mod tests {
     fn retries_follow_the_copy_schedule_and_stop_when_acknowledged() {
         let mut link = Link::new();
         link.push(0, key("KeyA", true));
-        let sent: Vec<u64> = (0..120)
-            .filter(|&ms| !link.poll(ms).is_empty())
-            .collect();
+        let sent: Vec<u64> = (0..120).filter(|&ms| !link.poll(ms).is_empty()).collect();
         assert_eq!(sent, [0, 4, 39, 74, 109]);
-        assert!(link.sender.on_ack(1, 109_000, 109_850).unwrap() < 0.9);
+        assert!((link.sender.on_ack(1, 109_000, 109_850).unwrap() - 0.85).abs() < 0.01);
         assert_eq!(link.sender.on_ack(1, 109_000, 110_000), None);
         assert_eq!(link.sender.next_deadline(), None);
 
@@ -431,36 +369,5 @@ mod tests {
             .filter(|&ms| !link.poll(ms).is_empty())
             .collect();
         assert_eq!(sent, [200, 220, 300, 750]);
-    }
-
-    #[test]
-    fn drags_arriving_out_of_order_apply_in_causal_order_with_the_latest_motion() {
-        let mut link = Link::new();
-        let mut sent = Vec::new();
-        for input in [
-            button(100, 1, true),
-            motion(200, 2),
-            motion(350, 3),
-            button(400, 4, false),
-            motion(600, 5),
-        ] {
-            link.push(3, input);
-            sent.extend(link.poll(3));
-        }
-        assert_eq!(sent.len(), 5);
-        let down = sent.remove(0);
-        let up = sent.remove(2);
-        for frame in sent.into_iter().rev() {
-            assert_eq!(link.receive(5, frame), None);
-        }
-        assert_eq!(link.receive(5, up), Some((2, 3_000)));
-        assert!(link.applied.is_empty());
-        assert_eq!(link.receive(5, down.clone()), Some((1, 3_000)));
-        let expected = ["button true", "move 350", "button false", "move 600"];
-        assert_eq!(link.log(), expected);
-
-        // A repeated copy is acknowledged again without being applied twice.
-        assert_eq!(link.receive(6, down), Some((1, 3_000)));
-        assert_eq!(link.log(), expected);
     }
 }

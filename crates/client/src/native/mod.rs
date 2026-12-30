@@ -924,6 +924,11 @@ pub(crate) async fn run_host(
 
     loop {
         let now = Instant::now();
+        while let Ok(slot) = hooks.input_tx.try_reserve()
+            && let Some(event) = input_rx.pop(now)
+        {
+            slot.send(event);
+        }
 
         if transport.is_ready() {
             // Priority 0: InputAck and control frames immediately, zero pacing.
@@ -1126,6 +1131,9 @@ pub(crate) async fn run_host(
                 stream_engine.on_app_drained();
             }
 
+            // Events that found the queue full move on as soon as it has room.
+            Ok(_) = hooks.input_tx.reserve(), if hooks.input_tx.capacity() == 0 => {}
+
             // 5) Unified timer tick.
             _ = tokio::time::sleep_until(tokio::time::Instant::from_std(next_wake)) => {
                 let at = Instant::now();
@@ -1133,12 +1141,6 @@ pub(crate) async fn run_host(
                     && let Some(tx) = hooks.ready_tx.take()
                 {
                     let _ = tx.send(());
-                }
-                if transport.is_ready() {
-                    let _ = input_rx.on_timeout(at, |ev| {
-                        let _ = hooks.input_tx.try_send(ev);
-                        Ok(())
-                    });
                 }
             }
         }
@@ -1160,10 +1162,7 @@ fn handle_host_frame(
 ) {
     match frame {
         Frame::Input(ev) => {
-            if let Ok(Some((ack_order, echo_ts_us))) = input_rx.on_frame(ev, now, |input| {
-                let _ = hooks.input_tx.try_send(input);
-                Ok(())
-            }) {
+            if let Some((ack_order, echo_ts_us)) = input_rx.on_frame(ev) {
                 p0_queue.push_back(Frame::InputAck {
                     ack_order,
                     echo_ts_us,
@@ -1209,304 +1208,254 @@ pub(crate) fn stream_pair() -> (NativeStream, StreamEngine) {
 mod tests {
     use super::*;
     use crate::transfer::{Clipboard, Transfer, TransferEvent, wire::Wire};
-    use raydesk_server::relay::RelayHub;
+    use raydesk_server::relay::{NativeTicket, RelayHub};
     use std::sync::Mutex;
+    use tokio_util::task::AbortOnDropHandle;
 
-    #[tokio::test]
-    async fn full_native_session_streams_video_isolates_inputs_and_transfers_files_direct_and_relayed()
-     {
-        for relay_only in [false, true] {
-            let clock = Arc::new(raydesk_server::SystemClock);
-            let hub = if relay_only {
-                Some(
-                    RelayHub::start("127.0.0.1:0".parse().unwrap(), Some("127.0.0.1"), clock)
-                        .unwrap(),
-                )
-            } else {
-                None
-            };
-            let ticket = hub.as_ref().map(RelayHub::open_native_session);
-            let sid = ticket.as_ref().map_or([0x55u8; 16], |t| t.session_id);
-            let relay_addr = hub.as_ref().map(RelayHub::public_addr);
+    const WAIT: Duration = Duration::from_secs(5);
 
-            let host_start = StartNative {
-                session_id: sid,
-                relay_addr: relay_addr.clone(),
-                relay_token: ticket.as_ref().map(|t| t.host_token),
-                relay: relay_only,
-                signaling_is_loopback: true,
-            };
-            let viewer_start = StartNative {
-                session_id: sid,
-                relay_addr,
-                relay_token: ticket.as_ref().map(|t| t.viewer_token),
-                relay: relay_only,
-                signaling_is_loopback: true,
-            };
+    struct HostEnd {
+        ready: oneshot::Receiver<()>,
+        encoded: mpsc::Sender<EncodedFrame>,
+        inputs: mpsc::Receiver<Input>,
+        stream: NativeStream,
+        _task: AbortOnDropHandle<Result<()>>,
+    }
 
-            let (host_sig, viewer_sig) = Signal::memory_pair();
-            let (host_stream, host_engine) = stream_pair();
-            let (viewer_stream, viewer_engine) = stream_pair();
-
-            let (host_ready_tx, host_ready_rx) = oneshot::channel();
-            let (encoded_tx, encoded_rx) = mpsc::channel(4);
-            let (host_input_tx, mut host_input_rx) = mpsc::channel(64);
-            let force_kf = Arc::new(AtomicBool::new(false));
-            let target_br = Arc::new(AtomicU32::new(4_000_000));
-
-            let host_task = tokio::spawn(run_host(
-                host_sig,
-                host_start,
-                host_engine,
-                HostNativeHooks {
-                    ready_tx: Some(host_ready_tx),
-                    encoded_rx,
-                    input_tx: host_input_tx,
-                    force_keyframe: force_kf.clone(),
-                    target_bitrate: target_br.clone(),
-                    max_bitrate: 15_000_000,
-                },
-            ));
-
-            let (viewer_input_tx, viewer_input_rx) = mpsc::channel(64);
-            let (frame_tx, mut frame_rx) = mpsc::channel(8);
-            let (_loss_tx, loss_rx) = mpsc::channel(2);
-            let wire_bytes = Arc::new(AtomicU64::new(0));
-            let (v_ready_tx, mut v_ready_rx) = mpsc::unbounded_channel();
-            let last_rtt = Arc::new(Mutex::new(None::<f32>));
-            let rtt_cb = last_rtt.clone();
-
-            let viewer_task = tokio::spawn(run_viewer(
-                viewer_sig,
-                viewer_start,
-                viewer_engine,
-                ViewerSessionIo {
-                    input_rx: viewer_input_rx,
-                    frame_tx,
-                    decode_loss_rx: loss_rx,
-                    wire_bytes: wire_bytes.clone(),
-                    on_ready: Box::new(move |relay| {
-                        let _ = v_ready_tx.send(relay);
-                    }),
-                    on_rtt: Box::new(move |ms| {
-                        *rtt_cb.lock().unwrap() = Some(ms);
-                    }),
-                },
-            ));
-
-            let reported_relay = timeout(Duration::from_secs(5), v_ready_rx.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(reported_relay, relay_only);
-            timeout(Duration::from_secs(5), host_ready_rx)
-                .await
-                .unwrap()
-                .unwrap();
-
-            // 1) Multi-fragment IDR video frame arrives bit-exact.
-            let mut idr = vec![0, 0, 0, 1, 0x65];
-            idr.extend((0..15_000).map(|i| (i % 251) as u8));
-            encoded_tx
-                .send(EncodedFrame {
-                    data: Bytes::from(idr.clone()),
-                    duration: Duration::from_millis(16),
-                })
-                .await
-                .unwrap();
-            let (got_frame, _) = timeout(Duration::from_secs(3), frame_rx.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(got_frame, idr);
-            assert!(wire_bytes.load(Ordering::Relaxed) >= 15_000);
-
-            // 2) Concurrent 1 MiB file upload + low-latency P0 input isolation!
-            let dir = tempfile::tempdir().unwrap();
-            let h_inbox = dir.path().join("host");
-            let v_inbox = dir.path().join("viewer");
-            let file_body: Vec<u8> = (0..(1024 * 1024)).map(|i| ((i * 13) % 251) as u8).collect();
-            let src = dir.path().join("bulk.bin");
-            std::fs::write(&src, &file_body).unwrap();
-
-            let h_dir = h_inbox.clone();
-            let wire_host = tokio::spawn(async move {
-                Wire::from_channel(host_stream)
-                    .serve(h_dir, Clipboard::memory(), |_| {})
-                    .await
-            });
-            let (cmd_tx, cmd_rx) = mpsc::channel(4);
-            let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
-            let wire_viewer = tokio::spawn(async move {
-                Wire::from_channel(viewer_stream)
-                    .client(v_inbox, cmd_rx, move |ev| ev_tx.send(ev).is_ok())
-                    .await
-            });
-
-            cmd_tx.send(Transfer::Upload(src)).await.unwrap();
-            // Immediately fire an ordered key press during bulk upload: P0 must preempt P2 cleanly!
-            let input_start = Instant::now();
-            viewer_input_tx
-                .send(Input::Key {
-                    code: "KeyZ".into(),
-                    down: true,
-                })
-                .await
-                .unwrap();
-            let got_input = timeout(Duration::from_millis(500), host_input_rx.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(matches!(&got_input, Input::Key { code, down: true } if code == "KeyZ"));
-            assert!(
-                input_start.elapsed() < Duration::from_millis(250),
-                "input stalled behind upload: {:?}",
-                input_start.elapsed()
-            );
-
-            loop {
-                match timeout(Duration::from_secs(10), ev_rx.recv())
-                    .await
-                    .unwrap()
-                    .unwrap()
-                {
-                    TransferEvent::Complete(_) => break,
-                    TransferEvent::Progress { .. } => {}
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-            assert_eq!(std::fs::read(h_inbox.join("bulk.bin")).unwrap(), file_body);
-            assert!(last_rtt.lock().unwrap().is_some());
-
-            drop(cmd_tx);
-            drop(encoded_tx);
-            wire_viewer.abort();
-            wire_host.abort();
-            host_task.abort();
-            viewer_task.abort();
-            drop(ticket);
+    fn start_host(signal: Signal, start: StartNative, queue: usize) -> HostEnd {
+        let (stream, engine) = stream_pair();
+        let (ready_tx, ready) = oneshot::channel();
+        let (encoded, encoded_rx) = mpsc::channel(4);
+        let (input_tx, inputs) = mpsc::channel(queue);
+        let hooks = HostNativeHooks {
+            ready_tx: Some(ready_tx),
+            encoded_rx,
+            input_tx,
+            force_keyframe: Arc::new(AtomicBool::new(false)),
+            target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
+            max_bitrate: 15_000_000,
+        };
+        HostEnd {
+            ready,
+            encoded,
+            inputs,
+            stream,
+            _task: AbortOnDropHandle::new(tokio::spawn(run_host(signal, start, engine, hooks))),
         }
     }
 
-    #[tokio::test]
-    async fn udp_blocked_viewer_automatically_falls_back_to_tcp_relay_and_bridges_udp_host() {
+    struct ViewerEnd {
+        ready: mpsc::UnboundedReceiver<bool>,
+        input: mpsc::Sender<Input>,
+        frames: mpsc::Receiver<(Vec<u8>, Instant)>,
+        wire_bytes: Arc<AtomicU64>,
+        rtt: Arc<Mutex<Option<f32>>>,
+        stream: NativeStream,
+        _loss: mpsc::Sender<()>,
+        _task: AbortOnDropHandle<Result<()>>,
+    }
+
+    fn start_viewer(signal: Signal, start: StartNative) -> ViewerEnd {
+        let (stream, engine) = stream_pair();
+        let (input, input_rx) = mpsc::channel(64);
+        let (frame_tx, frames) = mpsc::channel(8);
+        let (loss, decode_loss_rx) = mpsc::channel(2);
+        let (ready_tx, ready) = mpsc::unbounded_channel();
+        let wire_bytes = Arc::new(AtomicU64::new(0));
+        let rtt = Arc::new(Mutex::new(None));
+        let last_rtt = rtt.clone();
+        let io = ViewerSessionIo {
+            input_rx,
+            frame_tx,
+            decode_loss_rx,
+            wire_bytes: wire_bytes.clone(),
+            on_ready: Box::new(move |relay| {
+                let _ = ready_tx.send(relay);
+            }),
+            on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
+        };
+        ViewerEnd {
+            ready,
+            input,
+            frames,
+            wire_bytes,
+            rtt,
+            stream,
+            _loss: loss,
+            _task: AbortOnDropHandle::new(tokio::spawn(run_viewer(signal, start, engine, io))),
+        }
+    }
+
+    fn start_hub() -> RelayHub {
         let clock = Arc::new(raydesk_server::SystemClock);
-        let hub =
-            RelayHub::start("127.0.0.1:0".parse().unwrap(), Some("127.0.0.1"), clock).unwrap();
-        let real_addr = hub.local_addr();
-        let ticket = hub.open_native_session();
+        RelayHub::start("127.0.0.1:0".parse().unwrap(), Some("127.0.0.1"), clock).unwrap()
+    }
 
-        // Bind a TCP-only proxy port whose UDP socket silently blackholes packets.
-        let tcp_proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let proxy_addr = tcp_proxy.local_addr().unwrap();
-        let _udp_blackhole = tokio::net::UdpSocket::bind(proxy_addr).await.unwrap();
-        let proxy_task = tokio::spawn(async move {
-            while let Ok((mut client, _)) = tcp_proxy.accept().await {
-                if let Ok(mut upstream) = tokio::net::TcpStream::connect(real_addr).await {
-                    tokio::spawn(async move {
-                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
-                    });
-                }
-            }
-        });
+    fn direct_start() -> StartNative {
+        StartNative {
+            session_id: [0x55; 16],
+            relay_addr: None,
+            relay_token: None,
+            relay: false,
+            signaling_is_loopback: true,
+        }
+    }
 
-        let host_start = StartNative {
+    fn relay_start(ticket: &NativeTicket, token: [u8; 32], relay_addr: String) -> StartNative {
+        StartNative {
             session_id: ticket.session_id,
-            relay_addr: Some(real_addr.to_string()),
-            relay_token: Some(ticket.host_token),
+            relay_addr: Some(relay_addr),
+            relay_token: Some(token),
             relay: true,
             signaling_is_loopback: true,
-        };
-        let viewer_start = StartNative {
-            session_id: ticket.session_id,
-            relay_addr: Some(proxy_addr.to_string()),
-            relay_token: Some(ticket.viewer_token),
-            relay: true,
-            signaling_is_loopback: true,
-        };
+        }
+    }
 
-        let (host_sig, viewer_sig) = Signal::memory_pair();
-        let (_host_stream, host_engine) = stream_pair();
-        let (_viewer_stream, viewer_engine) = stream_pair();
+    async fn connected(host: &mut HostEnd, viewer: &mut ViewerEnd) -> bool {
+        let relay = timeout(WAIT, viewer.ready.recv()).await.unwrap().unwrap();
+        timeout(WAIT, &mut host.ready).await.unwrap().unwrap();
+        relay
+    }
 
-        let (host_ready_tx, host_ready_rx) = oneshot::channel();
-        let (encoded_tx, encoded_rx) = mpsc::channel(4);
-        let (host_input_tx, mut host_input_rx) = mpsc::channel(16);
-        let host_task = tokio::spawn(run_host(
-            host_sig,
-            host_start,
-            host_engine,
-            HostNativeHooks {
-                ready_tx: Some(host_ready_tx),
-                encoded_rx,
-                input_tx: host_input_tx,
-                force_keyframe: Arc::new(AtomicBool::new(false)),
-                target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
-                max_bitrate: 15_000_000,
-            },
-        ));
+    fn key(code: &str) -> Input {
+        Input::Key {
+            code: code.into(),
+            down: true,
+        }
+    }
 
-        let (viewer_input_tx, viewer_input_rx) = mpsc::channel(16);
-        let (frame_tx, mut frame_rx) = mpsc::channel(4);
-        let (_loss_tx, loss_rx) = mpsc::channel(2);
-        let (v_ready_tx, mut v_ready_rx) = mpsc::unbounded_channel();
-        let viewer_task = tokio::spawn(run_viewer(
-            viewer_sig,
-            viewer_start,
-            viewer_engine,
-            ViewerSessionIo {
-                input_rx: viewer_input_rx,
-                frame_tx,
-                decode_loss_rx: loss_rx,
-                wire_bytes: Arc::new(AtomicU64::new(0)),
-                on_ready: Box::new(move |relay| {
-                    let _ = v_ready_tx.send(relay);
-                }),
-                on_rtt: Box::new(|_| {}),
-            },
-        ));
+    fn is_key(input: &Input, expected: &str) -> bool {
+        matches!(input, Input::Key { code, down: true } if code == expected)
+    }
 
-        // Viewer falls back to TCP after ~350ms and bridges seamlessly with the UDP Host!
-        let reported_relay = timeout(Duration::from_secs(5), v_ready_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(reported_relay);
-        timeout(Duration::from_secs(5), host_ready_rx)
-            .await
-            .unwrap()
-            .unwrap();
-
-        let idr = vec![0, 0, 0, 1, 0x65, 1, 2, 3, 4, 5];
-        encoded_tx
+    async fn show(host: &HostEnd, viewer: &mut ViewerEnd, idr: Vec<u8>) {
+        host.encoded
             .send(EncodedFrame {
                 data: Bytes::from(idr.clone()),
                 duration: Duration::from_millis(16),
             })
             .await
             .unwrap();
-        let (got_frame, _) = timeout(Duration::from_secs(3), frame_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(got_frame, idr);
+        let (shown, _) = timeout(WAIT, viewer.frames.recv()).await.unwrap().unwrap();
+        assert_eq!(shown, idr);
+    }
 
-        viewer_input_tx
-            .send(Input::Key {
-                code: "KeyT".into(),
-                down: true,
-            })
-            .await
-            .unwrap();
-        let got_input = timeout(Duration::from_secs(2), host_input_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(&got_input, Input::Key { code, down: true } if code == "KeyT"));
+    async fn stream_and_upload(mut host: HostEnd, mut viewer: ViewerEnd) {
+        // A frame of several fragments arrives bit-exact.
+        let mut idr = vec![0, 0, 0, 1, 0x65];
+        idr.extend((0..15_000).map(|i| (i % 251) as u8));
+        show(&host, &mut viewer, idr).await;
+        assert!(viewer.wire_bytes.load(Ordering::Relaxed) >= 15_000);
 
-        host_task.abort();
-        viewer_task.abort();
-        proxy_task.abort();
-        drop(ticket);
+        let dir = tempfile::tempdir().unwrap();
+        let body: Vec<u8> = (0..(1024 * 1024)).map(|i| ((i * 13) % 251) as u8).collect();
+        let source = dir.path().join("bulk.bin");
+        std::fs::write(&source, &body).unwrap();
+        let inbox = dir.path().join("host");
+        let _serving = AbortOnDropHandle::new(tokio::spawn(
+            Wire::from_channel(host.stream).serve(inbox.clone(), Clipboard::memory(), |_| {}),
+        ));
+        let (commands, command_rx) = mpsc::channel(4);
+        let (event_tx, mut events) = mpsc::unbounded_channel();
+        let _client = AbortOnDropHandle::new(tokio::spawn(
+            Wire::from_channel(viewer.stream)
+                .client(dir.path().join("viewer"), command_rx, move |ev| {
+                    event_tx.send(ev).is_ok()
+                }),
+        ));
+
+        // A key pressed during the upload does not wait for it.
+        commands.send(Transfer::Upload(source)).await.unwrap();
+        let pressed = Instant::now();
+        viewer.input.send(key("KeyZ")).await.unwrap();
+        let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
+        assert!(is_key(&input, "KeyZ"));
+        let waited = pressed.elapsed();
+        assert!(
+            waited < Duration::from_millis(250),
+            "input stalled behind upload: {waited:?}"
+        );
+
+        loop {
+            match timeout(WAIT * 2, events.recv()).await.unwrap().unwrap() {
+                TransferEvent::Complete(_) => break,
+                TransferEvent::Progress { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(std::fs::read(inbox.join("bulk.bin")).unwrap(), body);
+        assert!(viewer.rtt.lock().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_direct_session_carries_video_input_and_files() {
+        let (host_signal, viewer_signal) = Signal::memory_pair();
+        let mut host = start_host(host_signal, direct_start(), 64);
+        let mut viewer = start_viewer(viewer_signal, direct_start());
+        assert!(!connected(&mut host, &mut viewer).await);
+        stream_and_upload(host, viewer).await;
+    }
+
+    #[tokio::test]
+    async fn a_relayed_session_carries_video_input_and_files() {
+        let hub = start_hub();
+        let ticket = hub.open_native_session();
+        let start = |token| relay_start(&ticket, token, hub.public_addr());
+        let (host_signal, viewer_signal) = Signal::memory_pair();
+        let mut host = start_host(host_signal, start(ticket.host_token), 64);
+        let mut viewer = start_viewer(viewer_signal, start(ticket.viewer_token));
+        assert!(connected(&mut host, &mut viewer).await);
+        stream_and_upload(host, viewer).await;
+    }
+
+    #[tokio::test]
+    async fn a_viewer_without_udp_reaches_a_udp_host_through_the_tcp_relay() {
+        let hub = start_hub();
+        let relay = hub.local_addr();
+        let ticket = hub.open_native_session();
+
+        // The proxy forwards TCP, its UDP port swallows every datagram.
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy.local_addr().unwrap();
+        let _blackhole = UdpSocket::bind(proxy_addr).await.unwrap();
+        let _proxying = AbortOnDropHandle::new(tokio::spawn(async move {
+            while let Ok((mut client, _)) = proxy.accept().await {
+                if let Ok(mut upstream) = tokio::net::TcpStream::connect(relay).await {
+                    tokio::spawn(async move {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                    });
+                }
+            }
+        }));
+
+        let (host_signal, viewer_signal) = Signal::memory_pair();
+        let host_start = relay_start(&ticket, ticket.host_token, relay.to_string());
+        let viewer_start = relay_start(&ticket, ticket.viewer_token, proxy_addr.to_string());
+        let mut host = start_host(host_signal, host_start, 16);
+        let mut viewer = start_viewer(viewer_signal, viewer_start);
+        assert!(connected(&mut host, &mut viewer).await);
+
+        show(&host, &mut viewer, vec![0, 0, 0, 1, 0x65, 1, 2, 3, 4, 5]).await;
+        viewer.input.send(key("KeyT")).await.unwrap();
+        let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
+        assert!(is_key(&input, "KeyT"));
+    }
+
+    #[tokio::test]
+    async fn inputs_wait_in_order_while_the_host_queue_is_full() {
+        let (host_signal, viewer_signal) = Signal::memory_pair();
+        let mut host = start_host(host_signal, direct_start(), 1);
+        let mut viewer = start_viewer(viewer_signal, direct_start());
+        connected(&mut host, &mut viewer).await;
+
+        let codes = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE"];
+        for code in codes {
+            viewer.input.send(key(code)).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for code in codes {
+            let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
+            assert!(is_key(&input, code), "expected {code}, got {input:?}");
+        }
     }
 }
