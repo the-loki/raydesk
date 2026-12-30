@@ -394,15 +394,18 @@ impl SessionCore {
             self.pulse_fab_dot(now);
             return;
         }
-        let pct = u128::from(transferred) * 100 / u128::from(total.max(1));
-        let verb = if upload { "上传" } else { "下载" };
         self.progress = Some(TransferProgress {
             name,
             transferred,
             total,
             upload,
         });
-        self.show_toast(format!("{verb} {pct}%"), false, now);
+    }
+
+    /// The transfer to show. An error stays readable while the next file is already moving.
+    pub(crate) fn visible_progress(&self, now: Instant) -> Option<&TransferProgress> {
+        let failed = self.active_toast(now).is_some_and(|(_, error)| error);
+        self.progress.as_ref().filter(|_| !failed)
     }
 
     pub(crate) fn on_clipboard_ready(
@@ -648,8 +651,12 @@ impl SessionCore {
         }
     }
 
-    pub(crate) fn on_file_drop(&mut self, paths: &[PathBuf]) -> Vec<Transfer> {
+    pub(crate) fn on_file_drop(&mut self, paths: &[PathBuf], now: Instant) -> Vec<Transfer> {
         self.drag_active = false;
+        if !self.ready {
+            self.show_toast("会话尚未建立，文件未发送", true, now);
+            return Vec::new();
+        }
         paths.iter().cloned().map(Transfer::Upload).collect()
     }
 
@@ -1117,11 +1124,7 @@ impl Desk {
         });
         cx.spawn(async move |this, cx| match request.await {
             Ok(Ok(Some(paths))) => {
-                for path in paths {
-                    if files.send(Transfer::Upload(path)).await.is_err() {
-                        break;
-                    }
-                }
+                queue_uploads(files, paths.into_iter().map(Transfer::Upload).collect()).await
             }
             Ok(Ok(None)) => {}
             _ => {
@@ -2182,7 +2185,7 @@ impl Remote {
         let fab = self.core.fab_origin(viewport);
         let anchor_left = fab.x > viewport.width - 280.0 && fab.y > viewport.height - 120.0;
 
-        if let Some(prog) = &self.core.progress {
+        if let Some(prog) = self.core.visible_progress(now) {
             let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0.0, 1.0);
             let pct = (ratio * 100.0).round() as u32;
             let mut card = col()
@@ -2471,9 +2474,11 @@ impl Remote {
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if let Some(r) = &mut s.remote {
                     let now = Instant::now();
-                    for op in r.core.on_file_drop(&paths.0) {
-                        r.request(op, now, cx);
-                    }
+                    let uploads = r.core.on_file_drop(&paths.0, now);
+                    let files = r.files.clone();
+                    cx.spawn(async move |_, _| queue_uploads(files, uploads).await)
+                        .detach();
+                    r.schedule_wake(now, cx);
                     cx.notify();
                 }
             }));
@@ -2602,6 +2607,15 @@ impl Remote {
     }
 }
 
+/// Queues every file, waiting for room when there are more files than the queue holds.
+async fn queue_uploads(files: mpsc::Sender<Transfer>, uploads: Vec<Transfer>) {
+    for upload in uploads {
+        if files.send(upload).await.is_err() {
+            break;
+        }
+    }
+}
+
 fn key_code(key: &str) -> Option<String> {
     if key.len() == 1 {
         let ch = key.as_bytes()[0];
@@ -2668,7 +2682,8 @@ mod tests {
         BAR_HEIGHT, EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress,
         MENU_EST_HEIGHT,
         MENU_WIDTH, PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport,
-        decode_health_color, format_bytes, format_mbps, key_code, rtt_health_color, wheel_steps,
+        decode_health_color, format_bytes, format_mbps, key_code, queue_uploads, rtt_health_color,
+        wheel_steps,
     };
     use crate::{surface::CanvasArea, theme::PALETTE};
     use gpui::point;
@@ -2734,9 +2749,33 @@ mod tests {
         assert!(core.on_file_drag_hover());
         assert!(core.direct_surface_placement(vp, now).is_none());
         let expected = PathBuf::from("/tmp/report.pdf");
-        let uploads = core.on_file_drop(std::slice::from_ref(&expected));
+        let uploads = core.on_file_drop(std::slice::from_ref(&expected), now);
         assert!(matches!(uploads.as_slice(), [Transfer::Upload(p)] if p == &expected));
         assert!(core.direct_surface_placement(vp, now).is_some());
+    }
+
+    #[tokio::test]
+    async fn every_dropped_file_is_queued_when_the_queue_is_shorter_than_the_drop() {
+        let (files, mut queue) = tokio::sync::mpsc::channel(32);
+        let paths: Vec<PathBuf> = (0..40).map(|n| format!("/tmp/{n}.dat").into()).collect();
+        let now = Instant::now();
+        let mut core = SessionCore::new("Studio Linux");
+        assert!(core.on_file_drop(&paths, now).is_empty());
+        assert_eq!(
+            core.active_toast(now),
+            Some(("会话尚未建立，文件未发送", true))
+        );
+
+        core.on_ready(false);
+        tokio::spawn(queue_uploads(files, core.on_file_drop(&paths, now)));
+        let mut queued = Vec::new();
+        while let Some(op) = queue.recv().await {
+            let Transfer::Upload(path) = op else {
+                panic!("expected an upload");
+            };
+            queued.push(path);
+        }
+        assert_eq!(queued, paths);
     }
 
     #[test]
@@ -2782,6 +2821,24 @@ mod tests {
         assert!(core.tick(deadline));
         assert_eq!(core.active_toast(deadline), None);
         assert!(core.direct_surface_placement(win, deadline).is_some());
+    }
+
+    #[test]
+    fn a_failed_transfer_stays_readable_while_the_next_file_is_already_moving() {
+        let t0 = Instant::now();
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        core.on_transfer_progress("a.pdf".into(), 5, 10, true, t0);
+        assert_eq!(core.visible_progress(t0).unwrap().name, "a.pdf");
+
+        core.on_transfer_error("无法读取 a.pdf".into(), t0);
+        core.on_transfer_progress("b.pdf".into(), 1, 10, true, t0);
+        assert_eq!(core.active_toast(t0), Some(("无法读取 a.pdf", true)));
+        assert!(core.visible_progress(t0).is_none());
+
+        let later = t0 + Duration::from_secs(4);
+        core.tick(later);
+        assert_eq!(core.visible_progress(later).unwrap().name, "b.pdf");
     }
 
     #[test]
