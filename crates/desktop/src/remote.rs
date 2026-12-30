@@ -70,6 +70,14 @@ impl From<Modifiers> for KeyModifiers {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum KeyPress {
+    Disconnect,
+    Handled,
+    Paste,
+    Remote(Vec<Input>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PointerButton {
     Left,
@@ -197,6 +205,8 @@ pub(crate) struct SessionCore {
     overlay: SessionOverlay,
     drag_active: bool,
     items: Vec<FileInfo>,
+    /// The key whose press was handled here. Its repeats stay local until it is released.
+    local_key: Option<String>,
 }
 
 impl SessionCore {
@@ -229,6 +239,7 @@ impl SessionCore {
             overlay: SessionOverlay::None,
             drag_active: false,
             items: Vec::new(),
+            local_key: None,
         }
     }
 
@@ -755,6 +766,7 @@ impl SessionCore {
         self.remote_copy = false;
         self.held = 0;
         self.modifiers = KeyModifiers::default();
+        self.local_key = None;
         self.ready.then_some(Input::Reset)
     }
 
@@ -802,6 +814,52 @@ impl SessionCore {
             out.push(Input::Key { code, down });
         }
         out
+    }
+
+    /// Decides what a key press does while a session is open. Session shortcuts and `Esc` on an
+    /// open menu stay local; everything else becomes remote input.
+    pub(crate) fn press_key(&mut self, key: &str, mods: KeyModifiers, held: bool) -> KeyPress {
+        if mods.control
+            && ((mods.alt && key == "escape") || (mods.shift && !mods.alt && key == "f12"))
+        {
+            return KeyPress::Disconnect;
+        }
+        // X11 does not mark repeats: there a second press without a release is one.
+        if self.is_local_key(key) {
+            return KeyPress::Handled;
+        }
+        let chord = mods.control && mods.shift && !mods.alt;
+        let handled = if held {
+            false
+        } else if chord && key.eq_ignore_ascii_case("m") {
+            self.toggle_perf_bar();
+            true
+        } else if chord && key.eq_ignore_ascii_case("o") {
+            self.toggle_menu();
+            true
+        } else {
+            key == "escape" && self.dismiss_step()
+        };
+        if handled {
+            self.local_key = Some(key.to_owned());
+            return KeyPress::Handled;
+        }
+        match self.is_local_paste(key, mods) {
+            true if held => KeyPress::Handled,
+            true => KeyPress::Paste,
+            false => KeyPress::Remote(self.key_event(key, mods, true)),
+        }
+    }
+
+    fn is_local_key(&self, key: &str) -> bool {
+        self.local_key
+            .as_deref()
+            .is_some_and(|k| k.eq_ignore_ascii_case(key))
+    }
+
+    pub(crate) fn release_key(&mut self, key: &str, mods: KeyModifiers) -> Vec<Input> {
+        self.local_key = None;
+        self.key_event(key, mods, false)
     }
 
     pub(crate) fn begin_clipboard_push(
@@ -1012,6 +1070,25 @@ impl Desk {
         }
     }
 
+    pub fn session_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        let k = &e.keystroke;
+        match remote.core.press_key(&k.key, k.modifiers.into(), e.is_held) {
+            KeyPress::Remote(events) => {
+                for ev in events {
+                    remote.send(ev);
+                }
+                return;
+            }
+            KeyPress::Disconnect => self.disconnect(w, cx),
+            KeyPress::Paste => self.push_clipboard(true, cx),
+            KeyPress::Handled => w.prevent_default(),
+        }
+        cx.notify();
+    }
+
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut r) = self.remote.take() {
             self.surface.hide();
@@ -1155,16 +1232,8 @@ impl Remote {
         true
     }
 
-    pub fn local_paste(&self, k: &Keystroke) -> bool {
-        self.core.is_local_paste(&k.key, k.modifiers.into())
-    }
-
-    pub fn dismiss_step(&mut self) -> bool {
-        self.core.dismiss_step()
-    }
-
-    pub fn key(&mut self, k: &Keystroke, down: bool) {
-        for ev in self.core.key_event(&k.key, k.modifiers.into(), down) {
+    pub fn key_up(&mut self, k: &Keystroke) {
+        for ev in self.core.release_key(&k.key, k.modifiers.into()) {
             self.send(ev);
         }
     }
@@ -2596,7 +2665,8 @@ fn wheel_steps(remainder: &mut f32, delta: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::{
-        BAR_HEIGHT, EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, MENU_EST_HEIGHT,
+        BAR_HEIGHT, EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress,
+        MENU_EST_HEIGHT,
         MENU_WIDTH, PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport,
         decode_health_color, format_bytes, format_mbps, key_code, rtt_health_color, wheel_steps,
     };
@@ -2954,6 +3024,68 @@ mod tests {
         assert!(!core.is_local_paste("v", ctrl));
         let _ = core.reset_inputs();
         assert!(core.is_local_paste("v", ctrl));
+    }
+
+    #[test]
+    fn holding_a_key_the_session_menu_handled_does_not_repeat_into_the_remote() {
+        let plain = KeyModifiers::default();
+        let chord = KeyModifiers {
+            control: true,
+            shift: true,
+            ..plain
+        };
+        let mut core = SessionCore::new("Studio Linux");
+        core.on_ready(false);
+        core.toggle_popover(SessionPopover::Keys);
+
+        // X11 repeats arrive as fresh presses, Wayland repeats are marked as held.
+        assert!(matches!(
+            core.press_key("escape", plain, false),
+            KeyPress::Handled
+        ));
+        assert_eq!(core.overlay(), SessionOverlay::Menu { popover: None });
+        for held in [false, true, false, true] {
+            assert!(matches!(
+                core.press_key("escape", plain, held),
+                KeyPress::Handled
+            ));
+        }
+        assert_eq!(core.overlay(), SessionOverlay::Menu { popover: None });
+        core.release_key("escape", plain);
+
+        assert!(matches!(
+            core.press_key("escape", plain, false),
+            KeyPress::Handled
+        ));
+        assert_eq!(core.overlay(), SessionOverlay::None);
+        core.release_key("escape", plain);
+        let KeyPress::Remote(sent) = core.press_key("escape", plain, false) else {
+            panic!("a new press with no menu open belongs to the remote");
+        };
+        assert!(matches!(sent.as_slice(), [Input::Key { code, down: true }] if code == "Escape"));
+        let released = core.release_key("escape", plain);
+        assert!(
+            matches!(released.as_slice(), [Input::Key { code, down: false }] if code == "Escape")
+        );
+
+        assert!(matches!(
+            core.press_key("m", chord, false),
+            KeyPress::Handled
+        ));
+        assert!(matches!(
+            core.press_key("m", chord, true),
+            KeyPress::Handled
+        ));
+        assert!(matches!(
+            core.press_key("m", chord, false),
+            KeyPress::Handled
+        ));
+        assert!(core.is_perf_bar_visible());
+
+        // Losing focus hides the release, so the next press counts as new.
+        core.reset_inputs();
+        core.press_key("m", chord, false);
+        assert!(!core.is_perf_bar_visible());
     }
 
     #[test]

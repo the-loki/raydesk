@@ -362,41 +362,8 @@ impl Desk {
 
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        if let Some(remote) = &mut self.remote {
-            if k.modifiers.control
-                && ((k.modifiers.alt && k.key == "escape")
-                    || (k.modifiers.shift && !k.modifiers.alt && k.key == "f12"))
-            {
-                self.disconnect(w, cx);
-            } else if !e.is_held
-                && k.modifiers.control
-                && k.modifiers.shift
-                && !k.modifiers.alt
-                && k.key.eq_ignore_ascii_case("m")
-            {
-                remote.core.toggle_perf_bar();
-                w.prevent_default();
-                cx.notify();
-            } else if !e.is_held
-                && k.modifiers.control
-                && k.modifiers.shift
-                && !k.modifiers.alt
-                && k.key.eq_ignore_ascii_case("o")
-            {
-                remote.core.toggle_menu();
-                w.prevent_default();
-                cx.notify();
-            } else if k.key == "escape" && remote.dismiss_step() {
-                cx.notify();
-            } else if remote.local_paste(k) {
-                if !e.is_held {
-                    self.push_clipboard(true, cx);
-                    cx.notify()
-                }
-            } else {
-                remote.key(k, true);
-            }
-            return;
+        if self.remote.is_some() {
+            return self.session_key(e, w, cx);
         }
         if self.view_sharing {
             if !e.is_held {
@@ -799,7 +766,7 @@ impl Render for Desk {
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, _| {
                 if let Some(r) = &mut s.remote {
-                    r.key(&e.keystroke, false)
+                    r.key_up(&e.keystroke)
                 }
             }))
             .on_modifiers_changed(cx.listener(|s, e: &ModifiersChangedEvent, _, _| {
