@@ -1,6 +1,6 @@
 用浏览器或桌面应用远程操作 Windows 和 Linux 电脑。使用方法见[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md)，自建服务见[部署指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/deploy.md)。
 
-## 0.2.0 的变化
+## 0.1.1 的变化
 
 - `raydesk-host` 并入 `raydesk`。主控、共享本机和终端命令由同一个程序提供，是否共享是程序里的开关。
 - 程序平时留在系统托盘，需要主控或改设置时才打开窗口。
