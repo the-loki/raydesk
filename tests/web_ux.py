@@ -269,6 +269,24 @@ def verify_session_fab_menu_perf_and_toast(page, work):
     expect(perf_bar).to_be_visible()
     close_session_menu(page)
 
+    # A shortcut pressed while the menu has focus must not swallow the release of that key later on.
+    x11 = display.Display()
+    try:
+        m_held = lambda: x11.query_keymap()[58 // 8] & (1 << 58 % 8)
+        open_session_menu(page)
+        page.locator("#perf-switch").focus()
+        page.keyboard.press("Control+Shift+M")
+        expect(perf_bar).to_be_hidden()
+        page.keyboard.press("Control+Shift+M")
+        expect(perf_bar).to_be_visible()
+        page.locator("#screen").click()
+        page.keyboard.down("m")
+        wait_for(m_held, timeout=4)
+        page.keyboard.up("m")
+        wait_for(lambda: not m_held(), timeout=4)
+    finally:
+        x11.close()
+
     # Real X11 Special Keys delivered from on-demand Keys popover!
     page.locator("#screen").click()
     pixel(page, 1)

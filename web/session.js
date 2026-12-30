@@ -696,6 +696,8 @@ export function connect(device, finish, notice) {
         if (e.target === video) return
         handleSessionShortcut(e)
     })
+    // The release may land on whichever element has focus by then.
+    on(document, 'keyup', e => suppressedKeys.delete(e.code))
 
     on(video, 'contextmenu', e => e.preventDefault())
     for (const name of ['pointerdown', 'pointermove', 'pointerup']) {
