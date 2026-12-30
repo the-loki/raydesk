@@ -24,7 +24,7 @@ use tokio::{
         mpsc::{self, error::TrySendError},
         watch,
     },
-    time::{Instant, interval, timeout, timeout_at},
+    time::{Instant, interval, sleep_until, timeout, timeout_at},
 };
 
 pub const NATIVE_MAGIC: u8 = 0xD2;
@@ -33,68 +33,13 @@ pub const NATIVE_OP_REG_ACK: u8 = 0x02;
 pub const NATIVE_OP_FORWARD: u8 = 0x03;
 pub const NATIVE_OP_KEEPALIVE: u8 = 0x04;
 
-const REALM: &str = "raydesk";
-const MAGIC_COOKIE: u32 = 0x2112_A442;
-const FINGERPRINT_XOR: u32 = 0x5354_554E;
-
-const BINDING_REQUEST: u16 = 0x0001;
-const BINDING_SUCCESS: u16 = 0x0101;
-const ALLOCATE_REQUEST: u16 = 0x0003;
-const ALLOCATE_SUCCESS: u16 = 0x0103;
-const ALLOCATE_ERROR: u16 = 0x0113;
-const REFRESH_REQUEST: u16 = 0x0004;
-const REFRESH_SUCCESS: u16 = 0x0104;
-const REFRESH_ERROR: u16 = 0x0114;
-const CREATE_PERM_REQUEST: u16 = 0x0008;
-const CREATE_PERM_SUCCESS: u16 = 0x0108;
-const CREATE_PERM_ERROR: u16 = 0x0118;
-const CHANNEL_BIND_REQUEST: u16 = 0x0009;
-const CHANNEL_BIND_SUCCESS: u16 = 0x0109;
-const CHANNEL_BIND_ERROR: u16 = 0x0119;
-const SEND_INDICATION: u16 = 0x0016;
-const DATA_INDICATION: u16 = 0x0017;
-
-const ATTR_USERNAME: u16 = 0x0006;
-const ATTR_MESSAGE_INTEGRITY: u16 = 0x0008;
-const ATTR_ERROR_CODE: u16 = 0x0009;
-const ATTR_UNKNOWN_ATTRIBUTES: u16 = 0x000A;
-const ATTR_CHANNEL_NUMBER: u16 = 0x000C;
-const ATTR_LIFETIME: u16 = 0x000D;
-const ATTR_XOR_PEER_ADDRESS: u16 = 0x0012;
-const ATTR_DATA: u16 = 0x0013;
-const ATTR_REALM: u16 = 0x0014;
-const ATTR_NONCE: u16 = 0x0015;
-const ATTR_XOR_RELAYED_ADDRESS: u16 = 0x0016;
-const ATTR_REQUESTED_ADDRESS_FAMILY: u16 = 0x0017;
-const ATTR_EVEN_PORT: u16 = 0x0018;
-const ATTR_REQUESTED_TRANSPORT: u16 = 0x0019;
-const ATTR_DONT_FRAGMENT: u16 = 0x001A;
-const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
-const ATTR_RESERVATION_TOKEN: u16 = 0x0022;
-const ATTR_PRIORITY: u16 = 0x0024;
-const ATTR_USE_CANDIDATE: u16 = 0x0025;
-const ATTR_FINGERPRINT: u16 = 0x8028;
-
-const HANDSHAKE_TTL_SECS: i64 = 30;
-const NONCE_TTL_SECS: u64 = 300;
-const MAX_ALLOC_LIFETIME_SECS: u32 = 600;
-const PERMISSION_TTL_SECS: i64 = 300;
-const CHANNEL_TTL_SECS: i64 = 600;
-const VPORT_START: u16 = 49152;
-const VPORT_END: u16 = 65535;
-const MAX_TOTAL_ALLOCATIONS: usize = 256;
-const MAX_TCP_CONNS: usize = 256;
-const TCP_OUTBOUND_CAP: usize = 256;
-/// From accept until Allocate or Register succeeds, whatever the client sends in between.
-const TCP_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
-/// For the rest of a packet once an authenticated client has started it.
-const TCP_BODY_TIMEOUT: Duration = Duration::from_secs(10);
-/// Lets connections close when accepting fails because no file descriptor is free.
-const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
-const MAX_TCP_MSG_LEN: usize = 16_384;
+/// The longest frame body the relay carries.
 const MAX_NATIVE_BODY_LEN: usize = 1320;
-const UDP_SOCKET_BUFFER: usize = 4 * 1024 * 1024;
-const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
+/// How long a new session's credentials can be used for the first time.
+const HANDSHAKE_TTL_SECS: i64 = 30;
+
+type SessionId = [u8; 16];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelayRole {
@@ -110,10 +55,6 @@ impl RelayRole {
         }
     }
 
-    fn index(self) -> usize {
-        self as usize
-    }
-
     fn from_byte(raw: u8) -> Option<Self> {
         match raw {
             0 => Some(Self::Host),
@@ -123,15 +64,121 @@ impl RelayRole {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum TransportKind {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum Transport {
+    #[default]
     Udp = 0,
     Tcp = 1,
 }
 
-impl TransportKind {
-    fn index(self) -> usize {
-        self as usize
+/// Where a client's packets come from and where packets for it go.
+#[derive(Clone)]
+enum Endpoint {
+    Udp(SocketAddr),
+    /// A TCP connection and its bounded outbound queue.
+    Tcp(SocketAddr, mpsc::Sender<Bytes>),
+}
+
+impl Endpoint {
+    fn addr(&self) -> SocketAddr {
+        match self {
+            Self::Udp(addr) | Self::Tcp(addr, _) => *addr,
+        }
+    }
+
+    fn transport(&self) -> Transport {
+        match self {
+            Self::Udp(_) => Transport::Udp,
+            Self::Tcp(..) => Transport::Tcp,
+        }
+    }
+}
+
+struct Delivery {
+    to: Endpoint,
+    packet: Bytes,
+}
+
+/// What to do about one received packet.
+#[derive(Default)]
+struct Outcome {
+    reply: Option<Bytes>,
+    forward: Option<Delivery>,
+    /// Present once the sender has joined a session. Turns true when that session is revoked.
+    revoked: Option<watch::Receiver<bool>>,
+}
+
+/// Sessions, credentials and routes. Driven by whole packets and the clock, without any socket.
+struct Relay {
+    clock: Arc<dyn Clock>,
+    turn: Mutex<TurnTable>,
+    native: Mutex<NativeTable>,
+}
+
+impl Relay {
+    fn new(clock: Arc<dyn Clock>, relayed_ip: Ipv4Addr) -> Self {
+        Self {
+            clock,
+            turn: Mutex::new(TurnTable::new(relayed_ip)),
+            native: Mutex::new(NativeTable::default()),
+        }
+    }
+
+    /// Handles one whole packet. Its first byte tells the protocols on the shared port apart.
+    fn handle(&self, packet: &[u8], from: &Endpoint) -> Outcome {
+        let now = self.clock.unix_seconds();
+        let &[kind, second, len_hi, len_lo, ref body @ ..] = packet else {
+            return Outcome::default();
+        };
+        let len = usize::from(u16::from_be_bytes([len_hi, len_lo]));
+        match kind {
+            0x00..=0x03 => {
+                let Some(request) = parse_stun(packet) else {
+                    return Outcome::default();
+                };
+                if request.msg_type == BINDING_REQUEST {
+                    let mut reply = request.success();
+                    reply.xor_addr(ATTR_XOR_MAPPED_ADDRESS, from.addr());
+                    return Outcome {
+                        reply: Some(reply.finish(None)),
+                        ..Default::default()
+                    };
+                }
+                self.turn.lock().unwrap().handle(&request, from, now)
+            }
+            0x40..=0x7F => {
+                let channel = u16::from_be_bytes([kind, second]);
+                let forward = body.get(..len).and_then(|payload| {
+                    let turn = self.turn.lock().unwrap();
+                    turn.channel_data(channel, payload, from, now)
+                });
+                Outcome {
+                    forward,
+                    ..Default::default()
+                }
+            }
+            NATIVE_MAGIC if len <= MAX_NATIVE_BODY_LEN && len == body.len() => {
+                let mut native = self.native.lock().unwrap();
+                native.handle(second, body, from, now)
+            }
+            _ => Outcome::default(),
+        }
+    }
+
+    /// Forgets what a closed TCP connection had joined.
+    fn disconnect(&self, peer: SocketAddr) {
+        self.turn.lock().unwrap().disconnect(peer);
+        self.native.lock().unwrap().disconnect(peer);
+    }
+
+    fn revoke(&self, session_id: SessionId) {
+        self.turn.lock().unwrap().revoke(session_id);
+        self.native.lock().unwrap().revoke(session_id);
+    }
+
+    fn sweep(&self) {
+        let now = self.clock.unix_seconds();
+        self.turn.lock().unwrap().sweep(now);
     }
 }
 
@@ -154,24 +201,15 @@ pub struct NativeTicket {
     pub viewer_token: [u8; 32],
 }
 
-enum SessionKind {
-    Turn,
-    Native,
-}
-
+/// Keeps one session's credentials, allocations and connections alive until it is dropped.
 pub struct RelaySessionGuard {
-    state: Arc<RelayState>,
-    session_id: [u8; 16],
-    kind: SessionKind,
+    relay: Arc<Relay>,
+    session_id: SessionId,
 }
 
 impl Drop for RelaySessionGuard {
     fn drop(&mut self) {
-        let mut inner = self.state.inner.lock().unwrap();
-        match self.kind {
-            SessionKind::Turn => inner.revoke_turn_session(self.session_id),
-            SessionKind::Native => inner.revoke_native_session(self.session_id),
-        }
+        self.relay.revoke(self.session_id);
     }
 }
 
@@ -185,217 +223,10 @@ impl Drop for ShutdownOnDrop {
 
 #[derive(Clone)]
 pub struct RelayHub {
-    state: Arc<RelayState>,
-    _shutdown: Arc<ShutdownOnDrop>,
-}
-
-struct RelayState {
+    relay: Arc<Relay>,
     bound_addr: SocketAddr,
-    public_host: String,
-    relayed_ip: Ipv4Addr,
-    clock: Arc<dyn Clock>,
-    nonce_key: [u8; 32],
-    udp: Arc<UdpSocket>,
-    tcp_limit: Arc<Semaphore>,
-    inner: Mutex<HubInner>,
-}
-
-struct HubInner {
-    next_vport: u16,
-    turn_sessions: HashMap<[u8; 16], TurnSession>,
-    turn_users: HashMap<String, ([u8; 16], RelayRole)>,
-    turn_clients: HashMap<(TransportKind, SocketAddr), ([u8; 16], RelayRole)>,
-    relayed_index: HashMap<u16, ([u8; 16], RelayRole, TransportKind)>,
-    native_sessions: HashMap<[u8; 16], NativeSession>,
-    native_tcp_peers: HashMap<SocketAddr, ([u8; 16], RelayRole)>,
-}
-
-#[derive(Default)]
-struct NativeEndpoint {
-    udp: Option<SocketAddr>,
-    tcp: Option<(SocketAddr, mpsc::Sender<Bytes>)>,
-    active: Option<TransportKind>,
-    last_seen: i64,
-}
-
-impl NativeEndpoint {
-    fn matches(&self, transport: TransportKind, addr: SocketAddr) -> bool {
-        match transport {
-            TransportKind::Udp => self.udp == Some(addr),
-            TransportKind::Tcp => self.tcp.as_ref().is_some_and(|(a, _)| *a == addr),
-        }
-    }
-
-    fn delivery(&self, packet: Bytes) -> Option<RelayDelivery> {
-        let try_udp = || {
-            self.udp.map(|to| RelayDelivery::Udp {
-                to,
-                packet: packet.clone(),
-            })
-        };
-        let try_tcp = || {
-            self.tcp.as_ref().map(|(_, tx)| RelayDelivery::Tcp {
-                tx: tx.clone(),
-                packet: packet.clone(),
-            })
-        };
-        match self.active {
-            Some(TransportKind::Tcp) => try_tcp().or_else(try_udp),
-            Some(TransportKind::Udp) | None => try_udp().or_else(try_tcp),
-        }
-    }
-}
-
-struct NativeSession {
-    tokens: [[u8; 32]; 2],
-    ticket_expires_at: i64,
-    peers: [NativeEndpoint; 2],
-    revoked: watch::Sender<bool>,
-}
-
-struct TurnUserState {
-    username: String,
-    ha1: [u8; 16],
-}
-
-struct TurnSession {
-    creds: [TurnUserState; 2],
-    ticket_expires_at: i64,
-    allocs: [[Option<TurnAlloc>; 2]; 2],
-    revoked: watch::Sender<bool>,
-}
-
-struct TurnAlloc {
-    client_addr: SocketAddr,
-    tx_id: [u8; 12],
-    vport: u16,
-    relayed_addr: SocketAddrV4,
-    lifetime: u32,
-    expires_at: i64,
-    permissions: HashMap<Ipv4Addr, i64>,
-    channels_by_num: HashMap<u16, (SocketAddrV4, i64)>,
-    channels_by_peer: HashMap<SocketAddrV4, (u16, i64)>,
-    tcp_tx: Option<mpsc::Sender<Bytes>>,
-}
-
-impl TurnAlloc {
-    fn has_permission(&self, ip: Ipv4Addr, now: i64) -> bool {
-        self.permissions.get(&ip).is_some_and(|exp| now <= *exp)
-    }
-
-    fn channel_for_peer(&self, peer: SocketAddrV4, now: i64) -> Option<u16> {
-        self.channels_by_peer
-            .get(&peer)
-            .filter(|(_, exp)| now <= *exp)
-            .map(|(ch, _)| *ch)
-    }
-
-    fn peer_for_channel(&self, channel: u16, now: i64) -> Option<SocketAddrV4> {
-        self.channels_by_num
-            .get(&channel)
-            .filter(|(_, exp)| now <= *exp)
-            .map(|(peer, _)| *peer)
-    }
-
-    fn prune_expired(&mut self, now: i64) {
-        self.permissions.retain(|_, exp| now <= *exp);
-        self.channels_by_num.retain(|_, (_, exp)| now <= *exp);
-        self.channels_by_peer.retain(|_, (_, exp)| now <= *exp);
-    }
-}
-
-impl HubInner {
-    fn new() -> Self {
-        Self {
-            next_vport: VPORT_START,
-            turn_sessions: HashMap::new(),
-            turn_users: HashMap::new(),
-            turn_clients: HashMap::new(),
-            relayed_index: HashMap::new(),
-            native_sessions: HashMap::new(),
-            native_tcp_peers: HashMap::new(),
-        }
-    }
-
-    fn allocate_vport(&mut self) -> Option<u16> {
-        let range = usize::from(VPORT_END - VPORT_START) + 1;
-        for _ in 0..range {
-            let port = self.next_vport;
-            self.next_vport = if port == VPORT_END {
-                VPORT_START
-            } else {
-                port + 1
-            };
-            if !self.relayed_index.contains_key(&port) {
-                return Some(port);
-            }
-        }
-        None
-    }
-
-    fn remove_turn_alloc(
-        &mut self,
-        session_id: [u8; 16],
-        role: RelayRole,
-        transport: TransportKind,
-    ) {
-        if let Some(session) = self.turn_sessions.get_mut(&session_id)
-            && let Some(alloc) = session.allocs[role.index()][transport.index()].take()
-        {
-            self.turn_clients.remove(&(transport, alloc.client_addr));
-            self.relayed_index.remove(&alloc.vport);
-        }
-    }
-
-    fn revoke_turn_session(&mut self, session_id: [u8; 16]) {
-        if let Some(mut session) = self.turn_sessions.remove(&session_id) {
-            for user in &session.creds {
-                self.turn_users.remove(&user.username);
-            }
-            for role in [RelayRole::Host, RelayRole::Viewer] {
-                for transport in [TransportKind::Udp, TransportKind::Tcp] {
-                    if let Some(alloc) = session.allocs[role.index()][transport.index()].take() {
-                        self.turn_clients.remove(&(transport, alloc.client_addr));
-                        self.relayed_index.remove(&alloc.vport);
-                    }
-                }
-            }
-            let _ = session.revoked.send(true);
-        }
-    }
-
-    fn revoke_native_session(&mut self, session_id: [u8; 16]) {
-        if let Some(mut session) = self.native_sessions.remove(&session_id) {
-            for peer in &mut session.peers {
-                if let Some((addr, _)) = peer.tcp.take() {
-                    self.native_tcp_peers.remove(&addr);
-                }
-                peer.udp = None;
-                peer.active = None;
-            }
-            let _ = session.revoked.send(true);
-        }
-    }
-
-    fn sweep_expired(&mut self, now: i64) {
-        let mut expired = Vec::new();
-        for (&session_id, session) in &mut self.turn_sessions {
-            for role in [RelayRole::Host, RelayRole::Viewer] {
-                for transport in [TransportKind::Udp, TransportKind::Tcp] {
-                    if let Some(alloc) = &mut session.allocs[role.index()][transport.index()] {
-                        if now > alloc.expires_at {
-                            expired.push((session_id, role, transport));
-                        } else {
-                            alloc.prune_expired(now);
-                        }
-                    }
-                }
-            }
-        }
-        for (session_id, role, transport) in expired {
-            self.remove_turn_alloc(session_id, role, transport);
-        }
-    }
+    public_addr: Arc<str>,
+    _shutdown: Arc<ShutdownOnDrop>,
 }
 
 pub fn validate_public_ip(host: &str) -> Result<()> {
@@ -431,49 +262,6 @@ fn resolve_relayed_ip(public_ip: Option<&str>, bound: SocketAddr) -> Result<Ipv4
     }
 }
 
-fn bind_tcp_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-    let sock = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
-    sock.set_reuse_address(true)?;
-    sock.set_nonblocking(true)?;
-    sock.bind(&addr.into())?;
-    sock.listen(128)?;
-    Ok(sock.into())
-}
-
-fn bind_udp_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
-    let sock = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
-    sock.set_nonblocking(true)?;
-    // Best-effort buffer sizing; container rmem_max/wmem_max may clamp lower.
-    let _ = sock.set_recv_buffer_size(UDP_SOCKET_BUFFER);
-    let _ = sock.set_send_buffer_size(UDP_SOCKET_BUFFER);
-    sock.bind(&addr.into())?;
-    Ok(sock.into())
-}
-
-fn bind_dual(addr: SocketAddr) -> Result<(std::net::TcpListener, std::net::UdpSocket)> {
-    if addr.port() != 0 {
-        let tcp = bind_tcp_socket(addr)?;
-        let udp = bind_udp_socket(addr)?;
-        return Ok((tcp, udp));
-    }
-    let mut last_err = None;
-    for _ in 0..16 {
-        let tcp = bind_tcp_socket(addr)?;
-        let bound = tcp.local_addr()?;
-        match bind_udp_socket(bound) {
-            Ok(udp) => return Ok((tcp, udp)),
-            Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
-                last_err = Some(err);
-                continue;
-            }
-            Err(err) => return Err(err.into()),
-        }
-    }
-    Err(last_err
-        .map(anyhow::Error::from)
-        .unwrap_or_else(|| anyhow::anyhow!("failed to bind shared UDP+TCP relay port")))
-}
-
 impl RelayHub {
     pub fn start(
         listen: SocketAddr,
@@ -483,60 +271,32 @@ impl RelayHub {
         if let Some(host) = public_ip {
             validate_public_ip(host)?;
         }
-        let (tcp_std, udp_std) = bind_dual(listen)?;
-        let bound_addr = tcp_std.local_addr()?;
+        let (tcp, udp) = bind_dual(listen)?;
+        let bound_addr = tcp.local_addr()?;
         let public_host = match public_ip {
             Some(host) => host.to_owned(),
             None if !bound_addr.ip().is_unspecified() => bound_addr.ip().to_string(),
             None => Ipv4Addr::LOCALHOST.to_string(),
         };
-        let relayed_ip = resolve_relayed_ip(public_ip, bound_addr)?;
-        let tcp = TcpListener::from_std(tcp_std)?;
-        let udp = Arc::new(UdpSocket::from_std(udp_std)?);
-
-        let mut nonce_key = [0u8; 32];
-        OsRng.fill_bytes(&mut nonce_key);
-
-        let state = Arc::new(RelayState {
-            bound_addr,
-            public_host,
-            relayed_ip,
+        let relay = Arc::new(Relay::new(
             clock,
-            nonce_key,
-            udp: Arc::clone(&udp),
-            tcp_limit: Arc::new(Semaphore::new(MAX_TCP_CONNS)),
-            inner: Mutex::new(HubInner::new()),
-        });
-
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        tokio::spawn(udp_loop(Arc::clone(&state), udp, shutdown_rx.clone()));
-        tokio::spawn(tcp_accept_loop(
-            Arc::clone(&state),
-            tcp,
-            shutdown_rx.clone(),
+            resolve_relayed_ip(public_ip, bound_addr)?,
         ));
-        tokio::spawn(sweep_loop(Arc::clone(&state), shutdown_rx));
-
+        let shutdown = spawn_loops(&relay, tcp, udp)?;
         Ok(Self {
-            state,
-            _shutdown: Arc::new(ShutdownOnDrop(shutdown_tx)),
+            relay,
+            bound_addr,
+            public_addr: format!("{public_host}:{}", bound_addr.port()).into(),
+            _shutdown: Arc::new(ShutdownOnDrop(shutdown)),
         })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
-        self.state.bound_addr
+        self.bound_addr
     }
 
     pub fn public_addr(&self) -> String {
-        format!(
-            "{}:{}",
-            self.state.public_host,
-            self.state.bound_addr.port()
-        )
-    }
-
-    pub fn relayed_ip(&self) -> Ipv4Addr {
-        self.state.relayed_ip
+        self.public_addr.to_string()
     }
 
     pub fn ice_servers(&self, cred: &TurnCredential, relay_only: bool) -> Vec<IceServer> {
@@ -561,1434 +321,93 @@ impl RelayHub {
     }
 
     pub fn open_webrtc_session(&self) -> WebRtcTicket {
-        let mut session_id = [0u8; 16];
-        OsRng.fill_bytes(&mut session_id);
-        let host = random_turn_cred();
-        let viewer = random_turn_cred();
-        let now = self.state.now();
-        let (revoked, _) = watch::channel(false);
-        let session = TurnSession {
-            creds: [
-                TurnUserState {
-                    username: host.username.clone(),
-                    ha1: compute_ha1(&host.username, &host.password),
-                },
-                TurnUserState {
-                    username: viewer.username.clone(),
-                    ha1: compute_ha1(&viewer.username, &viewer.password),
-                },
-            ],
-            ticket_expires_at: now + HANDSHAKE_TTL_SECS,
-            allocs: [[None, None], [None, None]],
-            revoked,
-        };
-        let mut inner = self.state.inner.lock().unwrap();
-        inner
-            .turn_users
-            .insert(host.username.clone(), (session_id, RelayRole::Host));
-        inner
-            .turn_users
-            .insert(viewer.username.clone(), (session_id, RelayRole::Viewer));
-        inner.turn_sessions.insert(session_id, session);
+        let now = self.relay.clock.unix_seconds();
+        let (session_id, host, viewer) = self.relay.turn.lock().unwrap().open(now);
         WebRtcTicket {
-            guard: RelaySessionGuard {
-                state: Arc::clone(&self.state),
-                session_id,
-                kind: SessionKind::Turn,
-            },
+            guard: self.guard(session_id),
             host,
             viewer,
         }
     }
 
     pub fn open_native_session(&self) -> NativeTicket {
-        let mut session_id = [0u8; 16];
-        let mut host_token = [0u8; 32];
-        let mut viewer_token = [0u8; 32];
-        OsRng.fill_bytes(&mut session_id);
-        OsRng.fill_bytes(&mut host_token);
-        OsRng.fill_bytes(&mut viewer_token);
-        let now = self.state.now();
-        let (revoked, _) = watch::channel(false);
-        let session = NativeSession {
-            tokens: [host_token, viewer_token],
-            ticket_expires_at: now + HANDSHAKE_TTL_SECS,
-            peers: [NativeEndpoint::default(), NativeEndpoint::default()],
-            revoked,
-        };
-        self.state
-            .inner
-            .lock()
-            .unwrap()
-            .native_sessions
-            .insert(session_id, session);
+        let now = self.relay.clock.unix_seconds();
+        let (session_id, host_token, viewer_token) = self.relay.native.lock().unwrap().open(now);
         NativeTicket {
-            guard: RelaySessionGuard {
-                state: Arc::clone(&self.state),
-                session_id,
-                kind: SessionKind::Native,
-            },
+            guard: self.guard(session_id),
             session_id,
             host_token,
             viewer_token,
         }
     }
 
+    fn guard(&self, session_id: SessionId) -> RelaySessionGuard {
+        RelaySessionGuard {
+            relay: Arc::clone(&self.relay),
+            session_id,
+        }
+    }
+
     pub fn allocation_count(&self) -> usize {
-        self.state.inner.lock().unwrap().turn_clients.len()
+        self.relay.turn.lock().unwrap().allocation_count()
     }
 
     pub fn session_count(&self) -> usize {
-        let inner = self.state.inner.lock().unwrap();
-        inner.turn_sessions.len() + inner.native_sessions.len()
+        let turn = self.relay.turn.lock().unwrap().session_count();
+        turn + self.relay.native.lock().unwrap().session_count()
     }
 }
 
-fn random_turn_cred() -> TurnCredential {
-    let mut user = [0u8; 16];
-    let mut pass = [0u8; 24];
-    OsRng.fill_bytes(&mut user);
-    OsRng.fill_bytes(&mut pass);
-    TurnCredential {
-        username: URL_SAFE_NO_PAD.encode(user),
-        password: URL_SAFE_NO_PAD.encode(pass),
-    }
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
 }
 
-fn compute_ha1(username: &str, password: &str) -> [u8; 16] {
-    Md5::digest(format!("{username}:{REALM}:{password}")).into()
-}
+const MAGIC_COOKIE: u32 = 0x2112_A442;
+const FINGERPRINT_XOR: u32 = 0x5354_554E;
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
+const BINDING_REQUEST: u16 = 0x0001;
+const ALLOCATE_REQUEST: u16 = 0x0003;
+const REFRESH_REQUEST: u16 = 0x0004;
+const CREATE_PERM_REQUEST: u16 = 0x0008;
+const CHANNEL_BIND_REQUEST: u16 = 0x0009;
+const SEND_INDICATION: u16 = 0x0016;
+const DATA_INDICATION: u16 = 0x0017;
+/// Added to a request's type to answer it.
+const SUCCESS_CLASS: u16 = 0x0100;
+const ERROR_CLASS: u16 = 0x0110;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NonceStatus {
-    Valid,
-    Stale,
-    Invalid,
-}
-
-enum RelayDelivery {
-    Udp {
-        to: SocketAddr,
-        packet: Bytes,
-    },
-    Tcp {
-        tx: mpsc::Sender<Bytes>,
-        packet: Bytes,
-    },
-}
-
-struct StunOutcome {
-    reply: Option<Bytes>,
-    forward: Option<RelayDelivery>,
-    revoked: Option<watch::Receiver<bool>>,
-}
-
-impl StunOutcome {
-    fn none() -> Self {
-        Self {
-            reply: None,
-            forward: None,
-            revoked: None,
-        }
-    }
-
-    fn reply(packet: Bytes) -> Self {
-        Self {
-            reply: Some(packet),
-            forward: None,
-            revoked: None,
-        }
-    }
-}
-
-impl RelayState {
-    fn now(&self) -> i64 {
-        self.clock.unix_seconds()
-    }
-
-    fn now_u64(&self) -> u64 {
-        self.clock.unix_seconds().max(0) as u64
-    }
-
-    fn make_nonce(&self, now_secs: u64, ip: IpAddr) -> String {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.nonce_key).unwrap();
-        mac.update(&now_secs.to_be_bytes());
-        match ip {
-            IpAddr::V4(v4) => {
-                mac.update(&[4]);
-                mac.update(&v4.octets());
-            }
-            IpAddr::V6(v6) => {
-                mac.update(&[6]);
-                mac.update(&v6.octets());
-            }
-        }
-        let tag = mac.finalize().into_bytes();
-        let mut raw = [0u8; 20];
-        raw[..8].copy_from_slice(&now_secs.to_be_bytes());
-        raw[8..20].copy_from_slice(&tag[..12]);
-        URL_SAFE_NO_PAD.encode(raw)
-    }
-
-    fn verify_nonce(&self, nonce: &str, ip: IpAddr, now_secs: u64) -> NonceStatus {
-        let Ok(raw) = URL_SAFE_NO_PAD.decode(nonce) else {
-            return NonceStatus::Invalid;
-        };
-        if raw.len() != 20 {
-            return NonceStatus::Invalid;
-        }
-        let ts = u64::from_be_bytes(raw[..8].try_into().unwrap());
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.nonce_key).unwrap();
-        mac.update(&ts.to_be_bytes());
-        match ip {
-            IpAddr::V4(v4) => {
-                mac.update(&[4]);
-                mac.update(&v4.octets());
-            }
-            IpAddr::V6(v6) => {
-                mac.update(&[6]);
-                mac.update(&v6.octets());
-            }
-        }
-        let tag = mac.finalize().into_bytes();
-        if !ct_eq(&tag[..12], &raw[8..20]) {
-            return NonceStatus::Invalid;
-        }
-        if ts > now_secs.saturating_add(60) || now_secs.saturating_sub(ts) > NONCE_TTL_SECS {
-            return NonceStatus::Stale;
-        }
-        NonceStatus::Valid
-    }
-
-    fn handle_stun_packet(
-        &self,
-        raw: &[u8],
-        client_addr: SocketAddr,
-        transport: TransportKind,
-        tcp_tx: Option<&mpsc::Sender<Bytes>>,
-    ) -> StunOutcome {
-        let Some(pkt) = parse_stun(raw) else {
-            return StunOutcome::none();
-        };
-        match pkt.msg_type {
-            BINDING_REQUEST => {
-                let mut b = StunBuilder::new(BINDING_SUCCESS, pkt.tx_id);
-                b.xor_addr(ATTR_XOR_MAPPED_ADDRESS, client_addr, &pkt.tx_id);
-                StunOutcome::reply(b.finish(None))
-            }
-            ALLOCATE_REQUEST => self.handle_allocate(raw, &pkt, client_addr, transport, tcp_tx),
-            REFRESH_REQUEST => self.handle_refresh(raw, &pkt, client_addr, transport),
-            CREATE_PERM_REQUEST => self.handle_create_permission(raw, &pkt, client_addr, transport),
-            CHANNEL_BIND_REQUEST => self.handle_channel_bind(raw, &pkt, client_addr, transport),
-            SEND_INDICATION => self.handle_send_indication(&pkt, client_addr, transport),
-            _ => StunOutcome::none(),
-        }
-    }
-
-    fn authenticate_request(
-        &self,
-        inner: &HubInner,
-        raw: &[u8],
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        error_type: u16,
-    ) -> std::result::Result<([u8; 16], RelayRole, [u8; 16]), Bytes> {
-        let now_u64 = self.now_u64();
-        let challenge = |code: u16, reason: &str| {
-            let mut b = StunBuilder::new(error_type, pkt.tx_id);
-            b.error_code(code, reason);
-            b.attr(ATTR_REALM, REALM.as_bytes());
-            let nonce = self.make_nonce(now_u64, client_addr.ip());
-            b.attr(ATTR_NONCE, nonce.as_bytes());
-            b.finish(None)
-        };
-
-        let (Some(mi_offset), Some(mi_tag)) = (pkt.mi_offset, pkt.mi_tag) else {
-            return Err(challenge(401, "Unauthorized"));
-        };
-        let (Some(username), Some(realm), Some(nonce)) = (pkt.username, pkt.realm, pkt.nonce)
-        else {
-            let mut b = StunBuilder::new(error_type, pkt.tx_id);
-            b.error_code(400, "Bad Request");
-            return Err(b.finish(None));
-        };
-        if realm != REALM {
-            return Err(challenge(401, "Unauthorized"));
-        }
-        match self.verify_nonce(nonce, client_addr.ip(), now_u64) {
-            NonceStatus::Invalid => return Err(challenge(401, "Unauthorized")),
-            NonceStatus::Stale => return Err(challenge(438, "Stale Nonce")),
-            NonceStatus::Valid => {}
-        }
-        let Some(&(session_id, role)) = inner.turn_users.get(username) else {
-            return Err(challenge(401, "Unauthorized"));
-        };
-        let Some(session) = inner.turn_sessions.get(&session_id) else {
-            return Err(challenge(401, "Unauthorized"));
-        };
-        let ha1 = session.creds[role.index()].ha1;
-        if !verify_message_integrity(raw, mi_offset, &mi_tag, &ha1) {
-            return Err(challenge(401, "Unauthorized"));
-        }
-        Ok((session_id, role, ha1))
-    }
-
-    fn handle_allocate(
-        &self,
-        raw: &[u8],
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-        tcp_tx: Option<&mpsc::Sender<Bytes>>,
-    ) -> StunOutcome {
-        let now = self.now();
-        let mut inner = self.inner.lock().unwrap();
-        let (session_id, role, ha1) =
-            match self.authenticate_request(&inner, raw, pkt, client_addr, ALLOCATE_ERROR) {
-                Ok(v) => v,
-                Err(resp) => return StunOutcome::reply(resp),
-            };
-
-        if !pkt.unknown_required.is_empty() {
-            let mut b = StunBuilder::new(ALLOCATE_ERROR, pkt.tx_id);
-            b.error_code(420, "Unknown Attribute");
-            let mut unk = Vec::with_capacity(pkt.unknown_required.len() * 2);
-            for attr in &pkt.unknown_required {
-                unk.extend_from_slice(&attr.to_be_bytes());
-            }
-            b.attr(ATTR_UNKNOWN_ATTRIBUTES, &unk);
-            return StunOutcome::reply(b.finish(Some(&ha1)));
-        }
-
-        // Retransmit idempotency / existing 5-tuple check.
-        if let Some(&(existing_sid, existing_role)) =
-            inner.turn_clients.get(&(transport, client_addr))
-        {
-            if existing_sid == session_id
-                && existing_role == role
-                && let Some(session) = inner.turn_sessions.get(&session_id)
-                && let Some(alloc) = &session.allocs[role.index()][transport.index()]
-                && alloc.tx_id == pkt.tx_id
-            {
-                let mut b = StunBuilder::new(ALLOCATE_SUCCESS, pkt.tx_id);
-                b.xor_addr(
-                    ATTR_XOR_RELAYED_ADDRESS,
-                    SocketAddr::V4(alloc.relayed_addr),
-                    &pkt.tx_id,
-                );
-                b.attr(ATTR_LIFETIME, &alloc.lifetime.to_be_bytes());
-                b.xor_addr(ATTR_XOR_MAPPED_ADDRESS, client_addr, &pkt.tx_id);
-                return StunOutcome {
-                    reply: Some(b.finish(Some(&ha1))),
-                    forward: None,
-                    revoked: Some(session.revoked.subscribe()),
-                };
-            }
-            return StunOutcome::reply(signed_error(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-
-        if pkt.unsupported_even_port {
-            return StunOutcome::reply(signed_error(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                508,
-                "Insufficient Capacity",
-                &ha1,
-            ));
-        }
-
-        match pkt.requested_transport {
-            None => {
-                return StunOutcome::reply(signed_error(
-                    ALLOCATE_ERROR,
-                    pkt.tx_id,
-                    400,
-                    "Bad Request",
-                    &ha1,
-                ));
-            }
-            Some(17) => {}
-            Some(_) => {
-                return StunOutcome::reply(signed_error(
-                    ALLOCATE_ERROR,
-                    pkt.tx_id,
-                    442,
-                    "Unsupported Transport Protocol",
-                    &ha1,
-                ));
-            }
-        }
-
-        if let Some(fam) = pkt.requested_addr_family
-            && fam != 0x01
-        {
-            return StunOutcome::reply(signed_error(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                440,
-                "Address Family not Supported",
-                &ha1,
-            ));
-        }
-
-        let Some(session) = inner.turn_sessions.get(&session_id) else {
-            return StunOutcome::reply(self.unauthorized(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                client_addr.ip(),
-            ));
-        };
-        if now > session.ticket_expires_at {
-            return StunOutcome::reply(self.unauthorized(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                client_addr.ip(),
-            ));
-        }
-        if session.allocs[role.index()][transport.index()].is_some()
-            || inner.turn_clients.len() >= MAX_TOTAL_ALLOCATIONS
-        {
-            return StunOutcome::reply(signed_error(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                486,
-                "Allocation Quota Reached",
-                &ha1,
-            ));
-        }
-
-        let Some(vport) = inner.allocate_vport() else {
-            return StunOutcome::reply(signed_error(
-                ALLOCATE_ERROR,
-                pkt.tx_id,
-                508,
-                "Insufficient Capacity",
-                &ha1,
-            ));
-        };
-        let lifetime = pkt
-            .lifetime
-            .filter(|&v| v > 0)
-            .unwrap_or(MAX_ALLOC_LIFETIME_SECS)
-            .min(MAX_ALLOC_LIFETIME_SECS);
-        let relayed_addr = SocketAddrV4::new(self.relayed_ip, vport);
-        let alloc = TurnAlloc {
-            client_addr,
-            tx_id: pkt.tx_id,
-            vport,
-            relayed_addr,
-            lifetime,
-            expires_at: now + i64::from(lifetime),
-            permissions: HashMap::new(),
-            channels_by_num: HashMap::new(),
-            channels_by_peer: HashMap::new(),
-            tcp_tx: tcp_tx.cloned(),
-        };
-        let session = inner.turn_sessions.get_mut(&session_id).unwrap();
-        let revoked_rx = session.revoked.subscribe();
-        session.allocs[role.index()][transport.index()] = Some(alloc);
-        inner
-            .turn_clients
-            .insert((transport, client_addr), (session_id, role));
-        inner
-            .relayed_index
-            .insert(vport, (session_id, role, transport));
-
-        let mut b = StunBuilder::new(ALLOCATE_SUCCESS, pkt.tx_id);
-        b.xor_addr(
-            ATTR_XOR_RELAYED_ADDRESS,
-            SocketAddr::V4(relayed_addr),
-            &pkt.tx_id,
-        );
-        b.attr(ATTR_LIFETIME, &lifetime.to_be_bytes());
-        b.xor_addr(ATTR_XOR_MAPPED_ADDRESS, client_addr, &pkt.tx_id);
-        StunOutcome {
-            reply: Some(b.finish(Some(&ha1))),
-            forward: None,
-            revoked: Some(revoked_rx),
-        }
-    }
-
-    fn handle_refresh(
-        &self,
-        raw: &[u8],
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-    ) -> StunOutcome {
-        let now = self.now();
-        let mut inner = self.inner.lock().unwrap();
-        let (session_id, role, ha1) =
-            match self.authenticate_request(&inner, raw, pkt, client_addr, REFRESH_ERROR) {
-                Ok(v) => v,
-                Err(resp) => return StunOutcome::reply(resp),
-            };
-        if inner.turn_clients.get(&(transport, client_addr)) != Some(&(session_id, role)) {
-            return StunOutcome::reply(signed_error(
-                REFRESH_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-        let requested = pkt.lifetime.unwrap_or(MAX_ALLOC_LIFETIME_SECS);
-        if requested == 0 {
-            inner.remove_turn_alloc(session_id, role, transport);
-            let mut b = StunBuilder::new(REFRESH_SUCCESS, pkt.tx_id);
-            b.attr(ATTR_LIFETIME, &0u32.to_be_bytes());
-            return StunOutcome::reply(b.finish(Some(&ha1)));
-        }
-        let lifetime = requested.min(MAX_ALLOC_LIFETIME_SECS);
-        if let Some(session) = inner.turn_sessions.get_mut(&session_id)
-            && let Some(alloc) = &mut session.allocs[role.index()][transport.index()]
-        {
-            if now > alloc.expires_at {
-                inner.remove_turn_alloc(session_id, role, transport);
-                return StunOutcome::reply(signed_error(
-                    REFRESH_ERROR,
-                    pkt.tx_id,
-                    437,
-                    "Allocation Mismatch",
-                    &ha1,
-                ));
-            }
-            alloc.lifetime = lifetime;
-            alloc.expires_at = now + i64::from(lifetime);
-            let mut b = StunBuilder::new(REFRESH_SUCCESS, pkt.tx_id);
-            b.attr(ATTR_LIFETIME, &lifetime.to_be_bytes());
-            return StunOutcome::reply(b.finish(Some(&ha1)));
-        }
-        StunOutcome::reply(signed_error(
-            REFRESH_ERROR,
-            pkt.tx_id,
-            437,
-            "Allocation Mismatch",
-            &ha1,
-        ))
-    }
-
-    fn handle_create_permission(
-        &self,
-        raw: &[u8],
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-    ) -> StunOutcome {
-        let now = self.now();
-        let mut inner = self.inner.lock().unwrap();
-        let (session_id, role, ha1) =
-            match self.authenticate_request(&inner, raw, pkt, client_addr, CREATE_PERM_ERROR) {
-                Ok(v) => v,
-                Err(resp) => return StunOutcome::reply(resp),
-            };
-        if inner.turn_clients.get(&(transport, client_addr)) != Some(&(session_id, role)) {
-            return StunOutcome::reply(signed_error(
-                CREATE_PERM_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-        if pkt.peer_addrs.is_empty() {
-            return StunOutcome::reply(signed_error(
-                CREATE_PERM_ERROR,
-                pkt.tx_id,
-                400,
-                "Bad Request",
-                &ha1,
-            ));
-        }
-        let Some(session) = inner.turn_sessions.get_mut(&session_id) else {
-            return StunOutcome::reply(signed_error(
-                CREATE_PERM_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        };
-        if session.allocs[role.index()][transport.index()]
-            .as_ref()
-            .is_none_or(|a| now > a.expires_at)
-        {
-            inner.remove_turn_alloc(session_id, role, transport);
-            return StunOutcome::reply(signed_error(
-                CREATE_PERM_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-
-        // Strict session-pair check: every requested peer must match an active opposite-role
-        // virtual relayed address inside the exact same session.
-        let opp_idx = role.opposite().index();
-        let opp_addrs: Vec<SocketAddrV4> = session.allocs[opp_idx]
-            .iter()
-            .flatten()
-            .filter(|a| now <= a.expires_at)
-            .map(|a| a.relayed_addr)
-            .collect();
-
-        let mut allowed_ips = Vec::with_capacity(pkt.peer_addrs.len());
-        for &peer in &pkt.peer_addrs {
-            let SocketAddr::V4(v4) = peer else {
-                return StunOutcome::reply(signed_error(
-                    CREATE_PERM_ERROR,
-                    pkt.tx_id,
-                    403,
-                    "Forbidden",
-                    &ha1,
-                ));
-            };
-            let matched = opp_addrs
-                .iter()
-                .any(|opp| opp.ip() == v4.ip() && (v4.port() == 0 || opp.port() == v4.port()));
-            if !matched {
-                return StunOutcome::reply(signed_error(
-                    CREATE_PERM_ERROR,
-                    pkt.tx_id,
-                    403,
-                    "Forbidden",
-                    &ha1,
-                ));
-            }
-            allowed_ips.push(*v4.ip());
-        }
-
-        let alloc = session.allocs[role.index()][transport.index()]
-            .as_mut()
-            .unwrap();
-        for ip in allowed_ips {
-            alloc.permissions.insert(ip, now + PERMISSION_TTL_SECS);
-        }
-        let b = StunBuilder::new(CREATE_PERM_SUCCESS, pkt.tx_id);
-        StunOutcome::reply(b.finish(Some(&ha1)))
-    }
-
-    fn handle_channel_bind(
-        &self,
-        raw: &[u8],
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-    ) -> StunOutcome {
-        let now = self.now();
-        let mut inner = self.inner.lock().unwrap();
-        let (session_id, role, ha1) =
-            match self.authenticate_request(&inner, raw, pkt, client_addr, CHANNEL_BIND_ERROR) {
-                Ok(v) => v,
-                Err(resp) => return StunOutcome::reply(resp),
-            };
-        if inner.turn_clients.get(&(transport, client_addr)) != Some(&(session_id, role)) {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-        let Some(channel) = pkt
-            .channel_number
-            .filter(|&c| (0x4000..=0x7FFF).contains(&c))
-        else {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                400,
-                "Bad Request",
-                &ha1,
-            ));
-        };
-        let Some(&peer) = pkt.peer_addrs.first() else {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                400,
-                "Bad Request",
-                &ha1,
-            ));
-        };
-        let SocketAddr::V4(v4) = peer else {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                403,
-                "Forbidden",
-                &ha1,
-            ));
-        };
-        let Some(session) = inner.turn_sessions.get_mut(&session_id) else {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        };
-        if session.allocs[role.index()][transport.index()]
-            .as_ref()
-            .is_none_or(|a| now > a.expires_at)
-        {
-            inner.remove_turn_alloc(session_id, role, transport);
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                437,
-                "Allocation Mismatch",
-                &ha1,
-            ));
-        }
-
-        let opp_idx = role.opposite().index();
-        let matches_peer = session.allocs[opp_idx]
-            .iter()
-            .flatten()
-            .any(|opp| now <= opp.expires_at && opp.relayed_addr == v4);
-        if !matches_peer {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                403,
-                "Forbidden",
-                &ha1,
-            ));
-        }
-
-        let alloc = session.allocs[role.index()][transport.index()]
-            .as_mut()
-            .unwrap();
-        alloc.prune_expired(now);
-        if alloc
-            .channels_by_num
-            .get(&channel)
-            .is_some_and(|(bound, _)| *bound != v4)
-            || alloc
-                .channels_by_peer
-                .get(&v4)
-                .is_some_and(|(bound_ch, _)| *bound_ch != channel)
-        {
-            return StunOutcome::reply(signed_error(
-                CHANNEL_BIND_ERROR,
-                pkt.tx_id,
-                400,
-                "Bad Request",
-                &ha1,
-            ));
-        }
-        alloc
-            .channels_by_num
-            .insert(channel, (v4, now + CHANNEL_TTL_SECS));
-        alloc
-            .channels_by_peer
-            .insert(v4, (channel, now + CHANNEL_TTL_SECS));
-        alloc
-            .permissions
-            .insert(*v4.ip(), now + PERMISSION_TTL_SECS);
-        let b = StunBuilder::new(CHANNEL_BIND_SUCCESS, pkt.tx_id);
-        StunOutcome::reply(b.finish(Some(&ha1)))
-    }
-
-    fn handle_send_indication(
-        &self,
-        pkt: &ParsedStun<'_>,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-    ) -> StunOutcome {
-        let Some(&SocketAddr::V4(target)) = pkt.peer_addrs.first() else {
-            return StunOutcome::none();
-        };
-        let Some(payload) = pkt.data else {
-            return StunOutcome::none();
-        };
-        let delivery = self.forward_turn_payload(client_addr, transport, target, payload, None);
-        StunOutcome {
-            reply: None,
-            forward: delivery,
-            revoked: None,
-        }
-    }
-
-    fn handle_channel_data(
-        &self,
-        channel: u16,
-        payload: &[u8],
-        client_addr: SocketAddr,
-        transport: TransportKind,
-    ) -> Option<RelayDelivery> {
-        self.forward_turn_payload(
-            client_addr,
-            transport,
-            SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
-            payload,
-            Some(channel),
-        )
-    }
-
-    fn forward_turn_payload(
-        &self,
-        client_addr: SocketAddr,
-        transport: TransportKind,
-        explicit_target: SocketAddrV4,
-        payload: &[u8],
-        via_channel: Option<u16>,
-    ) -> Option<RelayDelivery> {
-        let now = self.now();
-        let inner = self.inner.lock().unwrap();
-        let &(session_id, role) = inner.turn_clients.get(&(transport, client_addr))?;
-        let session = inner.turn_sessions.get(&session_id)?;
-        let sender = session.allocs[role.index()][transport.index()].as_ref()?;
-        if now > sender.expires_at {
-            return None;
-        }
-        let target = match via_channel {
-            Some(ch) => sender.peer_for_channel(ch, now)?,
-            None => {
-                if !sender.has_permission(*explicit_target.ip(), now) {
-                    return None;
-                }
-                explicit_target
-            }
-        };
-        let &(dst_sid, dst_role, dst_transport) = inner.relayed_index.get(&target.port())?;
-        if dst_sid != session_id || dst_role != role.opposite() {
-            return None;
-        }
-        let receiver = session.allocs[dst_role.index()][dst_transport.index()].as_ref()?;
-        if now > receiver.expires_at || receiver.relayed_addr != target {
-            return None;
-        }
-        if !receiver.has_permission(*sender.relayed_addr.ip(), now) {
-            return None;
-        }
-
-        let packet = if let Some(ch) = receiver.channel_for_peer(sender.relayed_addr, now) {
-            encode_channel_data(ch, payload, dst_transport == TransportKind::Tcp)
-        } else {
-            encode_data_indication(sender.relayed_addr, payload)
-        };
-
-        match dst_transport {
-            TransportKind::Udp => Some(RelayDelivery::Udp {
-                to: receiver.client_addr,
-                packet,
-            }),
-            TransportKind::Tcp => Some(RelayDelivery::Tcp {
-                tx: receiver.tcp_tx.clone()?,
-                packet,
-            }),
-        }
-    }
-
-    fn unauthorized(&self, error_type: u16, tx_id: [u8; 12], ip: IpAddr) -> Bytes {
-        let mut b = StunBuilder::new(error_type, tx_id);
-        b.error_code(401, "Unauthorized");
-        b.attr(ATTR_REALM, REALM.as_bytes());
-        let nonce = self.make_nonce(self.now_u64(), ip);
-        b.attr(ATTR_NONCE, nonce.as_bytes());
-        b.finish(None)
-    }
-
-    fn cleanup_tcp_peer(&self, peer_addr: SocketAddr) {
-        let mut inner = self.inner.lock().unwrap();
-        if let Some((session_id, role)) = inner
-            .turn_clients
-            .get(&(TransportKind::Tcp, peer_addr))
-            .copied()
-        {
-            inner.remove_turn_alloc(session_id, role, TransportKind::Tcp);
-        }
-        if let Some((session_id, role)) = inner.native_tcp_peers.remove(&peer_addr)
-            && let Some(session) = inner.native_sessions.get_mut(&session_id)
-        {
-            let ep = &mut session.peers[role.index()];
-            if ep.tcp.as_ref().is_some_and(|(a, _)| *a == peer_addr) {
-                ep.tcp = None;
-                ep.active = ep.udp.map(|_| TransportKind::Udp);
-            }
-        }
-    }
-
-    fn handle_native_frame(
-        &self,
-        opcode: u8,
-        body: &[u8],
-        client_addr: SocketAddr,
-        transport: TransportKind,
-        tcp_tx: Option<&mpsc::Sender<Bytes>>,
-    ) -> StunOutcome {
-        let now = self.now();
-        match opcode {
-            NATIVE_OP_REGISTER => {
-                if body.len() != 49 {
-                    return StunOutcome::none();
-                }
-                let session_id: [u8; 16] = body[..16].try_into().unwrap();
-                let Some(role) = RelayRole::from_byte(body[16]) else {
-                    return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                };
-                let token = &body[17..49];
-                let mut inner = self.inner.lock().unwrap();
-                let Some(session) = inner.native_sessions.get_mut(&session_id) else {
-                    return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                };
-                if !ct_eq(&session.tokens[role.index()], token) {
-                    return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                }
-                let ep = &mut session.peers[role.index()];
-                match transport {
-                    TransportKind::Udp => {
-                        if ep.udp == Some(client_addr) {
-                            ep.last_seen = now;
-                            ep.active = Some(TransportKind::Udp);
-                            return StunOutcome::reply(encode_native_reg_ack(&session_id, 0));
-                        }
-                        if ep.udp.is_some()
-                            || now > session.ticket_expires_at
-                            || ep
-                                .tcp
-                                .as_ref()
-                                .is_some_and(|(addr, _)| addr.ip() != client_addr.ip())
-                        {
-                            return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                        }
-                        ep.udp = Some(client_addr);
-                        ep.active = Some(TransportKind::Udp);
-                        ep.last_seen = now;
-                        StunOutcome::reply(encode_native_reg_ack(&session_id, 0))
-                    }
-                    TransportKind::Tcp => {
-                        let Some(tx) = tcp_tx else {
-                            return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                        };
-                        if ep.tcp.as_ref().is_some_and(|(a, _)| *a == client_addr) {
-                            ep.last_seen = now;
-                            ep.active = Some(TransportKind::Tcp);
-                            return StunOutcome {
-                                reply: Some(encode_native_reg_ack(&session_id, 0)),
-                                forward: None,
-                                revoked: Some(session.revoked.subscribe()),
-                            };
-                        }
-                        if ep.tcp.is_some()
-                            || now > session.ticket_expires_at
-                            || ep.udp.is_some_and(|addr| addr.ip() != client_addr.ip())
-                        {
-                            return StunOutcome::reply(encode_native_reg_ack(&session_id, 1));
-                        }
-                        let revoked = session.revoked.subscribe();
-                        ep.tcp = Some((client_addr, tx.clone()));
-                        ep.active = Some(TransportKind::Tcp);
-                        ep.last_seen = now;
-                        inner
-                            .native_tcp_peers
-                            .insert(client_addr, (session_id, role));
-                        StunOutcome {
-                            reply: Some(encode_native_reg_ack(&session_id, 0)),
-                            forward: None,
-                            revoked: Some(revoked),
-                        }
-                    }
-                }
-            }
-            NATIVE_OP_FORWARD => {
-                if !(18..=MAX_NATIVE_BODY_LEN).contains(&body.len()) {
-                    return StunOutcome::none();
-                }
-                let session_id: [u8; 16] = body[..16].try_into().unwrap();
-                let Some(role) = RelayRole::from_byte(body[16]) else {
-                    return StunOutcome::none();
-                };
-                let mut inner = self.inner.lock().unwrap();
-                let Some(session) = inner.native_sessions.get_mut(&session_id) else {
-                    return StunOutcome::none();
-                };
-                if !session.peers[role.index()].matches(transport, client_addr) {
-                    return StunOutcome::none();
-                }
-                session.peers[role.index()].last_seen = now;
-                session.peers[role.index()].active = Some(transport);
-                let frame = encode_native_frame(NATIVE_OP_FORWARD, body);
-                let forward = session.peers[role.opposite().index()].delivery(frame);
-                StunOutcome {
-                    reply: None,
-                    forward,
-                    revoked: None,
-                }
-            }
-            NATIVE_OP_KEEPALIVE => {
-                if body.len() != 17 {
-                    return StunOutcome::none();
-                }
-                let session_id: [u8; 16] = body[..16].try_into().unwrap();
-                let Some(role) = RelayRole::from_byte(body[16]) else {
-                    return StunOutcome::none();
-                };
-                let mut inner = self.inner.lock().unwrap();
-                let Some(session) = inner.native_sessions.get_mut(&session_id) else {
-                    return StunOutcome::none();
-                };
-                if !session.peers[role.index()].matches(transport, client_addr) {
-                    return StunOutcome::none();
-                }
-                session.peers[role.index()].last_seen = now;
-                session.peers[role.index()].active = Some(transport);
-                StunOutcome::reply(encode_native_frame(NATIVE_OP_KEEPALIVE, body))
-            }
-            _ => StunOutcome::none(),
-        }
-    }
-}
-
-fn encode_native_frame(opcode: u8, body: &[u8]) -> Bytes {
-    let mut buf = BytesMut::with_capacity(4 + body.len());
-    buf.put_u8(NATIVE_MAGIC);
-    buf.put_u8(opcode);
-    buf.put_u16(body.len() as u16);
-    buf.put_slice(body);
-    buf.freeze()
-}
-
-fn encode_native_reg_ack(session_id: &[u8; 16], status: u8) -> Bytes {
-    let mut body = [0u8; 17];
-    body[..16].copy_from_slice(session_id);
-    body[16] = status;
-    encode_native_frame(NATIVE_OP_REG_ACK, &body)
-}
-
-async fn deliver(udp: &UdpSocket, item: RelayDelivery) {
-    match item {
-        RelayDelivery::Udp { to, packet } => {
-            let _ = udp.send_to(&packet, to).await;
-        }
-        RelayDelivery::Tcp { tx, packet } => {
-            let _ = tx.try_send(packet);
-        }
-    }
-}
-
-async fn udp_loop(
-    state: Arc<RelayState>,
-    udp: Arc<UdpSocket>,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    let mut buf = [0u8; 4096];
-    loop {
-        let recv = tokio::select! {
-            _ = wait_true(&mut shutdown) => return,
-            res = udp.recv_from(&mut buf) => res,
-        };
-        let Ok((n, peer)) = recv else {
-            continue;
-        };
-        if n < 4 {
-            continue;
-        }
-        let packet = &buf[..n];
-        match packet[0] {
-            0x00..=0x03 => {
-                let outcome = state.handle_stun_packet(packet, peer, TransportKind::Udp, None);
-                if let Some(reply) = outcome.reply {
-                    let _ = udp.send_to(&reply, peer).await;
-                }
-                if let Some(fwd) = outcome.forward {
-                    deliver(&udp, fwd).await;
-                }
-            }
-            0x40..=0x7F => {
-                let channel = u16::from_be_bytes([packet[0], packet[1]]);
-                let data_len = u16::from_be_bytes([packet[2], packet[3]]) as usize;
-                if 4 + data_len <= n
-                    && let Some(fwd) = state.handle_channel_data(
-                        channel,
-                        &packet[4..4 + data_len],
-                        peer,
-                        TransportKind::Udp,
-                    )
-                {
-                    deliver(&udp, fwd).await;
-                }
-            }
-            NATIVE_MAGIC => {
-                let opcode = packet[1];
-                let body_len = u16::from_be_bytes([packet[2], packet[3]]) as usize;
-                if body_len <= MAX_NATIVE_BODY_LEN && 4 + body_len == n {
-                    let outcome = state.handle_native_frame(
-                        opcode,
-                        &packet[4..n],
-                        peer,
-                        TransportKind::Udp,
-                        None,
-                    );
-                    if let Some(reply) = outcome.reply {
-                        let _ = udp.send_to(&reply, peer).await;
-                    }
-                    if let Some(fwd) = outcome.forward {
-                        deliver(&udp, fwd).await;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-async fn tcp_accept_loop(
-    state: Arc<RelayState>,
-    listener: TcpListener,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    loop {
-        let (stream, peer) = tokio::select! {
-            _ = wait_true(&mut shutdown) => return,
-            accepted = next_connection(|| listener.accept()) => accepted,
-        };
-        let Ok(permit) = state.tcp_limit.clone().try_acquire_owned() else {
-            continue;
-        };
-        let authenticate_by = Instant::now() + TCP_AUTH_TIMEOUT;
-        let _ = stream.set_nodelay(true);
-        let (reader, writer) = stream.into_split();
-        let state = Arc::clone(&state);
-        let shutdown = shutdown.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            handle_tcp_conn(state, reader, writer, peer, authenticate_by, shutdown).await;
-        });
-    }
-}
-
-async fn next_connection<T, F>(accept: impl Fn() -> F) -> T
-where
-    F: Future<Output = io::Result<T>>,
-{
-    loop {
-        if let Ok(connection) = accept().await {
-            return connection;
-        }
-        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
-    }
-}
-
-async fn handle_tcp_conn(
-    state: Arc<RelayState>,
-    mut reader: impl AsyncRead + Unpin,
-    mut writer: impl AsyncWrite + Unpin + Send + 'static,
-    peer: SocketAddr,
-    authenticate_by: Instant,
-    mut shutdown: watch::Receiver<bool>,
-) {
-    let (out_tx, mut out_rx) = mpsc::channel::<Bytes>(TCP_OUTBOUND_CAP);
-
-    let mut write_shutdown = shutdown.clone();
-    let mut writer_task = tokio::spawn(async move {
-        loop {
-            let item = tokio::select! {
-                _ = wait_true(&mut write_shutdown) => break,
-                msg = out_rx.recv() => msg,
-            };
-            let Some(bytes) = item else { break };
-            if writer.write_all(&bytes).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    let mut head = [0u8; 4];
-    let first = tokio::select! {
-        _ = wait_true(&mut shutdown) => Err(()),
-        res = timeout_at(authenticate_by, reader.read_exact(&mut head)) => {
-            match res {
-                Ok(Ok(_)) => Ok(()),
-                _ => Err(()),
-            }
-        }
-    };
-
-    let flush = if first.is_ok() {
-        match head[0] {
-            0x00..=0x03 => {
-                handle_tcp_turn(
-                    state.as_ref(),
-                    &mut reader,
-                    &out_tx,
-                    peer,
-                    head,
-                    authenticate_by,
-                    &mut shutdown,
-                )
-                .await
-            }
-            NATIVE_MAGIC => {
-                handle_tcp_native(
-                    state.as_ref(),
-                    &mut reader,
-                    &out_tx,
-                    peer,
-                    head,
-                    authenticate_by,
-                    &mut shutdown,
-                )
-                .await
-            }
-            _ => false,
-        }
-    } else {
-        false
-    };
-
-    state.cleanup_tcp_peer(peer);
-    drop(out_tx);
-    if flush {
-        let _ = timeout(Duration::from_secs(1), &mut writer_task).await;
-    }
-    writer_task.abort();
-}
-
-/// Queues a reply, dropping it when the client reads too slowly. False once the writer is gone.
-fn queue_reply(out_tx: &mpsc::Sender<Bytes>, reply: Bytes) -> bool {
-    !matches!(out_tx.try_send(reply), Err(TrySendError::Closed(_)))
-}
-
-async fn handle_tcp_native(
-    state: &RelayState,
-    reader: &mut (impl AsyncRead + Unpin),
-    out_tx: &mpsc::Sender<Bytes>,
-    peer: SocketAddr,
-    initial_head: [u8; 4],
-    authenticate_by: Instant,
-    shutdown: &mut watch::Receiver<bool>,
-) -> bool {
-    if initial_head[1] != NATIVE_OP_REGISTER {
-        return false;
-    }
-    let init_len = u16::from_be_bytes([initial_head[2], initial_head[3]]) as usize;
-    if init_len != 49 {
-        return false;
-    }
-    let mut body = vec![0u8; 49];
-    let ok = tokio::select! {
-        _ = wait_true(shutdown) => false,
-        res = timeout_at(authenticate_by, reader.read_exact(&mut body)) => matches!(res, Ok(Ok(_))),
-    };
-    if !ok {
-        return false;
-    }
-    let outcome = state.handle_native_frame(
-        NATIVE_OP_REGISTER,
-        &body,
-        peer,
-        TransportKind::Tcp,
-        Some(out_tx),
-    );
-    if let Some(reply) = outcome.reply
-        && !queue_reply(out_tx, reply)
-    {
-        return false;
-    }
-    let Some(mut revoked) = outcome.revoked else {
-        return true;
-    };
-
-    let mut head = [0u8; 4];
-    loop {
-        let read_res = tokio::select! {
-            _ = wait_true(shutdown) => return false,
-            _ = wait_true(&mut revoked) => return false,
-            res = reader.read_exact(&mut head) => res,
-        };
-        if read_res.is_err() || head[0] != NATIVE_MAGIC {
-            return true;
-        }
-        let opcode = head[1];
-        let body_len = u16::from_be_bytes([head[2], head[3]]) as usize;
-        if body_len > MAX_NATIVE_BODY_LEN {
-            return false;
-        }
-        body.resize(body_len, 0);
-        let body_res = tokio::select! {
-            _ = wait_true(shutdown) => return false,
-            _ = wait_true(&mut revoked) => return false,
-            res = timeout(TCP_BODY_TIMEOUT, reader.read_exact(&mut body)) => res,
-        };
-        if !matches!(body_res, Ok(Ok(_))) {
-            return false;
-        }
-        let outcome =
-            state.handle_native_frame(opcode, &body, peer, TransportKind::Tcp, Some(out_tx));
-        if let Some(reply) = outcome.reply
-            && !queue_reply(out_tx, reply)
-        {
-            return false;
-        }
-        if let Some(fwd) = outcome.forward {
-            deliver(&state.udp, fwd).await;
-        }
-    }
-}
-
-async fn handle_tcp_turn(
-    state: &RelayState,
-    reader: &mut (impl AsyncRead + Unpin),
-    out_tx: &mpsc::Sender<Bytes>,
-    peer: SocketAddr,
-    initial_head: [u8; 4],
-    authenticate_by: Instant,
-    shutdown: &mut watch::Receiver<bool>,
-) -> bool {
-    let mut revoked: Option<watch::Receiver<bool>> = None;
-    let mut pending_head = Some(initial_head);
-    let mut buf = Vec::with_capacity(2048);
-
-    loop {
-        let head = match pending_head.take() {
-            Some(h) => h,
-            None => {
-                let mut h = [0u8; 4];
-                if revoked.is_some() {
-                    tokio::select! {
-                        _ = wait_true(shutdown) => return false,
-                        _ = wait_revoked(&mut revoked) => return false,
-                        res = reader.read_exact(&mut h) => {
-                            if res.is_err() {
-                                return true;
-                            }
-                        }
-                    }
-                } else {
-                    tokio::select! {
-                        _ = wait_true(shutdown) => return false,
-                        res = timeout_at(authenticate_by, reader.read_exact(&mut h)) => {
-                            if !matches!(res, Ok(Ok(_))) {
-                                return true;
-                            }
-                        }
-                    }
-                }
-                h
-            }
-        };
-
-        match head[0] {
-            0x00..=0x03 => {
-                let msg_len = u16::from_be_bytes([head[2], head[3]]) as usize;
-                if msg_len > MAX_TCP_MSG_LEN || (msg_len & 3) != 0 {
-                    return false;
-                }
-                buf.resize(20 + msg_len, 0);
-                buf[..4].copy_from_slice(&head);
-                let deadline = match revoked {
-                    Some(_) => Instant::now() + TCP_BODY_TIMEOUT,
-                    None => authenticate_by,
-                };
-                let body_res = tokio::select! {
-                    _ = wait_true(shutdown) => return false,
-                    _ = wait_revoked(&mut revoked) => return false,
-                    res = timeout_at(deadline, reader.read_exact(&mut buf[4..])) => res,
-                };
-                if !matches!(body_res, Ok(Ok(_))) {
-                    return false;
-                }
-                let outcome =
-                    state.handle_stun_packet(&buf, peer, TransportKind::Tcp, Some(out_tx));
-                if let Some(rx) = outcome.revoked {
-                    revoked = Some(rx);
-                }
-                if let Some(reply) = outcome.reply
-                    && !queue_reply(out_tx, reply)
-                {
-                    return false;
-                }
-                if let Some(fwd) = outcome.forward {
-                    deliver(&state.udp, fwd).await;
-                }
-            }
-            0x40..=0x7F if revoked.is_some() => {
-                let channel = u16::from_be_bytes([head[0], head[1]]);
-                let data_len = u16::from_be_bytes([head[2], head[3]]) as usize;
-                if data_len > MAX_TCP_MSG_LEN {
-                    return false;
-                }
-                let padded_len = (data_len + 3) & !3;
-                buf.resize(padded_len, 0);
-                let body_res = tokio::select! {
-                    _ = wait_true(shutdown) => return false,
-                    _ = wait_revoked(&mut revoked) => return false,
-                    res = timeout(TCP_BODY_TIMEOUT, reader.read_exact(&mut buf)) => res,
-                };
-                if !matches!(body_res, Ok(Ok(_))) {
-                    return false;
-                }
-                if let Some(fwd) =
-                    state.handle_channel_data(channel, &buf[..data_len], peer, TransportKind::Tcp)
-                {
-                    deliver(&state.udp, fwd).await;
-                }
-            }
-            _ => return false,
-        }
-    }
-}
-
-async fn sweep_loop(state: Arc<RelayState>, mut shutdown: watch::Receiver<bool>) {
-    let mut ticks = interval(SWEEP_INTERVAL);
-    ticks.tick().await;
-    loop {
-        tokio::select! {
-            _ = wait_true(&mut shutdown) => return,
-            _ = ticks.tick() => {
-                let now = state.now();
-                state.inner.lock().unwrap().sweep_expired(now);
-            }
-        }
-    }
-}
-
-async fn wait_true(rx: &mut watch::Receiver<bool>) {
-    while !*rx.borrow() {
-        if rx.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn wait_revoked(revoked: &mut Option<watch::Receiver<bool>>) {
-    match revoked {
-        Some(rx) => wait_true(rx).await,
-        None => std::future::pending().await,
-    }
-}
+const ATTR_USERNAME: u16 = 0x0006;
+const ATTR_MESSAGE_INTEGRITY: u16 = 0x0008;
+const ATTR_ERROR_CODE: u16 = 0x0009;
+const ATTR_UNKNOWN_ATTRIBUTES: u16 = 0x000A;
+const ATTR_CHANNEL_NUMBER: u16 = 0x000C;
+const ATTR_LIFETIME: u16 = 0x000D;
+const ATTR_XOR_PEER_ADDRESS: u16 = 0x0012;
+const ATTR_DATA: u16 = 0x0013;
+const ATTR_REALM: u16 = 0x0014;
+const ATTR_NONCE: u16 = 0x0015;
+const ATTR_XOR_RELAYED_ADDRESS: u16 = 0x0016;
+const ATTR_REQUESTED_ADDRESS_FAMILY: u16 = 0x0017;
+const ATTR_EVEN_PORT: u16 = 0x0018;
+const ATTR_REQUESTED_TRANSPORT: u16 = 0x0019;
+const ATTR_DONT_FRAGMENT: u16 = 0x001A;
+const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
+const ATTR_RESERVATION_TOKEN: u16 = 0x0022;
+const ATTR_PRIORITY: u16 = 0x0024;
+const ATTR_USE_CANDIDATE: u16 = 0x0025;
+const ATTR_FINGERPRINT: u16 = 0x8028;
 
 struct ParsedStun<'a> {
+    raw: &'a [u8],
     msg_type: u16,
     tx_id: [u8; 12],
     username: Option<&'a str>,
     realm: Option<&'a str>,
     nonce: Option<&'a str>,
-    mi_offset: Option<usize>,
-    mi_tag: Option<[u8; 20]>,
+    /// Offset and value of MESSAGE-INTEGRITY.
+    integrity: Option<(usize, [u8; 20])>,
     requested_transport: Option<u8>,
     requested_addr_family: Option<u8>,
     lifetime: Option<u32>,
@@ -1997,6 +416,30 @@ struct ParsedStun<'a> {
     data: Option<&'a [u8]>,
     unsupported_even_port: bool,
     unknown_required: Vec<u16>,
+}
+
+impl ParsedStun<'_> {
+    fn is_signed_with(&self, ha1: &[u8; 16]) -> bool {
+        let Some((offset, tag)) = &self.integrity else {
+            return false;
+        };
+        let adj_len = ((offset - 20) + 24) as u16;
+        let mut mac = Hmac::<Sha1>::new_from_slice(ha1).unwrap();
+        mac.update(&self.raw[..2]);
+        mac.update(&adj_len.to_be_bytes());
+        mac.update(&self.raw[4..*offset]);
+        mac.verify_slice(tag).is_ok()
+    }
+
+    fn success(&self) -> StunBuilder {
+        StunBuilder::new(self.msg_type | SUCCESS_CLASS, self.tx_id)
+    }
+
+    fn error(&self, code: u16, reason: &str) -> StunBuilder {
+        let mut b = StunBuilder::new(self.msg_type | ERROR_CLASS, self.tx_id);
+        b.error_code(code, reason);
+        b
+    }
 }
 
 fn parse_stun(raw: &[u8]) -> Option<ParsedStun<'_>> {
@@ -2013,13 +456,13 @@ fn parse_stun(raw: &[u8]) -> Option<ParsedStun<'_>> {
     }
     let tx_id: [u8; 12] = raw[8..20].try_into().ok()?;
     let mut parsed = ParsedStun {
+        raw,
         msg_type,
         tx_id,
         username: None,
         realm: None,
         nonce: None,
-        mi_offset: None,
-        mi_tag: None,
+        integrity: None,
         requested_transport: None,
         requested_addr_family: None,
         lifetime: None,
@@ -2031,7 +474,6 @@ fn parse_stun(raw: &[u8]) -> Option<ParsedStun<'_>> {
     };
 
     let mut off = 20usize;
-    let mut saw_mi = false;
     while off < raw.len() {
         if off + 4 > raw.len() {
             return None;
@@ -2052,7 +494,7 @@ fn parse_stun(raw: &[u8]) -> Option<ParsedStun<'_>> {
             if expected != actual {
                 return None;
             }
-        } else if !saw_mi {
+        } else if parsed.integrity.is_none() {
             match kind {
                 ATTR_USERNAME => parsed.username = std::str::from_utf8(val).ok(),
                 ATTR_REALM => parsed.realm = std::str::from_utf8(val).ok(),
@@ -2061,9 +503,7 @@ fn parse_stun(raw: &[u8]) -> Option<ParsedStun<'_>> {
                     if len != 20 {
                         return None;
                     }
-                    parsed.mi_offset = Some(off);
-                    parsed.mi_tag = Some(val.try_into().ok()?);
-                    saw_mi = true;
+                    parsed.integrity = Some((off, val.try_into().ok()?));
                 }
                 ATTR_REQUESTED_TRANSPORT => {
                     if len != 4 {
@@ -2128,15 +568,6 @@ fn decode_xor_addr(val: &[u8], tx_id: &[u8; 12]) -> Option<SocketAddr> {
     }
 }
 
-fn verify_message_integrity(raw: &[u8], mi_offset: usize, tag: &[u8; 20], ha1: &[u8; 16]) -> bool {
-    let adj_len = ((mi_offset - 20) + 24) as u16;
-    let mut mac = Hmac::<Sha1>::new_from_slice(ha1).unwrap();
-    mac.update(&raw[..2]);
-    mac.update(&adj_len.to_be_bytes());
-    mac.update(&raw[4..mi_offset]);
-    mac.verify_slice(tag).is_ok()
-}
-
 struct StunBuilder {
     buf: BytesMut,
 }
@@ -2161,7 +592,7 @@ impl StunBuilder {
         }
     }
 
-    fn xor_addr(&mut self, kind: u16, addr: SocketAddr, tx_id: &[u8; 12]) {
+    fn xor_addr(&mut self, kind: u16, addr: SocketAddr) {
         let xport = addr.port() ^ ((MAGIC_COOKIE >> 16) as u16);
         match addr.ip() {
             IpAddr::V4(v4) => {
@@ -2172,15 +603,12 @@ impl StunBuilder {
                 self.attr(kind, &val);
             }
             IpAddr::V6(v6) => {
-                let mut mask = [0u8; 16];
-                mask[..4].copy_from_slice(&MAGIC_COOKIE.to_be_bytes());
-                mask[4..16].copy_from_slice(tx_id);
                 let mut val = [0u8; 20];
                 val[1] = 0x02;
                 val[2..4].copy_from_slice(&xport.to_be_bytes());
-                let octets = v6.octets();
-                for i in 0..16 {
-                    val[4 + i] = octets[i] ^ mask[i];
+                // The mask is the magic cookie and the transaction id, just as the header has them.
+                for (i, octet) in v6.octets().into_iter().enumerate() {
+                    val[4 + i] = octet ^ self.buf[4 + i];
                 }
                 self.attr(kind, &val);
             }
@@ -2220,18 +648,6 @@ impl StunBuilder {
     }
 }
 
-fn signed_error(
-    error_type: u16,
-    tx_id: [u8; 12],
-    code: u16,
-    reason: &str,
-    ha1: &[u8; 16],
-) -> Bytes {
-    let mut b = StunBuilder::new(error_type, tx_id);
-    b.error_code(code, reason);
-    b.finish(Some(ha1))
-}
-
 fn encode_channel_data(channel: u16, payload: &[u8], padded: bool) -> Bytes {
     let pad = if padded {
         (4 - (payload.len() & 3)) & 3
@@ -2249,12 +665,1033 @@ fn encode_channel_data(channel: u16, payload: &[u8], padded: bool) -> Bytes {
 }
 
 fn encode_data_indication(peer: SocketAddrV4, payload: &[u8]) -> Bytes {
-    let mut tx_id = [0u8; 12];
-    OsRng.fill_bytes(&mut tx_id);
-    let mut b = StunBuilder::new(DATA_INDICATION, tx_id);
-    b.xor_addr(ATTR_XOR_PEER_ADDRESS, SocketAddr::V4(peer), &tx_id);
+    let mut b = StunBuilder::new(DATA_INDICATION, random_bytes());
+    b.xor_addr(ATTR_XOR_PEER_ADDRESS, SocketAddr::V4(peer));
     b.attr(ATTR_DATA, payload);
     b.finish_indication()
+}
+
+const REALM: &str = "raydesk";
+const NONCE_TTL_SECS: u64 = 300;
+const MAX_ALLOC_LIFETIME_SECS: u32 = 600;
+const PERMISSION_TTL_SECS: i64 = 300;
+const CHANNEL_TTL_SECS: i64 = 600;
+const VPORT_START: u16 = 49152;
+const VPORT_END: u16 = 65535;
+const MAX_TOTAL_ALLOCATIONS: usize = 256;
+
+/// Why a request fails, as the error its reply carries.
+enum Reject {
+    /// Unsigned, with the realm and a fresh nonce for signing the next attempt.
+    Challenge(u16, &'static str),
+    UnknownAttributes,
+    Error(u16, &'static str),
+}
+
+const UNAUTHORIZED: Reject = Reject::Challenge(401, "Unauthorized");
+const STALE_NONCE: Reject = Reject::Challenge(438, "Stale Nonce");
+const BAD_REQUEST: Reject = Reject::Error(400, "Bad Request");
+const FORBIDDEN: Reject = Reject::Error(403, "Forbidden");
+const MISMATCH: Reject = Reject::Error(437, "Allocation Mismatch");
+const QUOTA_REACHED: Reject = Reject::Error(486, "Allocation Quota Reached");
+const NO_CAPACITY: Reject = Reject::Error(508, "Insufficient Capacity");
+
+/// TURN credentials and allocations of every browser session. Data only ever moves between the
+/// two roles of one session, so a relayed address is a name inside this table, not a socket.
+struct TurnTable {
+    relayed_ip: Ipv4Addr,
+    nonce_key: [u8; 32],
+    next_vport: u16,
+    sessions: HashMap<SessionId, TurnSession>,
+    users: HashMap<String, TurnUser>,
+    allocations: HashMap<AllocationKey, Allocation>,
+    clients: HashMap<(Transport, SocketAddr), AllocationKey>,
+}
+
+struct TurnSession {
+    ticket_expires_at: i64,
+    revoked: watch::Sender<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct TurnUser {
+    session: SessionId,
+    role: RelayRole,
+    ha1: [u8; 16],
+}
+
+/// Each role of a session holds at most one allocation per transport.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct AllocationKey {
+    session: SessionId,
+    role: RelayRole,
+    transport: Transport,
+}
+
+struct Allocation {
+    client: Endpoint,
+    tx_id: [u8; 12],
+    relayed_addr: SocketAddrV4,
+    lifetime: u32,
+    expires_at: i64,
+    permissions: HashMap<Ipv4Addr, i64>,
+    channels: Vec<Channel>,
+}
+
+struct Channel {
+    number: u16,
+    peer: SocketAddrV4,
+    expires_at: i64,
+}
+
+impl Allocation {
+    fn permits(&self, ip: Ipv4Addr, now: i64) -> bool {
+        self.permissions.get(&ip).is_some_and(|exp| now <= *exp)
+    }
+
+    fn live_channels(&self, now: i64) -> impl Iterator<Item = &Channel> {
+        self.channels.iter().filter(move |c| now <= c.expires_at)
+    }
+
+    fn prune_expired(&mut self, now: i64) {
+        self.permissions.retain(|_, exp| now <= *exp);
+        self.channels.retain(|c| now <= c.expires_at);
+    }
+}
+
+impl TurnTable {
+    fn new(relayed_ip: Ipv4Addr) -> Self {
+        Self {
+            relayed_ip,
+            nonce_key: random_bytes(),
+            next_vport: VPORT_START,
+            sessions: HashMap::new(),
+            users: HashMap::new(),
+            allocations: HashMap::new(),
+            clients: HashMap::new(),
+        }
+    }
+
+    /// Opens a session and returns its id with the host's and the viewer's credentials.
+    fn open(&mut self, now: i64) -> (SessionId, TurnCredential, TurnCredential) {
+        let session = random_bytes();
+        let ticket_expires_at = now + HANDSHAKE_TTL_SECS;
+        let (revoked, _) = watch::channel(false);
+        self.sessions.insert(
+            session,
+            TurnSession {
+                ticket_expires_at,
+                revoked,
+            },
+        );
+        let mut credential = |role| {
+            let username = URL_SAFE_NO_PAD.encode(random_bytes::<16>());
+            let password = URL_SAFE_NO_PAD.encode(random_bytes::<24>());
+            let ha1 = Md5::digest(format!("{username}:{REALM}:{password}")).into();
+            let user = TurnUser { session, role, ha1 };
+            self.users.insert(username.clone(), user);
+            TurnCredential { username, password }
+        };
+        let host = credential(RelayRole::Host);
+        let viewer = credential(RelayRole::Viewer);
+        (session, host, viewer)
+    }
+
+    fn revoke(&mut self, id: SessionId) {
+        if let Some(session) = self.sessions.remove(&id) {
+            self.users.retain(|_, user| user.session != id);
+            self.remove_where(|key, _| key.session == id);
+            let _ = session.revoked.send(true);
+        }
+    }
+
+    fn disconnect(&mut self, peer: SocketAddr) {
+        if let Some(&key) = self.clients.get(&(Transport::Tcp, peer)) {
+            self.remove(key);
+        }
+    }
+
+    fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn allocation_count(&self) -> usize {
+        self.allocations.len()
+    }
+
+    fn sweep(&mut self, now: i64) {
+        self.remove_where(|_, allocation| now > allocation.expires_at);
+        for allocation in self.allocations.values_mut() {
+            allocation.prune_expired(now);
+        }
+    }
+
+    fn remove(&mut self, key: AllocationKey) {
+        if let Some(allocation) = self.allocations.remove(&key) {
+            self.clients
+                .remove(&(key.transport, allocation.client.addr()));
+        }
+    }
+
+    fn remove_where(&mut self, doomed: impl Fn(&AllocationKey, &Allocation) -> bool) {
+        let doomed = self.allocations.iter().filter(|(k, a)| doomed(k, a));
+        for key in doomed.map(|(key, _)| *key).collect::<Vec<_>>() {
+            self.remove(key);
+        }
+    }
+
+    /// Runs one request or Send indication. Every reply is signed and encoded here.
+    fn handle(&mut self, req: &ParsedStun<'_>, from: &Endpoint, now: i64) -> Outcome {
+        let run = match req.msg_type {
+            SEND_INDICATION => {
+                return Outcome {
+                    forward: self.send_indication(req, from, now),
+                    ..Default::default()
+                };
+            }
+            ALLOCATE_REQUEST => Self::allocate,
+            REFRESH_REQUEST => Self::refresh,
+            CREATE_PERM_REQUEST => Self::create_permission,
+            CHANNEL_BIND_REQUEST => Self::bind_channel,
+            _ => return Outcome::default(),
+        };
+        if let Some(key) = self.bound(from)
+            && self
+                .allocations
+                .get(&key)
+                .is_some_and(|allocation| now > allocation.expires_at)
+        {
+            self.remove(key);
+        }
+        let ip = from.addr().ip();
+        let mut ha1 = None;
+        let result = self.authenticate(req, ip, now).and_then(|user| {
+            ha1 = Some(user.ha1);
+            let reply = run(self, req, &user, from, now)?;
+            let session = self.sessions.get(&user.session);
+            Ok((reply, session.map(|session| session.revoked.subscribe())))
+        });
+        match result {
+            Ok((reply, revoked)) => Outcome {
+                reply: Some(reply.finish(ha1.as_ref())),
+                revoked,
+                ..Default::default()
+            },
+            Err(reject) => Outcome {
+                reply: Some(self.rejection(req, reject, ha1.as_ref(), ip, now)),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn rejection(
+        &self,
+        req: &ParsedStun<'_>,
+        reject: Reject,
+        ha1: Option<&[u8; 16]>,
+        ip: IpAddr,
+        now: i64,
+    ) -> Bytes {
+        match reject {
+            Reject::Challenge(code, reason) => {
+                let mut b = req.error(code, reason);
+                b.attr(ATTR_REALM, REALM.as_bytes());
+                b.attr(ATTR_NONCE, self.make_nonce(ip, now).as_bytes());
+                b.finish(None)
+            }
+            Reject::UnknownAttributes => {
+                let mut b = req.error(420, "Unknown Attribute");
+                let unknown = req.unknown_required.iter().flat_map(|k| k.to_be_bytes());
+                b.attr(ATTR_UNKNOWN_ATTRIBUTES, &unknown.collect::<Vec<_>>());
+                b.finish(ha1)
+            }
+            Reject::Error(code, reason) => req.error(code, reason).finish(ha1),
+        }
+    }
+
+    fn authenticate(&self, req: &ParsedStun<'_>, ip: IpAddr, now: i64) -> Result<TurnUser, Reject> {
+        if req.integrity.is_none() {
+            return Err(UNAUTHORIZED);
+        }
+        let (Some(username), Some(realm), Some(nonce)) = (req.username, req.realm, req.nonce)
+        else {
+            return Err(BAD_REQUEST);
+        };
+        if realm != REALM {
+            return Err(UNAUTHORIZED);
+        }
+        self.check_nonce(nonce, ip, now)?;
+        match self.users.get(username) {
+            Some(user) if req.is_signed_with(&user.ha1) => Ok(*user),
+            _ => Err(UNAUTHORIZED),
+        }
+    }
+
+    fn nonce_mac(&self, issued: u64, ip: IpAddr) -> Hmac<Sha256> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.nonce_key).unwrap();
+        mac.update(&issued.to_be_bytes());
+        match ip {
+            IpAddr::V4(v4) => {
+                mac.update(&[4]);
+                mac.update(&v4.octets());
+            }
+            IpAddr::V6(v6) => {
+                mac.update(&[6]);
+                mac.update(&v6.octets());
+            }
+        }
+        mac
+    }
+
+    fn make_nonce(&self, ip: IpAddr, now: i64) -> String {
+        let issued = now.max(0) as u64;
+        let mut raw = [0u8; 20];
+        raw[..8].copy_from_slice(&issued.to_be_bytes());
+        raw[8..].copy_from_slice(&self.nonce_mac(issued, ip).finalize().into_bytes()[..12]);
+        URL_SAFE_NO_PAD.encode(raw)
+    }
+
+    fn check_nonce(&self, nonce: &str, ip: IpAddr, now: i64) -> Result<(), Reject> {
+        let raw: [u8; 20] = URL_SAFE_NO_PAD
+            .decode(nonce)
+            .ok()
+            .and_then(|raw| raw.try_into().ok())
+            .ok_or(UNAUTHORIZED)?;
+        let issued = u64::from_be_bytes(raw[..8].try_into().unwrap());
+        self.nonce_mac(issued, ip)
+            .verify_truncated_left(&raw[8..])
+            .map_err(|_| UNAUTHORIZED)?;
+        let now = now.max(0) as u64;
+        if issued > now.saturating_add(60) || now.saturating_sub(issued) > NONCE_TTL_SECS {
+            return Err(STALE_NONCE);
+        }
+        Ok(())
+    }
+
+    fn allocate(
+        &mut self,
+        req: &ParsedStun<'_>,
+        user: &TurnUser,
+        from: &Endpoint,
+        now: i64,
+    ) -> Result<StunBuilder, Reject> {
+        if !req.unknown_required.is_empty() {
+            return Err(Reject::UnknownAttributes);
+        }
+        let key = user.allocation_key(from);
+        let success = |allocation: &Allocation| {
+            let mut b = req.success();
+            b.xor_addr(ATTR_XOR_RELAYED_ADDRESS, allocation.relayed_addr.into());
+            b.attr(ATTR_LIFETIME, &allocation.lifetime.to_be_bytes());
+            b.xor_addr(ATTR_XOR_MAPPED_ADDRESS, from.addr());
+            b
+        };
+        if let Some(bound) = self.bound(from) {
+            return match self.allocations.get(&bound) {
+                // A retransmitted request gets the same answer again.
+                Some(a) if bound == key && a.tx_id == req.tx_id => Ok(success(a)),
+                _ => Err(MISMATCH),
+            };
+        }
+        if req.unsupported_even_port {
+            return Err(NO_CAPACITY);
+        }
+        match req.requested_transport {
+            Some(17) => {}
+            Some(_) => return Err(Reject::Error(442, "Unsupported Transport Protocol")),
+            None => return Err(BAD_REQUEST),
+        }
+        if req.requested_addr_family.is_some_and(|fam| fam != 0x01) {
+            return Err(Reject::Error(440, "Address Family not Supported"));
+        }
+        if self
+            .sessions
+            .get(&user.session)
+            .is_none_or(|session| now > session.ticket_expires_at)
+        {
+            return Err(UNAUTHORIZED);
+        }
+        if self.allocations.contains_key(&key) || self.allocations.len() >= MAX_TOTAL_ALLOCATIONS {
+            return Err(QUOTA_REACHED);
+        }
+        let vport = self.free_vport().ok_or(NO_CAPACITY)?;
+        let lifetime = req
+            .lifetime
+            .filter(|&v| v > 0)
+            .unwrap_or(MAX_ALLOC_LIFETIME_SECS)
+            .min(MAX_ALLOC_LIFETIME_SECS);
+        let allocation = Allocation {
+            client: from.clone(),
+            tx_id: req.tx_id,
+            relayed_addr: SocketAddrV4::new(self.relayed_ip, vport),
+            lifetime,
+            expires_at: now + i64::from(lifetime),
+            permissions: HashMap::new(),
+            channels: Vec::new(),
+        };
+        let reply = success(&allocation);
+        self.clients.insert((from.transport(), from.addr()), key);
+        self.allocations.insert(key, allocation);
+        Ok(reply)
+    }
+
+    fn free_vport(&mut self) -> Option<u16> {
+        for _ in VPORT_START..=VPORT_END {
+            let port = self.next_vport;
+            self.next_vport = if port == VPORT_END {
+                VPORT_START
+            } else {
+                port + 1
+            };
+            let taken = |a: &Allocation| a.relayed_addr.port() == port;
+            if !self.allocations.values().any(taken) {
+                return Some(port);
+            }
+        }
+        None
+    }
+
+    /// The allocation made from this very endpoint.
+    fn bound(&self, from: &Endpoint) -> Option<AllocationKey> {
+        self.clients.get(&(from.transport(), from.addr())).copied()
+    }
+
+    /// The same, provided that this user made it.
+    fn own_allocation(&self, user: &TurnUser, from: &Endpoint) -> Result<AllocationKey, Reject> {
+        let key = user.allocation_key(from);
+        (self.bound(from) == Some(key))
+            .then_some(key)
+            .ok_or(MISMATCH)
+    }
+
+    /// The only allocations `key` may exchange data with: live ones of the session's other role.
+    fn peers(&self, key: AllocationKey, now: i64) -> impl Iterator<Item = &Allocation> {
+        [Transport::Udp, Transport::Tcp]
+            .into_iter()
+            .filter_map(move |transport| {
+                self.allocations.get(&AllocationKey {
+                    role: key.role.opposite(),
+                    transport,
+                    ..key
+                })
+            })
+            .filter(move |peer| now <= peer.expires_at)
+    }
+
+    fn refresh(
+        &mut self,
+        req: &ParsedStun<'_>,
+        user: &TurnUser,
+        from: &Endpoint,
+        now: i64,
+    ) -> Result<StunBuilder, Reject> {
+        let key = self.own_allocation(user, from)?;
+        let lifetime = req
+            .lifetime
+            .unwrap_or(MAX_ALLOC_LIFETIME_SECS)
+            .min(MAX_ALLOC_LIFETIME_SECS);
+        if lifetime == 0 {
+            self.remove(key);
+        } else if let Some(allocation) = self.allocations.get_mut(&key) {
+            allocation.lifetime = lifetime;
+            allocation.expires_at = now + i64::from(lifetime);
+        }
+        let mut b = req.success();
+        b.attr(ATTR_LIFETIME, &lifetime.to_be_bytes());
+        Ok(b)
+    }
+
+    fn create_permission(
+        &mut self,
+        req: &ParsedStun<'_>,
+        user: &TurnUser,
+        from: &Endpoint,
+        now: i64,
+    ) -> Result<StunBuilder, Reject> {
+        let key = self.own_allocation(user, from)?;
+        if req.peer_addrs.is_empty() {
+            return Err(BAD_REQUEST);
+        }
+        // One forbidden peer refuses the whole request.
+        let mut allowed = Vec::with_capacity(req.peer_addrs.len());
+        for &requested in &req.peer_addrs {
+            let SocketAddr::V4(requested) = requested else {
+                return Err(FORBIDDEN);
+            };
+            let matches = |peer: &Allocation| {
+                peer.relayed_addr.ip() == requested.ip()
+                    && (requested.port() == 0 || peer.relayed_addr.port() == requested.port())
+            };
+            if !self.peers(key, now).any(matches) {
+                return Err(FORBIDDEN);
+            }
+            allowed.push(*requested.ip());
+        }
+        let allocation = self.allocations.get_mut(&key).ok_or(MISMATCH)?;
+        for ip in allowed {
+            allocation.permissions.insert(ip, now + PERMISSION_TTL_SECS);
+        }
+        Ok(req.success())
+    }
+
+    fn bind_channel(
+        &mut self,
+        req: &ParsedStun<'_>,
+        user: &TurnUser,
+        from: &Endpoint,
+        now: i64,
+    ) -> Result<StunBuilder, Reject> {
+        let key = self.own_allocation(user, from)?;
+        let number = req
+            .channel_number
+            .filter(|c| (0x4000..=0x7FFF).contains(c))
+            .ok_or(BAD_REQUEST)?;
+        let &SocketAddr::V4(peer) = req.peer_addrs.first().ok_or(BAD_REQUEST)? else {
+            return Err(FORBIDDEN);
+        };
+        if !self.peers(key, now).any(|p| p.relayed_addr == peer) {
+            return Err(FORBIDDEN);
+        }
+        let allocation = self.allocations.get_mut(&key).ok_or(MISMATCH)?;
+        allocation.prune_expired(now);
+        // A channel keeps its peer, and a peer its channel, for as long as the binding lives.
+        let taken = |c: &Channel| (c.number == number) != (c.peer == peer);
+        if allocation.channels.iter().any(taken) {
+            return Err(BAD_REQUEST);
+        }
+        allocation.channels.retain(|c| c.number != number);
+        allocation.channels.push(Channel {
+            number,
+            peer,
+            expires_at: now + CHANNEL_TTL_SECS,
+        });
+        allocation
+            .permissions
+            .insert(*peer.ip(), now + PERMISSION_TTL_SECS);
+        Ok(req.success())
+    }
+
+    fn send_indication(&self, req: &ParsedStun<'_>, from: &Endpoint, now: i64) -> Option<Delivery> {
+        let &SocketAddr::V4(target) = req.peer_addrs.first()? else {
+            return None;
+        };
+        let (key, sender) = self.sender(from, now)?;
+        if !sender.permits(*target.ip(), now) {
+            return None;
+        }
+        self.forward(key, sender, target, req.data?, now)
+    }
+
+    fn channel_data(
+        &self,
+        number: u16,
+        payload: &[u8],
+        from: &Endpoint,
+        now: i64,
+    ) -> Option<Delivery> {
+        let (key, sender) = self.sender(from, now)?;
+        let channel = sender.live_channels(now).find(|c| c.number == number)?;
+        self.forward(key, sender, channel.peer, payload, now)
+    }
+
+    fn sender(&self, from: &Endpoint, now: i64) -> Option<(AllocationKey, &Allocation)> {
+        let key = self.bound(from)?;
+        let sender = self.allocations.get(&key)?;
+        (now <= sender.expires_at).then_some((key, sender))
+    }
+
+    fn forward(
+        &self,
+        key: AllocationKey,
+        sender: &Allocation,
+        target: SocketAddrV4,
+        payload: &[u8],
+        now: i64,
+    ) -> Option<Delivery> {
+        let receiver = self
+            .peers(key, now)
+            .find(|peer| peer.relayed_addr == target)?;
+        if !receiver.permits(*sender.relayed_addr.ip(), now) {
+            return None;
+        }
+        let packet = match receiver
+            .live_channels(now)
+            .find(|c| c.peer == sender.relayed_addr)
+        {
+            Some(channel) => {
+                let padded = receiver.client.transport() == Transport::Tcp;
+                encode_channel_data(channel.number, payload, padded)
+            }
+            None => encode_data_indication(sender.relayed_addr, payload),
+        };
+        Some(Delivery {
+            to: receiver.client.clone(),
+            packet,
+        })
+    }
+}
+
+impl TurnUser {
+    fn allocation_key(&self, from: &Endpoint) -> AllocationKey {
+        AllocationKey {
+            session: self.session,
+            role: self.role,
+            transport: from.transport(),
+        }
+    }
+}
+
+/// Registered peers of every desktop-client session.
+#[derive(Default)]
+struct NativeTable {
+    sessions: HashMap<SessionId, NativeSession>,
+}
+
+struct NativeSession {
+    tokens: [[u8; 32]; 2],
+    ticket_expires_at: i64,
+    peers: [NativePeer; 2],
+    revoked: watch::Sender<bool>,
+}
+
+/// One role's endpoint per transport. Packets for it take the transport it used last, or the
+/// other one while that is not registered.
+#[derive(Default)]
+struct NativePeer {
+    endpoints: [Option<Endpoint>; 2],
+    active: Transport,
+}
+
+impl NativePeer {
+    fn route(&self) -> Option<Endpoint> {
+        let [udp, tcp] = &self.endpoints;
+        match self.active {
+            Transport::Udp => udp.as_ref().or(tcp.as_ref()),
+            Transport::Tcp => tcp.as_ref().or(udp.as_ref()),
+        }
+        .cloned()
+    }
+}
+
+impl NativeTable {
+    /// Opens a session and returns its id with the host's and the viewer's token.
+    fn open(&mut self, now: i64) -> (SessionId, [u8; 32], [u8; 32]) {
+        let session_id = random_bytes();
+        let tokens = [random_bytes(), random_bytes()];
+        let (revoked, _) = watch::channel(false);
+        let session = NativeSession {
+            tokens,
+            ticket_expires_at: now + HANDSHAKE_TTL_SECS,
+            peers: Default::default(),
+            revoked,
+        };
+        self.sessions.insert(session_id, session);
+        let [host_token, viewer_token] = tokens;
+        (session_id, host_token, viewer_token)
+    }
+
+    fn revoke(&mut self, session_id: SessionId) {
+        if let Some(session) = self.sessions.remove(&session_id) {
+            let _ = session.revoked.send(true);
+        }
+    }
+
+    fn disconnect(&mut self, peer: SocketAddr) {
+        let sessions = self.sessions.values_mut();
+        for role in sessions.flat_map(|session| &mut session.peers) {
+            role.endpoints[Transport::Tcp as usize].take_if(|tcp| tcp.addr() == peer);
+        }
+    }
+
+    fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn handle(&mut self, opcode: u8, body: &[u8], from: &Endpoint, now: i64) -> Outcome {
+        let Some((session_id, &[role, ref rest @ ..])) = body.split_first_chunk::<16>() else {
+            return Outcome::default();
+        };
+        let role = RelayRole::from_byte(role);
+        match opcode {
+            NATIVE_OP_REGISTER if rest.len() == 32 => {
+                let revoked = role.and_then(|r| self.register(session_id, r, rest, from, now));
+                Outcome {
+                    reply: Some(encode_native_reg_ack(session_id, revoked.is_none())),
+                    revoked,
+                    ..Default::default()
+                }
+            }
+            NATIVE_OP_FORWARD if !rest.is_empty() => Outcome {
+                forward: role
+                    .and_then(|role| self.other_peer(session_id, role, from))
+                    .and_then(NativePeer::route)
+                    .map(|to| Delivery {
+                        to,
+                        packet: encode_native_frame(NATIVE_OP_FORWARD, body),
+                    }),
+                ..Default::default()
+            },
+            NATIVE_OP_KEEPALIVE if rest.is_empty() => Outcome {
+                reply: role
+                    .and_then(|role| self.other_peer(session_id, role, from))
+                    .map(|_| encode_native_frame(NATIVE_OP_KEEPALIVE, body)),
+                ..Default::default()
+            },
+            _ => Outcome::default(),
+        }
+    }
+
+    /// Binds `from` to a role. The first endpoint of each transport keeps it, and both must share
+    /// one IP address.
+    fn register(
+        &mut self,
+        session_id: &SessionId,
+        role: RelayRole,
+        token: &[u8],
+        from: &Endpoint,
+        now: i64,
+    ) -> Option<watch::Receiver<bool>> {
+        let session = self.sessions.get_mut(session_id)?;
+        if !ct_eq(&session.tokens[role as usize], token) {
+            return None;
+        }
+        let peer = &mut session.peers[role as usize];
+        let transport = from.transport();
+        match &peer.endpoints[transport as usize] {
+            Some(bound) if bound.addr() == from.addr() => {}
+            Some(_) => return None,
+            None => {
+                let mut others = peer.endpoints.iter().flatten();
+                if now > session.ticket_expires_at
+                    || others.any(|other| other.addr().ip() != from.addr().ip())
+                {
+                    return None;
+                }
+                peer.endpoints[transport as usize] = Some(from.clone());
+            }
+        }
+        peer.active = transport;
+        Some(session.revoked.subscribe())
+    }
+
+    /// The peer opposite `role`, provided that `from` is registered as `role`. Notes the transport
+    /// it now uses.
+    fn other_peer(
+        &mut self,
+        session_id: &SessionId,
+        role: RelayRole,
+        from: &Endpoint,
+    ) -> Option<&NativePeer> {
+        let session = self.sessions.get_mut(session_id)?;
+        let sender = &mut session.peers[role as usize];
+        let bound = sender.endpoints[from.transport() as usize].as_ref()?;
+        if bound.addr() != from.addr() {
+            return None;
+        }
+        sender.active = from.transport();
+        Some(&session.peers[role.opposite() as usize])
+    }
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn encode_native_frame(opcode: u8, body: &[u8]) -> Bytes {
+    let mut buf = BytesMut::with_capacity(4 + body.len());
+    buf.put_u8(NATIVE_MAGIC);
+    buf.put_u8(opcode);
+    buf.put_u16(body.len() as u16);
+    buf.put_slice(body);
+    buf.freeze()
+}
+
+fn encode_native_reg_ack(session_id: &SessionId, refused: bool) -> Bytes {
+    let mut body = [0u8; 17];
+    body[..16].copy_from_slice(session_id);
+    body[16] = u8::from(refused);
+    encode_native_frame(NATIVE_OP_REG_ACK, &body)
+}
+
+const MAX_TCP_CONNS: usize = 256;
+const TCP_OUTBOUND_CAP: usize = 256;
+/// From accept until Allocate or Register succeeds, whatever the client sends in between.
+const TCP_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// For the rest of a packet once an authenticated client has started it.
+const TCP_BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Lets connections close when accepting fails because no file descriptor is free.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+const MAX_TCP_MSG_LEN: usize = 16_384;
+const UDP_SOCKET_BUFFER: usize = 4 * 1024 * 1024;
+const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
+fn bind_tcp_socket(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+    let sock = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+    sock.set_reuse_address(true)?;
+    sock.set_nonblocking(true)?;
+    sock.bind(&addr.into())?;
+    sock.listen(128)?;
+    Ok(sock.into())
+}
+
+fn bind_udp_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
+    let sock = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
+    sock.set_nonblocking(true)?;
+    // Best-effort buffer sizing; container rmem_max/wmem_max may clamp lower.
+    let _ = sock.set_recv_buffer_size(UDP_SOCKET_BUFFER);
+    let _ = sock.set_send_buffer_size(UDP_SOCKET_BUFFER);
+    sock.bind(&addr.into())?;
+    Ok(sock.into())
+}
+
+fn bind_dual(addr: SocketAddr) -> Result<(std::net::TcpListener, std::net::UdpSocket)> {
+    if addr.port() != 0 {
+        let tcp = bind_tcp_socket(addr)?;
+        let udp = bind_udp_socket(addr)?;
+        return Ok((tcp, udp));
+    }
+    let mut last_err = None;
+    for _ in 0..16 {
+        let tcp = bind_tcp_socket(addr)?;
+        let bound = tcp.local_addr()?;
+        match bind_udp_socket(bound) {
+            Ok(udp) => return Ok((tcp, udp)),
+            Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
+                last_err = Some(err);
+                continue;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(last_err
+        .map(anyhow::Error::from)
+        .unwrap_or_else(|| anyhow::anyhow!("failed to bind shared UDP+TCP relay port")))
+}
+
+/// Serves both sockets until the returned sender says true or is dropped.
+fn spawn_loops(
+    relay: &Arc<Relay>,
+    tcp: std::net::TcpListener,
+    udp: std::net::UdpSocket,
+) -> io::Result<watch::Sender<bool>> {
+    let tcp = TcpListener::from_std(tcp)?;
+    let udp = Arc::new(UdpSocket::from_std(udp)?);
+    let (shutdown_tx, shutdown) = watch::channel(false);
+    tokio::spawn(udp_loop(relay.clone(), udp.clone(), shutdown.clone()));
+    tokio::spawn(tcp_accept_loop(relay.clone(), tcp, udp, shutdown.clone()));
+    tokio::spawn(sweep_loop(relay.clone(), shutdown));
+    Ok(shutdown_tx)
+}
+
+/// Sends a packet, or drops it when the receiver is too slow. False once a TCP receiver is gone.
+async fn deliver(udp: &UdpSocket, to: &Endpoint, packet: Bytes) -> bool {
+    match to {
+        Endpoint::Udp(addr) => {
+            let _ = udp.send_to(&packet, addr).await;
+            true
+        }
+        Endpoint::Tcp(_, queue) => !matches!(queue.try_send(packet), Err(TrySendError::Closed(_))),
+    }
+}
+
+async fn udp_loop(relay: Arc<Relay>, udp: Arc<UdpSocket>, mut shutdown: watch::Receiver<bool>) {
+    let mut buf = [0u8; 4096];
+    loop {
+        let recv = tokio::select! {
+            _ = wait_true(&mut shutdown) => return,
+            res = udp.recv_from(&mut buf) => res,
+        };
+        let Ok((n, peer)) = recv else {
+            continue;
+        };
+        let from = Endpoint::Udp(peer);
+        let outcome = relay.handle(&buf[..n], &from);
+        if let Some(reply) = outcome.reply {
+            deliver(&udp, &from, reply).await;
+        }
+        if let Some(forward) = outcome.forward {
+            deliver(&udp, &forward.to, forward.packet).await;
+        }
+    }
+}
+
+async fn tcp_accept_loop(
+    relay: Arc<Relay>,
+    listener: TcpListener,
+    udp: Arc<UdpSocket>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let slots = Arc::new(Semaphore::new(MAX_TCP_CONNS));
+    loop {
+        let (stream, peer) = tokio::select! {
+            _ = wait_true(&mut shutdown) => return,
+            accepted = next_connection(|| listener.accept()) => accepted,
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
+        let authenticate_by = Instant::now() + TCP_AUTH_TIMEOUT;
+        let _ = stream.set_nodelay(true);
+        let (reader, writer) = stream.into_split();
+        let (relay, udp, shutdown) = (relay.clone(), udp.clone(), shutdown.clone());
+        tokio::spawn(async move {
+            let _slot = slot;
+            serve_tcp(relay, udp, reader, writer, peer, authenticate_by, shutdown).await;
+        });
+    }
+}
+
+async fn next_connection<T, F>(accept: impl Fn() -> F) -> T
+where
+    F: Future<Output = io::Result<T>>,
+{
+    loop {
+        if let Ok(connection) = accept().await {
+            return connection;
+        }
+        tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+    }
+}
+
+async fn serve_tcp(
+    relay: Arc<Relay>,
+    udp: Arc<UdpSocket>,
+    reader: impl AsyncRead + Unpin,
+    mut writer: impl AsyncWrite + Unpin + Send + 'static,
+    peer: SocketAddr,
+    authenticate_by: Instant,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let (out_tx, mut out_rx) = mpsc::channel::<Bytes>(TCP_OUTBOUND_CAP);
+    let mut write_shutdown = shutdown.clone();
+    let mut writer_task = tokio::spawn(async move {
+        loop {
+            let item = tokio::select! {
+                _ = wait_true(&mut write_shutdown) => break,
+                msg = out_rx.recv() => msg,
+            };
+            let Some(bytes) = item else { break };
+            if writer.write_all(&bytes).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let from = Endpoint::Tcp(peer, out_tx);
+    let flush = read_tcp(&relay, &udp, reader, &from, authenticate_by, &mut shutdown).await;
+    relay.disconnect(peer);
+    drop(from);
+    if flush {
+        let _ = timeout(Duration::from_secs(1), &mut writer_task).await;
+    }
+    writer_task.abort();
+}
+
+/// Reads packets until the connection has to close. Returns whether to send the queued replies
+/// before that.
+async fn read_tcp(
+    relay: &Relay,
+    udp: &UdpSocket,
+    mut reader: impl AsyncRead + Unpin,
+    from: &Endpoint,
+    authenticate_by: Instant,
+    shutdown: &mut watch::Receiver<bool>,
+) -> bool {
+    let mut revoked: Option<watch::Receiver<bool>> = None;
+    let mut speaks_native = None;
+    let mut packet = Vec::with_capacity(2048);
+    loop {
+        packet.resize(4, 0);
+        let head = tokio::select! {
+            biased;
+            _ = wait_true(shutdown) => return false,
+            _ = wait_revoked(&mut revoked) => return false,
+            _ = sleep_until(authenticate_by), if revoked.is_none() => return false,
+            res = reader.read_exact(&mut packet) => res,
+        };
+        if head.is_err() {
+            return true;
+        }
+        let native = packet[0] == NATIVE_MAGIC;
+        if *speaks_native.get_or_insert(native) != native {
+            return false;
+        }
+        let Some(body_len) = tcp_body_len(&packet, revoked.is_some()) else {
+            return false;
+        };
+        packet.resize(4 + body_len, 0);
+        let deadline = match revoked {
+            Some(_) => Instant::now() + TCP_BODY_TIMEOUT,
+            None => authenticate_by,
+        };
+        let body = tokio::select! {
+            biased;
+            _ = wait_true(shutdown) => return false,
+            _ = wait_revoked(&mut revoked) => return false,
+            res = timeout_at(deadline, reader.read_exact(&mut packet[4..])) => res,
+        };
+        if !matches!(body, Ok(Ok(_))) {
+            return false;
+        }
+
+        let outcome = relay.handle(&packet, from);
+        revoked = outcome.revoked.or(revoked);
+        if let Some(reply) = outcome.reply
+            && !deliver(udp, from, reply).await
+        {
+            return false;
+        }
+        if let Some(forward) = outcome.forward {
+            deliver(udp, &forward.to, forward.packet).await;
+        }
+        if native && revoked.is_none() {
+            return true;
+        }
+    }
+}
+
+/// The bytes that follow a packet's first four, or None for a packet this connection may not send.
+fn tcp_body_len(head: &[u8], authenticated: bool) -> Option<usize> {
+    let len = usize::from(u16::from_be_bytes([head[2], head[3]]));
+    match head[0] {
+        0x00..=0x03 if len <= MAX_TCP_MSG_LEN && len.is_multiple_of(4) => Some(16 + len),
+        0x40..=0x7F if len <= MAX_TCP_MSG_LEN && authenticated => Some(len.next_multiple_of(4)),
+        NATIVE_MAGIC if len <= MAX_NATIVE_BODY_LEN => Some(len),
+        _ => None,
+    }
+}
+
+async fn sweep_loop(relay: Arc<Relay>, mut shutdown: watch::Receiver<bool>) {
+    let mut ticks = interval(SWEEP_INTERVAL);
+    ticks.tick().await;
+    loop {
+        tokio::select! {
+            _ = wait_true(&mut shutdown) => return,
+            _ = ticks.tick() => relay.sweep(),
+        }
+    }
+}
+
+async fn wait_true(rx: &mut watch::Receiver<bool>) {
+    while !*rx.borrow() {
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn wait_revoked(revoked: &mut Option<watch::Receiver<bool>>) {
+    match revoked {
+        Some(rx) => wait_true(rx).await,
+        None => std::future::pending().await,
+    }
 }
 
 #[cfg(test)]
@@ -2263,35 +1700,328 @@ mod tests {
     use crate::ManualClock;
     use tokio::io::{DuplexStream, ReadHalf, WriteHalf, duplex, split};
 
+    const NOW: i64 = 1_700_000_000;
+
+    pub(super) fn relay() -> (Arc<Relay>, ManualClock) {
+        let clock = ManualClock::new(NOW);
+        let relayed_ip = "203.0.113.1".parse().unwrap();
+        let relay = Relay::new(Arc::new(clock.clone()), relayed_ip);
+        (Arc::new(relay), clock)
+    }
+
+    fn attribute(packet: &[u8], wanted: u16) -> Option<Vec<u8>> {
+        let mut rest = &packet[20..];
+        while let [k1, k2, l1, l2, tail @ ..] = rest {
+            let len = usize::from(u16::from_be_bytes([*l1, *l2]));
+            if u16::from_be_bytes([*k1, *k2]) == wanted {
+                return Some(tail[..len].to_vec());
+            }
+            rest = &tail[len.next_multiple_of(4)..];
+        }
+        None
+    }
+
+    /// A request signed with a nonce that the relay has just issued to the client.
+    pub(super) fn signed(
+        relay: &Relay,
+        client: &Endpoint,
+        cred: &TurnCredential,
+        msg_type: u16,
+        tx: u8,
+        attrs: &[(u16, &[u8])],
+    ) -> Bytes {
+        let unsigned = StunBuilder::new(REFRESH_REQUEST, [0; 12]).finish(None);
+        let challenge = relay.handle(&unsigned, client).reply.unwrap();
+        let mut b = StunBuilder::new(msg_type, [tx; 12]);
+        for (kind, value) in attrs {
+            b.attr(*kind, value);
+        }
+        b.attr(ATTR_USERNAME, cred.username.as_bytes());
+        b.attr(ATTR_REALM, REALM.as_bytes());
+        b.attr(ATTR_NONCE, &attribute(&challenge, ATTR_NONCE).unwrap());
+        let ha1 = Md5::digest(format!("{}:raydesk:{}", cred.username, cred.password));
+        b.finish(Some(&ha1.into()))
+    }
+
+    struct Peer<'a> {
+        relay: &'a Relay,
+        endpoint: Endpoint,
+        cred: TurnCredential,
+    }
+
+    impl<'a> Peer<'a> {
+        fn udp(relay: &'a Relay, cred: &TurnCredential, port: u16) -> Self {
+            Self {
+                relay,
+                endpoint: Endpoint::Udp(SocketAddr::new("192.0.2.1".parse().unwrap(), port)),
+                cred: cred.clone(),
+            }
+        }
+
+        /// The error code of a refused request, or the reply to a successful one.
+        fn request(&self, msg_type: u16, tx: u8, attrs: &[(u16, &[u8])]) -> Result<Bytes, u16> {
+            let request = signed(self.relay, &self.endpoint, &self.cred, msg_type, tx, attrs);
+            let reply = self.relay.handle(&request, &self.endpoint).reply.unwrap();
+            match attribute(&reply, ATTR_ERROR_CODE) {
+                Some(error) => Err(u16::from(error[2]) * 100 + u16::from(error[3])),
+                None => Ok(reply),
+            }
+        }
+
+        /// Returns the relayed address the way peers name it in their own requests.
+        fn allocate(&self, tx: u8, lifetime: u32) -> Result<Vec<u8>, u16> {
+            let attrs: [(u16, &[u8]); 2] = [
+                (ATTR_REQUESTED_TRANSPORT, &[17, 0, 0, 0]),
+                (ATTR_LIFETIME, &lifetime.to_be_bytes()),
+            ];
+            let reply = self.request(ALLOCATE_REQUEST, tx, &attrs)?;
+            Ok(attribute(&reply, ATTR_XOR_RELAYED_ADDRESS).unwrap())
+        }
+
+        fn permit(&self, peer: &[u8]) -> Result<Bytes, u16> {
+            self.request(CREATE_PERM_REQUEST, 100, &[(ATTR_XOR_PEER_ADDRESS, peer)])
+        }
+
+        fn bind(&self, number: u16, peer: &[u8]) -> Result<Bytes, u16> {
+            let [hi, lo] = number.to_be_bytes();
+            let channel = [hi, lo, 0, 0];
+            let attrs: [(u16, &[u8]); 2] = [
+                (ATTR_CHANNEL_NUMBER, &channel),
+                (ATTR_XOR_PEER_ADDRESS, peer),
+            ];
+            self.request(CHANNEL_BIND_REQUEST, 101, &attrs)
+        }
+
+        fn send(&self, peer: &[u8], data: &[u8]) -> Option<Delivery> {
+            let mut b = StunBuilder::new(SEND_INDICATION, [9; 12]);
+            b.attr(ATTR_XOR_PEER_ADDRESS, peer);
+            b.attr(ATTR_DATA, data);
+            self.relay.handle(&b.finish(None), &self.endpoint).forward
+        }
+    }
+
+    #[test]
+    fn an_expired_allocation_stops_relaying_and_can_be_replaced() {
+        let (relay, clock) = relay();
+        let (_, host, viewer) = relay.turn.lock().unwrap().open(NOW);
+        let host = Peer::udp(&relay, &host, 1);
+        let viewer = Peer::udp(&relay, &viewer, 2);
+        let host_addr = host.allocate(1, 10).unwrap();
+        let viewer_addr = viewer.allocate(2, 600).unwrap();
+        host.permit(&viewer_addr).unwrap();
+        viewer.permit(&host_addr).unwrap();
+        assert!(host.send(&viewer_addr, b"in time").is_some());
+        assert!(viewer.send(&host_addr, b"in time").is_some());
+
+        clock.advance(11);
+        assert!(host.send(&viewer_addr, b"late").is_none());
+        assert!(viewer.send(&host_addr, b"late").is_none());
+        assert_eq!(viewer.permit(&host_addr).unwrap_err(), 403);
+        assert_eq!(host.request(REFRESH_REQUEST, 3, &[]).unwrap_err(), 437);
+        let replacement = host.allocate(4, 600).unwrap();
+        assert_ne!(replacement, host_addr);
+        viewer.permit(&replacement).unwrap();
+    }
+
+    #[test]
+    fn allocations_are_refused_at_the_global_limit_until_a_session_ends() {
+        let (relay, _) = relay();
+        let mut sessions = Vec::new();
+        for n in 0..128 {
+            let (id, host, viewer) = relay.turn.lock().unwrap().open(NOW);
+            Peer::udp(&relay, &host, 2 * n).allocate(1, 600).unwrap();
+            Peer::udp(&relay, &viewer, 2 * n + 1)
+                .allocate(1, 600)
+                .unwrap();
+            sessions.push(id);
+        }
+        let (_, host, _) = relay.turn.lock().unwrap().open(NOW);
+        let host = Peer::udp(&relay, &host, 1000);
+        assert_eq!(host.allocate(1, 600).unwrap_err(), 486);
+        relay.revoke(sessions[0]);
+        host.allocate(2, 600).unwrap();
+    }
+
+    #[test]
+    fn permissions_lapse_after_five_minutes_and_channels_after_ten() {
+        let (relay, clock) = relay();
+        let (_, host, viewer) = relay.turn.lock().unwrap().open(NOW);
+        let host = Peer::udp(&relay, &host, 1);
+        let viewer = Peer::udp(&relay, &viewer, 2);
+        let host_addr = host.allocate(1, 600).unwrap();
+        let viewer_addr = viewer.allocate(2, 600).unwrap();
+        host.bind(0x4001, &viewer_addr).unwrap();
+        viewer.bind(0x4002, &host_addr).unwrap();
+        let from_host = || {
+            let forward = relay.handle(b"\x40\x01\x00\x02hi", &host.endpoint).forward;
+            forward.map(|delivery| delivery.packet)
+        };
+        assert_eq!(from_host().unwrap(), b"\x40\x02\x00\x02hi".as_slice());
+
+        clock.advance(301);
+        assert_eq!(from_host(), None);
+        viewer.permit(&host_addr).unwrap();
+        assert_eq!(from_host().unwrap(), b"\x40\x02\x00\x02hi".as_slice());
+
+        for peer in [&host, &viewer] {
+            peer.request(REFRESH_REQUEST, 3, &[]).unwrap();
+        }
+        clock.advance(300);
+        assert_eq!(from_host(), None);
+        host.permit(&viewer_addr).unwrap();
+        let data = host.send(&viewer_addr, b"unbound").unwrap().packet;
+        assert_eq!(attribute(&data, ATTR_DATA).unwrap(), b"unbound");
+    }
+
+    #[test]
+    fn a_channel_and_its_peer_stay_bound_to_each_other() {
+        let (relay, _) = relay();
+        let (_, host, viewer) = relay.turn.lock().unwrap().open(NOW);
+        let host = Peer::udp(&relay, &host, 1);
+        host.allocate(1, 600).unwrap();
+        let first = Peer::udp(&relay, &viewer, 2).allocate(2, 600).unwrap();
+        let second = Peer {
+            endpoint: Endpoint::Tcp("192.0.2.1:3".parse().unwrap(), mpsc::channel(1).0),
+            ..Peer::udp(&relay, &viewer, 3)
+        };
+        let second = second.allocate(3, 600).unwrap();
+
+        host.bind(0x4001, &first).unwrap();
+        assert_eq!(host.bind(0x4001, &second).unwrap_err(), 400);
+        assert_eq!(host.bind(0x4002, &first).unwrap_err(), 400);
+        host.bind(0x4001, &first).unwrap();
+        host.bind(0x4002, &second).unwrap();
+    }
+    const HOST: Endpoint =
+        Endpoint::Udp(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 1));
+
+    fn endpoint(addr: &str) -> Endpoint {
+        Endpoint::Udp(addr.parse().unwrap())
+    }
+
+    fn tcp_endpoint(addr: &str) -> Endpoint {
+        Endpoint::Tcp(addr.parse().unwrap(), mpsc::channel(1).0)
+    }
+
+    fn body(session_id: SessionId, role: RelayRole, rest: &[u8]) -> Vec<u8> {
+        [&session_id, [role as u8].as_slice(), rest].concat()
+    }
+
+    fn registers(table: &mut NativeTable, register: &[u8], from: &Endpoint, now: i64) -> bool {
+        let outcome = table.handle(NATIVE_OP_REGISTER, register, from, now);
+        assert_eq!(outcome.reply.unwrap()[20] == 0, outcome.revoked.is_some());
+        outcome.revoked.is_some()
+    }
+
+    #[test]
+    fn packets_take_the_transport_a_peer_used_last_and_fall_back_when_it_closes() {
+        let mut table = NativeTable::default();
+        let (id, host_token, viewer_token) = table.open(0);
+        let udp = endpoint("198.51.100.1:2");
+        let tcp = tcp_endpoint("198.51.100.1:3");
+        let viewer = body(id, RelayRole::Viewer, &viewer_token);
+        assert!(registers(
+            &mut table,
+            &body(id, RelayRole::Host, &host_token),
+            &HOST,
+            0
+        ));
+        assert!(registers(&mut table, &viewer, &udp, 0));
+        assert!(registers(&mut table, &viewer, &tcp, 0));
+
+        let reached = |table: &mut NativeTable| {
+            let packet = body(id, RelayRole::Host, b"data");
+            let forward = table.handle(NATIVE_OP_FORWARD, &packet, &HOST, 0).forward;
+            forward.unwrap().to.transport()
+        };
+        assert_eq!(reached(&mut table), Transport::Tcp);
+        let keepalive = body(id, RelayRole::Viewer, &[]);
+        assert!(
+            table
+                .handle(NATIVE_OP_KEEPALIVE, &keepalive, &udp, 0)
+                .reply
+                .is_some()
+        );
+        assert_eq!(reached(&mut table), Transport::Udp);
+        assert!(
+            table
+                .handle(NATIVE_OP_KEEPALIVE, &keepalive, &tcp, 0)
+                .reply
+                .is_some()
+        );
+        assert_eq!(reached(&mut table), Transport::Tcp);
+        table.disconnect(tcp.addr());
+        assert_eq!(reached(&mut table), Transport::Udp);
+    }
+
+    #[test]
+    fn a_role_keeps_its_first_endpoint_and_accepts_new_ones_only_from_the_same_ip_in_time() {
+        let mut table = NativeTable::default();
+        let (id, host_token, _) = table.open(0);
+        let register = body(id, RelayRole::Host, &host_token);
+        assert!(registers(&mut table, &register, &HOST, 30));
+        assert!(!registers(
+            &mut table,
+            &register,
+            &endpoint("192.0.2.1:9"),
+            30
+        ));
+        assert!(!registers(
+            &mut table,
+            &register,
+            &tcp_endpoint("198.51.100.1:1"),
+            30
+        ));
+        assert!(!registers(
+            &mut table,
+            &register,
+            &tcp_endpoint("192.0.2.1:1"),
+            31
+        ));
+        assert!(registers(&mut table, &register, &HOST, 31));
+        assert!(registers(
+            &mut table,
+            &register,
+            &tcp_endpoint("192.0.2.1:1"),
+            30
+        ));
+    }
     const SOON: Duration = Duration::from_millis(300);
     const LATER: Duration = Duration::from_secs(60);
+    const CLIENT: &str = "192.0.2.1:40000";
+    /// Message types of successful replies.
+    const ALLOCATED: u16 = 0x0103;
+    const REFRESHED: u16 = 0x0104;
 
     struct Client {
         reader: ReadHalf<DuplexStream>,
         writer: WriteHalf<DuplexStream>,
         served: tokio::task::JoinHandle<()>,
+        _shutdown: watch::Sender<bool>,
     }
 
     impl Client {
         /// A client whose unread replies fill a 64-byte transport buffer.
-        fn connect(hub: &RelayHub, authenticate_within: Duration) -> Self {
+        async fn connect(relay: &Arc<Relay>, authenticate_within: Duration) -> Self {
             let (client, server) = duplex(64);
             let (server_reader, server_writer) = split(server);
-            let shutdown = hub._shutdown.0.subscribe();
-            let state = Arc::clone(&hub.state);
-            let served = tokio::spawn(handle_tcp_conn(
-                state,
+            let (shutdown, running) = watch::channel(false);
+            let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+            let served = tokio::spawn(serve_tcp(
+                Arc::clone(relay),
+                udp,
                 server_reader,
                 server_writer,
-                "192.0.2.1:40000".parse().unwrap(),
+                CLIENT.parse().unwrap(),
                 Instant::now() + authenticate_within,
-                shutdown,
+                running,
             ));
             let (reader, writer) = split(client);
             Self {
                 reader,
                 writer,
                 served,
+                _shutdown: shutdown,
             }
         }
 
@@ -2324,43 +2054,25 @@ mod tests {
         }
     }
 
-    fn hub() -> RelayHub {
-        let clock = Arc::new(ManualClock::new(1_700_000_000));
-        RelayHub::start("127.0.0.1:0".parse().unwrap(), None, clock).unwrap()
+    fn turn_request(relay: &Relay, cred: &TurnCredential, msg_type: u16, tx: u8) -> Bytes {
+        let client = Endpoint::Udp(CLIENT.parse().unwrap());
+        let transport: &[u8] = &[17, 0, 0, 0];
+        let attrs = [(ATTR_REQUESTED_TRANSPORT, transport)];
+        signed(relay, &client, cred, msg_type, tx, &attrs)
     }
 
-    fn binding(tx_id: [u8; 12]) -> Bytes {
-        StunBuilder::new(BINDING_REQUEST, tx_id).finish(None)
-    }
-
-    fn signed(hub: &RelayHub, msg_type: u16, tx_id: [u8; 12], cred: &TurnCredential) -> Bytes {
-        let nonce = hub
-            .state
-            .make_nonce(1_700_000_000, "192.0.2.1".parse().unwrap());
-        let mut b = StunBuilder::new(msg_type, tx_id);
-        b.attr(ATTR_REQUESTED_TRANSPORT, &[17, 0, 0, 0]);
-        b.attr(ATTR_USERNAME, cred.username.as_bytes());
-        b.attr(ATTR_REALM, REALM.as_bytes());
-        b.attr(ATTR_NONCE, nonce.as_bytes());
-        b.finish(Some(&compute_ha1(&cred.username, &cred.password)))
-    }
-
-    fn native(ticket: &NativeTicket, opcode: u8, token: &[u8]) -> Bytes {
-        let mut body = ticket.session_id.to_vec();
-        body.push(RelayRole::Host as u8);
-        body.extend_from_slice(token);
+    fn native_host(session_id: SessionId, opcode: u8, token: &[u8]) -> Bytes {
+        let body = [&session_id, [RelayRole::Host as u8].as_slice(), token].concat();
         encode_native_frame(opcode, &body)
     }
 
     #[tokio::test]
     async fn an_anonymous_tcp_client_is_closed_at_the_deadline_even_if_it_keeps_sending() {
-        let hub = hub();
-        let mut client = Client::connect(&hub, SOON);
+        let (relay, _) = relay();
+        let mut client = Client::connect(&relay, SOON).await;
+        let binding = StunBuilder::new(BINDING_REQUEST, [1; 12]).finish(None);
         let chatter = async {
-            loop {
-                if client.writer.write_all(&binding([1; 12])).await.is_err() {
-                    return;
-                }
+            while client.writer.write_all(&binding).await.is_ok() {
                 let _ = client.reader.read(&mut [0u8; 256]).await;
                 tokio::time::sleep(SOON / 6).await;
             }
@@ -2372,37 +2084,35 @@ mod tests {
 
     #[tokio::test]
     async fn an_authenticated_tcp_client_outlives_the_authentication_deadline() {
-        let hub = hub();
-        let ticket = hub.open_webrtc_session();
-        let native_ticket = hub.open_native_session();
-        let mut turn = Client::connect(&hub, SOON);
-        let mut raw = Client::connect(&hub, SOON);
-        turn.send(&signed(&hub, ALLOCATE_REQUEST, [1; 12], &ticket.host))
+        let (relay, _) = relay();
+        let (_, cred, _) = relay.turn.lock().unwrap().open(NOW);
+        let (session_id, token, _) = relay.native.lock().unwrap().open(NOW);
+        let mut turn = Client::connect(&relay, SOON).await;
+        let mut native = Client::connect(&relay, SOON).await;
+        turn.send(&turn_request(&relay, &cred, ALLOCATE_REQUEST, 1))
             .await;
-        assert_eq!(turn.receive_reply_to([1; 12]).await, ALLOCATE_SUCCESS);
-        raw.send(&native(
-            &native_ticket,
-            NATIVE_OP_REGISTER,
-            &native_ticket.host_token,
-        ))
-        .await;
-        assert_eq!(raw.receive().await[20], 0);
+        assert_eq!(turn.receive_reply_to([1; 12]).await, ALLOCATED);
+        native
+            .send(&native_host(session_id, NATIVE_OP_REGISTER, &token))
+            .await;
+        assert_eq!(native.receive().await[20], 0);
 
         tokio::time::sleep(SOON * 2).await;
-        turn.send(&signed(&hub, REFRESH_REQUEST, [2; 12], &ticket.host))
+        turn.send(&turn_request(&relay, &cred, REFRESH_REQUEST, 2))
             .await;
-        assert_eq!(turn.receive_reply_to([2; 12]).await, REFRESH_SUCCESS);
-        let keepalive = native(&native_ticket, NATIVE_OP_KEEPALIVE, &[]);
-        raw.send(&keepalive).await;
-        assert_eq!(raw.receive().await, keepalive);
+        assert_eq!(turn.receive_reply_to([2; 12]).await, REFRESHED);
+        let keepalive = native_host(session_id, NATIVE_OP_KEEPALIVE, &[]);
+        native.send(&keepalive).await;
+        assert_eq!(native.receive().await, keepalive);
     }
 
     #[tokio::test]
     async fn a_client_that_never_reads_cannot_hold_its_socket_after_the_connection_ends() {
-        let hub = hub();
-        let mut client = Client::connect(&hub, LATER);
+        let (relay, _) = relay();
+        let mut client = Client::connect(&relay, LATER).await;
+        let binding = StunBuilder::new(BINDING_REQUEST, [1; 12]).finish(None);
         for _ in 0..50 {
-            client.send(&binding([1; 12])).await;
+            client.send(&binding).await;
         }
         client.writer.shutdown().await.unwrap();
         client.served.await.unwrap();
@@ -2413,48 +2123,44 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_client_with_a_full_outbound_queue_loses_replies_but_keeps_its_allocation() {
-        let hub = hub();
-        let ticket = hub.open_webrtc_session();
-        let mut client = Client::connect(&hub, LATER);
+        let (relay, _) = relay();
+        let (_, cred, _) = relay.turn.lock().unwrap().open(NOW);
+        let mut client = Client::connect(&relay, LATER).await;
         client
-            .send(&signed(&hub, ALLOCATE_REQUEST, [1; 12], &ticket.host))
+            .send(&turn_request(&relay, &cred, ALLOCATE_REQUEST, 1))
             .await;
-        assert_eq!(client.receive_reply_to([1; 12]).await, ALLOCATE_SUCCESS);
+        assert_eq!(client.receive_reply_to([1; 12]).await, ALLOCATED);
 
-        let refresh = signed(&hub, REFRESH_REQUEST, [2; 12], &ticket.host);
+        let refresh = turn_request(&relay, &cred, REFRESH_REQUEST, 2);
         for _ in 0..TCP_OUTBOUND_CAP * 2 {
             client.send(&refresh).await;
         }
-        assert_eq!(hub.allocation_count(), 1);
         for _ in 0..TCP_OUTBOUND_CAP {
-            assert_eq!(client.receive_reply_to([2; 12]).await, REFRESH_SUCCESS);
+            assert_eq!(client.receive_reply_to([2; 12]).await, REFRESHED);
         }
         client
-            .send(&signed(&hub, REFRESH_REQUEST, [3; 12], &ticket.host))
+            .send(&turn_request(&relay, &cred, REFRESH_REQUEST, 3))
             .await;
-        assert_eq!(client.receive_reply_to([3; 12]).await, REFRESH_SUCCESS);
+        assert_eq!(client.receive_reply_to([3; 12]).await, REFRESHED);
     }
 
     #[tokio::test]
     async fn a_native_client_with_a_full_outbound_queue_loses_replies_but_stays_registered() {
-        let hub = hub();
-        let ticket = hub.open_native_session();
-        let mut client = Client::connect(&hub, LATER);
-        client
-            .send(&native(&ticket, NATIVE_OP_REGISTER, &ticket.host_token))
-            .await;
+        let (relay, _) = relay();
+        let (session_id, token, _) = relay.native.lock().unwrap().open(NOW);
+        let mut client = Client::connect(&relay, LATER).await;
+        let register = native_host(session_id, NATIVE_OP_REGISTER, &token);
+        client.send(&register).await;
         assert_eq!(client.receive().await[20], 0);
 
-        let keepalive = native(&ticket, NATIVE_OP_KEEPALIVE, &[]);
+        let keepalive = native_host(session_id, NATIVE_OP_KEEPALIVE, &[]);
         for _ in 0..TCP_OUTBOUND_CAP * 2 {
             client.send(&keepalive).await;
         }
         for _ in 0..TCP_OUTBOUND_CAP {
             assert_eq!(client.receive().await, keepalive);
         }
-        client
-            .send(&native(&ticket, NATIVE_OP_REGISTER, &ticket.host_token))
-            .await;
+        client.send(&register).await;
         while client.receive().await[1] != NATIVE_OP_REG_ACK {}
     }
 
