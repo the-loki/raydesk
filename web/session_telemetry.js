@@ -12,7 +12,7 @@ export function parseCodecName(mimeType) {
 
 export function decodeHealth(ms) {
     if (ms === null || !Number.isFinite(ms)) return 'neutral'
-    if (ms < 8) return 'good'
+    if (ms <= 8) return 'good'
     if (ms <= 16) return 'warn'
     return 'bad'
 }
@@ -22,17 +22,6 @@ export function rttHealth(ms) {
     if (ms < 25) return 'good'
     if (ms <= 60) return 'warn'
     return 'bad'
-}
-
-function shortResolution(width, height, fps) {
-    const standard =
-        (width === 1920 && height === 1080 && '1080p') ||
-        (width === 1280 && height === 720 && '720p') ||
-        (width === 2560 && height === 1440 && '1440p') ||
-        (width === 3840 && height === 2160 && '2160p')
-    if (standard) return fps !== null ? `${standard}${fps}` : standard
-    const dims = `${width}×${height}`
-    return fps !== null ? `${dims} · ${fps}fps` : dims
 }
 
 export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) {
@@ -110,11 +99,6 @@ export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) 
     const rttText = rttMs !== null ? rttMs + 'ms' : '—'
     const fpsText = fps !== null ? `${fps} FPS` : inbound ? '静止' : '—'
 
-    const summaryParts = []
-    if (codecLabel) summaryParts.push(codecLabel)
-    if (videoWidth && videoHeight) summaryParts.push(shortResolution(videoWidth, videoHeight, fps))
-    if (decodeMs !== null) summaryParts.push(decodeText)
-
     return {
         inbound,
         routeKind,
@@ -131,7 +115,6 @@ export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) 
         fps,
         fpsText,
         bitrateText,
-        menuSummary: summaryParts.join(' · ') || '等待远端画面…',
     }
 }
 

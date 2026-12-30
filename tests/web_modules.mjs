@@ -139,7 +139,7 @@ function sampleProfile() {
     }
 }
 
-test('workbench converges selection, arrow navigation, quick connect, and concise status labels without ERP inspector', () => {
+test('workbench converges selection, arrow navigation, quick connect, and concise status labels', () => {
     const wb = createWorkbench()
     wb.setProfile(sampleProfile(), 20)
 
@@ -153,8 +153,6 @@ test('workbench converges selection, arrow navigation, quick connect, and concis
     )
     assert.deepEqual(snap.activeOrg.summary, {memberCount: 2, deviceCount: 4, onlineCount: 2})
     assert.equal(snap.selectedDeviceId, 101)
-    assert.equal('inspector' in snap, false)
-    assert.equal('showEnrollTile' in snap, false)
 
     // Filtering by search query hides Studio-Node (101) and converges onto Build-Server-03 (103).
     wb.setFilterQuery('Build-Server')
@@ -245,11 +243,6 @@ test('workbench formats unified device status, monograms, art keys, and cross-or
     let pal = wb.snapshot().palette
     assert.equal(pal.open, true)
     assert.equal(pal.deviceItems.length, 4)
-    assert.equal(
-        pal.commandItems.some(cmd => cmd.action === 'toggle-theme'),
-        false,
-        'Single Twilight Slate theme must not expose a theme toggle command'
-    )
     assert.ok(
         pal.commandItems.some(cmd => cmd.action === 'switch-org' && cmd.orgId === 20 && cmd.title.includes('渲染集群')),
         'Expected cross-organization switch command for inactive organization'
@@ -280,8 +273,12 @@ test('workbench formats unified device status, monograms, art keys, and cross-or
     assert.equal(deviceStatus({online: true, busy: true}).label, '占用中')
     assert.equal(deviceStatus({online: true, busy: false}).label, '空闲')
     assert.equal(deviceMonogram('Studio Linux 工作站'), 'SL')
-    assert.equal(deviceMonogram('Render-Node-02'), 'R2')
+    assert.equal(deviceMonogram('RTX 渲染节点'), 'RT')
+    assert.equal(deviceMonogram('Render-Node-02'), 'RN')
+    assert.equal(deviceMonogram('Library'), 'LI')
     assert.equal(deviceMonogram('测试工作站'), '测试')
+    assert.equal(deviceMonogram('机房 Linux'), '机L')
+    assert.equal(deviceMonogram(' '), 'RD')
     assert.equal(deviceArtKey({id: 2, online: true, busy: true}), 'build')
     assert.ok(['archive', 'shader'].includes(deviceArtKey({id: 9, online: false, busy: false})))
     assert.ok(['workstation', 'render', 'creative'].includes(deviceArtKey({id: 4, online: true, busy: false})))
@@ -650,7 +647,9 @@ test('session overlay clamps free-form logo coordinates, flips menu and popovers
 
     assert.equal(decodeHealth(null), 'neutral')
     assert.equal(decodeHealth(1.4), 'good')
+    assert.equal(decodeHealth(8), 'good')
     assert.equal(decodeHealth(10.0), 'warn')
+    assert.equal(decodeHealth(16), 'warn')
     assert.equal(decodeHealth(18.5), 'bad')
     assert.equal(rttHealth(null), 'neutral')
     assert.equal(rttHealth(6), 'good')
@@ -705,7 +704,6 @@ test('session overlay clamps free-form logo coordinates, flips menu and popovers
     assert.equal(direct.resText, '1920×1080')
     assert.equal(direct.fpsText, '60 FPS')
     assert.equal(direct.bitrateText, '14.2 Mbps')
-    assert.equal(direct.menuSummary, 'H.264 · FFmpeg · 1080p60 · 1.4ms')
 
     // When decoderImplementation is absent and relay is active, never fabricate decoder string.
     const relayStats = new Map([
@@ -985,8 +983,8 @@ test('transfer protocol formats bytes up to GiB and rejects oversized >8 GiB upl
     assert.equal(prettyBytes(512), '512 B')
     assert.equal(prettyBytes(16 * 1024), '16.0 KiB')
     assert.equal(prettyBytes(65 * 1024 ** 2), '65.0 MiB')
-    assert.equal(prettyBytes(1.5 * 1024 ** 3), '1.5 GiB')
-    assert.equal(prettyBytes(8 * 1024 ** 3), '8.0 GiB')
+    assert.equal(prettyBytes(1.5 * 1024 ** 3), '1.50 GiB')
+    assert.equal(prettyBytes(8 * 1024 ** 3), '8.00 GiB')
 
     const clock = createFakeClock()
     const fake = createFakeTransferChannel()

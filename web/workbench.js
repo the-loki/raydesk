@@ -26,22 +26,16 @@ export function deviceStatus(device) {
     }
 }
 
+// Same rule as the desktop app, so a machine carries the same letters everywhere.
 export function deviceMonogram(name) {
-    const clean = String(name || '').trim()
-    if (!clean) return 'RD'
-    const asciiParts = clean.match(/[A-Za-z0-9]+/g)
-    if (asciiParts && asciiParts.length >= 2) {
-        const first = asciiParts[0][0]
-        const last = asciiParts[asciiParts.length - 1]
-        if (/^\d+$/.test(last)) {
-            return (first + last.slice(-1)).toUpperCase()
-        }
-        return (first + asciiParts[1][0]).toUpperCase()
+    const text = String(name || '')
+    const [first, second] = (text.match(/[\p{Alphabetic}\p{N}]+/gu) || []).map(word => [...word])
+    let letters = [...text.replace(/\s/g, '')].slice(0, 2)
+    if (second) {
+        const latinThenOther = /[A-Za-z0-9]/.test(first[0]) && second[0] > '\x7f'
+        letters = latinThenOther && first.length > 1 ? first.slice(0, 2) : [first[0], second[0]]
     }
-    if (asciiParts && asciiParts.length === 1 && asciiParts[0].length >= 2) {
-        return asciiParts[0].slice(0, 2).toUpperCase()
-    }
-    return [...clean].slice(0, 2).join('').toUpperCase()
+    return letters.join('').toUpperCase() || 'RD'
 }
 
 export function deviceArtKey(device) {
@@ -294,7 +288,6 @@ export function createWorkbench({request} = {}) {
                 selectedDeviceId: null,
                 showEmptyFleet: false,
                 showFilterEmpty: false,
-                showListHeader: false,
                 palette: buildPalette(),
             }
         }
@@ -334,7 +327,6 @@ export function createWorkbench({request} = {}) {
                 selectedDeviceId: null,
                 showEmptyFleet: true,
                 showFilterEmpty: false,
-                showListHeader: false,
                 palette: buildPalette(),
             }
         }
@@ -387,7 +379,6 @@ export function createWorkbench({request} = {}) {
             selectedDeviceId,
             showEmptyFleet: stats.all === 0,
             showFilterEmpty: stats.all > 0 && visibleDevices.length === 0,
-            showListHeader: viewMode === 'list' && visibleDevices.length > 0,
             palette: buildPalette(),
         }
     }
