@@ -7,6 +7,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
+use raydesk_shared::Device;
 
 impl Desk {
     pub(crate) fn open_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -103,171 +104,7 @@ impl Desk {
         }
 
         for (idx, entry) in entries.into_iter().enumerate() {
-            let is_sel = idx == selected;
-            let choice = entry.clone();
-            let row_el = match entry {
-                PaletteItem::Connect {
-                    org_name, device, ..
-                } => {
-                    let (badge, fg_col, bg_col, border_col) =
-                        device_status_for(pal, device.online, device.busy);
-                    row()
-                        .justify_between()
-                        .w_full()
-                        .child(
-                            row()
-                                .gap(px(8.))
-                                .min_w_0()
-                                .child(icon(
-                                    "icon/monitor.svg",
-                                    13.5,
-                                    if device.online && !device.busy {
-                                        pal.status_online_fg
-                                    } else {
-                                        pal.text_muted
-                                    },
-                                ))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(pal.text_primary))
-                                        .truncate()
-                                        .child(device.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(FONT_MONO)
-                                        .text_size(px(11.))
-                                        .text_color(rgb(pal.text_muted))
-                                        .child(format!("#{}", device.id)),
-                                ),
-                        )
-                        .child(
-                            row()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(pal.text_muted))
-                                        .child(org_name),
-                                )
-                                .child(
-                                    row()
-                                        .gap(px(4.))
-                                        .h(px(20.))
-                                        .px(px(7.))
-                                        .rounded_full()
-                                        .bg(rgb(bg_col))
-                                        .border_1()
-                                        .border_color(rgb(border_col))
-                                        .child(div().size(px(5.)).rounded_full().bg(rgb(fg_col)))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(rgb(fg_col))
-                                                .child(badge),
-                                        ),
-                                ),
-                        )
-                }
-                PaletteItem::SwitchOrg { org_name, role, .. } => row()
-                    .justify_between()
-                    .w_full()
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .child(icon("icon/org.svg", 13.5, pal.accent_text))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(pal.text_primary))
-                                    .child(format!("切换至 {org_name}")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.text_muted))
-                            .child(if role.is_owner() {
-                                "所有者"
-                            } else {
-                                "成员"
-                            }),
-                    ),
-                other => {
-                    let (ic, title, tag) = match other {
-                        PaletteItem::PairCurrentOrg => ("icon/plus.svg", "添加设备", "配对码"),
-                        PaletteItem::InviteCurrentOrg => ("icon/users.svg", "邀请成员", "邀请码"),
-                        PaletteItem::CreateOrg => ("icon/org.svg", "创建组织", "新建"),
-                        PaletteItem::JoinOrg => ("icon/key.svg", "加入组织", "邀请码"),
-                        PaletteItem::OpenSharing => ("icon/cast.svg", "本机共享", "被控机"),
-                        PaletteItem::ChangePassword => ("icon/shield.svg", "修改密码", "账号"),
-                        PaletteItem::Connect { .. } | PaletteItem::SwitchOrg { .. } => {
-                            unreachable!()
-                        }
-                    };
-                    row()
-                        .justify_between()
-                        .w_full()
-                        .child(
-                            row()
-                                .gap(px(8.))
-                                .child(icon(ic, 13.5, pal.accent_text))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(rgb(pal.text_primary))
-                                        .child(title),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(pal.text_muted))
-                                .child(tag),
-                        )
-                }
-            };
-
-            let sel_bg = pal.bg_surface_3;
-            let row_bg = if is_sel {
-                pal.bg_surface_3
-            } else {
-                pal.bg_hud_solid
-            };
-            list = list.child(
-                div()
-                    .id(("pal-item", idx))
-                    .role(Role::ListBoxOption)
-                    .relative()
-                    .px(px(10.))
-                    .h(px(32.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .bg(rgb(row_bg))
-                    .hover(move |s| s.bg(rgb(sel_bg)))
-                    .when(is_sel, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(px(6.))
-                                .w(px(2.5))
-                                .h(px(20.))
-                                .rounded_full()
-                                .bg(rgb(pal.ring_focus)),
-                        )
-                    })
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        let cmd = s.hub.execute_palette_item(choice.clone());
-                        s.finish_palette(cmd, w, cx);
-                        cx.notify();
-                    }))
-                    .child(row_el),
-            );
+            list = list.child(Self::palette_row(idx, entry, idx == selected, cx));
         }
 
         let card = col()
@@ -326,5 +163,155 @@ impl Desk {
                 }),
             )
             .child(card)
+    }
+
+    fn palette_row(
+        idx: usize,
+        entry: PaletteItem,
+        selected: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let pal = palette();
+        let content = match &entry {
+            PaletteItem::Connect {
+                org_name, device, ..
+            } => Self::palette_device(org_name, device),
+            PaletteItem::SwitchOrg { org_name, role, .. } => Self::palette_command(
+                "icon/org.svg",
+                format!("切换至 {org_name}"),
+                if role.is_owner() {
+                    "所有者"
+                } else {
+                    "成员"
+                },
+            ),
+            PaletteItem::PairCurrentOrg => {
+                Self::palette_command("icon/plus.svg", "添加设备", "配对码")
+            }
+            PaletteItem::InviteCurrentOrg => {
+                Self::palette_command("icon/users.svg", "邀请成员", "邀请码")
+            }
+            PaletteItem::CreateOrg => Self::palette_command("icon/org.svg", "创建组织", "新建"),
+            PaletteItem::JoinOrg => Self::palette_command("icon/key.svg", "加入组织", "邀请码"),
+            PaletteItem::OpenSharing => {
+                Self::palette_command("icon/cast.svg", "本机共享", "被控机")
+            }
+            PaletteItem::ChangePassword => {
+                Self::palette_command("icon/shield.svg", "修改密码", "账号")
+            }
+        };
+        let sel_bg = pal.bg_surface_3;
+        let row_bg = if selected {
+            pal.bg_surface_3
+        } else {
+            pal.bg_hud_solid
+        };
+        div()
+            .id(("pal-item", idx))
+            .role(Role::ListBoxOption)
+            .relative()
+            .px(px(10.))
+            .h(px(32.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .bg(rgb(row_bg))
+            .hover(move |s| s.bg(rgb(sel_bg)))
+            .when(selected, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(6.))
+                        .w(px(2.5))
+                        .h(px(20.))
+                        .rounded_full()
+                        .bg(rgb(pal.ring_focus)),
+                )
+            })
+            .on_click(cx.listener(move |s, _, w, cx| {
+                let cmd = s.hub.execute_palette_item(entry.clone());
+                s.finish_palette(cmd, w, cx);
+                cx.notify();
+            }))
+            .child(content)
+    }
+
+    fn palette_device(org_name: &str, device: &Device) -> Div {
+        let pal = palette();
+        let (badge, tone) = device_status_for(device.online, device.busy);
+        row()
+            .justify_between()
+            .w_full()
+            .child(
+                row()
+                    .gap(px(8.))
+                    .min_w_0()
+                    .child(icon(
+                        "icon/monitor.svg",
+                        13.5,
+                        if device.online && !device.busy {
+                            pal.status_online_fg
+                        } else {
+                            pal.text_muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(pal.text_primary))
+                            .truncate()
+                            .child(device.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.text_muted))
+                            .child(format!("#{}", device.id)),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.text_muted))
+                            .child(org_name.to_owned()),
+                    )
+                    .child(
+                        pill(20., 7., tone)
+                            .gap(px(4.))
+                            .child(dot(5., tone.fg))
+                            .child(div().text_size(px(11.)).child(badge)),
+                    ),
+            )
+    }
+
+    fn palette_command(ic: &'static str, title: impl Into<SharedString>, tag: &'static str) -> Div {
+        let pal = palette();
+        row()
+            .justify_between()
+            .w_full()
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(icon(ic, 13.5, pal.accent_text))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(rgb(pal.text_primary))
+                            .child(title.into()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(pal.text_muted))
+                    .child(tag),
+            )
     }
 }

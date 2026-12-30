@@ -104,83 +104,9 @@ impl Desk {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         for (i, org) in profile.orgs.iter().enumerate() {
-            let active = i == active_org;
-            let available = org.devices.iter().filter(|d| d.online && !d.busy).count();
-            let total = org.devices.len();
-            let hover_bg = if active {
-                pal.bg_surface_3
-            } else {
-                pal.bg_surface_2
-            };
-            menu = menu.child(
-                div()
-                    .id(("org-opt", i))
-                    .role(Role::MenuItem)
-                    .aria_label(org.name.clone())
-                    .h(px(30.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .bg(rgb(if active {
-                        pal.bg_surface_3
-                    } else {
-                        pal.bg_hud_solid
-                    }))
-                    .hover(move |s| s.bg(rgb(hover_bg)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.hub.select_org(i);
-                        cx.notify();
-                    }))
-                    .child(
-                        row()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(7.))
-                            .child(icon(
-                                if active {
-                                    "icon/check.svg"
-                                } else {
-                                    "icon/org.svg"
-                                },
-                                12.5,
-                                if active {
-                                    pal.accent_text
-                                } else {
-                                    pal.text_muted
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(rgb(pal.text_primary))
-                                    .truncate()
-                                    .child(org.name.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(if available > 0 {
-                                pal.status_online_fg
-                            } else {
-                                pal.text_muted
-                            }))
-                            .child(format!("{available}/{total}")),
-                    ),
-            );
+            menu = menu.child(Self::org_row(i, org, i == active_org, cx));
         }
 
-        let hover_item = pal.bg_surface_2;
         menu = menu
             .child(
                 div()
@@ -189,56 +115,20 @@ impl Desk {
                     .h(px(1.))
                     .bg(rgba(pal.border_subtle)),
             )
-            .child(
-                div()
-                    .id("org-menu-create")
-                    .role(Role::MenuItem)
-                    .aria_label("创建组织")
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_item)))
-                    .child(icon("icon/plus.svg", 12., pal.accent_text))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(pal.text_secondary))
-                            .child("创建组织"),
-                    )
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.edit(Action::Create, w, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id("org-menu-join")
-                    .role(Role::MenuItem)
-                    .aria_label("加入组织")
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_item)))
-                    .child(icon("icon/key.svg", 12., pal.text_secondary))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(pal.text_secondary))
-                            .child("加入组织"),
-                    )
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.edit(Action::Join, w, cx);
-                        cx.notify();
-                    })),
-            );
+            .child(Self::org_action(
+                "org-menu-create",
+                "创建组织",
+                icon("icon/plus.svg", 12., pal.accent_text),
+                Action::Create,
+                cx,
+            ))
+            .child(Self::org_action(
+                "org-menu-join",
+                "加入组织",
+                icon("icon/key.svg", 12., pal.text_secondary),
+                Action::Join,
+                cx,
+            ));
 
         div()
             .id("org-menu-backdrop")
@@ -255,5 +145,96 @@ impl Desk {
                 }),
             )
             .child(menu)
+    }
+
+    fn org_row(i: usize, org: &Org, active: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let pal = palette();
+        let available = org.devices.iter().filter(|d| d.online && !d.busy).count();
+        let total = org.devices.len();
+        let hover_bg = if active {
+            pal.bg_surface_3
+        } else {
+            pal.bg_surface_2
+        };
+        menu_row(("org-opt", i), Role::MenuItem, org.name.clone(), 30.)
+            .justify_between()
+            .gap(px(6.))
+            .bg(rgb(if active {
+                pal.bg_surface_3
+            } else {
+                pal.bg_hud_solid
+            }))
+            .hover(move |s| s.bg(rgb(hover_bg)))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.hub.select_org(i);
+                cx.notify();
+            }))
+            .child(
+                row()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(7.))
+                    .child(icon(
+                        if active {
+                            "icon/check.svg"
+                        } else {
+                            "icon/org.svg"
+                        },
+                        12.5,
+                        if active {
+                            pal.accent_text
+                        } else {
+                            pal.text_muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(rgb(pal.text_primary))
+                            .truncate()
+                            .child(org.name.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .font_family(FONT_MONO)
+                    .text_size(px(11.))
+                    .text_color(rgb(if available > 0 {
+                        pal.status_online_fg
+                    } else {
+                        pal.text_muted
+                    }))
+                    .child(format!("{available}/{total}")),
+            )
+    }
+
+    fn org_action(
+        id: &'static str,
+        label: &'static str,
+        glyph: Svg,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let pal = palette();
+        let hover_item = pal.bg_surface_2;
+        menu_row(id, Role::MenuItem, label, 28.)
+            .gap(px(7.))
+            .hover(move |s| s.bg(rgb(hover_item)))
+            .child(glyph)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(pal.text_secondary))
+                    .child(label),
+            )
+            .on_click(cx.listener(move |s, _, w, cx| {
+                s.edit(action.clone(), w, cx);
+                cx.notify();
+            }))
     }
 }

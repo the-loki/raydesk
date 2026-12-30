@@ -128,12 +128,6 @@ impl Desk {
     pub(crate) fn render_dialog(&self, dialog: &DialogState, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
         let status = self.hub.status();
-        let busy = self.hub.is_busy();
-        let org_name = self
-            .hub
-            .active_org()
-            .map(|o| o.name.as_str())
-            .unwrap_or("当前组织");
         let is_code_sheet = matches!(dialog.action, Action::Pair(_) | Action::Invite(_));
         let is_destructive = matches!(dialog.action, Action::Remove { .. } | Action::Forget(_));
         let (title, subtitle, confirm) = match &dialog.action {
@@ -164,80 +158,21 @@ impl Desk {
         };
 
         let copied = status.contains("已复制");
-        let hover_close = pal.bg_surface_2;
 
-        let mut card =
-            col()
-                .id("modal-card")
-                .role(Role::Dialog)
-                .aria_label(title)
-                .w(px(if is_code_sheet { 396. } else { 368. }))
-                .p(px(18.))
-                .gap(px(12.))
-                .rounded(px(14.))
-                .bg(rgb(pal.bg_hud_solid))
-                .border_1()
-                .border_color(rgba(pal.border_strong))
-                .shadow(hud_shadow())
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    row()
-                        .h(px(24.))
-                        .justify_between()
-                        .child(row().gap(px(7.)).child(heading(title, pal)).when(
-                            is_code_sheet,
-                            |el| {
-                                el.child(
-                                    div()
-                                        .h(px(20.))
-                                        .px(px(7.))
-                                        .rounded_full()
-                                        .bg(rgb(pal.bg_surface_3))
-                                        .border_1()
-                                        .border_color(rgba(pal.accent_border))
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(10.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(pal.accent_text))
-                                        .child(org_name.to_owned()),
-                                )
-                                .child(
-                                    div()
-                                        .h(px(20.))
-                                        .px(px(7.))
-                                        .rounded_full()
-                                        .bg(rgb(pal.status_warn_bg))
-                                        .border_1()
-                                        .border_color(rgb(pal.status_warn_border))
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(10.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(pal.status_warn_fg))
-                                        .child("10m 有效"),
-                                )
-                            },
-                        ))
-                        .child(
-                            div()
-                                .id("dismiss-x")
-                                .role(Role::Button)
-                                .aria_label("关闭")
-                                .size(px(24.))
-                                .rounded(px(6.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(hover_close)))
-                                .child(icon("icon/close.svg", 12.5, pal.text_secondary))
-                                .on_click(cx.listener(|s, _, w, cx| {
-                                    s.dismiss(w, cx);
-                                    cx.notify();
-                                })),
-                        ),
-                );
+        let mut card = col()
+            .id("modal-card")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .w(px(if is_code_sheet { 396. } else { 368. }))
+            .p(px(18.))
+            .gap(px(12.))
+            .rounded(px(14.))
+            .bg(rgb(pal.bg_hud_solid))
+            .border_1()
+            .border_color(rgba(pal.border_strong))
+            .shadow(hud_shadow())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.dialog_header(title, is_code_sheet, cx));
 
         if let Some(target_text) = subtitle {
             card = card.child(
@@ -273,108 +208,15 @@ impl Desk {
         }
 
         if !status.is_empty() && !(is_code_sheet && copied) {
-            card = card.child(
-                div()
-                    .id("modal-alert")
-                    .role(Role::Alert)
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(8.))
-                    .bg(rgb(pal.danger_ghost_bg))
-                    .border_1()
-                    .border_color(rgb(pal.danger_ghost_border))
-                    .text_size(px(11.5))
-                    .text_color(rgb(pal.danger_ghost_fg))
-                    .child(status.to_owned()),
-            );
+            card = card.child(alert("modal-alert", status.to_owned()));
         }
 
         let footer = if is_code_sheet && dialog.code.is_some() {
-            let copy_label = if copied {
-                "已复制"
-            } else if matches!(dialog.action, Action::Pair(_)) {
-                "复制配对码"
-            } else {
-                "复制邀请码"
-            };
-            let copy_icon = if copied {
-                "icon/check.svg"
-            } else {
-                "icon/copy.svg"
-            };
-            let btn = if copied {
-                div()
-                    .id("copy")
-                    .role(Role::Button)
-                    .aria_label("已复制")
-                    .w_full()
-                    .h(px(36.))
-                    .rounded(px(9.))
-                    .bg(rgb(pal.status_online_bg))
-                    .border_1()
-                    .border_color(rgb(pal.status_online_border))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.status_online_fg))
-                    .cursor_pointer()
-                    .child(icon(copy_icon, 13.5, pal.status_online_fg))
-                    .child(copy_label)
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.copy_code(w, cx);
-                        cx.notify();
-                    }))
-            } else {
-                studio_button(
-                    "copy",
-                    copy_label,
-                    Some(copy_icon),
-                    BtnKind::Primary,
-                    cx,
-                    Desk::copy_code,
-                )
-                .w_full()
-                .h(px(36.))
-                .rounded(px(9.))
-                .text_size(px(12.5))
-            };
-            row().w_full().child(btn)
-        } else {
             row()
-                .h(px(32.))
-                .justify_end()
-                .gap(px(8.))
-                .child(
-                    studio_button(
-                        "dismiss",
-                        "取消",
-                        None,
-                        BtnKind::Secondary,
-                        cx,
-                        Desk::dismiss,
-                    )
-                    .w(px(64.))
-                    .h(px(30.)),
-                )
-                .child(
-                    studio_button(
-                        "submit",
-                        if busy { "处理中…" } else { confirm },
-                        None,
-                        if is_destructive {
-                            BtnKind::Danger
-                        } else {
-                            BtnKind::Primary
-                        },
-                        cx,
-                        Desk::submit,
-                    )
-                    .w(px(72.))
-                    .h(px(30.)),
-                )
+                .w_full()
+                .child(Self::copy_button(&dialog.action, copied, cx))
+        } else {
+            self.dialog_buttons(confirm, is_destructive, cx)
         };
 
         div()
@@ -396,5 +238,154 @@ impl Desk {
                 }),
             )
             .child(card.child(footer))
+    }
+
+    fn dialog_header(&self, title: &'static str, is_code_sheet: bool, cx: &Context<Self>) -> Div {
+        let pal = palette();
+        let org_name = self
+            .hub
+            .active_org()
+            .map(|o| o.name.as_str())
+            .unwrap_or("当前组织");
+        let hover_close = pal.bg_surface_2;
+        row()
+            .h(px(24.))
+            .justify_between()
+            .child(
+                row()
+                    .gap(px(7.))
+                    .child(heading(title, pal))
+                    .when(is_code_sheet, |el| {
+                        el.child(
+                            pill(20., 7., Tone::accent())
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(org_name.to_owned()),
+                        )
+                        .child(
+                            pill(20., 7., Tone::warn())
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("10m 有效"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("dismiss-x")
+                    .role(Role::Button)
+                    .aria_label("关闭")
+                    .size(px(24.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(hover_close)))
+                    .child(icon("icon/close.svg", 12.5, pal.text_secondary))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.dismiss(w, cx);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn copy_button(action: &Action, copied: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let pal = palette();
+        let copy_label = if copied {
+            "已复制"
+        } else if matches!(action, Action::Pair(_)) {
+            "复制配对码"
+        } else {
+            "复制邀请码"
+        };
+        let copy_icon = if copied {
+            "icon/check.svg"
+        } else {
+            "icon/copy.svg"
+        };
+        if copied {
+            div()
+                .id("copy")
+                .role(Role::Button)
+                .aria_label("已复制")
+                .w_full()
+                .h(px(36.))
+                .rounded(px(9.))
+                .bg(rgb(pal.status_online_bg))
+                .border_1()
+                .border_color(rgb(pal.status_online_border))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(pal.status_online_fg))
+                .cursor_pointer()
+                .child(icon(copy_icon, 13.5, pal.status_online_fg))
+                .child(copy_label)
+                .on_click(cx.listener(|s, _, w, cx| {
+                    s.copy_code(w, cx);
+                    cx.notify();
+                }))
+        } else {
+            studio_button(
+                "copy",
+                copy_label,
+                Some(copy_icon),
+                BtnKind::Primary,
+                cx,
+                Desk::copy_code,
+            )
+            .w_full()
+            .h(px(36.))
+            .rounded(px(9.))
+            .text_size(px(12.5))
+        }
+    }
+
+    fn dialog_buttons(
+        &self,
+        confirm: &'static str,
+        is_destructive: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        row()
+            .h(px(32.))
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                studio_button(
+                    "dismiss",
+                    "取消",
+                    None,
+                    BtnKind::Secondary,
+                    cx,
+                    Desk::dismiss,
+                )
+                .w(px(64.))
+                .h(px(30.)),
+            )
+            .child(
+                studio_button(
+                    "submit",
+                    if self.hub.is_busy() {
+                        "处理中…"
+                    } else {
+                        confirm
+                    },
+                    None,
+                    if is_destructive {
+                        BtnKind::Danger
+                    } else {
+                        BtnKind::Primary
+                    },
+                    cx,
+                    Desk::submit,
+                )
+                .w(px(72.))
+                .h(px(30.)),
+            )
     }
 }

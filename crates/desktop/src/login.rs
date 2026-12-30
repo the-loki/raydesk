@@ -21,11 +21,6 @@ impl Desk {
         let sign = self.hub.is_registering();
         let busy = self.hub.is_busy();
         let status = self.hub.status();
-        let sharing_live = self.sharing.is_active();
-        let server_label = short_server_label(&self.server.read(cx).value);
-        let hover_glass = pal.bg_surface_2_hover;
-        let hover_border = pal.accent_border;
-        let hover_link = pal.text_primary;
 
         let backdrop = linear_gradient(
             165.,
@@ -33,7 +28,87 @@ impl Desk {
             linear_color_stop(rgb(0x262e42), 1.),
         );
 
-        let corner = div()
+        let card = col()
+            .w(px(352.))
+            .p(px(22.))
+            .gap(px(12.))
+            .rounded(px(14.))
+            .bg(rgb(pal.bg_surface_1))
+            .border_1()
+            .border_color(rgba(pal.border_strong))
+            .shadow(hud_shadow())
+            .child(
+                col()
+                    .items_center()
+                    .gap(px(6.))
+                    .pb(px(2.))
+                    .child(brand_emblem(44., 11.))
+                    .child(
+                        div()
+                            .pt(px(2.))
+                            .text_size(px(17.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(pal.text_primary))
+                            .child("Raydesk"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(pal.text_secondary))
+                            .child(if sign {
+                                "创建新账号"
+                            } else {
+                                "登录到工作空间"
+                            }),
+                    ),
+            )
+            .child(self.user.clone())
+            .child(self.password.clone())
+            .when(sign, |el| el.child(self.signup.clone()))
+            .when(!status.is_empty(), |el| {
+                el.child(alert("auth-alert", status.to_owned()))
+            })
+            .child(
+                studio_button(
+                    "auth",
+                    if busy {
+                        "连接中…"
+                    } else if sign {
+                        "创建账号"
+                    } else {
+                        "登录"
+                    },
+                    None,
+                    BtnKind::Primary,
+                    cx,
+                    Self::auth,
+                )
+                .w_full()
+                .h(px(36.))
+                .rounded(px(8.))
+                .text_size(px(13.)),
+            )
+            .child(Self::login_switch(sign, pal, cx))
+            .child(div().w_full().h(px(1.)).bg(rgba(pal.border_subtle)))
+            .child(self.server_footer(pal, cx));
+
+        div()
+            .size_full()
+            .relative()
+            .bg(backdrop)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.sharing_corner(pal, cx))
+            .child(card)
+    }
+
+    /// The entry to this machine's own sharing, reachable without an account.
+    fn sharing_corner(&self, pal: &Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let sharing_live = self.sharing.is_active();
+        let hover_glass = pal.bg_surface_2_hover;
+        let hover_border = pal.accent_border;
+        div()
             .id("host")
             .role(Role::Button)
             .aria_label(if sharing_live {
@@ -58,14 +133,7 @@ impl Desk {
             .gap(px(6.))
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(hover_glass)).border_color(rgba(hover_border)))
-            .when(sharing_live, |el| {
-                el.child(
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(rgb(pal.status_online_fg)),
-                )
-            })
+            .when(sharing_live, |el| el.child(dot(6., pal.status_online_fg)))
             .child(icon(
                 "icon/cast.svg",
                 13.,
@@ -89,9 +157,46 @@ impl Desk {
             .on_click(cx.listener(|s, _, w, cx| {
                 s.open_sharing(w, cx);
                 cx.notify();
-            }));
+            }))
+    }
 
-        let server_footer = if self.server_expanded {
+    fn login_switch(sign: bool, pal: &Palette, cx: &Context<Self>) -> Div {
+        let hover_link = pal.text_primary;
+        row()
+            .w_full()
+            .justify_center()
+            .gap(px(5.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(pal.text_secondary))
+                    .child(if sign {
+                        "已有账号？"
+                    } else {
+                        "还没有账号？"
+                    }),
+            )
+            .child(
+                div()
+                    .id("switch")
+                    .role(Role::Button)
+                    .aria_label(if sign { "返回登录" } else { "注册账号" })
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(pal.accent_text))
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(rgb(hover_link)))
+                    .child(if sign { "返回登录" } else { "注册账号" })
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.hub.toggle_registering();
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn server_footer(&self, pal: &Palette, cx: &Context<Self>) -> Div {
+        let server_label = short_server_label(&self.server.read(cx).value);
+        if self.server_expanded {
             col()
                 .w_full()
                 .gap(px(6.))
@@ -153,124 +258,6 @@ impl Desk {
                     )
                     .child(icon("icon/edit.svg", 10.5, pal.text_muted)),
             )
-        };
-
-        let card = col()
-            .w(px(352.))
-            .p(px(22.))
-            .gap(px(12.))
-            .rounded(px(14.))
-            .bg(rgb(pal.bg_surface_1))
-            .border_1()
-            .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow())
-            .child(
-                col()
-                    .items_center()
-                    .gap(px(6.))
-                    .pb(px(2.))
-                    .child(brand_emblem(44., 11.))
-                    .child(
-                        div()
-                            .pt(px(2.))
-                            .text_size(px(17.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(pal.text_primary))
-                            .child("Raydesk"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(pal.text_secondary))
-                            .child(if sign {
-                                "创建新账号"
-                            } else {
-                                "登录到工作空间"
-                            }),
-                    ),
-            )
-            .child(self.user.clone())
-            .child(self.password.clone())
-            .when(sign, |el| el.child(self.signup.clone()))
-            .when(!status.is_empty(), |el| {
-                el.child(
-                    div()
-                        .id("auth-alert")
-                        .role(Role::Alert)
-                        .px(px(10.))
-                        .py(px(7.))
-                        .rounded(px(8.))
-                        .bg(rgb(pal.danger_ghost_bg))
-                        .border_1()
-                        .border_color(rgb(pal.danger_ghost_border))
-                        .text_size(px(11.5))
-                        .text_color(rgb(pal.danger_ghost_fg))
-                        .child(status.to_owned()),
-                )
-            })
-            .child(
-                studio_button(
-                    "auth",
-                    if busy {
-                        "连接中…"
-                    } else if sign {
-                        "创建账号"
-                    } else {
-                        "登录"
-                    },
-                    None,
-                    BtnKind::Primary,
-                    cx,
-                    Self::auth,
-                )
-                .w_full()
-                .h(px(36.))
-                .rounded(px(8.))
-                .text_size(px(13.)),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .justify_center()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(pal.text_secondary))
-                            .child(if sign {
-                                "已有账号？"
-                            } else {
-                                "还没有账号？"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("switch")
-                            .role(Role::Button)
-                            .aria_label(if sign { "返回登录" } else { "注册账号" })
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.accent_text))
-                            .cursor_pointer()
-                            .hover(move |s| s.text_color(rgb(hover_link)))
-                            .child(if sign { "返回登录" } else { "注册账号" })
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.hub.toggle_registering();
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(div().w_full().h(px(1.)).bg(rgba(pal.border_subtle)))
-            .child(server_footer);
-
-        div()
-            .size_full()
-            .relative()
-            .bg(backdrop)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(corner)
-            .child(card)
+        }
     }
 }
