@@ -15,6 +15,7 @@ pub(super) const CONSENT_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const FILE_NOTICE_TTL: Duration = Duration::from_secs(10);
 const CLEAN_RECONNECT_DELAY: Duration = Duration::from_millis(350);
 const ERROR_RECONNECT_DELAY: Duration = Duration::from_secs(5);
+const PILL_REQUEST: u64 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RailDotTone {
@@ -69,35 +70,29 @@ pub(crate) struct ConsentView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MainSharingView {
-    Unenrolled {
-        status: String,
-    },
-    ConfirmUnpair {
-        id: i64,
-        organization: String,
-        fps: u32,
-        mbps: u32,
-        unattended: bool,
-        inbox: PathBuf,
-    },
-    Standby {
-        id: i64,
-        organization: String,
-        fps: u32,
-        mbps: u32,
-        unattended: bool,
-        inbox: PathBuf,
-        status: String,
-    },
+    Unenrolled { status: String },
+    Enrolled(Box<EnrolledView>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EnrolledView {
+    pub id: i64,
+    pub organization: String,
+    pub fps: u32,
+    pub mbps: u32,
+    pub unattended: bool,
+    pub inbox: PathBuf,
+    pub status: String,
+    pub phase: EnrolledPhase,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum EnrolledPhase {
+    Standby,
+    ConfirmUnpair,
     Live {
-        id: i64,
-        organization: String,
-        fps: u32,
-        mbps: u32,
-        unattended: bool,
-        inbox: PathBuf,
         controller: Option<String>,
-        live_summary: String,
+        summary: String,
         consent: Option<ConsentView>,
     },
 }
@@ -465,48 +460,29 @@ impl HostSharingCore {
             None => MainSharingView::Unenrolled {
                 status: self.status.clone(),
             },
-            Some(machine) => {
-                let id = machine.enrollment.id;
-                let organization = machine.enrollment.organization.clone();
-                let inbox = self.options.inbox.clone();
-                if self.confirm_remove {
-                    MainSharingView::ConfirmUnpair {
-                        id,
-                        organization,
-                        fps: self.options.fps,
-                        mbps: self.options.mbps,
-                        unattended: self.options.unattended,
-                        inbox,
-                    }
+            Some(machine) => MainSharingView::Enrolled(Box::new(EnrolledView {
+                id: machine.enrollment.id,
+                organization: machine.enrollment.organization.clone(),
+                fps: self.options.fps,
+                mbps: self.options.mbps,
+                unattended: self.options.unattended,
+                inbox: self.options.inbox.clone(),
+                status: self.status.clone(),
+                phase: if self.confirm_remove {
+                    EnrolledPhase::ConfirmUnpair
                 } else if self.active {
-                    let live_summary = if let Some(user) = &self.controller {
-                        format!("{user} 控制中 · {} FPS", self.options.fps)
-                    } else {
-                        format!("等待接入 · {} FPS", self.options.fps)
-                    };
-                    MainSharingView::Live {
-                        id,
-                        organization,
-                        fps: self.options.fps,
-                        mbps: self.options.mbps,
-                        unattended: self.options.unattended,
-                        inbox,
+                    EnrolledPhase::Live {
                         controller: self.controller.clone(),
-                        live_summary,
+                        summary: match &self.controller {
+                            Some(user) => format!("{user} 控制中 · {} FPS", self.options.fps),
+                            None => format!("等待接入 · {} FPS", self.options.fps),
+                        },
                         consent: consent.clone(),
                     }
                 } else {
-                    MainSharingView::Standby {
-                        id,
-                        organization,
-                        fps: self.options.fps,
-                        mbps: self.options.mbps,
-                        unattended: self.options.unattended,
-                        inbox,
-                        status: self.status.clone(),
-                    }
-                }
-            }
+                    EnrolledPhase::Standby
+                },
+            })),
         };
 
         SharingProjection {
@@ -526,12 +502,26 @@ pub(crate) struct Sharing {
     task: Option<Task<()>>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
-    pill_window: Option<AnyWindowHandle>,
-    consent_window: Option<(u64, AnyWindowHandle)>,
+    pill_window: WindowSlot<AnyWindowHandle>,
+    consent_window: WindowSlot<AnyWindowHandle>,
 }
 
 impl Sharing {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut Context<Desk>) -> Self {
+        let desk = cx.weak_entity();
+        cx.on_window_closed(move |cx, closed| {
+            let desk = desk.clone();
+            // The desk may be closing this window itself, so it can only be updated afterwards.
+            cx.defer(move |cx| {
+                let _ = desk.update(cx, |s, cx| {
+                    let card = &mut s.sharing.consent_window;
+                    if card.forget(|w| w.window_id() == closed) {
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
         let name = Field::new_styled(
             "本机名称",
             "Studio Linux",
@@ -569,8 +559,8 @@ impl Sharing {
             task: None,
             wake_timer: None,
             scheduled_wake: None,
-            pill_window: None,
-            consent_window: None,
+            pill_window: WindowSlot::default(),
+            consent_window: WindowSlot::default(),
         }
     }
 
@@ -596,6 +586,57 @@ impl Sharing {
         {
             let _ = reply.send(decision.allow);
         }
+    }
+}
+
+/// One floating window and the request it was opened for. A request keeps its claim while the
+/// window is still opening and after the window manager closed it, so neither opens a second one.
+struct WindowSlot<H> {
+    request: Option<u64>,
+    window: Option<H>,
+}
+
+impl<H> Default for WindowSlot<H> {
+    fn default() -> Self {
+        Self {
+            request: None,
+            window: None,
+        }
+    }
+}
+
+impl<H> WindowSlot<H> {
+    fn is_claimed_by(&self, request: u64) -> bool {
+        self.request == Some(request)
+    }
+
+    fn claim(&mut self, request: u64) {
+        self.request = Some(request);
+    }
+
+    /// Stores the window that finished opening, or returns it when nobody waits for it anymore.
+    fn opened(&mut self, request: u64, window: Option<H>) -> Option<H> {
+        if self.request != Some(request) || self.window.is_some() {
+            return window;
+        }
+        if window.is_none() {
+            self.request = None;
+        }
+        self.window = window;
+        None
+    }
+
+    fn window(&self) -> Option<&H> {
+        self.window.as_ref()
+    }
+
+    fn forget(&mut self, closed: impl FnOnce(&mut H) -> bool) -> bool {
+        self.window.take_if(closed).is_some()
+    }
+
+    fn release(&mut self) -> Option<H> {
+        self.request = None;
+        self.window.take()
     }
 }
 
@@ -718,14 +759,8 @@ fn close_window_handle(handle: AnyWindowHandle, cx: &mut Context<Desk>) {
     }
 }
 
-fn close_aux_window(slot: &mut Option<AnyWindowHandle>, cx: &mut Context<Desk>) {
-    if let Some(handle) = slot.take() {
-        close_window_handle(handle, cx);
-    }
-}
-
-fn close_consent_slot(slot: &mut Option<(u64, AnyWindowHandle)>, cx: &mut Context<Desk>) {
-    if let Some((_, handle)) = slot.take() {
+fn close_floating(slot: &mut WindowSlot<AnyWindowHandle>, cx: &mut Context<Desk>) {
+    if let Some(handle) = slot.release() {
         close_window_handle(handle, cx);
     }
 }
@@ -1232,7 +1267,7 @@ impl Desk {
     }
 
     pub(crate) fn focus_consent_window(&self, cx: &mut App) {
-        if let Some((_, handle)) = self.sharing.consent_window {
+        if let Some(&handle) = self.sharing.consent_window.window() {
             let _ = cx.update_window(handle, |_, w, _| {
                 w.activate_window();
             });
@@ -1264,7 +1299,7 @@ impl Desk {
         } else {
             self.focus.focus(w, cx);
         }
-        if let Some(pill) = self.sharing.pill_window {
+        if let Some(&pill) = self.sharing.pill_window.window() {
             let _ = cx.update_window(pill, |_, pw, _| pw.activate_window());
         }
     }
@@ -1359,7 +1394,8 @@ impl Desk {
         let proj = self.sharing.core.projection(now);
 
         if let Some(pill) = proj.pill_window {
-            if self.sharing.pill_window.is_none() {
+            if !self.sharing.pill_window.is_claimed_by(PILL_REQUEST) {
+                self.sharing.pill_window.claim(PILL_REQUEST);
                 let entity = cx.entity();
                 cx.spawn(async move |this, cx| {
                     let handle = open_floating_window_async(
@@ -1375,9 +1411,7 @@ impl Desk {
                     )
                     .await;
                     let _ = this.update(cx, |s, cx| {
-                        if s.sharing.is_active() && s.sharing.pill_window.is_none() {
-                            s.sharing.pill_window = handle;
-                        } else if let Some(orphan) = handle {
+                        if let Some(orphan) = s.sharing.pill_window.opened(PILL_REQUEST, handle) {
                             close_window_handle(orphan, cx);
                         }
                     });
@@ -1385,18 +1419,14 @@ impl Desk {
                 .detach();
             }
         } else {
-            close_aux_window(&mut self.sharing.pill_window, cx);
+            close_floating(&mut self.sharing.pill_window, cx);
         }
 
         if let Some(consent) = proj.consent_window {
-            let matches_current = self
-                .sharing
-                .consent_window
-                .as_ref()
-                .is_some_and(|(id, _)| *id == consent.id);
-            if !matches_current {
-                close_consent_slot(&mut self.sharing.consent_window, cx);
-                let req_id = consent.id;
+            let req_id = consent.id;
+            if !self.sharing.consent_window.is_claimed_by(req_id) {
+                close_floating(&mut self.sharing.consent_window, cx);
+                self.sharing.consent_window.claim(req_id);
                 let entity = cx.entity();
                 cx.spawn(async move |this, cx| {
                     let handle = open_floating_window_async(
@@ -1412,16 +1442,7 @@ impl Desk {
                     )
                     .await;
                     let _ = this.update(cx, |s, cx| {
-                        let still_pending = s
-                            .sharing
-                            .core
-                            .projection(Instant::now())
-                            .consent_window
-                            .is_some_and(|c| c.id == req_id);
-                        if still_pending && let Some(h) = handle {
-                            close_consent_slot(&mut s.sharing.consent_window, cx);
-                            s.sharing.consent_window = Some((req_id, h));
-                        } else if let Some(orphan) = handle {
+                        if let Some(orphan) = s.sharing.consent_window.opened(req_id, handle) {
                             close_window_handle(orphan, cx);
                         }
                         cx.notify();
@@ -1430,7 +1451,7 @@ impl Desk {
                 .detach();
             }
         } else {
-            close_consent_slot(&mut self.sharing.consent_window, cx);
+            close_floating(&mut self.sharing.consent_window, cx);
         }
 
         self.schedule_sharing_wake(now, cx);
@@ -1861,8 +1882,6 @@ impl Sharing {
     ) -> Div {
         let pal = palette();
         let proj = self.core.projection(Instant::now());
-        let active = self.core.is_active();
-        let has_floating_consent = self.consent_window.is_some();
 
         let header = |status_pill: Option<Div>| {
             row()
@@ -1991,19 +2010,9 @@ impl Sharing {
                             .child(pair_card),
                     )
             }
-            MainSharingView::Standby {
-                id,
-                organization,
-                fps,
-                mbps,
-                unattended,
-                inbox,
-                status,
-            } => self.render_enrolled_studio(
-                pal,
-                has_rail,
-                header(Some(
-                    div()
+            MainSharingView::Enrolled(view) => {
+                let badge = match &view.phase {
+                    EnrolledPhase::Standby => div()
                         .h(px(22.))
                         .px(px(9.))
                         .rounded_full()
@@ -2016,36 +2025,7 @@ impl Sharing {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(pal.accent_text))
                         .child("已登记被控机"),
-                )),
-                EnrolledStudioProps {
-                    id,
-                    organization,
-                    fps,
-                    mbps,
-                    unattended,
-                    inbox,
-                    active,
-                    confirm_unpair: false,
-                    controller: None,
-                    live_summary: None,
-                    consent: None,
-                    has_floating_consent,
-                    status,
-                },
-                cx,
-            ),
-            MainSharingView::ConfirmUnpair {
-                id,
-                organization,
-                fps,
-                mbps,
-                unattended,
-                inbox,
-            } => self.render_enrolled_studio(
-                pal,
-                has_rail,
-                header(Some(
-                    div()
+                    EnrolledPhase::ConfirmUnpair => div()
                         .h(px(22.))
                         .px(px(9.))
                         .rounded_full()
@@ -2058,39 +2038,7 @@ impl Sharing {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(pal.danger_ghost_fg))
                         .child("确认解除配对"),
-                )),
-                EnrolledStudioProps {
-                    id,
-                    organization,
-                    fps,
-                    mbps,
-                    unattended,
-                    inbox,
-                    active: false,
-                    confirm_unpair: true,
-                    controller: None,
-                    live_summary: None,
-                    consent: None,
-                    has_floating_consent,
-                    status: String::new(),
-                },
-                cx,
-            ),
-            MainSharingView::Live {
-                id,
-                organization,
-                fps,
-                mbps,
-                unattended,
-                inbox,
-                controller,
-                live_summary,
-                consent,
-            } => self.render_enrolled_studio(
-                pal,
-                has_rail,
-                header(Some(
-                    row()
+                    EnrolledPhase::Live { .. } => row()
                         .h(px(22.))
                         .px(px(9.))
                         .gap(px(5.))
@@ -2111,24 +2059,9 @@ impl Sharing {
                                 .text_color(rgb(pal.status_online_fg))
                                 .child("正在共享"),
                         ),
-                )),
-                EnrolledStudioProps {
-                    id,
-                    organization,
-                    fps,
-                    mbps,
-                    unattended,
-                    inbox,
-                    active: true,
-                    confirm_unpair: false,
-                    controller,
-                    live_summary: Some(live_summary),
-                    consent,
-                    has_floating_consent,
-                    status: String::new(),
-                },
-                cx,
-            ),
+                };
+                self.render_enrolled_studio(pal, has_rail, header(Some(badge)), *view, cx)
+            }
         }
     }
 
@@ -2137,24 +2070,29 @@ impl Sharing {
         pal: &Palette,
         has_rail: bool,
         header: Div,
-        props: EnrolledStudioProps,
+        view: EnrolledView,
         cx: &Context<Desk>,
     ) -> Div {
-        let EnrolledStudioProps {
+        let EnrolledView {
             id,
             organization,
             fps,
             mbps,
             unattended,
             inbox,
-            active,
-            confirm_unpair,
-            controller,
-            live_summary,
-            consent,
-            has_floating_consent,
             status,
-        } = props;
+            phase,
+        } = view;
+        let active = matches!(phase, EnrolledPhase::Live { .. });
+        let confirm_unpair = phase == EnrolledPhase::ConfirmUnpair;
+        let (controller, live_summary, consent) = match phase {
+            EnrolledPhase::Live {
+                controller,
+                summary,
+                consent,
+            } => (controller, Some(summary), consent),
+            EnrolledPhase::Standby | EnrolledPhase::ConfirmUnpair => (None, None, None),
+        };
 
         let inbox_label = inbox
             .file_name()
@@ -2348,7 +2286,7 @@ impl Sharing {
             });
 
         let status_strip = if let Some(c) = consent {
-            if has_floating_consent {
+            if self.consent_window.window().is_some() {
                 let focus_hover = pal.bg_surface_2_hover;
                 row()
                     .w_full()
@@ -2782,27 +2720,11 @@ impl Sharing {
     }
 }
 
-struct EnrolledStudioProps {
-    id: i64,
-    organization: String,
-    fps: u32,
-    mbps: u32,
-    unattended: bool,
-    inbox: PathBuf,
-    active: bool,
-    confirm_unpair: bool,
-    controller: Option<String>,
-    live_summary: Option<String>,
-    consent: Option<ConsentView>,
-    has_floating_consent: bool,
-    status: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        CONSENT_COOLDOWN, CONSENT_TIMEOUT, FILE_NOTICE_TTL, HostSharingCore, MainSharingView,
-        PillTone, RailDotTone,
+        CONSENT_COOLDOWN, CONSENT_TIMEOUT, ConsentView, EnrolledPhase, EnrolledView,
+        FILE_NOTICE_TTL, HostSharingCore, MainSharingView, PillTone, RailDotTone, WindowSlot,
     };
     use crate::theme::{
         CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH,
@@ -2824,6 +2746,20 @@ mod tests {
                 organization: "4K 渲染集群".into(),
             },
         })
+    }
+
+    fn enrolled(page: MainSharingView) -> EnrolledView {
+        let MainSharingView::Enrolled(view) = page else {
+            panic!("expected the enrolled page");
+        };
+        *view
+    }
+
+    fn main_consent(page: MainSharingView) -> Option<ConsentView> {
+        let EnrolledPhase::Live { consent, .. } = enrolled(page).phase else {
+            panic!("expected the live phase");
+        };
+        consent
     }
 
     #[test]
@@ -2861,14 +2797,7 @@ mod tests {
         assert_eq!(card.remaining_secs, 60);
         assert!(!card.cooldown_complete);
         assert_eq!(card.approve_label, "允许连接");
-        let MainSharingView::Live {
-            consent: Some(main_consent),
-            ..
-        } = during_cooldown.main_page
-        else {
-            panic!("expected live main view with pending consent");
-        };
-        assert_eq!(main_consent, card);
+        assert_eq!(main_consent(during_cooldown.main_page), Some(card));
 
         assert!(
             core.decide_key("enter", t0 + Duration::from_millis(999))
@@ -2883,15 +2812,7 @@ mod tests {
         let cooled_card = after_cooldown.consent_window.unwrap();
         assert!(cooled_card.cooldown_complete);
         assert_eq!(cooled_card.approve_label, "允许 Enter");
-        if let MainSharingView::Live {
-            consent: Some(main_after),
-            ..
-        } = after_cooldown.main_page
-        {
-            assert_eq!(main_after, cooled_card);
-        } else {
-            panic!("expected live main consent after cooldown");
-        }
+        assert_eq!(main_consent(after_cooldown.main_page), Some(cooled_card));
 
         let approved = core.decide_key("enter", t0 + CONSENT_COOLDOWN).unwrap();
         assert_eq!((approved.id, approved.allow), (req_id, true));
@@ -2923,6 +2844,50 @@ mod tests {
                 .consent_window
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_connection_error_stays_visible_while_sharing_waits_to_retry() {
+        let t0 = Instant::now();
+        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        assert!(core.start_sharing());
+        core.on_connection_ended(Some("信令中断".into()));
+        let waiting = enrolled(core.projection(t0).main_page);
+        assert!(matches!(waiting.phase, EnrolledPhase::Live { .. }));
+        assert_eq!(waiting.status, "信令中断 · 5s 后重试");
+
+        core.on_host_ready();
+        assert_eq!(enrolled(core.projection(t0).main_page).status, "");
+    }
+
+    #[test]
+    fn a_floating_window_opens_once_per_request_and_is_forgotten_when_closed_elsewhere() {
+        let mut slot = WindowSlot::default();
+        assert!(!slot.is_claimed_by(7));
+        slot.claim(7);
+        assert!(
+            slot.is_claimed_by(7),
+            "a second window would open while the first one is still opening"
+        );
+        assert_eq!(slot.opened(7, Some("card")), None);
+        assert_eq!(slot.window(), Some(&"card"));
+
+        // The window manager closed it: nothing to focus, and it does not pop up again.
+        assert!(!slot.forget(|w| *w == "other"));
+        assert!(slot.forget(|w| *w == "card"));
+        assert_eq!(slot.window(), None);
+        assert!(slot.is_claimed_by(7));
+
+        // A window that finishes opening after its request ended is handed back for closing.
+        assert_eq!(slot.release(), None);
+        slot.claim(8);
+        assert_eq!(slot.release(), None);
+        assert_eq!(slot.opened(8, Some("late")), Some("late"));
+
+        // A failed attempt frees the slot for another try.
+        slot.claim(9);
+        assert_eq!(slot.opened(9, None), None);
+        assert!(!slot.is_claimed_by(9));
     }
 
     #[test]
