@@ -13,7 +13,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5 moved into zbus 6; accessibility and portal crates still need it and it still gets fixes" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names 4 moved into zbus 6; accessibility and portal crates still need it" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5 moved into zbus 6; accessibility and portal crates still need it" },
-    { id = "RUSTSEC-2026-0459", reason = "needs a write-ahead log written by someone else; the server only opens its own database. Remove with rusqlite 0.41" },
 ]
 
 [sources]

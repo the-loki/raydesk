@@ -12,7 +12,6 @@ source pypi.org Playwright for the test images
 source www.w3.org XML namespace, never contacted
 source cli.github.com link in the release notes
 source www.webrtc.org RTP extension identifier, never contacted
-source 1.1.1.1 Windows selects a local address with an unsent UDP socket, nothing is transmitted
 
 web www.w3.org XML namespace, never contacted
 
@@ -33,7 +32,6 @@ binary ns.adobe.com image metadata namespace
 binary ns.adobe. first part of the image metadata namespace
 binary ns.adobe.be.com overlapping parts of the image metadata namespace
 binary 224.0.0.251 multicast DNS for browser candidates on the local network
-binary 1.1.1.1 Windows selects a local address with an unsent UDP socket, nothing is transmitted
 
 elf ld-linux-x86-64.so C runtime
 elf libc.so C runtime

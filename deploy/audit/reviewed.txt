@@ -58,7 +58,7 @@ libc 0.2.192 build compiler version probe, sets cfg flags
 libfuzzer-sys 0.4.13 build never compiled for the Linux or Windows targets
 libloading 0.8.9 prebuilt DLL fixtures of its own tests, never linked
 libm 0.2.16 build sets cfg flags from cargo variables only
-libsqlite3-sys 0.36.0 build compiles bundled SQLite 3.51.1, identical to the sqlite.org amalgamation
+libsqlite3-sys 0.39.1 build compiles bundled SQLite 3.54.1, identical to the sqlite.org amalgamation
 linktime-proc-macro 0.2.3 macro never compiled for the Linux or Windows targets
 mac-notification-sys 0.6.16 build never compiled for the Linux or Windows targets
 macro_rules_attribute-proc_macro 0.2.3 macro token transformation without file, network or process access
@@ -156,8 +156,8 @@ xcb 1.7.1 build never compiled for the Linux or Windows targets
 yeslogic-fontconfig-sys 6.0.2 build links a system library through pkg-config
 yoke-derive 0.8.4 macro token transformation without file, network or process access
 zbus-lockstep-macros 0.5.2 macro token transformation, reads D-Bus XML inside the calling crate
-zbus_macros 5.19.0 macro token transformation without file, network or process access
-zbus_macros 6.9.0 macro token transformation without file, network or process access
+zbus_macros 5.19.2 macro token transformation without file, network or process access
+zbus_macros 6.10.0 macro token transformation without file, network or process access
 zed-font-kit 0.3.0 build sets cfg flags from cargo variables only
 zed-xim-parser 0.3.0 build build script does nothing without the unused bootstrap feature
 zerocopy 0.8.66 build compiler version probe, sets cfg flags
