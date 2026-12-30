@@ -1,0 +1,104 @@
+# cargo-deny policy. Every exception carries the reason it was accepted.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
+all-features = false
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+maximum-db-staleness = "P7D"
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained without a safe upgrade; GPUI uses it for installed and bundled fonts only" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant 5 moved into zbus 6; accessibility and portal crates still need it and it still gets fixes" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names 4 moved into zbus 6; accessibility and portal crates still need it" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5 moved into zbus 6; accessibility and portal crates still need it" },
+    { id = "RUSTSEC-2026-0459", reason = "needs a write-ahead log written by someone else; the server only opens its own database. Remove with rusqlite 0.41" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+# Telemetry, crash reporting, self-update, autostart and global key logging. check.py applies each name
+# and names that start with it to all of Cargo.lock, including dependencies that no target uses.
+deny = [
+    { crate = "sentry" },
+    { crate = "opentelemetry" },
+    { crate = "tracing-opentelemetry" },
+    { crate = "posthog-rs" },
+    { crate = "mixpanel" },
+    { crate = "amplitude" },
+    { crate = "rudderanalytics" },
+    { crate = "aptabase" },
+    { crate = "telemetrydeck" },
+    { crate = "countly" },
+    { crate = "bugsnag" },
+    { crate = "rollbar" },
+    { crate = "honeybadger" },
+    { crate = "honeycomb" },
+    { crate = "libhoney" },
+    { crate = "datadog" },
+    { crate = "dd-trace" },
+    { crate = "newrelic" },
+    { crate = "firebase-analytics" },
+    { crate = "google-analytics" },
+    { crate = "metrics-exporter-prometheus" },
+    { crate = "crash-handler" },
+    { crate = "crash-context" },
+    { crate = "minidumper" },
+    { crate = "minidump-writer" },
+    { crate = "crashpad" },
+    { crate = "breakpad" },
+    { crate = "backtraceio" },
+    { crate = "self_update" },
+    { crate = "self-replace" },
+    { crate = "update-informer" },
+    { crate = "axoupdater" },
+    { crate = "auto-launch" },
+    { crate = "rdev" },
+    { crate = "device_query" },
+    { crate = "inputbot" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "LicenseRef-raydesk",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# The project itself has not published licence terms.
+[[licenses.clarify]]
+crate = "raydesk-client"
+expression = "LicenseRef-raydesk"
+license-files = []
+
+[[licenses.clarify]]
+crate = "raydesk"
+expression = "LicenseRef-raydesk"
+license-files = []
+
+[[licenses.clarify]]
+crate = "raydesk-server"
+expression = "LicenseRef-raydesk"
+license-files = []
+
+[[licenses.clarify]]
+crate = "raydesk-shared"
+expression = "LicenseRef-raydesk"
+license-files = []

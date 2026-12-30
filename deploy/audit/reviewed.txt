@@ -1,0 +1,170 @@
+# Crates in Cargo.lock that run code at build time (build, macro) or contain native binaries (prebuilt).
+# name version kind reason. Read the crate's build script, macro or binary before adding or changing a line.
+ahash 0.8.17 build compiler version probe, sets cfg flags
+anyhow 1.0.105 build compiler version probe, sets cfg flags
+arg_enum_proc_macro 0.3.4 macro never compiled for the Linux or Windows targets
+ash 0.38.0+1.3.281 build links a system library only with the unused linked feature
+asn1-rs-derive 0.5.1 macro token transformation without file, network or process access
+asn1-rs-impl 0.2.0 macro token transformation without file, network or process access
+async-io 2.7.0 build compiler version probe, sets cfg flags
+async-recursion 1.2.0 macro token transformation without file, network or process access
+async-trait 0.1.92 macro token transformation without file, network or process access
+av-scenechange 0.14.1 build never compiled for the Linux or Windows targets
+bytecheck_derive 0.8.3 macro token transformation without file, network or process access
+bytemuck_derive 1.12.1 macro token transformation without file, network or process access
+cbindgen 0.28.0 build never compiled for the Linux or Windows targets
+clap_derive 4.6.9 macro token transformation without file, network or process access
+const-random-macro 0.1.18 macro token transformation, embeds a random seed that makes builds differ
+cpufeatures 0.3.2 build compiler version probe, sets cfg flags
+crc32fast 1.5.6 build compiler version probe, sets cfg flags
+crossbeam-deque 0.8.8 build sets cfg flags from cargo variables only
+crossbeam-epoch 0.9.21 build sets cfg flags from cargo variables only
+crossbeam-utils 0.8.23 build sets cfg flags from cargo variables only
+crunchy 0.2.4 build generates Rust tables in OUT_DIR from files inside the crate
+curve25519-dalek 5.1.0 build compiler version probe, sets cfg flags
+curve25519-dalek-derive 0.1.1 macro token transformation without file, network or process access
+derive_more-impl 2.1.1 macro token transformation without file, network or process access
+displaydoc 0.2.7 macro token transformation without file, network or process access
+document-features 0.2.12 macro token transformation, reads the manifest of the calling crate
+encoding_rs 0.8.44 build compiler version probe, sets cfg flags
+enumflags2_derive 0.7.12 macro token transformation without file, network or process access
+enumn 0.1.14 macro token transformation without file, network or process access
+equator-macro 0.4.2 macro never compiled for the Linux or Windows targets
+foreign-types-macros 0.2.4 macro never compiled for the Linux or Windows targets
+freetype-sys 0.20.1 build links the system library, or compiles the bundled FreeType C source
+futures-macro 0.3.34 macro token transformation without file, network or process access
+generic-array 0.14.7 build compiler version probe, sets cfg flags
+getrandom 0.3.4 build compiler version probe, sets cfg flags
+getrandom 0.4.4 build sets cfg flags from cargo variables only
+glutin_wgl_sys 0.6.1 build never compiled for the Linux or Windows targets
+gpui 0.3.0 build embeds the Windows manifest with the resource compiler
+gpui-macros 0.3.0 macro token transformation without file, network or process access
+gpui_derive_refineable 0.3.0 macro token transformation without file, network or process access
+gpui_platform_apple 0.3.0 build never compiled for the Linux or Windows targets
+gpui_renderer_d3d11 0.3.0 build copies the shaders compiled by windows-build.sh, or runs fxc
+heapless 0.9.4 build compiler version probe, sets cfg flags
+httparse 1.10.1 build compiler version probe, sets cfg flags
+icu_locale_fallback_data 2.4.0 build sets cfg flags from cargo variables only
+icu_normalizer_data 2.4.0 build sets cfg flags from cargo variables only
+icu_properties_data 2.4.0 build sets cfg flags from cargo variables only
+icu_segmenter_data 2.4.0 build sets cfg flags from cargo variables only
+interpolate_name 0.2.4 macro never compiled for the Linux or Windows targets
+jiff-static 0.2.46 macro never compiled for the Linux or Windows targets
+jni-sys 0.3.1 build never compiled for the Linux or Windows targets
+jni-sys-macros 0.4.1 macro never compiled for the Linux or Windows targets
+khronos-egl 6.0.0 build links a system library through pkg-config
+khronos_api 3.1.0 build never compiled for the Linux or Windows targets
+libc 0.2.192 build compiler version probe, sets cfg flags
+libfuzzer-sys 0.4.13 build never compiled for the Linux or Windows targets
+libloading 0.8.9 prebuilt DLL fixtures of its own tests, never linked
+libm 0.2.16 build sets cfg flags from cargo variables only
+libsqlite3-sys 0.36.0 build compiles bundled SQLite 3.51.1, identical to the sqlite.org amalgamation
+linktime-proc-macro 0.2.3 macro never compiled for the Linux or Windows targets
+mac-notification-sys 0.6.16 build never compiled for the Linux or Windows targets
+macro_rules_attribute-proc_macro 0.2.3 macro token transformation without file, network or process access
+memoffset 0.9.1 build compiler version probe, sets cfg flags
+multiversion-macros 0.8.1 macro token transformation without file, network or process access
+multiversion_no_op 1.0.0 macro token transformation without file, network or process access
+munge_macro 0.4.7 macro token transformation without file, network or process access
+naga 31.0.1 build sets cfg flags from cargo variables only
+nix 0.31.4 build sets cfg flags from cargo variables only
+noop_proc_macro 0.3.0 macro never compiled for the Linux or Windows targets
+ntapi 0.4.3 build never compiled for the Linux or Windows targets
+num-bigint-dig 0.9.1 build sets cfg flags from cargo variables only
+num-derive 0.4.2 macro never compiled for the Linux or Windows targets
+num-traits 0.2.19 build compiler version probe, sets cfg flags
+objc-sys 0.3.5 build never compiled for the Linux or Windows targets
+objc2 0.6.5 build never compiled for the Linux or Windows targets
+oid-registry 0.7.1 build generates Rust tables in OUT_DIR from files inside the crate
+openh264-sys2 0.9.10 build compiles bundled OpenH264, identical to cisco/openh264 1bca6231, runs nasm
+parking_lot_core 0.9.12 build sets cfg flags from cargo variables only
+paste 1.0.15 build,macro never compiled for the Linux or Windows targets
+pastey 0.1.1 macro never compiled for the Linux or Windows targets
+pastey 0.2.4 macro token transformation without file, network or process access
+pathfinder_simd 0.5.7 build compiler version probe, sets cfg flags
+phf_macros 0.13.1 macro token transformation without file, network or process access
+pin-project-internal 1.2.0 macro token transformation without file, network or process access
+portable-atomic 1.15.0 build compiler version probe, sets cfg flags
+portable-atomic-util 0.2.8 build never compiled for the Linux or Windows targets
+precis-core 0.1.11 build generates Unicode tables from files inside the crate, its networking feature must stay off
+precis-profiles 0.1.13 build generates Unicode tables from files inside the crate, its networking feature must stay off
+proc-macro2 1.0.109 build compiler version probe, sets cfg flags
+profiling-procmacros 1.0.18 macro token transformation without file, network or process access
+ptr_meta_derive 0.3.2 macro token transformation without file, network or process access
+quinn 0.11.12 build never compiled for the Linux or Windows targets
+quinn-udp 0.5.16 build never compiled for the Linux or Windows targets
+quote 1.0.47 build compiler version probe, sets cfg flags
+rav1e 0.8.1 build never compiled for the Linux or Windows targets
+rayon-core 1.13.0 build sets cfg flags from cargo variables only
+ref-cast 1.0.27 build compiler version probe, writes a private module name to OUT_DIR
+ref-cast-impl 1.0.27 macro token transformation without file, network or process access
+ring 0.17.14 build,prebuilt compiles bundled C and assembly, links bundled objects on Windows
+rkyv_derive 0.8.18 macro token transformation without file, network or process access
+rustix 1.1.7 build compiler version probe, sets cfg flags
+rustls 0.23.49 build sets cfg flags from cargo variables only
+rustversion 1.0.23 build,macro compiler version probe and token transformation
+schemars_derive 1.2.3 macro token transformation without file, network or process access
+serde 1.0.230 build compiler version probe, writes a private module name to OUT_DIR
+serde_core 1.0.230 build compiler version probe, writes a private module name to OUT_DIR
+serde_derive 1.0.230 macro token transformation without file, network or process access
+serde_json 1.0.157 build compiler version probe, writes a private module name to OUT_DIR
+serde_repr 0.1.21 macro token transformation without file, network or process access
+simd_helpers 0.1.1 macro never compiled for the Linux or Windows targets
+slotmap 1.1.1 build compiler version probe, sets cfg flags
+sqlite-wasm-rs 0.5.5 build never compiled for the Linux or Windows targets
+strum_macros 0.28.0 macro token transformation without file, network or process access
+substring 1.4.5 build compiler version probe, sets cfg flags
+target-features 0.1.6 build generates Rust tables in OUT_DIR from files inside the crate
+thiserror 1.0.69 build compiler version probe, writes a private module name to OUT_DIR
+thiserror 2.0.24 build compiler version probe, writes a private module name to OUT_DIR
+thiserror-impl 1.0.69 macro token transformation without file, network or process access
+thiserror-impl 2.0.24 macro token transformation without file, network or process access
+time-macros 0.2.32 macro token transformation without file, network or process access
+tiny-keccak 2.0.2 build sets cfg flags from cargo variables only
+tokio-macros 2.7.2 macro token transformation without file, network or process access
+tracing-attributes 0.1.32 macro token transformation without file, network or process access
+vcpkg 0.2.15 prebuilt empty files in its test data
+vswhom-sys 0.1.3 build never compiled for the Linux or Windows targets
+wasm-bindgen 0.2.131 build never compiled for the Linux or Windows targets
+wasm-bindgen-macro 0.2.131 macro never compiled for the Linux or Windows targets
+wasm-bindgen-shared 0.2.131 build never compiled for the Linux or Windows targets
+wayland-backend 0.3.17 build compiles a small C logging shim
+wayland-client 0.31.15 build sets cfg flags from cargo variables only
+wayland-scanner 0.31.11 macro token transformation, reads protocol XML inside the calling crate
+wayland-sys 0.31.11 build links a system library through pkg-config
+wgpu 31.0.1 build runs git rev-parse for documentation links
+wgpu-core 31.0.1 build sets cfg flags from cargo variables only
+wgpu-hal 31.0.1 build,prebuilt bundled shaders are Vulkan on Windows only and not linked
+winapi 0.3.9 build links bundled import libraries, verified to hold import stubs only
+winapi-i686-pc-windows-gnu 0.4.0 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+winapi-x86_64-pc-windows-gnu 0.4.0 build,prebuilt links bundled import libraries, verified to hold import stubs only
+windows-implement 0.57.0 macro never compiled for the Linux or Windows targets
+windows-implement 0.60.2 macro token transformation without file, network or process access
+windows-interface 0.57.0 macro never compiled for the Linux or Windows targets
+windows-interface 0.59.3 macro token transformation without file, network or process access
+windows_aarch64_gnullvm 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_aarch64_msvc 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_i686_gnu 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_i686_gnullvm 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_i686_msvc 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_x86_64_gnu 0.52.6 build,prebuilt links bundled import libraries, verified to hold import stubs only
+windows_x86_64_gnullvm 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+windows_x86_64_msvc 0.52.6 build,prebuilt never compiled for our targets, import library for another Windows toolchain
+wit-bindgen 0.57.1 build,prebuilt copies a bundled object only for WebAssembly
+x11 2.21.0 build never compiled for the Linux or Windows targets
+xcb 1.7.1 build never compiled for the Linux or Windows targets
+yeslogic-fontconfig-sys 6.0.2 build links a system library through pkg-config
+yoke-derive 0.8.4 macro token transformation without file, network or process access
+zbus-lockstep-macros 0.5.2 macro token transformation, reads D-Bus XML inside the calling crate
+zbus_macros 5.19.0 macro token transformation without file, network or process access
+zbus_macros 6.9.0 macro token transformation without file, network or process access
+zed-font-kit 0.3.0 build sets cfg flags from cargo variables only
+zed-xim-parser 0.3.0 build build script does nothing without the unused bootstrap feature
+zerocopy 0.8.66 build compiler version probe, sets cfg flags
+zerocopy-derive 0.8.66 macro token transformation without file, network or process access
+zerofrom-derive 0.1.8 macro token transformation without file, network or process access
+zeroize_derive 1.5.0 macro token transformation without file, network or process access
+zerovec-derive 0.11.7 macro token transformation without file, network or process access
+zgvariant_derive 2.0.0 macro token transformation without file, network or process access
+zmij 1.0.23 build compiler version probe, sets cfg flags
+zvariant_derive 5.15.1 macro token transformation without file, network or process access
