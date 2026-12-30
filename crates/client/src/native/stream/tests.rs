@@ -19,7 +19,7 @@ struct Link {
     lose: Loss,
     ends: [(NativeStream, StreamEngine); 2],
     flying: [VecDeque<(Instant, Frame)>; 2],
-    /// Bytes the sending application keeps unacknowledged, or none once it has finished.
+    /// Bytes the sending application keeps unacknowledged; at zero only `send` queues data.
     keep_unacked: usize,
     /// Pause between two reads of the receiving application.
     read_pause: Duration,
@@ -87,6 +87,7 @@ impl Link {
                     self.sent_bytes += data.payload.len();
                 }
                 if !(self.lose)(self.now - self.start, &frame) {
+                    let frame = Frame::decode(frame.encode().unwrap()).unwrap();
                     self.flying[side].push_back((self.now + self.delay, frame));
                 }
             }

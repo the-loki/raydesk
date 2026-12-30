@@ -21,6 +21,7 @@ const MAX_RTO: Duration = Duration::from_secs(2);
 /// Used until the first round-trip sample, so it must outlast any usual WAN round trip.
 const DEFAULT_RTO: Duration = Duration::from_millis(400);
 const WINDOW_PROBE: Duration = Duration::from_millis(100);
+
 struct ChunkState {
     offset: u32,
     len: u16,
