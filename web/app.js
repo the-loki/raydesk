@@ -375,16 +375,18 @@ document.addEventListener('click', event => {
     }
 })
 
+function switchOrg(orgId) {
+    if (!workbench.selectOrg(orgId)) return
+    $('device-filter').value = ''
+    renderWorkbench()
+}
+
 function startSession(device, orgId) {
     if (!device?.online || device.busy) return
     setOrgPopoverOpen(false)
     if (orgId !== undefined) {
-        const switched = workbench.selectOrg(orgId)
-        if (switched || workbench.snapshot().activeView === 'team') {
-            if (switched) $('device-filter').value = ''
-            workbench.setView('devices')
-            renderWorkbench()
-        }
+        switchOrg(orgId)
+        if (workbench.snapshot().activeView === 'team') showView('devices')
     }
     $('desk').hidden = true
     connect(
@@ -452,10 +454,7 @@ function renderOrgPopover(snap) {
             btn.append(main, meta)
             btn.onclick = () => {
                 setOrgPopoverOpen(false)
-                if (workbench.selectOrg(org.id)) {
-                    $('device-filter').value = ''
-                    renderWorkbench()
-                }
+                switchOrg(org.id)
             }
             return btn
         })
@@ -739,16 +738,14 @@ $('view-list').addEventListener('click', () => {
     syncDevicePresentation()
 })
 
-$('devices-tab').onclick = () => {
+function showView(view) {
     setOrgPopoverOpen(false)
-    workbench.setView('devices')
+    workbench.setView(view)
     renderWorkbench()
 }
-$('org-tab').onclick = () => {
-    setOrgPopoverOpen(false)
-    workbench.setView('team')
-    renderWorkbench()
-}
+
+$('devices-tab').onclick = () => showView('devices')
+$('org-tab').onclick = () => showView('team')
 
 function edit({title, label, submit, value, note, apply, danger, password}) {
     setOrgPopoverOpen(false)
@@ -898,10 +895,7 @@ function executePaletteEntry(entry) {
     }
     switch (entry.action) {
         case 'switch-org':
-            if (workbench.selectOrg(entry.orgId)) {
-                $('device-filter').value = ''
-                renderWorkbench()
-            }
+            switchOrg(entry.orgId)
             break
         case 'pair-device':
             issue(true).catch(e => notice(e.message))
@@ -916,8 +910,7 @@ function executePaletteEntry(entry) {
             openJoinOrgModal()
             break
         case 'toggle-view':
-            workbench.setView(workbench.snapshot().activeView === 'team' ? 'devices' : 'team')
-            renderWorkbench()
+            showView(workbench.snapshot().activeView === 'team' ? 'devices' : 'team')
             break
         case 'change-password':
             openPasswordModal()
