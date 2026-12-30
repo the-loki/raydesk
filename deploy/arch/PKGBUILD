@@ -8,7 +8,7 @@ pkgrel=1
 arch=(x86_64)
 url=https://github.com/the-loki/raydesk
 # The project has not published licence terms. Each package carries its third-party notices.
-license=(custom)
+license=(LicenseRef-unknown)
 makedepends=(rust clang cmake nasm pkgconf python ffmpeg libpipewire libxcb libxkbcommon libxkbcommon-x11 fontconfig wayland)
 # Cargo already strips and optimises. C objects compiled for GCC LTO cannot be linked by rustc.
 options=(!strip !debug !lto)
