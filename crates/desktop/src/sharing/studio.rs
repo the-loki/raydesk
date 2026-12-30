@@ -1,8 +1,8 @@
 use super::{
     Sharing,
-    core::{ConsentView, EnrolledPhase, EnrolledView},
+    core::{EnrolledPhase, EnrolledView},
 };
-use crate::{desk::Desk, theme::*, ui::*};
+use crate::{desk::Desk, hub::Action, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use std::borrow::Cow;
 
@@ -76,6 +76,7 @@ impl Sharing {
                 .when(!locked, |el| {
                     el.on_click(cx.listener(move |s, _, _, cx| {
                         s.sharing.core.set_video_preset(fps, mbps);
+                        s.remember_sharing();
                         cx.notify();
                     }))
                 });
@@ -87,9 +88,8 @@ impl Sharing {
     fn host_preview_stage(view: &EnrolledView) -> Div {
         let pal = palette();
         let active = view.is_live();
-        let unattended = view.unattended;
         let controller = match &view.phase {
-            EnrolledPhase::Live { controller, .. } => controller.as_deref(),
+            EnrolledPhase::Live { controller } => controller.as_deref(),
             _ => None,
         };
         let stage_bg = if active {
@@ -97,12 +97,6 @@ impl Sharing {
                 145.,
                 linear_color_stop(rgb(0x1f3f42), 0.),
                 linear_color_stop(rgb(0x1f2b40), 1.),
-            )
-        } else if unattended {
-            linear_gradient(
-                145.,
-                linear_color_stop(rgb(0x3f3629), 0.),
-                linear_color_stop(rgb(0x232b40), 1.),
             )
         } else {
             linear_gradient(
@@ -125,20 +119,11 @@ impl Sharing {
                 (pal.status_online_bg << 8) | 0xe6,
                 pal.status_online_border,
             )
-        } else if unattended {
-            (
-                t!("sharing.unattended_ready"),
-                pal.status_warn_fg,
-                (pal.status_warn_bg << 8) | 0xe6,
-                pal.status_warn_border,
-            )
         } else {
-            (t!("sharing.ready"), pal.ring_focus, 0x253252e6, 0x3e5791)
+            (t!("tray.not_shared"), pal.ring_focus, 0x253252e6, 0x3e5791)
         };
         let ring_color = if active {
             rgba(0x5eead43d)
-        } else if unattended {
-            rgba(0xfcd34d38)
         } else {
             rgba(0x6394ff38)
         };
@@ -528,8 +513,18 @@ impl Sharing {
                                     .text_color(rgb(pal.text_primary))
                                     .child(t!("sharing.access")),
                             )
-                            .child(Self::unattended_switch(view.unattended, active, cx))
-                            .child(self.status_strip(view, cx)),
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(pal.text_secondary))
+                                    .child(if view.account.is_empty() {
+                                        t!("access.others")
+                                    } else {
+                                        t!("access.others_than", account = view.account)
+                                    }),
+                            )
+                            .child(self.code_row(view, cx))
+                            .child(Self::password_row(view, cx)),
                     ),
             )
             .child(
@@ -543,68 +538,164 @@ impl Sharing {
                                 .child(view.status.clone()),
                         )
                     })
-                    .child(if active {
-                        studio_button(
-                            "stop",
-                            t!("sharing.stop_key"),
-                            Some("icon/power.svg"),
-                            BtnKind::Danger,
-                            cx,
-                            Desk::stop_sharing,
-                        )
-                        .w_full()
-                        .h(px(40.))
-                        .rounded(px(10.))
-                        .text_size(px(13.))
-                    } else {
-                        studio_button(
-                            "start",
-                            t!("sharing.start"),
-                            Some("icon/cast.svg"),
-                            BtnKind::Primary,
-                            cx,
-                            Desk::start_sharing,
-                        )
-                        .w_full()
-                        .h(px(40.))
-                        .rounded(px(10.))
-                        .text_size(px(13.))
-                    }),
+                    .child(Self::share_switch(view, cx)),
             )
     }
 
-    fn unattended_switch(unattended: bool, active: bool, cx: &Context<Desk>) -> Stateful<Div> {
+    /// One way in for callers from other accounts: what it is, its state and its buttons.
+    fn way_in(
+        glyph: &'static str,
+        label: Cow<'static, str>,
+        note: Cow<'static, str>,
+        side: Div,
+    ) -> Div {
         let pal = palette();
-        let switch_hover = pal.bg_surface_2_hover;
+        row()
+            .w_full()
+            .h(px(50.))
+            .px(px(12.))
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(rgb(pal.bg_input))
+            .border_1()
+            .border_color(rgba(pal.border_subtle))
+            .child(icon(glyph, 14., pal.text_secondary))
+            .child(
+                col()
+                    .gap(px(1.))
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(pal.text_primary))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.text_secondary))
+                            .truncate()
+                            .child(note),
+                    ),
+            )
+            .child(side)
+    }
+
+    fn code_row(&self, view: &EnrolledView, cx: &Context<Desk>) -> Div {
+        let pal = palette();
+        let mut side = row().flex_none().gap(px(6.)).child(
+            div()
+                .font_family(FONT_MONO)
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(pal.text_primary))
+                .child(match &view.code {
+                    Some(code) => format!("{} {}", &code[..4], &code[4..]),
+                    None => "•••• ••••".into(),
+                }),
+        );
+        if let Some(code) = view.code.clone() {
+            side = side
+                .child(
+                    studio_button(
+                        "copy-connection-code",
+                        t!("access.copy_code"),
+                        None,
+                        BtnKind::Secondary,
+                        cx,
+                        move |s, _, cx| s.copy_connection_code(code.clone(), cx),
+                    )
+                    .h(px(26.)),
+                )
+                .child(
+                    studio_button(
+                        "renew-connection-code",
+                        t!("access.renew_code"),
+                        None,
+                        BtnKind::Secondary,
+                        cx,
+                        |s, _, _| s.sharing.core.renew_code(),
+                    )
+                    .h(px(26.)),
+                );
+        }
+        let note = if view.code.is_none() {
+            t!("access.hidden")
+        } else if view.code == self.copied {
+            t!("code.copied_short")
+        } else {
+            t!("access.code_note")
+        };
+        Self::way_in("icon/key.svg", t!("access.code"), note, side)
+    }
+
+    fn password_row(view: &EnrolledView, cx: &Context<Desk>) -> Div {
+        let mut side = row().flex_none();
+        if view.code.is_some() {
+            side = side.child(
+                studio_button(
+                    "access-password",
+                    if view.has_password {
+                        t!("access.change_password")
+                    } else {
+                        t!("access.set_password")
+                    },
+                    None,
+                    BtnKind::Secondary,
+                    cx,
+                    |s, w, cx| s.edit(Action::AccessPassword, w, cx),
+                )
+                .h(px(26.)),
+            );
+        }
+        let note = if view.has_password {
+            t!("access.password_on")
+        } else {
+            t!("access.password_off")
+        };
+        Self::way_in("icon/shield.svg", t!("access.password"), note, side)
+    }
+
+    fn share_switch(view: &EnrolledView, cx: &Context<Desk>) -> Stateful<Div> {
+        let pal = palette();
+        let on = view.is_live();
+        let locked = view.phase == EnrolledPhase::ConfirmUnpair;
+        let tone = Tone::online();
+        let hover = pal.bg_surface_2_hover;
+        let border = if on {
+            tone.border
+        } else {
+            rgba(pal.border_subtle)
+        };
+        let accent = if on { tone.fg } else { pal.text_secondary };
         div()
-            .id("unattended")
+            .id("share")
             .role(Role::Switch)
-            .aria_label(t!("sharing.unattended"))
+            .aria_label(t!("sharing.title"))
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .w_full()
             .h(px(56.))
             .px(px(12.))
             .rounded(px(10.))
-            .bg(rgb(if unattended {
-                pal.status_warn_bg
-            } else {
-                pal.bg_surface_2
-            }))
+            .bg(rgb(if on { tone.bg } else { pal.bg_surface_2 }))
             .border_1()
-            .border_color(if unattended {
-                rgb(pal.status_warn_border)
-            } else {
-                rgba(pal.border_subtle)
-            })
+            .border_color(border)
             .flex()
             .items_center()
             .justify_between()
             .gap(px(10.))
-            .when(active, |el| el.opacity(0.65))
-            .when(!active, |el| {
+            .when(locked, |el| el.opacity(0.65))
+            .when(!locked, |el| {
                 el.cursor_pointer()
-                    .hover(move |s| s.bg(rgb(switch_hover)))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.sharing.core.toggle_unattended();
+                    .hover(move |s| s.bg(rgb(hover)))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        if s.sharing.is_active() {
+                            s.stop_sharing(w, cx);
+                        } else {
+                            s.start_sharing(w, cx);
+                        }
                         cx.notify();
                     }))
             })
@@ -619,24 +710,12 @@ impl Sharing {
                             .rounded(px(8.))
                             .bg(rgb(pal.bg_input))
                             .border_1()
-                            .border_color(if unattended {
-                                rgb(pal.status_warn_border)
-                            } else {
-                                rgba(pal.border_subtle)
-                            })
+                            .border_color(border)
                             .flex()
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .child(icon(
-                                "icon/shield.svg",
-                                14.,
-                                if unattended {
-                                    pal.status_warn_fg
-                                } else {
-                                    pal.text_secondary
-                                },
-                            )),
+                            .child(icon("icon/cast.svg", 14., accent)),
                     )
                     .child(
                         col()
@@ -647,23 +726,17 @@ impl Sharing {
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(pal.text_primary))
-                                    .child(t!("sharing.unattended")),
+                                    .child(t!("sharing.title")),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
-                                    .text_color(rgb(if unattended {
-                                        pal.status_warn_fg
-                                    } else {
-                                        pal.text_secondary
-                                    }))
+                                    .text_color(rgb(accent))
                                     .truncate()
-                                    .child(if unattended {
-                                        t!("sharing.unattended_on")
-                                    } else if active {
-                                        t!("sharing.unattended_off")
+                                    .child(if on {
+                                        t!("sharing.share_on")
                                     } else {
-                                        t!("sharing.unattended_note")
+                                        t!("sharing.share_off")
                                     }),
                             ),
                     ),
@@ -676,225 +749,18 @@ impl Sharing {
                     .rounded_full()
                     .p(px(2.))
                     .flex()
-                    .bg(if unattended {
-                        rgb(pal.status_warn_fg)
+                    .bg(if on {
+                        rgb(tone.fg)
                     } else {
                         rgba(pal.border_strong)
                     })
-                    .when(unattended, |e| e.justify_end())
+                    .when(on, |e| e.justify_end())
                     .child(
                         div()
                             .size(px(16.))
                             .bg(rgb(pal.text_on_accent))
                             .rounded_full(),
                     ),
-            )
-    }
-
-    fn status_strip(&self, view: &EnrolledView, cx: &Context<Desk>) -> Div {
-        match &view.phase {
-            EnrolledPhase::Live {
-                consent: Some(consent),
-                ..
-            } => self.consent_strip(consent, cx),
-            EnrolledPhase::Live { summary, .. } => Self::live_strip(summary, view.mbps),
-            _ => Self::standby_strip(view.unattended),
-        }
-    }
-
-    fn consent_strip(&self, consent: &ConsentView, cx: &Context<Desk>) -> Div {
-        let pal = palette();
-        if self.consent_window.window().is_some() {
-            let focus_hover = pal.bg_surface_2_hover;
-            row()
-                .w_full()
-                .h(px(42.))
-                .px(px(12.))
-                .rounded(px(10.))
-                .bg(rgb(pal.status_warn_bg))
-                .border_1()
-                .border_color(rgb(pal.status_warn_border))
-                .justify_between()
-                .gap(px(8.))
-                .child(
-                    row()
-                        .gap(px(7.))
-                        .min_w_0()
-                        .flex_1()
-                        .child(dot(6., pal.status_warn_fg))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(pal.status_warn_fg))
-                                .truncate()
-                                .child(t!(
-                                    "sharing.pending",
-                                    user = consent.user,
-                                    seconds = consent.remaining_secs
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("focus-consent")
-                        .role(Role::Button)
-                        .aria_label(t!("sharing.show_request"))
-                        .h(px(26.))
-                        .px(px(9.))
-                        .rounded(px(7.))
-                        .bg(rgb(pal.bg_surface_2))
-                        .border_1()
-                        .border_color(rgba(pal.border_strong))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(pal.text_primary))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(rgb(focus_hover)))
-                        .child(t!("sharing.show_request"))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.focus_consent_window(cx);
-                        })),
-                )
-        } else {
-            // Fallback inline controls only when the floating consent window is absent.
-            row()
-                .w_full()
-                .h(px(42.))
-                .px(px(10.))
-                .rounded(px(10.))
-                .bg(rgb(pal.status_warn_bg))
-                .border_1()
-                .border_color(rgb(pal.status_warn_border))
-                .justify_between()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(pal.status_warn_fg))
-                        .truncate()
-                        .child(t!(
-                            "consent.request",
-                            user = consent.user,
-                            seconds = consent.remaining_secs
-                        )),
-                )
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .child(
-                            studio_button(
-                                "decline",
-                                t!("consent.decline"),
-                                None,
-                                BtnKind::Secondary,
-                                cx,
-                                |s, _, cx| s.decide_consent_click(false, cx),
-                            )
-                            .h(px(26.))
-                            .px(px(9.)),
-                        )
-                        .child(
-                            studio_button(
-                                "approve",
-                                t!("consent.allow_short"),
-                                None,
-                                BtnKind::Primary,
-                                cx,
-                                |s, _, cx| s.decide_consent_click(true, cx),
-                            )
-                            .h(px(26.))
-                            .px(px(9.)),
-                        ),
-                )
-        }
-    }
-
-    fn live_strip(summary: &str, mbps: u32) -> Div {
-        let pal = palette();
-        row()
-            .w_full()
-            .h(px(42.))
-            .px(px(12.))
-            .rounded(px(10.))
-            .bg(rgb(pal.bg_input))
-            .border_1()
-            .border_color(rgba(pal.border_subtle))
-            .justify_between()
-            .child(
-                row()
-                    .gap(px(7.))
-                    .child(dot(6., pal.status_online_fg))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.text_primary))
-                            .child(summary.to_owned()),
-                    ),
-            )
-            .child(
-                div()
-                    .font_family(FONT_MONO)
-                    .text_size(px(11.))
-                    .text_color(rgb(pal.text_muted))
-                    .child(format!("{mbps} Mbps")),
-            )
-    }
-
-    fn standby_strip(unattended: bool) -> Div {
-        let pal = palette();
-        row()
-            .w_full()
-            .h(px(42.))
-            .px(px(12.))
-            .rounded(px(10.))
-            .bg(rgb(pal.bg_input))
-            .border_1()
-            .border_color(rgba(pal.border_subtle))
-            .justify_between()
-            .child(
-                row()
-                    .gap(px(7.))
-                    .child(dot(
-                        6.,
-                        if unattended {
-                            pal.status_warn_fg
-                        } else {
-                            pal.ring_focus
-                        },
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(pal.text_secondary))
-                            .child(if unattended {
-                                t!("sharing.ready_unattended")
-                            } else {
-                                t!("sharing.ready_asks")
-                            }),
-                    ),
-            )
-            .child(
-                pill(
-                    21.,
-                    8.,
-                    if unattended {
-                        Tone::warn()
-                    } else {
-                        Tone::neutral()
-                    },
-                )
-                .text_size(px(11.))
-                .child(if unattended {
-                    t!("sharing.approval_none")
-                } else {
-                    t!("sharing.approval_each")
-                }),
             )
     }
 }

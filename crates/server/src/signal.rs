@@ -22,6 +22,7 @@ pub(super) struct Call {
     socket: WebSocket,
     session: [u8; 32],
     name: String,
+    own: bool,
     transport: TransportMode,
 }
 
@@ -188,6 +189,7 @@ struct SignalRelay {
     start: Instant,
     last_seen: [Instant; 2],
     transport: TransportMode,
+    unlock_seen: bool,
     accepted: bool,
     offer_seen: bool,
     answer_seen: bool,
@@ -201,6 +203,7 @@ impl SignalRelay {
             start: now,
             last_seen: [now; 2],
             transport,
+            unlock_seen: false,
             accepted: false,
             offer_seen: false,
             answer_seen: false,
@@ -231,12 +234,24 @@ impl SignalRelay {
             return None;
         }
         if !self.accepted {
-            if from != PeerSide::Host || message != SignalMessage::Accept {
-                self.terminated = true;
-                return None;
-            }
-            self.accepted = true;
-            return Some(RelayStep::Approved);
+            return match (from, message) {
+                (PeerSide::Host, SignalMessage::Accept) => {
+                    self.accepted = true;
+                    Some(RelayStep::Approved)
+                }
+                (PeerSide::Viewer, msg @ SignalMessage::Unlock { .. }) if !self.unlock_seen => {
+                    self.unlock_seen = true;
+                    Some(RelayStep::Forward(PeerSide::Host, msg))
+                }
+                (PeerSide::Host, SignalMessage::Refused) => {
+                    self.terminated = true;
+                    Some(RelayStep::Forward(PeerSide::Viewer, SignalMessage::Refused))
+                }
+                _ => {
+                    self.terminated = true;
+                    None
+                }
+            };
         }
         self.relayed += 1;
         if self.relayed > MAX_RELAY_MESSAGES {
@@ -379,13 +394,14 @@ struct HostSession {
     device: i64,
 }
 
-fn viewer(db: &Connection, device: i64, session: [u8; 32], now: i64) -> Result<String> {
+/// The name of a caller who may see this machine, and whether they enrolled it.
+fn viewer(db: &Connection, device: i64, session: [u8; 32], now: i64) -> Result<(String, bool)> {
     db.query_row(
-        "SELECT a.name FROM devices d JOIN members m ON m.org=d.org
+        "SELECT a.name, d.account IS a.id FROM devices d JOIN members m ON m.org=d.org
         JOIN sessions s ON s.account=m.account JOIN accounts a ON a.id=s.account
         WHERE d.id=? AND s.token=? AND s.expires>?",
         params![device, session, now],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()?
     .ok_or(Error(StatusCode::FORBIDDEN, "error.device.denied"))
@@ -407,7 +423,7 @@ async fn control(
     };
     let session = session(&headers)?;
     let now = app.now();
-    let name = {
+    let (name, own) = {
         let db = app.db.lock().map_err(|_| INTERNAL)?;
         viewer(&db, device, session, now)?
     };
@@ -417,6 +433,7 @@ async fn control(
             socket,
             session,
             name,
+            own,
             transport,
         });
     }))
@@ -502,6 +519,7 @@ impl HostSession {
             host,
             &SignalMessage::Request {
                 user: call.name.clone(),
+                own: call.own,
             },
         )
         .await?;

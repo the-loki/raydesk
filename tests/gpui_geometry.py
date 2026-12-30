@@ -14,11 +14,8 @@ POPOVER_SIZES = {
     "files": (256, 180),
 }
 SHARING_PILL_SIZE = (288, 38)
-CONSENT_CARD_SIZE = (324, 186)
 FLOATING_RIGHT_MARGIN = 12
 SHARING_PILL_TOP_MARGIN = 12
-CONSENT_RIGHT_MARGIN = 16
-CONSENT_BOTTOM_MARGIN = 16
 
 DEFAULT_SCREEN_CANVAS_PROBE = (352, 320)
 FULLSCREEN_TOP_PROBE = (576, 22)
@@ -220,12 +217,14 @@ def sharing_fps_point(fps, width=LAUNCHER_SIZE[0]):
     return (width // 2 + dx[fps], 162)
 
 
-def sharing_unattended_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 + 167, 262)
+def sharing_access_point(action, width=LAUNCHER_SIZE[0]):
+    points = {"copy-code": (269, 288), "renew-code": (321, 288), "password": (321, 346)}
+    dx, y = points[action]
+    return (width // 2 + dx, y)
 
 
-def sharing_start_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 + 167, 444)
+def sharing_switch_point(width=LAUNCHER_SIZE[0]):
+    return (width // 2 + 167, 436)
 
 
 def sharing_unlink_point(width=LAUNCHER_SIZE[0]):
@@ -236,28 +235,6 @@ def sharing_confirm_unlink_point(width=LAUNCHER_SIZE[0]):
     return (width // 2 - 218, 449)
 
 
-def floating_window_origin(screen_width, kind="pill", screen_height=800):
-    if kind == "pill":
-        return (
-            screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0],
-            SHARING_PILL_TOP_MARGIN,
-        )
-    if kind == "consent":
-        return (
-            screen_width - CONSENT_RIGHT_MARGIN - CONSENT_CARD_SIZE[0],
-            screen_height - CONSENT_BOTTOM_MARGIN - CONSENT_CARD_SIZE[1],
-        )
-    raise ValueError(f"unknown floating window kind: {kind}")
-
-
-def consent_button_point(allow=True, screen_width=None, screen_height=800):
-    lx, ly = (238, 156) if allow else (86, 156)
-    if screen_width is None:
-        return (lx, ly)
-    ox, oy = floating_window_origin(screen_width, "consent", screen_height=screen_height)
-    return (ox + lx, oy + ly)
-
-
 def sharing_pill_button_point(action="stop", screen_width=None):
     points = {"stop": (255, 19), "main": (207, 19)}
     if action not in points:
@@ -265,16 +242,7 @@ def sharing_pill_button_point(action="stop", screen_width=None):
     lx, ly = points[action]
     if screen_width is None:
         return (lx, ly)
-    ox, oy = floating_window_origin(screen_width, "pill")
-    return (ox + lx, oy + ly)
-
-
-def consent_surface_probe_point(screen_width=None, screen_height=800):
-    lx, ly = (16, 100)
-    if screen_width is None:
-        return (lx, ly)
-    ox, oy = floating_window_origin(screen_width, "consent", screen_height=screen_height)
-    return (ox + lx, oy + ly)
+    return (screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0] + lx, SHARING_PILL_TOP_MARGIN + ly)
 
 
 def auth_surface_probe_point():

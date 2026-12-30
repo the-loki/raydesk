@@ -37,7 +37,7 @@ async fn signaling_requires_membership_host_consent_and_an_active_login() {
     let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
     assert_eq!(
         receive(&mut host).await,
-        json!({"type":"request","user":"alice"})
+        json!({"type":"request","user":"alice","own":true})
     );
     send(&mut host, json!({"type":"accept"})).await;
     assert_eq!(receive(&mut viewer).await["type"], "start");
@@ -105,7 +105,7 @@ async fn reconnect_waits_for_the_host_to_return_but_never_queues_behind_an_activ
     assert_eq!(receive(&mut host).await["type"], "ready");
     assert_eq!(
         receive(&mut host).await,
-        json!({"type":"request","user":"alice"})
+        json!({"type":"request","user":"alice","own":true})
     );
 }
 
@@ -133,7 +133,7 @@ async fn device_reports_busy_only_while_occupied_by_a_control_session() {
     let mut viewer = s.socket("/api/control/1", &alice).await.unwrap();
     assert_eq!(
         receive(&mut host).await,
-        json!({"type":"request","user":"alice"})
+        json!({"type":"request","user":"alice","own":true})
     );
     assert_eq!(state().await, (Some(true), Some(true)));
 
@@ -443,7 +443,7 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
         .unwrap();
     assert_eq!(
         receive(&mut host).await,
-        json!({"type": "request", "user": "bob"})
+        json!({"type": "request", "user": "bob", "own": false})
     );
     send(&mut host, json!({"type": "accept"})).await;
 
@@ -556,4 +556,42 @@ async fn native_transport_mints_embedded_relay_tickets_and_revokes_immediately_o
             .is_err(),
         "revoked native relay session must not forward packets"
     );
+}
+
+#[tokio::test]
+async fn a_caller_from_another_account_sends_one_secret_that_only_the_machine_judges() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let bob = s.register("bob").await;
+    s.join(&alice, 1, &bob).await;
+    let device = s.pair(&alice, 1).await;
+    let key = format!("Bearer {}", device["token"].as_str().unwrap());
+    let call = async || {
+        let mut host = s.socket("/api/host", &key).await.unwrap();
+        assert_eq!(receive(&mut host).await["type"], "ready");
+        let mut viewer = s.socket("/api/control/1", &bob).await.unwrap();
+        assert_eq!(
+            receive(&mut host).await,
+            json!({"type":"request","user":"bob","own":false})
+        );
+        let unlock = json!({"type":"unlock","secret":"12345678"});
+        send(&mut viewer, unlock.clone()).await;
+        assert_eq!(receive(&mut host).await, unlock);
+        (host, viewer)
+    };
+
+    let (mut host, mut viewer) = call().await;
+    send(&mut host, json!({"type":"accept"})).await;
+    assert_eq!(receive(&mut viewer).await["type"], "start");
+    drop((host, viewer));
+
+    let (mut host, mut viewer) = call().await;
+    send(&mut host, json!({"type":"refused"})).await;
+    assert_eq!(receive(&mut viewer).await, json!({"type":"refused"}));
+    assert_eq!(receive(&mut viewer).await, Value::Null);
+    assert_eq!(receive(&mut host).await, Value::Null);
+
+    let (mut host, mut viewer) = call().await;
+    send(&mut viewer, json!({"type":"unlock","secret":"87654321"})).await;
+    assert_eq!(receive(&mut host).await, Value::Null);
 }

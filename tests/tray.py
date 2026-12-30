@@ -8,7 +8,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from gpui_driver import CONSENT_CARD_TITLE, GpuiDriver, MAIN_WINDOW_PATTERN, SHARING_PILL_TITLE, close_window
+from gpui_driver import GpuiDriver, MAIN_WINDOW_PATTERN, SHARING_PILL_TITLE, close_window
 from harness import ART, BIN, AccountClient, DEFAULT_PASSWORD, process, server, wait_for
 from tray_host import tray_host
 
@@ -65,9 +65,6 @@ def check_tray(work, url, page):
         tray.save_icon(ART / "tray-shared.png")
         assert not drv.find_aux_window(SHARING_PILL_TITLE), "Idle sharing covers the desktop"
         connect.click()
-        card = drv.wait_aux_window(CONSENT_CARD_TITLE, timeout=5)
-        time.sleep(0.4)
-        drv.approve_consent(consent_wid=card)
         page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
         drv.wait_aux_window(SHARING_PILL_TITLE, timeout=5)
         wait_for(lambda: any("alice" in label for label in tray.menu()), 5)
@@ -77,7 +74,7 @@ def check_tray(work, url, page):
         expect(page.locator("#session")).to_be_hidden(timeout=5000)
         drv.wait_aux_closed(SHARING_PILL_TITLE)
         assert not json.loads(settings.read_text())["share"]
-        print("Sharing was started, approved, shown and stopped without the main window.")
+        print("Sharing was started, used, shown and stopped without the main window.")
 
         start(env, "--tray")
         time.sleep(0.5)

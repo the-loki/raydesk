@@ -3,10 +3,12 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use raydesk_client::{
+    access::Access,
     api::{Machine, Server, machine_path},
     host::{self, HostEvent, HostOptions},
+    settings::{Settings, settings_path},
 };
-use std::{path::PathBuf, time::Instant};
+use std::path::PathBuf;
 use tokio::{
     sync::mpsc,
     time::{Duration, sleep},
@@ -42,8 +44,8 @@ enum Action {
     },
     #[command(about = t!("cli.run"))]
     Run {
-        #[arg(help = t!("cli.run_unattended"))]
-        #[arg(long)]
+        /// Earlier versions needed it to run without anyone at the terminal.
+        #[arg(long, hide = true)]
         unattended: bool,
         #[arg(long)]
         inbox: Option<PathBuf>,
@@ -56,23 +58,6 @@ enum Action {
         #[arg(long)]
         cpu: bool,
     },
-}
-
-// A blocking terminal read must not keep the async runtime alive on Ctrl+C.
-fn answers(unattended: bool) -> mpsc::Receiver<(Instant, bool)> {
-    let (tx, rx) = mpsc::channel(8);
-    if !unattended {
-        std::thread::spawn(move || {
-            for line in std::io::stdin().lines() {
-                let Ok(line) = line else { break };
-                if tx.is_closed() {
-                    break;
-                }
-                let _ = tx.try_send((Instant::now(), line.trim() == "yes"));
-            }
-        });
-    }
-    rx
 }
 
 impl Args {
@@ -101,7 +86,8 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
                 t!(
                     "cli.paired",
                     organization = m.enrollment.organization,
-                    id = m.enrollment.id
+                    id = m.enrollment.id,
+                    account = m.enrollment.account
                 )
             );
         }
@@ -114,17 +100,27 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
                 machine.unpair(&path).await?;
                 println!("{}", t!("cli.unpaired"));
             }
+            // The password was meant for the accounts of that organization.
+            let path = settings_path()?;
+            let mut settings = Settings::load(&path)?;
+            if settings.password.take().is_some() {
+                settings.save(&path)?;
+            }
         }
         Action::Run {
-            unattended,
+            unattended: _,
             inbox,
             fps,
             mbps,
             cpu,
         } => {
             let machine = Machine::load(&path)?;
+            let password = settings_path()
+                .and_then(|path| Settings::load(&path))
+                .map(|settings| settings.password)
+                .unwrap_or_default();
             let mut options = HostOptions {
-                unattended,
+                access: Access::new(password),
                 fps,
                 mbps,
                 cpu,
@@ -137,13 +133,16 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
                 "{}",
                 t!(
                     "cli.sharing",
-                    organization = machine.enrollment.organization,
-                    approval = if unattended {
-                        t!("cli.approval_none")
-                    } else {
-                        t!("cli.approval_each")
-                    }
+                    organization = machine.enrollment.organization
                 )
+            );
+            eprintln!(
+                "{}",
+                if machine.enrollment.account.is_empty() {
+                    t!("cli.direct_unknown")
+                } else {
+                    t!("cli.direct", account = machine.enrollment.account)
+                }
             );
             tokio::select! {
                 result = tokio::signal::ctrl_c() => result?,
@@ -156,30 +155,25 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
 
 async fn share(machine: &Machine, options: HostOptions) {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut lines = answers(options.unattended);
+    let mut shown = String::new();
     loop {
         let session = host::serve_once(machine, options.clone(), tx.clone());
         tokio::pin!(session);
-        let mut pending = None;
         let result = loop {
             tokio::select! {
                 result=&mut session=>break result,
                 Some(event)=rx.recv()=>match event {
-                    HostEvent::Ready=>eprintln!("{}", t!("cli.online")),
-                    HostEvent::Request{user,reply}=>{
-                        pending=Some((Instant::now(),reply));
-                        eprintln!("{}", t!("cli.request", user = user));
+                    HostEvent::Ready=>{
+                        eprintln!("{}", t!("cli.online"));
+                        let code = options.access.code();
+                        if code != shown {
+                            eprintln!("{}", t!("cli.code", code = code));
+                            shown = code;
+                        }
                     }
                     HostEvent::Active(user)=>eprintln!("{}", t!("cli.active", user = user)),
                     HostEvent::FileReceived{name,..}=>eprintln!("{}", t!("cli.received", name = name)),
                 },
-                line=lines.recv(),if pending.is_some()=>{
-                    if line.is_some_and(|(time,_)| time < pending.as_ref().unwrap().0) {
-                        continue;
-                    }
-                    let (_,reply)=pending.take().unwrap();
-                    let _=reply.send(line.is_some_and(|(_,allow)|allow));
-                }
             }
         };
         if let Err(err) = result {

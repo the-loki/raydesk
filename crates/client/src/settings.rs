@@ -19,7 +19,9 @@ pub struct Settings {
     pub language: Option<String>,
     /// Share this computer whenever the program runs.
     pub share: bool,
-    pub unattended: bool,
+    /// The hash of the password that lets callers from other accounts in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
     pub fps: u32,
     pub mbps: u32,
 }
@@ -31,7 +33,7 @@ impl Default for Settings {
             key: String::new(),
             language: None,
             share: false,
-            unattended: false,
+            password: None,
             fps: 60,
             mbps: 15,
         }

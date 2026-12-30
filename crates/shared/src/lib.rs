@@ -68,6 +68,9 @@ pub struct Device {
     pub online: bool,
     #[serde(default)]
     pub busy: bool,
+    /// The account that asks enrolled this machine.
+    #[serde(default)]
+    pub own: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,9 @@ pub struct Enrollment {
     pub id: i64,
     pub token: String,
     pub organization: String,
+    /// The account that may connect without a secret. Older servers do not tell.
+    #[serde(default)]
+    pub account: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

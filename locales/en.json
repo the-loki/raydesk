@@ -218,7 +218,6 @@
     "inbox_empty": "The inbox is empty",
     "download": "Download %{name}",
     "waiting_picture": "Waiting for the first picture…",
-    "waiting_approval": "Waiting for approval…",
     "cancel_connection": "Cancel",
     "drop_files": "Drop to send to the remote inbox",
     "full_screen_short": "Full screen",
@@ -226,7 +225,7 @@
     "waiting_remote": "Waiting for the remote picture…",
     "connected": "Connected",
     "click_to_play": "Click the video to play it",
-    "waiting_host": "Waiting for approval…",
+    "waiting_host": "Waiting for the computer…",
     "ended": "The remote session has ended",
     "connecting_route": "Connecting",
     "still": "Still",
@@ -268,11 +267,8 @@
     "unpair_failed": "Cannot unpair: %{reason}",
     "retrying": "%{reason} · retrying in 5 s",
     "controlled": "%{user} in control",
-    "pill_unattended": "Unattended · %{fps}fps",
     "pill_shared": "Sharing · %{fps}fps",
     "window": "Raydesk sharing",
-    "controlled_fps": "%{user} in control · %{fps} FPS",
-    "waiting_fps": "Waiting · %{fps} FPS",
     "name": "Computer name",
     "name_example": "Studio Linux",
     "name_missing": "Enter a name for this computer",
@@ -282,7 +278,7 @@
     "confirm_unpair": "Unpair now",
     "live": "Sharing",
     "enroll_title": "Enroll this computer",
-    "enroll_owner": "Members of \"%{organization}\" can ask to control it",
+    "enroll_owner": "Enrolls in %{organization}. Your account connects to this computer directly",
     "enroll_member": "Use a one-time code from an owner of the organization",
     "enrolling": "Enrolling…",
     "enroll": "Enroll",
@@ -292,8 +288,6 @@
     "stop_short": "Stop",
     "open_inbox": "Open inbox",
     "open": "Open",
-    "unattended_ready": "Unattended, ready",
-    "ready": "Ready",
     "inbox": "Inbox",
     "organization": "Organization",
     "open_own_inbox": "Open inbox",
@@ -303,29 +297,26 @@
     "video_locked": "Locked while sharing",
     "video_codec": "H.264 · automatic",
     "access": "Who may connect",
-    "stop_key": "Stop sharing (Esc)",
-    "start": "Share this computer",
-    "unattended": "Unattended access",
-    "unattended_on": "No approval needed · ends when sharing stops",
-    "unattended_off": "Off · every connection asks for approval",
-    "unattended_note": "Members connect without approval",
-    "pending": "Approval pending · %{user} · %{seconds}s",
-    "show_request": "Show the request",
-    "ready_unattended": "Ready · members connect without approval",
-    "ready_asks": "Ready · asks before anyone connects",
-    "approval_none": "No approval",
-    "approval_each": "Asks each time"
+    "share_on": "On · resumes at start, Esc turns it off",
+    "share_off": "Off · nobody can connect to this computer"
   },
-  "consent": {
-    "decline": "Decline",
-    "allow": "Allow",
-    "window": "Raydesk approval",
-    "allow_key": "Allow Enter",
-    "decline_key": "Decline Esc",
-    "title": "Raydesk · Control request",
-    "grants": "Grants: screen · input · clipboard · inbox",
-    "request": "%{user} wants to connect · %{seconds}s",
-    "allow_short": "Allow"
+  "access": {
+    "password": "Connection password",
+    "password_hint": "8 to 64 characters, empty turns it off",
+    "password_help": "Other accounts connect to this computer with it as often as they like. Save it empty to turn it off.",
+    "password_on": "Set, works any number of times",
+    "password_off": "Not set",
+    "set_password": "Set",
+    "change_password": "Change",
+    "code": "Connection code",
+    "code_note": "Changes after use",
+    "copy_code": "Copy",
+    "renew_code": "New",
+    "hidden": "Hidden while someone is in control",
+    "others": "The owner of the organization may connect directly. Others enter:",
+    "others_than": "%{account} connects directly. Other accounts enter:",
+    "secret": "Connection password or code",
+    "secret_help": "This computer belongs to another account. Enter its connection password, or the connection code on its screen."
   },
   "tray": {
     "open": "Open Raydesk",
@@ -343,22 +334,21 @@
     "unpair": "Remove this device from its organization and delete its credential here",
     "unpair_local": "Only delete the credential here, for use without a connection. An owner has to remove the device on the server",
     "run": "Share the desktop of the current graphical session until the program ends",
-    "run_unattended": "Let members of the organization connect without approval while this runs",
     "run_mbps": "Target bitrate of the video in Mbit/s",
     "run_cpu": "Do not use hardware encoding",
-    "enter_code": "Enter the pairing code. Members of its organization can then ask to control this computer.",
-    "paired": "Enrolled in \"%{organization}\" as device %{id}",
+    "enter_code": "Enter the pairing code. The account that issued it will connect to this computer directly, other members need a connection code or password.",
+    "paired": "Enrolled in %{organization} as device %{id}. %{account} connects to this computer directly.",
     "unpaired_here": "Removed the pairing from this computer. An owner of the organization still has to remove the device on the server.",
     "unpaired": "Unpaired.",
-    "sharing": "Sharing with \"%{organization}\", %{approval}. Press Ctrl+C to stop.",
-    "approval_none": "unattended control allowed",
-    "approval_each": "every connection needs approval",
+    "direct": "%{account} connects directly.",
+    "direct_unknown": "An earlier version enrolled this computer. The owner of the organization may connect directly. To choose the account, unpair and enroll again.",
+    "sharing": "Sharing with %{organization}. Press Ctrl+C to stop.",
     "online": "Online, waiting for a connection",
-    "request": "%{user} asks to control this desktop and exchange the clipboard and files. Type yes to allow this connection, anything else declines it.",
     "active": "Sharing the desktop with %{user}",
     "received": "Received file %{name}",
     "connection_ended": "Connection ended, %{reason}",
-    "disconnected": "Disconnected"
+    "disconnected": "Disconnected",
+    "code": "Other accounts connect with the code %{code}, which works once"
   },
   "status": {
     "portal": {
@@ -493,11 +483,11 @@
       "credential_length": "Invalid length of the session credential",
       "state": "The session is in an unexpected state",
       "unavailable": "Cannot connect. The device may be offline or in use",
-      "not_accepted": "The other side did not accept the connection",
+      "not_accepted": "The computer did not accept the connection, or it is in use",
       "full_screen": "This browser does not support full screen",
       "media_failed": "The media connection failed. Check the relay settings",
       "media_support": "Cannot connect. Check the media support of both sides",
-      "not_approved": "The connection was not approved, or the device is in use"
+      "not_approved": "The computer did not accept the connection, or it is in use"
     },
     "crypto": {
       "key_exchange": "Invalid key exchange",
@@ -632,6 +622,11 @@
     },
     "window": {
       "open": "Cannot open the window: %{reason}"
+    },
+    "access": {
+      "password": "A connection password needs 8 to 64 characters",
+      "refused": "Wrong connection password or code. After several wrong tries, wait a while",
+      "in_control": "Someone is in control. Change the connection password after they leave"
     }
   }
 }

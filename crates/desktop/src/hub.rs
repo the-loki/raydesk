@@ -116,7 +116,15 @@ pub(crate) enum Action {
     Pair(i64),
     Rename(Device),
     Forget(Device),
-    Remove { org: i64, id: i64, name: String },
+    Remove {
+        org: i64,
+        id: i64,
+        name: String,
+    },
+    /// Asks for what opens a machine of another account.
+    Unlock(Device),
+    /// The password that opens this machine to other accounts.
+    AccessPassword,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,7 +217,7 @@ impl<C: AccountClient> DialogMutation<C> {
             return Ok(MutationOutcome::PasswordChanged);
         }
         let (code, selected_org) = match action {
-            Action::Password => unreachable!(),
+            Action::Password | Action::Unlock(_) | Action::AccessPassword => unreachable!(),
             Action::Create => (None, Some(client.create_org(&value).await?.id)),
             Action::Join => (None, Some(client.join_org(&value).await?.id)),
             Action::Rename(device) => {

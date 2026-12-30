@@ -284,7 +284,7 @@ function wireInput({video, on, overlay, inputChannel}) {
     on(window, 'blur', () => inputChannel.reset())
 }
 
-export function connect(device, finish, notice) {
+export function connect(device, secret, finish, notice) {
     const view = $('session')
     const video = $('screen')
     const pending = $('waiting')
@@ -423,9 +423,14 @@ export function connect(device, finish, notice) {
     overlay.focusVideo()
 
     let chain = Promise.resolve()
+    signal.onopen = () => {
+        if (secret) signal.send(JSON.stringify({type: 'unlock', secret}))
+    }
     signal.onmessage = event => {
+        const message = JSON.parse(event.data)
+        if (message.type === 'refused') return close(t('error.access.refused'))
         chain = chain
-            .then(() => peer.handle(JSON.parse(event.data)))
+            .then(() => peer.handle(message))
             .catch(error => {
                 if (ended.aborted) return
                 console.error(error.message)

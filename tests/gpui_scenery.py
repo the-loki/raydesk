@@ -88,7 +88,7 @@ def make_controller_backdrop(path, width=1280, height=800):
 
 
 def make_host_desktop_backdrop(path, width=1280, height=800):
-    """Create a host developer desktop backdrop for floating sharing and consent overlays."""
+    """Create a host developer desktop backdrop for the floating sharing pill."""
     img = Image.new("RGB", (width, height), (24, 31, 46))
     draw = ImageDraw.Draw(img)
     for y in range(height):

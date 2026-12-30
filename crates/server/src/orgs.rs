@@ -133,17 +133,33 @@ async fn pairing(
     issue(&db, &headers, org, "pair", now)
 }
 
-async fn pair(State(app): State<App>, Json(input): Json<PairRequest>) -> Result<Json<Enrollment>> {
+/// Enrolls a machine for the account that is signed in on it. A code alone speaks for its issuer,
+/// who owns the organization.
+async fn pair(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<PairRequest>,
+) -> Result<Json<Enrollment>> {
     let now = app.now();
     let mut db = app.db.lock().map_err(|_| INTERNAL)?;
     let tx = db.transaction()?;
     let org = consume(&tx, &input.code, "pair", now)?;
     let name = validate_label(&input.name).map_err(bad_request)?;
     let secret = token();
+    let user: i64 = if session(&headers).is_ok() {
+        account(&tx, &headers, now)?
+    } else {
+        tx.query_row(
+            "SELECT account FROM members WHERE org=? AND role='owner'",
+            [org],
+            |r| r.get(0),
+        )?
+    };
     let organization = tx.query_row("SELECT name FROM orgs WHERE id=?", [org], |r| r.get(0))?;
+    let account = tx.query_row("SELECT name FROM accounts WHERE id=?", [user], |r| r.get(0))?;
     tx.execute(
-        "INSERT INTO devices(org,name,token) VALUES(?,?,?)",
-        params![org, name, digest(&secret)],
+        "INSERT INTO devices(org,name,token,account) VALUES(?,?,?,?)",
+        params![org, name, digest(&secret), user],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
@@ -151,6 +167,7 @@ async fn pair(State(app): State<App>, Json(input): Json<PairRequest>) -> Result<
         id,
         token: secret,
         organization,
+        account,
     }))
 }
 

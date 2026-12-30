@@ -218,7 +218,6 @@
     "inbox_empty": "收件箱为空",
     "download": "下载 %{name}",
     "waiting_picture": "等待远端首帧…",
-    "waiting_approval": "等待被控机授权…",
     "cancel_connection": "取消连接",
     "drop_files": "松开以发送至远端收件箱",
     "full_screen_short": "全屏",
@@ -226,7 +225,7 @@
     "waiting_remote": "等待远端画面…",
     "connected": "已连接",
     "click_to_play": "请点击视频播放",
-    "waiting_host": "等待被控端授权…",
+    "waiting_host": "等待被控端响应…",
     "ended": "远程会话已结束",
     "connecting_route": "正在连接",
     "still": "静止",
@@ -268,11 +267,8 @@
     "unpair_failed": "无法解除配对：%{reason}",
     "retrying": "%{reason} · 5s 后重试",
     "controlled": "%{user} 控制中",
-    "pill_unattended": "无值守 · %{fps}fps",
     "pill_shared": "共享中 · %{fps}fps",
     "window": "Raydesk 共享",
-    "controlled_fps": "%{user} 控制中 · %{fps} FPS",
-    "waiting_fps": "等待接入 · %{fps} FPS",
     "name": "本机名称",
     "name_example": "Studio Linux",
     "name_missing": "请填写本机名称",
@@ -282,7 +278,7 @@
     "confirm_unpair": "确认解除配对",
     "live": "正在共享",
     "enroll_title": "登记本机为被控机",
-    "enroll_owner": "「%{organization}」的成员可以请求控制本机",
+    "enroll_owner": "登记到「%{organization}」，你的账号可以直接连接本机",
     "enroll_member": "使用组织所有者签发的一次性配对码登记",
     "enrolling": "登记中…",
     "enroll": "登记本机",
@@ -292,8 +288,6 @@
     "stop_short": "停止",
     "open_inbox": "打开收件箱",
     "open": "打开",
-    "unattended_ready": "无人值守待命",
-    "ready": "待机就绪",
     "inbox": "收件箱",
     "organization": "所属组织",
     "open_own_inbox": "打开本机收件箱",
@@ -302,30 +296,27 @@
     "video": "画面帧率与码率",
     "video_locked": "共享中锁定",
     "video_codec": "H.264 · 自动编码",
-    "access": "接入授权策略",
-    "stop_key": "停止共享 (Esc)",
-    "start": "启用本机共享",
-    "unattended": "无人值守",
-    "unattended_on": "免确认接入 · 停止共享后自动关闭",
-    "unattended_off": "已关闭 · 每次接入弹窗授权确认",
-    "unattended_note": "允许组织成员免确认接入",
-    "pending": "待处理授权 · %{user} · %{seconds}s",
-    "show_request": "聚焦授权卡",
-    "ready_unattended": "就绪 · 成员接入时免确认",
-    "ready_asks": "就绪 · 接入时弹出授权卡片确认",
-    "approval_none": "免确认",
-    "approval_each": "逐次授权"
+    "access": "谁可以连接",
+    "share_on": "已开启 · 随程序自动恢复，按 Esc 关闭",
+    "share_off": "已关闭 · 其他电脑无法连接本机"
   },
-  "consent": {
-    "decline": "拒绝",
-    "allow": "允许连接",
-    "window": "Raydesk 授权",
-    "allow_key": "允许 Enter",
-    "decline_key": "拒绝 Esc",
-    "title": "Raydesk 授权 · 请求控制本机",
-    "grants": "将获得：屏幕画面 · 键鼠输入 · 剪贴板 · 收件箱传输",
-    "request": "%{user} 请求连接 · %{seconds}s",
-    "allow_short": "允许"
+  "access": {
+    "password": "连接密码",
+    "password_hint": "8 到 64 个字符，留空则停用",
+    "password_help": "其他账号用它连接本机，可以反复使用。留空保存就停用这个密码。",
+    "password_on": "已设置，可反复使用",
+    "password_off": "未设置",
+    "set_password": "设置",
+    "change_password": "更改",
+    "code": "连接码",
+    "code_note": "用一次后自动更换",
+    "copy_code": "复制",
+    "renew_code": "更换",
+    "hidden": "有人控制本机时隐藏",
+    "others": "组织所有者可能可以直接连接，其他账号需要输入：",
+    "others_than": "账号「%{account}」可以直接连接，其他账号需要输入：",
+    "secret": "连接密码或连接码",
+    "secret_help": "这台电脑属于其他账号。输入对方设置的连接密码，或对方屏幕上的连接码。"
   },
   "tray": {
     "open": "打开 Raydesk",
@@ -343,22 +334,21 @@
     "unpair": "从组织中移除此设备并清除本机凭据",
     "unpair_local": "离线时仅清除本机凭据，服务器记录需由组织所有者撤销",
     "run": "在当前用户的图形会话中共享桌面，关闭程序即停止",
-    "run_unattended": "允许已配对组织的成员在本进程运行期间免确认控制",
     "run_mbps": "视频目标码率，单位 Mbit/s",
     "run_cpu": "关闭硬件编码",
-    "enter_code": "请输入配对码。登记后，所在组织的成员可以请求控制本机。",
-    "paired": "已登记到「%{organization}」，设备编号 %{id}",
+    "enter_code": "请输入配对码。登记后，签发配对码的账号可以直接连接本机，组织的其他成员需要连接码或连接密码。",
+    "paired": "已登记到「%{organization}」，设备编号 %{id}。账号「%{account}」可以直接连接本机。",
     "unpaired_here": "已清除本机配对信息，服务器登记仍需由组织所有者移除。",
     "unpaired": "已解除配对。",
-    "sharing": "共享组织「%{organization}」，%{approval}。按 Ctrl+C 停止共享。",
-    "approval_none": "已允许无人值守控制",
-    "approval_each": "每次连接均需确认",
+    "direct": "账号「%{account}」可以直接连接。",
+    "direct_unknown": "这台电脑由旧版本登记，组织所有者可能可以直接连接。要指定账号，请解除配对后重新登记。",
+    "sharing": "共享给组织「%{organization}」。按 Ctrl+C 停止共享。",
     "online": "已上线，等待连接",
-    "request": "「%{user}」请求控制桌面、交换剪贴板和文件。输入 yes 允许本次连接，其他输入拒绝。",
     "active": "正在与「%{user}」共享桌面",
     "received": "已接收文件 %{name}",
     "connection_ended": "连接结束，%{reason}",
-    "disconnected": "已断开"
+    "disconnected": "已断开",
+    "code": "其他账号用连接码 %{code} 连接，只能用一次"
   },
   "status": {
     "portal": {
@@ -493,11 +483,11 @@
       "credential_length": "会话凭证长度无效",
       "state": "会话状态不匹配",
       "unavailable": "无法连接设备，可能已离线或正在使用",
-      "not_accepted": "远端未接受连接",
+      "not_accepted": "被控端没有接受连接，或正在使用中",
       "full_screen": "浏览器不支持全屏",
       "media_failed": "媒体连接失败，请检查中继配置",
       "media_support": "无法建立连接，请检查两端的媒体支持",
-      "not_approved": "连接未获批准，或设备正在使用中"
+      "not_approved": "被控端没有接受连接，或正在使用中"
     },
     "crypto": {
       "key_exchange": "密钥协商无效",
@@ -632,6 +622,11 @@
     },
     "window": {
       "open": "无法打开窗口：%{reason}"
+    },
+    "access": {
+      "password": "连接密码需要 8 到 64 个字符",
+      "refused": "连接密码或连接码不正确。多次输错后要过一段时间再试",
+      "in_control": "有人正在控制本机，断开后才能更改连接密码"
     }
   }
 }

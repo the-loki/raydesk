@@ -12,6 +12,7 @@ fn dev(id: i64, name: &str, online: bool, busy: bool) -> Device {
         name: name.into(),
         online,
         busy,
+        own: true,
     }
 }
 

@@ -15,7 +15,6 @@ from gpui_geometry import (
     canvas_point,
     clamp_fab_pos,
     compute_overlay_layout,
-    consent_button_point,
     device_action_point,
     inbox_download_point,
     member_remove_point,
@@ -28,11 +27,11 @@ from gpui_geometry import (
     session_menu_point,
     session_popover_point,
     session_release_point,
+    sharing_access_point,
     sharing_confirm_unlink_point,
     sharing_fps_point,
     sharing_pill_button_point,
-    sharing_start_point,
-    sharing_unattended_point,
+    sharing_switch_point,
     sharing_unlink_point,
 )
 from gpui_probes import (
@@ -48,7 +47,6 @@ from harness import ART, BIN, DEFAULT_PASSWORD, process, wait_for
 
 MAIN_WINDOW_PATTERN = "^Raydesk$"
 SHARING_PILL_TITLE = "Raydesk 共享"
-CONSENT_CARD_TITLE = "Raydesk 授权"
 
 
 def xdo(*args, display=None):
@@ -293,7 +291,13 @@ class GpuiDriver:
     def wait_modal_closed(self, timeout=5):
         wait_for(self.modal_scrim_is_clear, timeout)
 
-    def copy_dialog_code(self, expected_len=43, timeout=4):
+    def copy_dialog_code(self):
+        code = self.copy_code(lambda: self.xdo("key", "ctrl+c"), 43)
+        self.xdo("key", "Escape")
+        return code
+
+    def copy_code(self, copy, expected_len, timeout=4):
+        """Copies until the clipboard holds a code of this length."""
         env = os.environ if self.display is None else {**os.environ, "DISPLAY": self.display}
         sp.run(
             ["xclip", "-selection", "clipboard", "-in"],
@@ -305,7 +309,7 @@ class GpuiDriver:
         )
 
         def read_clipboard():
-            self.xdo("key", "ctrl+c")
+            copy()
             r = sp.run(
                 ["xclip", "-selection", "clipboard", "-out"],
                 capture_output=True,
@@ -315,9 +319,7 @@ class GpuiDriver:
             text = r.stdout.decode("utf-8", "ignore").strip()
             return text if len(text) == expected_len else None
 
-        code = wait_for(read_clipboard, timeout, interval=0.08)
-        self.xdo("key", "Escape")
-        return code
+        return wait_for(read_clipboard, timeout, interval=0.08)
 
     def is_signed_in(self):
         # Signed-in Hub always paints the 30x30 sapphire-iris brand squircle at (12..42, 12..42).
@@ -348,14 +350,28 @@ class GpuiDriver:
         x, y = sharing_fps_point(fps, width=self.size[0])
         self.click_point(x, y, pause=pause)
 
-    def toggle_unattended(self, pause=0.3):
-        x, y = sharing_unattended_point(width=self.size[0])
+    def click_access(self, action, pause=0.3):
+        x, y = sharing_access_point(action, width=self.size[0])
+        self.click_point(x, y, pause=pause)
+
+    def copy_connection_code(self):
+        """The code on the sharing page that lets one caller from another account in."""
+        return self.copy_code(lambda: self.click_access("copy-code", pause=0.1), 8)
+
+    def set_access_password(self, password):
+        self.click_access("password")
+        self.wait_modal_open()
+        self.xdo("type", password)
+        self.xdo("key", "Return")
+        self.wait_modal_closed()
+
+    def toggle_sharing(self, pause=0.5):
+        x, y = sharing_switch_point(width=self.size[0])
         self.click_point(x, y, pause=pause)
 
     def start_host_sharing(self, via_click=False, pause=0.5):
         if via_click:
-            x, y = sharing_start_point(width=self.size[0])
-            self.click_point(x, y, pause=pause)
+            self.toggle_sharing(pause=pause)
         else:
             self.xdo("key", "Return")
             if pause > 0:
@@ -377,22 +393,6 @@ class GpuiDriver:
 
     def wait_aux_closed(self, title, timeout=4):
         wait_for(lambda: not self.find_aux_window(title), timeout)
-
-    def approve_consent(self, consent_wid=None, screen_width=None, screen_height=800, pause=0.0):
-        if consent_wid is not None:
-            lx, ly = consent_button_point(allow=True)
-            self.click_point(lx, ly, pause=pause, wid=consent_wid)
-            return
-        assert screen_width is not None, "approve_consent requires consent_wid or screen_width"
-        sx, sy = consent_button_point(
-            allow=True, screen_width=screen_width, screen_height=screen_height
-        )
-        self.click_screen(sx, sy, pause=pause)
-
-    def decline_consent(self, consent_wid=None):
-        if consent_wid is not None:
-            self.xdo("windowfocus", "--sync", consent_wid)
-        self.xdo("key", "Escape")
 
     def stop_sharing_pill(self, screen_width, pause=0.0):
         sx, sy = sharing_pill_button_point("stop", screen_width=screen_width)

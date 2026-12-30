@@ -1,7 +1,7 @@
 use crate::{
     desk::Desk,
     field::Field,
-    hub::{Action, DialogState, SubmitEffect},
+    hub::{Action, DialogState, Overlay, SubmitEffect},
     theme::*,
     ui::*,
 };
@@ -9,7 +9,7 @@ use gpui::{prelude::*, *};
 use std::borrow::Cow;
 
 impl Desk {
-    pub(super) fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
         self.hub.open_dialog(action.clone());
         let fields = match &action {
             Action::Password => [
@@ -41,6 +41,24 @@ impl Desk {
                 "devices.name",
                 "devices.name",
                 device.name.clone(),
+                false,
+                false,
+                false,
+                cx,
+            )],
+            Action::Unlock(_) => vec![Field::new_styled(
+                "access.secret",
+                "access.secret",
+                String::new(),
+                true,
+                false,
+                false,
+                cx,
+            )],
+            Action::AccessPassword => vec![Field::new_styled(
+                "access.password",
+                "access.password_hint",
+                String::new(),
                 false,
                 false,
                 false,
@@ -96,6 +114,18 @@ impl Desk {
             .iter()
             .map(|f| f.read(cx).value.clone())
             .collect();
+        if let Overlay::Dialog(dialog) = self.hub.overlay() {
+            match dialog.action.clone() {
+                Action::Unlock(_) if inputs[0].is_empty() => {
+                    return self.hub.set_status(t!("dialog.incomplete"));
+                }
+                Action::Unlock(device) => {
+                    return self.open_session(device, Some(inputs[0].clone()), w, cx);
+                }
+                Action::AccessPassword => return self.set_access_password(&inputs[0], w, cx),
+                _ => {}
+            }
+        }
         let Some(mutation) = self.hub.prepare_submit(&inputs) else {
             return;
         };
@@ -155,6 +185,16 @@ impl Desk {
                 t!("devices.add"),
                 Some(t!("code.pairing_help_app")),
                 t!("code.renew"),
+            ),
+            Action::Unlock(d) => (
+                t!("devices.connect_named", name = d.name),
+                Some(t!("access.secret_help")),
+                t!("devices.connect"),
+            ),
+            Action::AccessPassword => (
+                t!("access.password"),
+                Some(t!("access.password_help")),
+                t!("dialog.save"),
             ),
         };
 

@@ -14,9 +14,6 @@ pub const PILL_WIDTH: f32 = 288.0;
 pub const PILL_HEIGHT: f32 = 38.0;
 pub const PILL_EXPANDED_HEIGHT: f32 = 64.0;
 
-pub const CONSENT_WIDTH: f32 = 324.0;
-pub const CONSENT_HEIGHT: f32 = 186.0;
-
 pub const STATUS_DANGER: u32 = 0xc7294a;
 
 pub const FONT_UI: &str = if cfg!(windows) {
@@ -326,9 +323,9 @@ pub fn svg_asset(path: &str) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CONSENT_HEIGHT, CONSENT_WIDTH, LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH,
-        LAUNCHER_WIDTH, PALETTE, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH, RAIL_WIDTH,
-        STATUS_DANGER, palette, svg_asset,
+        LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH, PALETTE,
+        PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH, RAIL_WIDTH, STATUS_DANGER, palette,
+        svg_asset,
     };
 
     #[test]
@@ -360,7 +357,6 @@ mod tests {
             (PILL_WIDTH, PILL_HEIGHT, PILL_EXPANDED_HEIGHT),
             (288.0, 38.0, 64.0)
         );
-        assert_eq!((CONSENT_WIDTH, CONSENT_HEIGHT), (324.0, 186.0));
     }
 
     #[test]

@@ -12,8 +12,10 @@ import time
 from gpui_driver import GpuiDriver, launch_gpui
 from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
 from harness import (
+    AccountClient,
     check_drag,
     check_wheel,
+    connection_code,
     host,
     network,
     process,
@@ -350,6 +352,31 @@ def fullscreen(work, url):
     print("Full screen GPUI video filled the monitor with a recoverable overlay toolbar.")
 
 
+def other_account(work, url, log):
+    """A caller from another account types the code of the machine before the session."""
+    member = AccountClient.register(url, "bobby")
+    member.join_org(AccountClient.login(url).issue_invite())
+    home = work / "bobby"
+    home.mkdir()
+    with launch_gpui(home, url, user="bobby") as drv:
+        drv.wait_modal_open()
+        drv.save_native_screenshot("other-account")
+        drv.xdo("type", "00000000")
+        drv.xdo("key", "Return")
+        drv.wait_modal_closed()
+        time.sleep(1)
+        drv.save_native_screenshot("other-account-refused")
+        assert not drv.canvas_has_channel(1), "A wrong code opened the machine"
+        drv.wait_connect_ready()
+        drv.connect_first_keyboard()
+        drv.wait_modal_open()
+        drv.xdo("type", connection_code(log))
+        drv.xdo("key", "Return")
+        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.disconnect_shortcut()
+    print("Another account entered with the code of the machine only.")
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -366,10 +393,12 @@ def main():
                 ):
                     viewer_display = os.environ["DISPLAY"]
                     os.environ["DISPLAY"] = ":91"
-                    with host(work, url, code) as endpoint:
+                    log = work / "host.log"
+                    with log.open("w") as out, host(work, url, code, log=out) as endpoint:
                         os.environ["DISPLAY"] = viewer_display
                         if full:
                             fullscreen(work, url)
+                            other_account(work, url, log)
                         else:
                             app(work, url, endpoint)
 

@@ -4,15 +4,14 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use raydesk_shared::signal::{IceServer, SignalMessage};
 use std::time::Duration;
-use tokio::{
-    sync::{mpsc, oneshot},
-    time::timeout,
-};
+use tokio::{sync::mpsc, time::timeout};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{Message, client::IntoClientRequest},
 };
 use tokio_util::task::AbortOnDropHandle;
+
+const SECRET_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) struct StartWebRtc {
     pub ice_servers: Vec<IceServer>,
@@ -144,9 +143,14 @@ impl Signal {
         Self::connect(server, "/api/host", "authorization", &bearer).await
     }
 
-    pub async fn connect_viewer(user: &User, device: i64) -> Result<Self> {
+    /// Machines of other accounts ask for a secret.
+    pub async fn connect_viewer(user: &User, device: i64, secret: Option<String>) -> Result<Self> {
         let path = format!("/api/control/{device}?transport=native");
-        Self::connect(&user.server, &path, "cookie", &user.cookie).await
+        let signal = Self::connect(&user.server, &path, "cookie", &user.cookie).await?;
+        if let Some(secret) = secret {
+            signal.send(SignalMessage::Unlock { secret }).await?;
+        }
+        Ok(signal)
     }
 
     pub fn sender(&self) -> SignalSender {
@@ -173,49 +177,60 @@ impl Signal {
         Ok(())
     }
 
-    pub async fn wait_host_request(&mut self) -> Result<String> {
+    /// The name of the caller, and whether their account enrolled this machine.
+    pub async fn wait_host_request(&mut self) -> Result<(String, bool)> {
         match self
             .recv()
             .await
             .context(t!("error.session.signaling_lost"))?
         {
-            SignalMessage::Request { user } => Ok(user),
+            SignalMessage::Request { user, own } => Ok((user, own)),
             _ => bail!(t!("error.session.state")),
         }
     }
 
-    pub async fn resolve_host_consent(
-        &mut self,
-        decision: oneshot::Receiver<bool>,
-    ) -> Result<Option<StartSession>> {
-        let allow = tokio::select! {
-            result = decision => result.unwrap_or(false),
-            _ = self.recv() => false,
-        };
-        if !allow {
-            return Ok(None);
+    /// What a caller from another account offers. Callers that offer nothing do not hold the
+    /// machine for long.
+    pub async fn wait_secret(&mut self) -> Option<String> {
+        match timeout(SECRET_WAIT, self.recv()).await {
+            Ok(Some(SignalMessage::Unlock { secret })) => Some(secret),
+            _ => None,
         }
-        Ok(Some(self.accept_unattended().await?))
     }
 
-    pub async fn accept_unattended(&mut self) -> Result<StartSession> {
+    pub async fn accept(&mut self) -> Result<StartSession> {
         self.send(SignalMessage::Accept).await?;
-        self.expect_start().await
+        let start = self.recv().await;
+        self.read_start(start)
+    }
+
+    /// Tells the caller and stays until the server has passed it on.
+    pub async fn refuse(&mut self) -> Result<()> {
+        self.send(SignalMessage::Refused).await?;
+        let _ = timeout(Duration::from_secs(3), async {
+            while self.recv().await.is_some() {}
+        })
+        .await;
+        Ok(())
     }
 
     pub async fn wait_viewer_start(&mut self) -> Result<StartNative> {
-        match self.expect_start().await? {
+        let start = self.recv().await;
+        ensure!(
+            start != Some(SignalMessage::Refused),
+            t!("error.access.refused")
+        );
+        match self
+            .read_start(start)
+            .context(t!("error.session.not_accepted"))?
+        {
             StartSession::Native(native) => Ok(native),
             StartSession::WebRtc(_) => bail!(t!("error.session.state")),
         }
     }
 
-    async fn expect_start(&mut self) -> Result<StartSession> {
-        match self
-            .recv()
-            .await
-            .context(t!("error.session.signaling_lost"))?
-        {
+    fn read_start(&self, message: Option<SignalMessage>) -> Result<StartSession> {
+        match message.context(t!("error.session.signaling_lost"))? {
             SignalMessage::Start { ice_servers, relay } => {
                 Ok(StartSession::WebRtc(StartWebRtc { ice_servers, relay }))
             }
@@ -254,33 +269,42 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn host_and_viewer_authorization_handshake_handles_approval_decline_and_native_start() {
-        // 1) Attended decline returns None without sending Accept.
-        let (mut host, mut broker) = Signal::memory_pair();
+    async fn host_and_viewer_handshake_handles_secrets_refusal_and_both_kinds_of_start() {
+        // 1) The host learns who calls and what they offer.
+        let (mut host, broker) = Signal::memory_pair();
         broker.send(SignalMessage::Ready).await.unwrap();
         host.wait_host_ready().await.unwrap();
-
         broker
             .send(SignalMessage::Request {
-                user: "alice".into(),
+                user: "bob".into(),
+                own: false,
             })
             .await
             .unwrap();
-        assert_eq!(host.wait_host_request().await.unwrap(), "alice");
+        assert_eq!(
+            host.wait_host_request().await.unwrap(),
+            ("bob".into(), false)
+        );
+        broker
+            .send(SignalMessage::Unlock {
+                secret: "12345678".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(host.wait_secret().await.as_deref(), Some("12345678"));
 
-        let (reply, rx) = oneshot::channel();
-        reply.send(false).unwrap();
-        assert!(host.resolve_host_consent(rx).await.unwrap().is_none());
-        drop(host);
-        assert!(broker.recv().await.is_none());
-
-        // 2) Caller disconnecting while consent prompt is open aborts cleanly without hanging.
-        let (mut host, broker) = Signal::memory_pair();
-        let (_reply, rx) = oneshot::channel::<bool>();
+        // 2) A caller who leaves without a secret does not keep the host waiting, and a refused one
+        // learns why.
         drop(broker);
-        assert!(host.resolve_host_consent(rx).await.unwrap().is_none());
+        assert!(host.wait_secret().await.is_none());
+        let (mut host, mut viewer) = Signal::memory_pair();
+        let refusal = tokio::spawn(async move { host.refuse().await });
+        let reason = viewer.wait_viewer_start().await.unwrap_err();
+        assert_eq!(reason.to_string(), t!("error.access.refused"));
+        drop(viewer);
+        refusal.await.unwrap().unwrap();
 
-        // 3) Unattended host handles both Browser WebRTC Start and Native StartNative.
+        // 3) An accepted session starts for a browser and for a native viewer.
         let (mut host, mut broker) = Signal::memory_pair();
         let broker_task = tokio::spawn(async move {
             assert_eq!(broker.recv().await, Some(SignalMessage::Accept));
@@ -296,7 +320,7 @@ mod tests {
                 .await
                 .unwrap();
         });
-        let StartSession::WebRtc(start) = host.accept_unattended().await.unwrap() else {
+        let StartSession::WebRtc(start) = host.accept().await.unwrap() else {
             panic!("expected WebRtc start");
         };
         assert!(start.relay);

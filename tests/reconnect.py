@@ -210,7 +210,7 @@ def desktop_sessions(work, url):
             (pid,) = desktop(sharing=False)
             log = work / "endpoint.log"
             with log.open("w") as out, process(
-                *app, "run", "--unattended", "--inbox", work / "inbox", env=env, stderr=out
+                *app, "run", "--inbox", work / "inbox", env=env, stderr=out
             ) as endpoint:
                 wait_for(lambda: "已上线" in log.read_text())
                 report = exercise(endpoint, session, controller=pid)

@@ -1,6 +1,5 @@
 //! Sharing this machine: pairing, the host connection, and the windows around it.
 
-mod consent;
 mod core;
 mod floating;
 mod page;
@@ -8,23 +7,21 @@ mod pill;
 mod studio;
 
 use self::{
-    consent::ConsentCardWindow,
-    core::{ConsentDecision, HostSharingCore, RailDotTone},
-    floating::{
-        FloatingAnchor, WindowSlot, close_floating, close_window_handle, open_floating_window_async,
-    },
+    core::{HostSharingCore, RailDotTone},
+    floating::{WindowSlot, close_floating, close_window_handle, open_floating_window_async},
     pill::SharingPillWindow,
 };
 use crate::{desk::Desk, field::Field, theme::Palette, tray::TrayState};
 use gpui::{prelude::*, *};
 use raydesk_client::{
+    access::hash_password,
     api::{Machine, machine_path},
     host::{HostEvent, serve_once},
     settings::Settings,
 };
 use raydesk_shared::Org;
 use std::{sync::Arc, time::Instant};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 const PILL_REQUEST: u64 = 0;
 
@@ -32,12 +29,12 @@ pub(crate) struct Sharing {
     name: Entity<Field>,
     code: Entity<Field>,
     core: HostSharingCore,
-    pending_reply: Option<(u64, oneshot::Sender<bool>)>,
+    /// The code that was last copied, to say so while it is shown.
+    copied: Option<String>,
     task: Option<Task<()>>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
     pill_window: WindowSlot<AnyWindowHandle>,
-    consent_window: WindowSlot<AnyWindowHandle>,
 }
 
 impl Sharing {
@@ -75,12 +72,11 @@ impl Sharing {
             name,
             code,
             core: HostSharingCore::new(machine, status, settings),
-            pending_reply: None,
+            copied: None,
             task: None,
             wake_timer: None,
             scheduled_wake: None,
             pill_window: WindowSlot::default(),
-            consent_window: WindowSlot::default(),
         }
     }
 
@@ -94,43 +90,16 @@ impl Sharing {
 
     pub fn rail_dot(&self, pal: &Palette) -> Option<u32> {
         match self.core.projection(Instant::now()).rail_dot {
-            Some(RailDotTone::SharingUnattendedIdle) => Some(pal.status_warn_fg),
             Some(RailDotTone::SharingOnline) => Some(pal.status_online_fg),
             Some(RailDotTone::Enrolled) => Some(pal.ring_focus),
             None => None,
         }
     }
-
-    fn deliver_decision(&mut self, decision: ConsentDecision) {
-        if self
-            .pending_reply
-            .as_ref()
-            .is_some_and(|(id, _)| *id == decision.id)
-            && let Some((_, reply)) = self.pending_reply.take()
-        {
-            let _ = reply.send(decision.allow);
-        }
-    }
 }
 
 impl Desk {
-    pub(crate) fn sharing_window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
-        let card = &mut self.sharing.consent_window;
-        if card.forget(|w| w.window_id() == closed) {
-            cx.notify();
-        }
-    }
-
     pub(crate) fn refresh_sharing_windows(&mut self, cx: &mut Context<Self>) {
         self.sync_sharing_windows(Instant::now(), cx);
-    }
-
-    pub(crate) fn focus_consent_window(&self, cx: &mut App) {
-        if let Some(&handle) = self.sharing.consent_window.window() {
-            let _ = cx.update_window(handle, |_, w, _| {
-                w.activate_window();
-            });
-        }
     }
 
     pub(super) fn open_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -171,9 +140,6 @@ impl Desk {
 
     pub(super) fn sharing_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
         if self.hub.is_busy() {
-            return;
-        }
-        if self.sharing.core.has_pending_consent() && self.decide_consent_key(&k.key, cx) {
             return;
         }
         match k.key.as_str() {
@@ -223,7 +189,7 @@ impl Desk {
                 Some(org) => user.issue_pairing(org).await?.code,
                 None => code,
             };
-            user.server().pair(&name, &code, &machine_path()?).await
+            user.pair(&name, &code, &machine_path()?).await
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = pair.await.unwrap_or_else(|e| Err(e.into()));
@@ -269,10 +235,6 @@ impl Desk {
                         pill.title,
                         "raydesk-sharing",
                         (pill.width, pill.height),
-                        FloatingAnchor::TopRight {
-                            top: 12.,
-                            right: 12.,
-                        },
                         cx,
                         move |_, cx| SharingPillWindow::new(entity.clone(), cx),
                     )
@@ -287,38 +249,6 @@ impl Desk {
             }
         } else {
             close_floating(&mut self.sharing.pill_window, cx);
-        }
-
-        if let Some(consent) = proj.consent_window {
-            let req_id = consent.id;
-            if !self.sharing.consent_window.is_claimed_by(req_id) {
-                close_floating(&mut self.sharing.consent_window, cx);
-                self.sharing.consent_window.claim(req_id);
-                let entity = cx.entity();
-                cx.spawn(async move |this, cx| {
-                    let handle = open_floating_window_async(
-                        consent.title,
-                        "raydesk-consent",
-                        (consent.width, consent.height),
-                        FloatingAnchor::BottomRight {
-                            bottom: 16.,
-                            right: 16.,
-                        },
-                        cx,
-                        move |w, cx| ConsentCardWindow::new(entity.clone(), w, cx),
-                    )
-                    .await;
-                    let _ = this.update(cx, |s, cx| {
-                        if let Some(orphan) = s.sharing.consent_window.opened(req_id, handle) {
-                            close_window_handle(orphan, cx);
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-        } else {
-            close_floating(&mut self.sharing.consent_window, cx);
         }
 
         self.schedule_sharing_wake(now, cx);
@@ -340,9 +270,7 @@ impl Desk {
             let _ = this.update(cx, |s, cx| {
                 let now = Instant::now();
                 s.sharing.scheduled_wake = None;
-                if let Some(decision) = s.sharing.core.tick(now) {
-                    s.sharing.deliver_decision(decision);
-                }
+                s.sharing.core.tick(now);
                 s.sync_sharing_windows(now, cx);
                 cx.notify();
             });
@@ -419,12 +347,7 @@ impl Desk {
                                 HostEvent::Ready => {
                                     s.sharing.core.on_host_ready();
                                 }
-                                HostEvent::Request { user, reply } => {
-                                    let id = s.sharing.core.on_consent_requested(user, now);
-                                    s.sharing.pending_reply = Some((id, reply));
-                                }
                                 HostEvent::Active(user) => {
-                                    s.sharing.pending_reply = None;
                                     s.sharing.core.on_session_active(user);
                                 }
                                 HostEvent::FileReceived { name, bytes, path } => {
@@ -442,7 +365,6 @@ impl Desk {
                 let result = connection.await.unwrap_or_else(|e| Err(e.into()));
                 let Ok(retry) = this.update(cx, |s, cx| {
                     let now = Instant::now();
-                    s.sharing.pending_reply = None;
                     let delay = s
                         .sharing
                         .core
@@ -459,10 +381,7 @@ impl Desk {
     }
 
     pub(crate) fn stop_sharing_any(&mut self, cx: &mut Context<Self>) {
-        if let Some(decision) = self.sharing.core.stop_sharing() {
-            self.sharing.deliver_decision(decision);
-        }
-        self.sharing.pending_reply = None;
+        self.sharing.core.stop_sharing();
         self.sharing.task = None;
         self.remember_sharing();
         self.sync_sharing_windows(Instant::now(), cx);
@@ -474,26 +393,32 @@ impl Desk {
         self.stop_sharing_any(cx);
     }
 
-    pub(crate) fn decide_consent_click(&mut self, allow: bool, cx: &mut Context<Self>) {
-        if let Some(decision) = self.sharing.core.decide_click(allow) {
-            self.sharing.deliver_decision(decision);
-            self.sync_sharing_windows(Instant::now(), cx);
-            self.activate_main_window(cx);
-            cx.notify();
-        }
+    fn copy_connection_code(&mut self, code: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+        self.sharing.copied = Some(code);
     }
 
-    pub(crate) fn decide_consent_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let now = Instant::now();
-        if let Some(decision) = self.sharing.core.decide_key(key, now) {
-            self.sharing.deliver_decision(decision);
-            self.sync_sharing_windows(now, cx);
-            self.activate_main_window(cx);
-            cx.notify();
-            true
-        } else {
-            false
+    /// Takes a new password for callers from other accounts. An empty one ends that way in.
+    pub(crate) fn set_access_password(
+        &mut self,
+        typed: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hash = match typed {
+            "" => Ok(None),
+            typed => hash_password(typed).map(Some),
+        };
+        match hash.map(|hash| self.sharing.core.set_password(hash)) {
+            Ok(true) => {
+                self.remember_sharing();
+                self.close_overlay();
+                self.focus.focus(w, cx);
+            }
+            Ok(false) => self.hub.set_status(t!("error.access.in_control")),
+            Err(e) => self.hub.set_status(e.to_string()),
         }
+        cx.notify();
     }
 
     fn remove_pairing(&mut self, w: &mut Window, cx: &mut Context<Self>) {

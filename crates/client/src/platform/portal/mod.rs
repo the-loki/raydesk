@@ -67,7 +67,7 @@ fn save_token(path: &std::path::Path, token: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
+pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
     let bus = ashpd::zbus::Connection::session().await?;
     let remote = RemoteDesktop::with_connection(bus.clone())
         .await
@@ -96,9 +96,7 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         _monitor: AbortOnDropHandle::new(task),
     });
     let mut select = SelectDevicesOptions::default().set_devices(devices);
-    let path = remember
-        .filter(|_| grant.remote.version() >= 2)
-        .and_then(grant_path);
+    let path = grant_path(key).filter(|_| grant.remote.version() >= 2);
     if let Some(path) = &path {
         let saved = fs::read_to_string(path).ok().filter(|v| v.len() <= 8192);
         select = select

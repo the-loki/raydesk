@@ -80,6 +80,19 @@ impl Server {
 }
 
 impl Server {
+    pub async fn join(&self, owner: &str, org: i64, member: &str) {
+        let invite = self
+            .post(&format!("/api/orgs/{org}/invites"), owner, json!({}))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap();
+        let joined = self
+            .post("/api/join", member, json!({"code":invite["code"]}))
+            .await;
+        assert_eq!(joined.status(), StatusCode::OK);
+    }
+
     pub async fn pair(&self, cookie: &str, org: i64) -> Value {
         let response = self
             .post(&format!("/api/orgs/{org}/pairings"), cookie, json!({}))

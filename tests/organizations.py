@@ -5,8 +5,8 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import pixel
-from harness import ART, host, process, server
+from browser_page import connect, pixel
+from harness import ART, connection_code, host, process, server
 
 KEY="studio server key"
 
@@ -119,7 +119,8 @@ def main():
                 button(owner,"我的设备").click()
                 owner.locator("#pair").click()
                 pair=code(owner,"配对码")
-                with process(sys.executable,"tests/surface.py"),host(work,url,pair):
+                log=work/"host.log"
+                with log.open("w") as out,process(sys.executable,"tests/surface.py"),host(work,url,pair,log=out):
                     expect(button(owner,"连接")).to_be_enabled(timeout=8000)
                     edit(owner,"重命名 Studio Linux","设备名称","绘图工作站","保存")
                     expect(owner.get_by_role("heading",name="绘图工作站")).to_be_visible()
@@ -128,7 +129,7 @@ def main():
                     button(member,"我的设备").click()
                     expect(button(member,"连接")).to_be_enabled(timeout=8000)
                     expect(button(member,"忘记 绘图工作站")).not_to_be_visible()
-                    button(member,"连接").click()
+                    connect(member,connection_code(log))
                     pixel(member,2)
                     owner.bring_to_front()
                     button(owner,"移除 bobby").click()

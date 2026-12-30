@@ -23,11 +23,11 @@ export DOCKER_BUILDKIT=0
 
 `./dev`、服务镜像构建、网络模拟、独立安装和测试用 Compose 配置都读取 `RAYDESK_CPUSET`。生产环境的 Compose 配置独立于测试限制。
 
-## 登录与本地确认
+## 登录与连接权限
 
 `tests/organizations.py` 在独立 Chromium 用户配置中实际注册、邀请和移除成员，切换控制者，再从手机尺寸的视口改密。原连接必须断开，已配对的机器应在重新登录后保留。`tests/management.py` 覆盖 GPUI 的改密、重新登录和另一台主控改密时的退出。被控程序在会话结束后重新登记，信令服务在机器短暂离线时最多等待 1 秒，遇到占用立即返回。
 
-`tests/consent.py` 检查终端逐次确认、丢弃提前输入的答复，以及等待确认或离线重试时用 Ctrl+C 停止。终端读取使用独立线程，避免[标准输入的阻塞读取拖住运行时退出](https://docs.rs/tokio/latest/tokio/io/fn.stdin.html)。
+`tests/access.py` 在终端共享的机器上检查：登记账号直接进入，其他账号用连接码只能进入一次，错误或用过的连接码被拒绝，会话中和离线重试时都能用 Ctrl+C 停止。`tests/sharing.py` 在桌面应用中检查连接密码、共享开关在重启后的恢复，以及有人控制时不能更改连接密码。`tests/native.py --fullscreen` 检查桌面主控端向其他账号的机器输入连接码。
 
 ## 复测 1080p 动态桌面
 

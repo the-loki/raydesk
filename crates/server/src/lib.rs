@@ -154,6 +154,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
     };
     let db = open_database(&config.db)?;
     db.execute_batch(include_str!("schema.sql"))?;
+    add_device_accounts(&db)?;
     let origin = config.origin.clone();
     let (auth_changed, _) = tokio::sync::watch::channel(0u64);
     let app = App {
@@ -194,6 +195,21 @@ fn open_database(path: &Path) -> anyhow::Result<Connection> {
             .open(path)?;
     }
     Ok(Connection::open(path)?)
+}
+
+/// Databases of earlier versions do not say who enrolled a machine. In an organization of one person
+/// it counts as theirs. Elsewhere nobody gets access without the secret of the machine.
+fn add_device_accounts(db: &Connection) -> rusqlite::Result<()> {
+    if db.prepare("SELECT account FROM devices").is_ok() {
+        return Ok(());
+    }
+    db.execute_batch(
+        "BEGIN;
+        ALTER TABLE devices ADD COLUMN account INTEGER REFERENCES accounts;
+        UPDATE devices SET account=(SELECT account FROM members WHERE org=devices.org)
+        WHERE (SELECT count(*) FROM members WHERE org=devices.org)=1;
+        COMMIT;",
+    )
 }
 
 /// A refusal, with the key of the text that explains it.
@@ -369,15 +385,17 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for org in &mut orgs {
-            let mut devices =
-                db.prepare_cached("SELECT id,name FROM devices WHERE org=? ORDER BY id")?;
+            let mut devices = db.prepare_cached(
+                "SELECT id,name,account IS ? FROM devices WHERE org=? ORDER BY id",
+            )?;
             org.devices = devices
-                .query_map([org.id], |r| {
+                .query_map([id, org.id], |r| {
                     Ok(Device {
                         id: r.get(0)?,
                         name: r.get(1)?,
                         online: false,
                         busy: false,
+                        own: r.get(2)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
