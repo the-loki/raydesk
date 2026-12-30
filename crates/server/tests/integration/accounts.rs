@@ -306,3 +306,40 @@ async fn server_program_serves_the_control_api_on_loopback() {
     process.kill().await.unwrap();
     assert_eq!(status, Some(StatusCode::UNAUTHORIZED));
 }
+
+#[tokio::test]
+async fn an_unknown_name_takes_as_long_to_refuse_as_a_wrong_password() {
+    let server = Server::start(Path::new(":memory:")).await;
+    server.register("alice").await;
+    let mut fastest = [std::time::Duration::MAX; 2];
+    for _ in 0..3 {
+        for (name, fastest) in ["alice", "nobody"].into_iter().zip(&mut fastest) {
+            let start = std::time::Instant::now();
+            let refused = server
+                .post("/api/login", "", json!({"name":name,"password":"wrong"}))
+                .await;
+            assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+            *fastest = start.elapsed().min(*fastest);
+        }
+    }
+    let [wrong_password, unknown_name] = fastest;
+    assert!(
+        unknown_name > wrong_password / 3,
+        "{unknown_name:?} against {wrong_password:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_database_belongs_to_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("accounts.db");
+    let server = Server::start(&db).await;
+    server.register("alice").await;
+    for file in std::fs::read_dir(dir.path()).unwrap() {
+        let file = file.unwrap();
+        let mode = file.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{:?}", file.file_name());
+    }
+}
