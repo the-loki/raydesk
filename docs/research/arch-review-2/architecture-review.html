@@ -1,0 +1,119 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Raydesk 架构评审</title>
+<script src="https://cdn.tailwindcss.com"></script><script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";mermaid.initialize({startOnLoad:true,theme:"neutral"});</script></head>
+<body class="bg-stone-50 text-slate-900"><main class="max-w-5xl mx-auto px-6 py-12 space-y-10">
+<header class="space-y-3"><h1 class="font-serif text-4xl">Raydesk 架构评审</h1><p class="text-slate-600">2026-12-30 · 范围：上次评审后新增的内置中继与 native-v1，以及桌面端和 Web 主控端</p>
+<div class="flex flex-wrap gap-4 text-xs text-slate-600"><span><span class="inline-block w-4 h-3 border border-slate-400 bg-white align-middle"></span> 模块</span><span><span class="inline-block w-6 border-t-2 border-dashed border-slate-400 align-middle"></span> 缝隙</span><span class="text-red-600">⟶ 泄漏</span><span><span class="inline-block w-4 h-3 bg-slate-900 align-middle"></span> 深模块</span></div></header>
+<section id="candidates" class="space-y-10"><article id="transport" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">native-v1 传输收进一个深模块</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process + 套接字</span></div>
+<p class="font-mono text-sm text-slate-600">native/mod.rs · native/path.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><pre class="mermaid text-xs">flowchart LR
+ V[run_viewer] -.读写字段.-&gt; T[TransportIo]
+ H[run_host] -.读写字段.-&gt; T
+ V -.-&gt; P[PathState]
+ H -.-&gt; P
+ T --&gt; P
+ classDef l stroke:#dc2626,stroke-width:2px
+ class V,H l</pre></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><pre class="mermaid text-xs">flowchart LR
+ V[viewer] --&gt; T[Transport: recv / process / send / poll]
+ H[host] --&gt; T
+ subgraph 内部
+ P[PathState]
+ R[UDP 注册与 TCP 回落]
+ end
+ T --&gt; P
+ T --&gt; R
+ classDef d fill:#0f172a,color:#fff
+ class T d</pre></div></div>
+<p><b>问题</b>　两个循环各写一遍 UDP、TCP、连接完成和断开处理，约 85 行一份，单包错误和回落计时要修多处。</p><p><b>做法</b>　两个循环只见收、处理、发、定时四个动作，路径与回落规则留在模块内。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>局部性：两个缺陷各修一处</li><li>晚到的注册确认可以直接测试</li><li>单包接收错误不再结束控制会话</li></ul>
+</article><article id="input" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">两条路径共用一个因果输入状态机</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">native/input.rs · input_wire.rs · host.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="grid grid-cols-2 gap-2"><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">浏览器 Sequence</div><div class="text-[11px] opacity-75 mt-0.5">pending · motion · apply</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 先入队，后确认</div></div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">原生 Receiver</div><div class="text-[11px] opacity-75 mt-0.5">pending · motion · apply</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 入队失败也确认</div></div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">浏览器通道</div><div class="text-[11px] opacity-75 mt-0.5">有序通道 + 副本</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">native-v1</div><div class="text-[11px] opacity-75 mt-0.5">确认 + 间隔计时</div></div></div><div class="border-t-2 border-dashed border-slate-400 text-[11px] text-slate-500 pt-1">缝隙：投递并返回是否已接受</div><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">因果输入状态机</div><div class="text-[11px] opacity-75 mt-0.5">去重 · 屏障 · 鼠标合并 · 接受后才确认</div></div></div></div></div>
+<p><b>问题</b>　同一套规则有两份实现，已经在确认时机上分叉，松键丢失后按键会一直按住。</p><p><b>做法</b>　排序只留一份，「已接受」成为结果；过期后补发有序重置。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>杠杆：一套拖拽测试覆盖两种传输</li><li>确认不可能早于接受</li><li>减少约 60 行</li></ul>
+</article><article id="schedule" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">发送优先级从循环里移出来</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">native/mod.rs · rate.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">run_host 局部变量</div><div class="text-[11px] opacity-75 mt-0.5">p0_queue · retx_queue · fresh_video · burst_clock · burst_sent</div></div><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">handle_host_frame</div><div class="text-[11px] opacity-75 mt-0.5">10 个参数</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 只能靠真实套接字测优先级</div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">run_host</div><div class="text-[11px] opacity-75 mt-0.5">只做 I/O</div></div><div class="border-t-2 border-dashed border-slate-400 text-[11px] text-slate-500 pt-1">缝隙：on_frame / on_encoded / poll(now) / deadline</div><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">发送调度</div><div class="text-[11px] opacity-75 mt-0.5">P0 立即 · P1 重传与突发 · P2 让路 · 速率反馈</div></div></div></div></div>
+<p><b>问题</b>　ADR 里最重要的时序规则散落在循环局部变量里。</p><p><b>做法</b>　把调度做成假时钟可驱动的模块。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>优先级与突发上限可以直接断言</li><li>一次延迟尖峰只计一次</li><li>参数列表消失</li></ul>
+</article><article id="stream" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">文件流在广域网不再塌缩</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">native/stream.rs · transfer/wire.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-1.5"><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">5 ms RTT</div><div class="h-4 bg-slate-700" style="width:44.2%"></div><div class="text-slate-500">48</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">50 ms RTT</div><div class="h-4 bg-red-400" style="width:4.7%"></div><div class="text-slate-500">5.1</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">70–150 ms RTT</div><div class="h-4 bg-red-400" style="width:2.0%"></div><div class="text-slate-500">1.06</div></div></div><p class="text-[11px] text-slate-500 mt-2">有效吞吐 Mbit/s。50 ms 以上来自走查时的发送端模型，5 ms 为初始速率。</p></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">StreamEngine</div><div class="text-[11px] opacity-75 mt-0.5">RTO 取自实测往返 · 每个往返最多降一次 · 任意往返都能回升</div></div><div class="border rounded px-3 py-2 border-slate-200 bg-slate-50 text-slate-500"><div class="text-xs font-semibold tracking-wide">双端虚拟时钟仿真</div><div class="text-[11px] opacity-75 mt-0.5">5–150 ms，含丢包</div></div></div></div></div>
+<p><b>问题</b>　首个重传超时固定 60 ms，往返更长时每个分片都重传一次，速率只降不升。</p><p><b>做法</b>　用标准的往返估计和每往返一次的退避替换。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>吞吐只受窗口限制</li><li>仿真测试覆盖各档延迟</li></ul>
+</article><article id="relay" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">relay.rs 拆成四个可单独阅读的文件</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">server/src/relay.rs · server/tests/{relay,api}.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-1.5"><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">relay.rs</div><div class="h-4 bg-red-400" style="width:42.6%"></div><div class="text-slate-500">2225</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">tests/relay.rs</div><div class="h-4 bg-red-400" style="width:24.7%"></div><div class="text-slate-500">1290</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">tests/api.rs</div><div class="h-4 bg-red-400" style="width:24.2%"></div><div class="text-slate-500">1263</div></div></div><div class="text-[11px] text-red-600 font-medium">⟶ 24 处手工拼装签名错误</div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="border-t-2 border-dashed border-slate-400 text-[11px] text-slate-500 pt-1">RelayHub 接口不变</div><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">relay/</div><div class="text-[11px] opacity-75 mt-0.5">入口与撤权</div></div><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">stun</div><div class="text-[11px] opacity-75 mt-0.5">编解码</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">turn</div><div class="text-[11px] opacity-75 mt-0.5">认证与分配</div></div></div><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">native</div><div class="text-[11px] opacity-75 mt-0.5">0xD2 会话</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">net</div><div class="text-[11px] opacity-75 mt-0.5">套接字循环</div></div></div></div></div></div>
+<p><b>问题</b>　编解码、认证、两种会话和套接字循环挤在一个文件，状态持有 UdpSocket，配额和过期只能经套接字测。</p><p><b>做法</b>　处理函数返回结果或拒绝，由一处签名；套接字移出状态。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>过期、配额、队列满可直接测试</li><li>未认证连接有绝对期限</li><li>拥塞时不再删除分配</li></ul>
+<p class="text-sm bg-amber-50 border border-amber-200 rounded p-3">ADR 0004 的安全语义逐条保持不变。</p></article><article id="frame" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">0xD2 中继帧只留一份定义</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-amber-100 text-amber-800">Worth exploring</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">server relay · client native/wire.rs · shared</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">服务端</div><div class="text-[11px] opacity-75 mt-0.5">操作码 · 1320 · 角色字节</div></div><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">客户端</div><div class="text-[11px] opacity-75 mt-0.5">操作码 · 1320 · 角色字节</div></div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">服务端</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">客户端</div></div></div><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">raydesk_shared 中继帧</div><div class="text-[11px] opacity-75 mt-0.5">编码与解码</div></div></div></div></div>
+<p><b>问题</b>　两端各写一遍同样的常量和布局。</p><p><b>做法</b>　编解码移入共享库，线格式逐字节不变。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>局部性：格式只在一处</li><li>减少约 80 行</li></ul>
+</article><article id="sharing" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">共享页直接渲染内核投影</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">desktop/sharing.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">三个变体</div><div class="text-[11px] opacity-75 mt-0.5">各带同样六个字段</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 解包再打包，空缺补空串</div><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">EnrolledStudioProps</div><div class="text-[11px] opacity-75 mt-0.5">13 个字段</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 错误文本丢在这里</div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">Enrolled { …, status, phase }</div></div><div class="border-t-2 border-dashed border-slate-400 text-[11px] text-slate-500 pt-1">缝隙：projection(now)</div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">渲染</div><div class="text-[11px] opacity-75 mt-0.5">直接使用</div></div></div></div></div>
+<p><b>问题</b>　共享中连接出错时窗口仍显示「等待接入」。</p><p><b>做法</b>　合并为一个状态，删除中转结构。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>错误可见性成为内核测试</li><li>减少约 100 行</li></ul>
+</article><article id="desktop" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">桌面端三个大文件按页面和内核拆开</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">desktop/{management,remote,sharing,main}.rs</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-1.5"><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">management.rs</div><div class="h-4 bg-red-400" style="width:42.7%"></div><div class="text-slate-500">3712</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">remote.rs</div><div class="h-4 bg-red-400" style="width:34.4%"></div><div class="text-slate-500">2992</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">sharing.rs</div><div class="h-4 bg-red-400" style="width:34.4%"></div><div class="text-slate-500">2991</div></div><div class="flex items-center gap-2 text-[11px]"><div class="w-40 font-mono text-right shrink-0">main.rs</div><div class="h-4 bg-red-400" style="width:10.0%"></div><div class="text-slate-500">872</div></div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">hub</div><div class="text-[11px] opacity-75 mt-0.5">选中 · 面板 · 对话框</div></div><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">remote/core</div><div class="text-[11px] opacity-75 mt-0.5">会话规则</div></div></div><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-900 bg-slate-900 text-white border-[3px]"><div class="text-xs font-semibold tracking-wide">sharing/core</div><div class="text-[11px] opacity-75 mt-0.5">授权状态机</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">ui</div><div class="text-[11px] opacity-75 mt-0.5">共用控件</div></div></div><div class="grid grid-cols-2 gap-2"><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">management/*</div><div class="text-[11px] opacity-75 mt-0.5">栏 · 设备 · 成员 · 面板</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">remote/* sharing/*</div><div class="text-[11px] opacity-75 mt-0.5">菜单 · 弹层 · 浮窗</div></div></div></div></div></div>
+<p><b>问题</b>　改一条规则要读三千行，视图还直接读内核的私有字段。</p><p><b>做法</b>　内核与视图分文件，视图经方法读取内核；最长 648 行的渲染函数按版面分段。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>读者只加载所需文件</li><li>选中项按机器标识而非序号</li><li>拖入的文件不再丢失</li></ul>
+<p class="text-sm bg-amber-50 border border-amber-200 rounded p-3">这一项主要是移动，本身不增加深度；收益在阅读范围和被私有字段掩盖的泄漏。</p></article><article id="web" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">Web 刷新合并请求，会话浮层有自己的状态内核</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800">Strong</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">in-process</span></div>
+<p class="font-mono text-sm text-slate-600">web/{app,session,workbench}.js · style.css</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><pre class="mermaid text-xs">sequenceDiagram
+ participant U as 创建组织
+ participant W as workbench
+ participant P as 2 秒轮询
+ U-&gt;&gt;W: refresh(新组织)
+ P-&gt;&gt;W: refresh()
+ W--&gt;&gt;U: 结果作废
+ Note over W: 没有切到新组织</pre></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><pre class="mermaid text-xs">sequenceDiagram
+ participant U as 创建组织
+ participant W as workbench
+ participant P as 2 秒轮询
+ U-&gt;&gt;W: refresh(新组织)
+ P-&gt;&gt;W: refresh()
+ W--&gt;&gt;P: 加入同一请求
+ W--&gt;&gt;U: 已切换并渲染</pre></div></div>
+<p><b>问题</b>　后来的刷新会作废前一个；菜单、拖动和按键抑制散在十几个事件函数里。</p><p><b>做法</b>　刷新合并请求；新增无 DOM 的会话浮层模块；脚本与样式按职责拆分。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>竞态成为模块测试</li><li>松键不再被吞掉</li><li>服务端测试保证新文件都能取到</li></ul>
+</article><article id="driver" class="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+<h2 class="font-serif text-2xl">桌面控件按名字定位</h2>
+<div class="flex gap-2 text-xs"><span class="px-2 py-1 rounded bg-slate-200 text-slate-700">Speculative</span><span class="px-2 py-1 rounded bg-stone-100 text-stone-600">测试基础设施</span></div>
+<p class="font-mono text-sm text-slate-600">tests/gpui_driver.py</p>
+<div class="grid md:grid-cols-2 gap-4"><div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改前</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">Rust 布局</div></div><div class="border rounded px-3 py-2 border-slate-400 bg-white"><div class="text-xs font-semibold tracking-wide">JS 布局</div></div><div class="border rounded px-3 py-2 border-red-500 bg-red-50"><div class="text-xs font-semibold tracking-wide">Python 布局</div><div class="text-[11px] opacity-75 mt-0.5">像素坐标</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 自己与自己比较，发现不了偏移</div></div></div>
+<div class="rounded-lg border border-slate-200 p-4 bg-stone-50"><div class="text-xs uppercase tracking-wider text-slate-500 mb-3">改后</div><div class="flex flex-col gap-2 "><div class="border rounded px-3 py-2 border-slate-200 bg-slate-50 text-slate-500"><div class="text-xs font-semibold tracking-wide">无障碍树</div><div class="text-[11px] opacity-75 mt-0.5">角色 + 名称</div></div><div class="text-[11px] text-red-600 font-medium">⟶ 虚拟显示下是否可用未验证</div></div></div></div>
+<p><b>问题</b>　浮层布局写了三遍。</p><p><b>做法</b>　本轮只删除自我比较的测试，按名字定位留待先行验证。</p>
+<ul class="list-disc pl-5 text-sm space-y-1"><li>减少约 110 行无效断言</li></ul>
+</article></section>
+<section id="top-recommendation" class="bg-slate-900 text-white rounded-xl p-8 space-y-2"><div class="text-xs uppercase tracking-wider text-slate-400">首要建议</div><h2 class="font-serif text-2xl">先做 native-v1 传输、输入与发送调度</h2><p>走查确认的缺陷大半在这两个循环里：按键卡住、误切 TCP、码率误降和会话意外结束。三个模块加深后，每个缺陷都只有一个修复位置。</p><a class="underline" href="#transport">查看候选</a></section>
+</main></body></html>
