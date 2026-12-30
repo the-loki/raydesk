@@ -63,7 +63,9 @@ pub(crate) fn discover_local_candidates(
 
     #[cfg(windows)]
     {
-        let probe_target = relay_addr.unwrap_or_else(|| "1.1.1.1:80".parse().unwrap());
+        // Connecting a UDP socket sends nothing: it only picks the interface of the default route.
+        // 192.0.2.1 is reserved for documentation and belongs to nobody.
+        let probe_target = relay_addr.unwrap_or_else(|| "192.0.2.1:9".parse().unwrap());
         if let Ok(probe) = std::net::UdpSocket::bind("0.0.0.0:0")
             && probe.connect(probe_target).is_ok()
             && let Ok(local) = probe.local_addr()
