@@ -2,6 +2,7 @@
 
 use crate::{
     theme::{CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH},
+    tray::TrayState,
     ui::format_bytes,
 };
 use raydesk_client::{api::Machine, host::HostOptions, settings::Settings};
@@ -46,6 +47,13 @@ pub(crate) struct PillView {
     pub tone: PillTone,
     pub label: String,
     pub file_toast: Option<FileToastView>,
+}
+
+impl PillView {
+    /// Nobody controls this machine and no file has just arrived.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.tone != PillTone::ActiveController && self.file_toast.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +188,15 @@ impl HostSharingCore {
 
     pub(crate) fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub(crate) fn tray_state(&self) -> TrayState {
+        match (&self.machine, self.active, &self.controller) {
+            (None, ..) => TrayState::NotEnrolled,
+            (_, false, _) => TrayState::NotShared,
+            (_, true, None) => TrayState::Shared,
+            (_, true, Some(user)) => TrayState::Controlled(user.clone()),
+        }
     }
 
     pub(crate) fn is_confirming_remove(&self) -> bool {

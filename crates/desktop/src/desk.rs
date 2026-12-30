@@ -2,10 +2,12 @@ use crate::{
     field::Field,
     hub::{DesktopHub, HubTab, Overlay},
     management::RailSection,
+    presence::MainWindow,
     remote::Remote,
     sharing::Sharing,
     surface,
     theme::*,
+    tray::Tray,
     ui::*,
 };
 use gpui::{prelude::*, *};
@@ -13,10 +15,15 @@ use raydesk_client::{
     api::{Server, ServerKeyRefused},
     settings::{Settings, settings_path},
 };
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 pub(crate) struct Desk {
-    pub(crate) main_window: AnyWindowHandle,
+    pub(crate) platform: Rc<dyn Platform>,
+    pub(crate) main_window: MainWindow,
+    /// Runs while the main window is open.
+    pub(crate) refresh: Option<Task<()>>,
+    pub(crate) tray: Tray,
+    pub(crate) tray_shown: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) server: Entity<Field>,
     pub(crate) server_key: Entity<Field>,
@@ -35,11 +42,7 @@ pub(crate) struct Desk {
 }
 
 impl Desk {
-    pub(crate) fn new(
-        w: &mut Window,
-        cx: &mut Context<Self>,
-        platform: std::rc::Rc<dyn Platform>,
-    ) -> Self {
+    pub(crate) fn new(platform: Rc<dyn Platform>, tray: Tray, cx: &mut Context<Self>) -> Self {
         let mut hub = DesktopHub::new();
         let settings = settings_path()
             .and_then(|path| Settings::load(&path))
@@ -61,51 +64,17 @@ impl Desk {
             false,
             cx,
         );
-        user.read(cx).focus_handle().focus(w, cx);
-        cx.observe_window_activation(w, |s, w, cx| {
-            if !w.is_window_active()
-                && let Some(remote) = &mut s.remote
-            {
-                remote.reset()
-            }
-            cx.notify()
-        })
-        .detach();
-        cx.spawn_in(w, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                let Ok(poll_target) = this.update(cx, |s, _| {
-                    s.clipboard.poll();
-                    s.hub.begin_profile_poll(s.remote.is_some())
-                }) else {
-                    break;
-                };
-                if let Some((user, revision)) = poll_target
-                    && let Ok(Ok(data)) =
-                        tokio::spawn(DesktopHub::fetch_current_profile(user)).await
-                {
-                    let _ = this.update_in(cx, |s, w, cx| {
-                        if s.hub
-                            .apply_polled_profile(revision, data, s.remote.is_some())
-                        {
-                            s.view_sharing = false;
-                            s.close_overlay();
-                            s.password.read(cx).focus_handle().focus(w, cx);
-                        }
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
         let sharing = Sharing::new(&settings, cx);
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, Self::resume_sharing);
         })
         .detach();
-        let (surface, clipboard) = surface::connect_platform(w, platform);
         Self {
-            main_window: w.window_handle(),
+            platform,
+            main_window: MainWindow::default(),
+            refresh: None,
+            tray,
+            tray_shown: false,
             focus: cx.focus_handle(),
             user,
             server: Field::new_styled(
@@ -140,11 +109,41 @@ impl Desk {
             overlay_fields: Vec::new(),
             hub,
             remote: None,
-            surface,
-            clipboard,
+            surface: Default::default(),
+            clipboard: Default::default(),
             sharing,
             view_sharing: false,
         }
+    }
+
+    /// Keeps the account shown in the window up to date.
+    pub(crate) fn refresh_profile(&self, w: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(w, async move |this, cx| {
+            loop {
+                let Ok(poll_target) = this.update(cx, |s, _| {
+                    s.clipboard.poll();
+                    s.hub.begin_profile_poll(s.remote.is_some())
+                }) else {
+                    break;
+                };
+                if let Some((user, revision)) = poll_target
+                    && let Ok(Ok(data)) =
+                        tokio::spawn(DesktopHub::fetch_current_profile(user)).await
+                {
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        if s.hub
+                            .apply_polled_profile(revision, data, s.remote.is_some())
+                        {
+                            s.view_sharing = false;
+                            s.close_overlay();
+                            s.password.read(cx).focus_handle().focus(w, cx);
+                        }
+                        cx.notify();
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
+        })
     }
 
     pub(crate) fn auth(&mut self, w: &mut Window, cx: &mut Context<Self>) {

@@ -15,7 +15,7 @@ use self::{
     },
     pill::SharingPillWindow,
 };
-use crate::{desk::Desk, field::Field, theme::Palette};
+use crate::{desk::Desk, field::Field, theme::Palette, tray::TrayState};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{Machine, machine_path},
@@ -42,20 +42,6 @@ pub(crate) struct Sharing {
 
 impl Sharing {
     pub fn new(settings: &Settings, cx: &mut Context<Desk>) -> Self {
-        let desk = cx.weak_entity();
-        cx.on_window_closed(move |cx, closed| {
-            let desk = desk.clone();
-            // The desk may be closing this window itself, so it can only be updated afterwards.
-            cx.defer(move |cx| {
-                let _ = desk.update(cx, |s, cx| {
-                    let card = &mut s.sharing.consent_window;
-                    if card.forget(|w| w.window_id() == closed) {
-                        cx.notify();
-                    }
-                });
-            });
-        })
-        .detach();
         let name = Field::new_styled(
             "本机名称",
             "Studio Linux",
@@ -102,6 +88,10 @@ impl Sharing {
         self.core.is_active()
     }
 
+    pub fn tray_state(&self) -> TrayState {
+        self.core.tray_state()
+    }
+
     pub fn rail_dot(&self, pal: &Palette) -> Option<u32> {
         match self.core.projection(Instant::now()).rail_dot {
             Some(RailDotTone::SharingUnattendedIdle) => Some(pal.status_warn_fg),
@@ -124,10 +114,15 @@ impl Sharing {
 }
 
 impl Desk {
-    pub(crate) fn activate_main_window(&self, cx: &mut App) {
-        let _ = cx.update_window(self.main_window, |_, w, _| {
-            w.activate_window();
-        });
+    pub(crate) fn sharing_window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
+        let card = &mut self.sharing.consent_window;
+        if card.forget(|w| w.window_id() == closed) {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn refresh_sharing_windows(&mut self, cx: &mut Context<Self>) {
+        self.sync_sharing_windows(Instant::now(), cx);
     }
 
     pub(crate) fn focus_consent_window(&self, cx: &mut App) {
@@ -260,7 +255,12 @@ impl Desk {
     fn sync_sharing_windows(&mut self, now: Instant, cx: &mut Context<Self>) {
         let proj = self.sharing.core.projection(now);
 
-        if let Some(pill) = proj.pill_window {
+        // The icon in the tray already shows sharing that nobody uses.
+        let tray_shown = self.tray_shown;
+        if let Some(pill) = proj
+            .pill_window
+            .filter(|pill| !tray_shown || !pill.is_idle())
+        {
             if !self.sharing.pill_window.is_claimed_by(PILL_REQUEST) {
                 self.sharing.pill_window.claim(PILL_REQUEST);
                 let entity = cx.entity();
@@ -368,6 +368,15 @@ impl Desk {
         self.focus.focus(w, cx);
         self.share(cx);
         self.remember_sharing();
+    }
+
+    pub(crate) fn toggle_sharing(&mut self, cx: &mut Context<Self>) {
+        if self.sharing.is_active() {
+            self.stop_sharing_any(cx);
+        } else {
+            self.share(cx);
+            self.remember_sharing();
+        }
     }
 
     fn remember_sharing(&mut self) {

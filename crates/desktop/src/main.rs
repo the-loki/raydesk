@@ -4,19 +4,23 @@ mod command;
 mod desk;
 mod field;
 mod hub;
+mod instance;
 mod login;
 mod management;
+mod presence;
 mod remote;
 mod sharing;
 mod surface;
 mod theme;
+mod tray;
 mod ui;
 
 use clap::Parser;
 use desk::Desk;
 use gpui::{prelude::*, *};
+use raydesk_client::settings::settings_path;
 use std::{borrow::Cow, time::Duration};
-use theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH};
+use tray::Tray;
 
 struct Assets;
 
@@ -55,7 +59,9 @@ impl log::Log for Diagnostics {
 fn main() -> anyhow::Result<()> {
     // SAFETY: the runtime and desktop have not been started yet.
     unsafe { raydesk_client::configure_video_memory() };
-    if let Some(result) = command::Args::parse().run() {
+    let args = command::Args::parse();
+    let window = !args.tray;
+    if let Some(result) = args.run() {
         return result;
     }
     if std::env::var_os("RAYDESK_RENDER_LOG").is_some() {
@@ -68,32 +74,27 @@ fn main() -> anyhow::Result<()> {
         .build()
         .unwrap();
     let _guard = runtime.enter();
+    let (requests, asked) = tokio::sync::mpsc::unbounded_channel();
+    match settings_path().and_then(|path| {
+        let dir = path.parent().unwrap_or(&path);
+        instance::claim(dir, window, requests.clone())
+    }) {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(e) => eprintln!("{e:#}"),
+    }
     let platform = gpui_platform::current_platform(false);
     Application::with_platform(platform.clone())
         .with_assets(Assets)
+        .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
-            let bounds = Bounds::centered(None, size(px(LAUNCHER_WIDTH), px(LAUNCHER_HEIGHT)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(LAUNCHER_MIN_WIDTH), px(LAUNCHER_MIN_HEIGHT))),
-                app_id: Some("org.raydesk.Raydesk".into()),
-                ..Default::default()
-            };
-            let main_id = std::rc::Rc::new(std::cell::Cell::new(None));
-            let main_id_closed = main_id.clone();
-            cx.on_window_closed(move |cx, closed| {
-                if Some(closed) == main_id_closed.get() || cx.windows().is_empty() {
-                    cx.quit()
+            let desk = cx.new(|cx| Desk::new(platform, Tray::new(requests), cx));
+            desk.update(cx, |s, cx| {
+                s.serve(asked, cx);
+                if window {
+                    s.show_main_window(cx);
                 }
-            })
-            .detach();
-            cx.open_window(options, move |w, cx| {
-                main_id.set(Some(w.window_handle().window_id()));
-                w.set_window_title("Raydesk");
-                cx.new(|cx| Desk::new(w, cx, platform))
-            })
-            .detach_and_log_err(cx);
-            cx.activate(true)
+            });
         });
     drop(_guard);
     runtime.shutdown_timeout(Duration::from_secs(2));

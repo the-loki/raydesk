@@ -61,6 +61,19 @@ def xdo(*args, display=None):
     ).strip()
 
 
+def close_window(wid, display=None):
+    """Press the close button of a window, which asks its program to close it."""
+    from Xlib import X
+    from Xlib.display import Display
+    from Xlib.protocol.event import ClientMessage
+
+    with closing(Display(display)) as d:
+        window = d.create_resource_object("window", int(wid))
+        protocols, delete = d.intern_atom("WM_PROTOCOLS"), d.intern_atom("WM_DELETE_WINDOW")
+        window.send_event(ClientMessage(window=window, client_type=protocols, data=(32, [delete, X.CurrentTime, 0, 0, 0])))
+        d.sync()
+
+
 def find_aux_window(title, expected_size=None, display=None):
     from Xlib import X
     from Xlib.display import Display

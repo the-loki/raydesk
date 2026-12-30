@@ -18,6 +18,9 @@ pub(crate) struct Args {
     /// 改用指定的配对文件，只对命令有效
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// 只在托盘中启动，不打开窗口
+    #[arg(long)]
+    pub(crate) tray: bool,
     #[command(subcommand)]
     action: Option<Action>,
 }
