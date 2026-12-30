@@ -763,9 +763,9 @@ checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 
 [[package]]
 name = "base62"
-version = "2.3.0"
+version = "2.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84e9c8874692250393ab7171cda29ebd106778dfaeda25eb8adcdf8e0281b2f9"
+checksum = "a3a647dce9631f152a99ec16cfc09267ae55fe280d5dc288964027d458076323"
 
 [[package]]
 name = "base64"
@@ -5533,7 +5533,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5558,7 +5558,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5607,7 +5607,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5635,7 +5635,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-shared"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",

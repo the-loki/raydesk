@@ -38,6 +38,6 @@
 
 ## 取舍与边界
 
-- Compose 部署缩减为 `raydesk-server` 与 `raydesk-edge` 两个非 root 只读容器，`.env` 仅保留 `RAYDESK_SIGNUP_KEY` 一项长期密钥。
+- Compose 部署缩减为 `raydesk-server` 与 `raydesk-edge` 两个非 root 只读容器，`.env` 仅保留 `RAYDESK_SERVER_KEY` 一项长期密钥。
 - `RelayHub` 为单机进程内状态，适合中小规模自托管部署，不跨节点共享中继分配。
 - 默认提供 `:3478` 上的 UDP 与 TCP 中继，未在 `:3478` 上配置 TURN over TLS；仅放行 HTTPS 代理的受限网络仍可能无法直连 `:3478`。

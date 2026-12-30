@@ -32,7 +32,7 @@ docker image load -i images.tar
 
 ### 首次配置和启动
 
-从解压目录或仓库根目录操作。将示例中的域名和公网 IPv4 换成实际值。`deploy/init.sh` 只生成随机的 `RAYDESK_SIGNUP_KEY`，写入域名、公网 IPv4 与默认中继策略；中继凭证完全在进程内按会话动态签发与即时吊销，不需要配置任何静态 TURN 密钥。已经有 `deploy/.env` 时直接跳过初始化，升级时保留这份文件和数据卷。
+从解压目录或仓库根目录操作。将示例中的域名和公网 IPv4 换成实际值。`deploy/init.sh` 只生成随机的 `RAYDESK_SERVER_KEY`，写入域名、公网 IPv4 与默认中继策略；中继凭证完全在进程内按会话动态签发与即时吊销，不需要配置任何静态 TURN 密钥。已经有 `deploy/.env` 时直接跳过初始化，升级时保留这份文件和数据卷。
 
 ```sh
 deploy/init.sh desk.example.com 203.0.113.5
@@ -41,7 +41,7 @@ docker compose up -d --no-build
 docker compose ps
 ```
 
-访问 `https://你的域名`，将 `deploy/.env` 中的 `RAYDESK_SIGNUP_KEY` 通过可信渠道单独交给获准注册的用户。注册码允许创建账号，加入别人的组织还需该组织所有者另行邀请。请保密配置文件、数据库备份和机器配对文件。具有 Docker 管理权限的用户可查看容器环境变量。
+访问 `https://你的域名`，将 `deploy/.env` 中的 `RAYDESK_SERVER_KEY` 通过可信渠道单独交给获准使用的用户。注册和登录都要提供这个服务器密钥，桌面应用填写一次后会保存。加入别人的组织还需该组织所有者另行邀请。请保密配置文件、数据库备份和机器配对文件。具有 Docker 管理权限的用户可查看容器环境变量。
 
 一般保留 `RAYDESK_RELAY_ONLY=0`，优先尝试直连，失败时自动切换内置中继（支持 UDP 优先及自动 TCP 回退）。设置为 `1` 后重新执行 `docker compose up -d --no-build` 可强制全部流量走内置中继，用于限制端点地址暴露或复查中继。默认配方在 `:3478` 上支持 IPv4 UDP 与 TCP，未配置 TURN over TLS；只放行 HTTPS 代理的网络仍可能无法连接。客户端与中继之间的 TCP 传输会受丢包重传影响。原生主控端使用 `native-v1` 端到端加密（X25519 + ChaCha20-Poly1305），浏览器使用 WebRTC 加密，两者仍需信任提供信令和页面的服务端。
 
@@ -49,7 +49,7 @@ docker compose ps
 
 - 在 `deploy/` 下执行 `docker compose logs --tail 80 server edge` 检查状态。两个容器均使用非 root 用户、只读根文件系统、丢弃全部 Linux Capability（`edge` 仅保留绑定 80/443 所需的 `NET_BIND_SERVICE`）和单独的数据卷。证书和数据库分别保存在 `certificates`、`database` 命名卷中。
 - 备份时先停止服务以取得一致副本。保留整个数据库目录、证书卷和原始 `.env`。恢复到新环境时保留卷内属主 UID 65532。更新版本可重新构建镜像并执行 `docker compose up -d --no-build`。普通 `docker compose down` 保留卷，附加 `-v` 将清空数据。
-- 注册码泄露后更换 `RAYDESK_SIGNUP_KEY` 并重建服务容器。此举不会撤销已有成员资格。组织所有者可移除成员或忘记设备，被控机也可主动解除配对；活动会话对应的信令与中继凭证会同步失效。
+- 服务器密钥泄露后更换 `RAYDESK_SERVER_KEY` 并重建服务容器，用户下次登录时需要填写新密钥。此举不会撤销已有成员资格，也不会中断已登录的会话和已登记的被控机。组织所有者可移除成员或忘记设备，被控机也可主动解除配对；活动会话对应的信令与中继凭证会同步失效。
 - 单台服务端使用 SQLite 与进程内在线及中继状态，适合小规模自托管。服务重启会中断现有会话，被控机会尝试重新上线。每台机器一次只接入一个主控端。内置中继默认上限为 256 个活跃分配与 256 条 TCP 中继连接，每个控制会话结束后立即释放。没有部署公网集群或验证公网容量。
 
 ## 单独运行与已有反向代理
@@ -63,9 +63,15 @@ docker compose ps
 | `RAYDESK_LISTEN` | HTTP/WSS 监听的 IP 和端口（默认 `127.0.0.1:9120`） |
 | `RAYDESK_DB` | SQLite 文件，默认当前目录的 `raydesk.db` |
 | `RAYDESK_ORIGIN` | 精确的 `https://主机名[:端口]`，无末尾斜杠，不支持子路径 |
-| `RAYDESK_SIGNUP_KEY` | 开通账号所需的注册码，单独运行且留空时开放注册 |
+| `RAYDESK_SERVER_KEY` | 注册和登录都要提供的服务器密钥。单独运行且留空时，任何人都能注册 |
 | `RAYDESK_RELAY_LISTEN` | 内置单端口中继监听的 IP 和端口（Compose 默认 `0.0.0.0:3478`，同时绑定 UDP 和 TCP） |
 | `RAYDESK_PUBLIC_IP` | 对外公布的公网 IPv4 或内部主机名（不可含协议或端口）；配置 `RAYDESK_ORIGIN` 且中继监听 `0.0.0.0` 时必填 |
 | `RAYDESK_RELAY_ONLY` | `1` 为只用中继，必须配置 `RAYDESK_RELAY_LISTEN` |
 
 使用内网 CA 时，在浏览器和系统中信任管理员核实的根证书。Linux 原生主控端与被控机也可通过 `SSL_CERT_FILE` 指定受信 PEM 证书集合。程序不会跳过主机名验证。
+
+## 从 0.1.0 升级
+
+`RAYDESK_SIGNUP_KEY` 改名为 `RAYDESK_SERVER_KEY`，登录时也要提供。升级前在 `deploy/.env` 中改名，值可以保留。仍使用旧名称时服务不会启动，以免变成任何人都能注册。
+
+请同时升级桌面应用。0.1.0 的桌面应用无法登录设有密钥的服务器，已登记的被控机可以继续上线。
