@@ -61,7 +61,7 @@ Wayland 能否记住授权取决于桌面门户；不支持 LayerShell 的合成
 deploy/packages.sh 12
 ```
 
-默认套件包含 Rust 单元测试与契约测试、GPUI 与 Chromium 实际控制、强制中继、剪贴板、文件往返、组织管理和 Sway。另提供前端核心模块与界面回归测试（`tests/web_modules.py`、`tests/web_ux.py`、`tests/gpui_ux.py`、`tests/test_gpui_driver.py`）。其他桌面、Firefox、隔离网络、弱网、图像对比、独立安装及 Windows 交叉构建的命令见[测试说明](docs/validation.md)。`deploy/packages.sh` 可构建 `12`、`13`（Debian）、`arch` 和 `windows` 安装包，产物位于 `dist/`。推送版本标签后，GitHub Actions 会构建全部安装包，完成[安全审核](docs/security-review.md#发布门禁)和安装测试后发布。
+默认套件包含 Rust 单元测试与契约测试、网页模块测试、网页与桌面界面走查、GPUI 与 Chromium 实际控制、强制中继、剪贴板、文件往返、组织管理和 Sway。其他桌面、Firefox、隔离网络、弱网、图像对比、独立安装及 Windows 交叉构建的命令见[测试说明](docs/validation.md)。`deploy/packages.sh` 可构建 `12`、`13`（Debian）、`arch` 和 `windows` 安装包，产物位于 `dist/`。推送版本标签后，GitHub Actions 会构建全部安装包，完成[安全审核](docs/security-review.md#发布门禁)和安装测试后发布。
 
 单机试用可在兼容的 Linux 系统上运行 `raydesk-server`，打开 `http://127.0.0.1:9120`。默认只监听本机。部署到其他机器时使用可信的 HTTPS 服务。
 
