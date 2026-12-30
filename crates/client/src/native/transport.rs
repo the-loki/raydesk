@@ -2,9 +2,8 @@ use super::{
     crypto::{CryptoSession, EphemeralKey, MAGIC_DIRECT, Role},
     path::{ActivePath, PathAction, PathState, RelayMode},
     relay::{
-        RELAY_MAGIC, RelayFrame, TcpRelayHandle, connect_tcp_relay, decode_relay_frame,
-        decode_stun_binding_response, encode_relay_forward, encode_relay_keepalive,
-        encode_relay_register, encode_stun_binding_request, resolve_relay_addr,
+        TcpRelayHandle, connect_tcp_relay, decode_stun_binding_response,
+        encode_stun_binding_request, resolve_relay_addr,
     },
     socket::{ReceiveErrors, bind_udp_socket, discover_local_candidates, receive},
     wire::Frame,
@@ -14,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
 use rand::{RngCore, rngs::OsRng};
-use raydesk_shared::signal::SignalMessage;
+use raydesk_shared::{relay::RelayFrame, signal::SignalMessage};
 use std::{
     collections::VecDeque,
     net::SocketAddr,
@@ -203,8 +202,12 @@ impl TransportIo {
         // Relay registration and the STUN request travel while signaling shakes hands.
         let registration = relay_addr.zip(start.relay_token);
         if let Some((addr, token)) = registration {
-            let register = encode_relay_register(&start.session_id, role, &token);
-            let _ = udp.send_to(&register, addr).await;
+            let register = RelayFrame::Register {
+                session_id: start.session_id,
+                role,
+                token,
+            };
+            let _ = udp.send_to(&register.encode(), addr).await;
         }
         let mut stun_tx_id = None;
         if !start.relay
@@ -351,8 +354,12 @@ impl TransportIo {
         while self.register_retries.front().is_some_and(|&due| now >= due) {
             self.register_retries.pop_front();
             if let Some((addr, token)) = self.registration {
-                let register = encode_relay_register(&self.session_id, self.role, &token);
-                let _ = self.udp.send_to(&register, addr).await;
+                let register = RelayFrame::Register {
+                    session_id: self.session_id,
+                    role: self.role,
+                    token,
+                };
+                let _ = self.udp.send_to(&register.encode(), addr).await;
             }
         }
         while self.stun_retries.front().is_some_and(|&due| now >= due) {
@@ -377,7 +384,10 @@ impl TransportIo {
                 PathAction::SendDirect { to, frame } => self.send_direct(to, &frame).await?,
                 PathAction::SendRelay { frame } => self.send_relay(&frame).await?,
                 PathAction::SendRelayKeepalive => {
-                    let keepalive = encode_relay_keepalive(&self.session_id, self.role);
+                    let keepalive = RelayFrame::Keepalive {
+                        session_id: self.session_id,
+                        role: self.role,
+                    };
                     self.send_envelope(keepalive).await;
                 }
                 PathAction::Ready { relay } => event = self.ready(relay),
@@ -400,14 +410,19 @@ impl TransportIo {
 
     async fn send_relay(&mut self, frame: &Frame) -> Result<()> {
         let datagram = self.crypto.encrypt(&frame.encode()?)?;
-        self.send_envelope(encode_relay_forward(&self.session_id, self.role, &datagram))
-            .await;
+        self.send_envelope(RelayFrame::Forward {
+            session_id: self.session_id,
+            role: self.role,
+            datagram: &datagram,
+        })
+        .await;
         Ok(())
     }
 
-    async fn send_envelope(&mut self, envelope: Bytes) {
+    async fn send_envelope(&mut self, envelope: RelayFrame<'_>) {
+        let envelope = envelope.encode();
         if let TcpFallback::Open(relay) = &self.tcp {
-            let _ = relay.tx.try_send(envelope);
+            let _ = relay.tx.try_send(envelope.into());
         } else if let Some(addr) = self.relay_addr {
             let _ = self.udp.send_to(&envelope, addr).await;
         }
@@ -437,7 +452,7 @@ impl TransportIo {
                 }
                 Ok(TransportEvent::Idle)
             }
-            Some(&RELAY_MAGIC) if self.relay_addr == Some(from) => {
+            Some(&first) if RelayFrame::starts_with(first) && self.relay_addr == Some(from) => {
                 self.on_relay_envelope(raw, now).await
             }
             Some(&MAGIC_DIRECT) if !self.relay_only => {
@@ -452,9 +467,12 @@ impl TransportIo {
     }
 
     async fn on_relay_envelope(&mut self, raw: &[u8], now: Instant) -> Result<TransportEvent> {
-        match decode_relay_frame(raw) {
-            Some(RelayFrame::RegAck { session_id, status }) => {
-                if session_id == self.session_id && status == 0 {
+        match RelayFrame::decode(raw) {
+            Some(RelayFrame::RegAck {
+                session_id,
+                accepted,
+            }) => {
+                if session_id == self.session_id && accepted {
                     self.register_retries.clear();
                     self.tcp_fallback_at = None;
                     // UDP works after all, so a TCP connection still in progress is not
@@ -468,9 +486,9 @@ impl TransportIo {
             }
             Some(RelayFrame::Forward {
                 session_id,
-                sender_role,
+                role,
                 datagram,
-            }) if session_id == self.session_id && sender_role == self.role.opposite() => {
+            }) if session_id == self.session_id && role == self.role.opposite() => {
                 let Some(frame) = self.open(datagram) else {
                     return Ok(TransportEvent::Idle);
                 };
@@ -587,7 +605,7 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let udp = Arc::new(UdpSocket::bind(addr).await.unwrap());
-            let mut confirmation = vec![RELAY_MAGIC, 2, 0, 17];
+            let mut confirmation = vec![0xD2, 2, 0, 17];
             confirmation.extend(SESSION);
             confirmation.push(0);
             let udp_frames = Arc::new(AtomicUsize::new(0));

@@ -1,10 +1,9 @@
 //! The binary relay for desktop clients: tokens, registered endpoints and forwarding.
 
 use super::{
-    Delivery, Endpoint, HANDSHAKE_TTL_SECS, NATIVE_MAGIC, NATIVE_OP_FORWARD, NATIVE_OP_KEEPALIVE,
-    NATIVE_OP_REG_ACK, NATIVE_OP_REGISTER, Outcome, RelayRole, SessionId, Transport, random_bytes,
+    Delivery, Endpoint, HANDSHAKE_TTL_SECS, Outcome, RelayRole, SessionId, Transport, random_bytes,
 };
-use bytes::{BufMut, Bytes, BytesMut};
+use raydesk_shared::relay::RelayFrame;
 use std::{collections::HashMap, net::SocketAddr};
 use tokio::sync::watch;
 
@@ -74,37 +73,43 @@ impl NativeTable {
         self.sessions.len()
     }
 
-    pub(super) fn handle(&mut self, opcode: u8, body: &[u8], from: &Endpoint, now: i64) -> Outcome {
-        let Some((session_id, &[role, ref rest @ ..])) = body.split_first_chunk::<16>() else {
-            return Outcome::default();
-        };
-        let role = RelayRole::from_byte(role);
-        match opcode {
-            NATIVE_OP_REGISTER if rest.len() == 32 => {
-                let revoked = role.and_then(|r| self.register(session_id, r, rest, from, now));
+    pub(super) fn handle(&mut self, frame: RelayFrame, from: &Endpoint, now: i64) -> Outcome {
+        match frame {
+            RelayFrame::Register {
+                session_id,
+                role,
+                token,
+            } => {
+                let revoked = self.register(&session_id, role, &token, from, now);
+                let ack = RelayFrame::RegAck {
+                    session_id,
+                    accepted: revoked.is_some(),
+                };
                 Outcome {
-                    reply: Some(encode_native_reg_ack(session_id, revoked.is_none())),
+                    reply: Some(ack.encode().into()),
                     revoked,
                     ..Default::default()
                 }
             }
-            NATIVE_OP_FORWARD if !rest.is_empty() => Outcome {
-                forward: role
-                    .and_then(|role| self.other_peer(session_id, role, from))
+            RelayFrame::Forward {
+                session_id, role, ..
+            } => Outcome {
+                forward: self
+                    .other_peer(&session_id, role, from)
                     .and_then(NativePeer::route)
                     .map(|to| Delivery {
                         to,
-                        packet: encode_native_frame(NATIVE_OP_FORWARD, body),
+                        packet: frame.encode().into(),
                     }),
                 ..Default::default()
             },
-            NATIVE_OP_KEEPALIVE if rest.is_empty() => Outcome {
-                reply: role
-                    .and_then(|role| self.other_peer(session_id, role, from))
-                    .map(|_| encode_native_frame(NATIVE_OP_KEEPALIVE, body)),
+            RelayFrame::Keepalive { session_id, role } => Outcome {
+                reply: self
+                    .other_peer(&session_id, role, from)
+                    .map(|_| frame.encode().into()),
                 ..Default::default()
             },
-            _ => Outcome::default(),
+            RelayFrame::RegAck { .. } => Outcome::default(),
         }
     }
 
@@ -171,22 +176,6 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub(super) fn encode_native_frame(opcode: u8, body: &[u8]) -> Bytes {
-    let mut buf = BytesMut::with_capacity(4 + body.len());
-    buf.put_u8(NATIVE_MAGIC);
-    buf.put_u8(opcode);
-    buf.put_u16(body.len() as u16);
-    buf.put_slice(body);
-    buf.freeze()
-}
-
-fn encode_native_reg_ack(session_id: &SessionId, refused: bool) -> Bytes {
-    let mut body = [0u8; 17];
-    body[..16].copy_from_slice(session_id);
-    body[16] = u8::from(refused);
-    encode_native_frame(NATIVE_OP_REG_ACK, &body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,13 +193,23 @@ mod tests {
         Endpoint::Tcp(addr.parse().unwrap(), mpsc::channel(1).0)
     }
 
-    fn body(session_id: SessionId, role: RelayRole, rest: &[u8]) -> Vec<u8> {
-        [&session_id, [role as u8].as_slice(), rest].concat()
-    }
-
-    fn registers(table: &mut NativeTable, register: &[u8], from: &Endpoint, now: i64) -> bool {
-        let outcome = table.handle(NATIVE_OP_REGISTER, register, from, now);
-        assert_eq!(outcome.reply.unwrap()[20] == 0, outcome.revoked.is_some());
+    fn registers(
+        table: &mut NativeTable,
+        (session_id, role, token): (SessionId, RelayRole, [u8; 32]),
+        from: &Endpoint,
+        now: i64,
+    ) -> bool {
+        let register = RelayFrame::Register {
+            session_id,
+            role,
+            token,
+        };
+        let outcome = table.handle(register, from, now);
+        let ack = RelayFrame::RegAck {
+            session_id,
+            accepted: outcome.revoked.is_some(),
+        };
+        assert_eq!(outcome.reply.unwrap(), ack.encode());
         outcome.revoked.is_some()
     }
 
@@ -220,36 +219,28 @@ mod tests {
         let (id, host_token, viewer_token) = table.open(0);
         let udp = endpoint("198.51.100.1:2");
         let tcp = tcp_endpoint("198.51.100.1:3");
-        let viewer = body(id, RelayRole::Viewer, &viewer_token);
-        assert!(registers(
-            &mut table,
-            &body(id, RelayRole::Host, &host_token),
-            &HOST,
-            0
-        ));
-        assert!(registers(&mut table, &viewer, &udp, 0));
-        assert!(registers(&mut table, &viewer, &tcp, 0));
+        let viewer = (id, RelayRole::Viewer, viewer_token);
+        let host = (id, RelayRole::Host, host_token);
+        assert!(registers(&mut table, host, &HOST, 0));
+        assert!(registers(&mut table, viewer, &udp, 0));
+        assert!(registers(&mut table, viewer, &tcp, 0));
 
         let reached = |table: &mut NativeTable| {
-            let packet = body(id, RelayRole::Host, b"data");
-            let forward = table.handle(NATIVE_OP_FORWARD, &packet, &HOST, 0).forward;
-            forward.unwrap().to.transport()
+            let data = RelayFrame::Forward {
+                session_id: id,
+                role: RelayRole::Host,
+                datagram: b"data",
+            };
+            table.handle(data, &HOST, 0).forward.unwrap().to.transport()
         };
         assert_eq!(reached(&mut table), Transport::Tcp);
-        let keepalive = body(id, RelayRole::Viewer, &[]);
-        assert!(
-            table
-                .handle(NATIVE_OP_KEEPALIVE, &keepalive, &udp, 0)
-                .reply
-                .is_some()
-        );
+        let keepalive = RelayFrame::Keepalive {
+            session_id: id,
+            role: RelayRole::Viewer,
+        };
+        assert!(table.handle(keepalive, &udp, 0).reply.is_some());
         assert_eq!(reached(&mut table), Transport::Udp);
-        assert!(
-            table
-                .handle(NATIVE_OP_KEEPALIVE, &keepalive, &tcp, 0)
-                .reply
-                .is_some()
-        );
+        assert!(table.handle(keepalive, &tcp, 0).reply.is_some());
         assert_eq!(reached(&mut table), Transport::Tcp);
         table.disconnect(tcp.addr());
         assert_eq!(reached(&mut table), Transport::Udp);
@@ -259,30 +250,30 @@ mod tests {
     fn a_role_keeps_its_first_endpoint_and_accepts_new_ones_only_from_the_same_ip_in_time() {
         let mut table = NativeTable::default();
         let (id, host_token, _) = table.open(0);
-        let register = body(id, RelayRole::Host, &host_token);
-        assert!(registers(&mut table, &register, &HOST, 30));
+        let register = (id, RelayRole::Host, host_token);
+        assert!(registers(&mut table, register, &HOST, 30));
         assert!(!registers(
             &mut table,
-            &register,
+            register,
             &endpoint("192.0.2.1:9"),
             30
         ));
         assert!(!registers(
             &mut table,
-            &register,
+            register,
             &tcp_endpoint("198.51.100.1:1"),
             30
         ));
         assert!(!registers(
             &mut table,
-            &register,
+            register,
             &tcp_endpoint("192.0.2.1:1"),
             31
         ));
-        assert!(registers(&mut table, &register, &HOST, 31));
+        assert!(registers(&mut table, register, &HOST, 31));
         assert!(registers(
             &mut table,
-            &register,
+            register,
             &tcp_endpoint("192.0.2.1:1"),
             30
         ));

@@ -1,3 +1,4 @@
+pub mod relay;
 pub mod signal;
 
 use serde::{Deserialize, Serialize};

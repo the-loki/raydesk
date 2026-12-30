@@ -1,9 +1,10 @@
 //! The shared UDP and TCP port: binding, reading whole packets, delivering them and closing
 //! connections in time.
 
-use super::{Endpoint, MAX_NATIVE_BODY_LEN, NATIVE_MAGIC, Relay};
+use super::{Endpoint, Relay};
 use anyhow::Result;
 use bytes::Bytes;
+use raydesk_shared::relay::{HEAD_LEN, RelayFrame};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
@@ -216,11 +217,14 @@ async fn read_tcp(
         if head.is_err() {
             return true;
         }
-        let native = packet[0] == NATIVE_MAGIC;
+        let native = RelayFrame::starts_with(packet[0]);
         if *speaks_native.get_or_insert(native) != native {
             return false;
         }
-        let Some(body_len) = tcp_body_len(&packet, revoked.is_some()) else {
+        let Some(body_len) = tcp_body_len(
+            [packet[0], packet[1], packet[2], packet[3]],
+            revoked.is_some(),
+        ) else {
             return false;
         };
         packet.resize(4 + body_len, 0);
@@ -255,13 +259,12 @@ async fn read_tcp(
 }
 
 /// The bytes that follow a packet's first four, or None for a packet this connection may not send.
-fn tcp_body_len(head: &[u8], authenticated: bool) -> Option<usize> {
+fn tcp_body_len(head: [u8; HEAD_LEN], authenticated: bool) -> Option<usize> {
     let len = usize::from(u16::from_be_bytes([head[2], head[3]]));
     match head[0] {
         0x00..=0x03 if len <= MAX_TCP_MSG_LEN && len.is_multiple_of(4) => Some(16 + len),
         0x40..=0x7F if len <= MAX_TCP_MSG_LEN && authenticated => Some(len.next_multiple_of(4)),
-        NATIVE_MAGIC if len <= MAX_NATIVE_BODY_LEN => Some(len),
-        _ => None,
+        _ => RelayFrame::body_len(head),
     }
 }
 
@@ -295,9 +298,7 @@ async fn wait_revoked(revoked: &mut Option<watch::Receiver<bool>>) {
 mod tests {
     use super::*;
     use crate::relay::{
-        NATIVE_OP_KEEPALIVE, NATIVE_OP_REG_ACK, NATIVE_OP_REGISTER, RelayRole, SessionId,
-        TurnCredential,
-        native::encode_native_frame,
+        RelayRole, SessionId, TurnCredential,
         stun::*,
         turn::tests::{NOW, relay, signed},
     };
@@ -351,7 +352,14 @@ mod tests {
             let body = async {
                 self.reader.read_exact(&mut packet).await.unwrap();
                 let len = usize::from(u16::from_be_bytes([packet[2], packet[3]]));
-                packet.resize(if packet[0] == NATIVE_MAGIC { 4 } else { 20 } + len, 0);
+                packet.resize(
+                    if RelayFrame::starts_with(packet[0]) {
+                        4
+                    } else {
+                        20
+                    } + len,
+                    0,
+                );
                 self.reader.read_exact(&mut packet[4..]).await.unwrap();
             };
             timeout(Duration::from_secs(5), body)
@@ -378,9 +386,26 @@ mod tests {
         signed(relay, &client, cred, msg_type, tx, &attrs)
     }
 
-    fn native_host(session_id: SessionId, opcode: u8, token: &[u8]) -> Bytes {
-        let body = [&session_id, [RelayRole::Host as u8].as_slice(), token].concat();
-        encode_native_frame(opcode, &body)
+    fn native_register(session_id: SessionId, token: [u8; 32]) -> Vec<u8> {
+        let role = RelayRole::Host;
+        RelayFrame::Register {
+            session_id,
+            role,
+            token,
+        }
+        .encode()
+    }
+
+    fn native_keepalive(session_id: SessionId) -> Vec<u8> {
+        let role = RelayRole::Host;
+        RelayFrame::Keepalive { session_id, role }.encode()
+    }
+
+    fn is_accepted(packet: &[u8]) -> bool {
+        matches!(
+            RelayFrame::decode(packet),
+            Some(RelayFrame::RegAck { accepted: true, .. })
+        )
     }
 
     #[tokio::test]
@@ -409,16 +434,14 @@ mod tests {
         turn.send(&turn_request(&relay, &cred, ALLOCATE_REQUEST, 1))
             .await;
         assert_eq!(turn.receive_reply_to([1; 12]).await, ALLOCATED);
-        native
-            .send(&native_host(session_id, NATIVE_OP_REGISTER, &token))
-            .await;
-        assert_eq!(native.receive().await[20], 0);
+        native.send(&native_register(session_id, token)).await;
+        assert!(is_accepted(&native.receive().await));
 
         tokio::time::sleep(SOON * 2).await;
         turn.send(&turn_request(&relay, &cred, REFRESH_REQUEST, 2))
             .await;
         assert_eq!(turn.receive_reply_to([2; 12]).await, REFRESHED);
-        let keepalive = native_host(session_id, NATIVE_OP_KEEPALIVE, &[]);
+        let keepalive = native_keepalive(session_id);
         native.send(&keepalive).await;
         assert_eq!(native.receive().await, keepalive);
     }
@@ -466,11 +489,11 @@ mod tests {
         let (relay, _) = relay();
         let (session_id, token, _) = relay.native.lock().unwrap().open(NOW);
         let mut client = Client::connect(&relay, LATER).await;
-        let register = native_host(session_id, NATIVE_OP_REGISTER, &token);
+        let register = native_register(session_id, token);
         client.send(&register).await;
-        assert_eq!(client.receive().await[20], 0);
+        assert!(is_accepted(&client.receive().await));
 
-        let keepalive = native_host(session_id, NATIVE_OP_KEEPALIVE, &[]);
+        let keepalive = native_keepalive(session_id);
         for _ in 0..TCP_OUTBOUND_CAP * 2 {
             client.send(&keepalive).await;
         }
@@ -478,7 +501,7 @@ mod tests {
             assert_eq!(client.receive().await, keepalive);
         }
         client.send(&register).await;
-        while client.receive().await[1] != NATIVE_OP_REG_ACK {}
+        while !is_accepted(&client.receive().await) {}
     }
 
     #[tokio::test]

@@ -1,8 +1,13 @@
-use raydesk_server::relay::{
-    NATIVE_MAGIC, NATIVE_OP_FORWARD, NATIVE_OP_KEEPALIVE, NATIVE_OP_REGISTER, RelayRole,
-};
+use raydesk_server::relay::RelayRole;
 use std::time::Duration;
 use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
+
+// Written out here so that the tests check the server's codec instead of reusing it.
+pub const NATIVE_MAGIC: u8 = 0xD2;
+const NATIVE_OP_REGISTER: u8 = 0x01;
+pub const NATIVE_OP_REG_ACK: u8 = 0x02;
+pub const NATIVE_OP_FORWARD: u8 = 0x03;
+const NATIVE_OP_KEEPALIVE: u8 = 0x04;
 
 pub fn build_native_register(session_id: &[u8; 16], role: RelayRole, token: &[u8; 32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(53);

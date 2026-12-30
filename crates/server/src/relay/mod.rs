@@ -8,7 +8,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use native::NativeTable;
 use rand::{RngCore, rngs::OsRng};
-use raydesk_shared::signal::IceServer;
+use raydesk_shared::{relay::RelayFrame, signal::IceServer};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     sync::{Arc, Mutex},
@@ -17,42 +17,12 @@ use stun::{ATTR_XOR_MAPPED_ADDRESS, BINDING_REQUEST};
 use tokio::sync::{mpsc, watch};
 use turn::TurnTable;
 
-pub const NATIVE_MAGIC: u8 = 0xD2;
-pub const NATIVE_OP_REGISTER: u8 = 0x01;
-pub const NATIVE_OP_REG_ACK: u8 = 0x02;
-pub const NATIVE_OP_FORWARD: u8 = 0x03;
-pub const NATIVE_OP_KEEPALIVE: u8 = 0x04;
-
-/// The longest frame body the relay carries.
-const MAX_NATIVE_BODY_LEN: usize = 1320;
+pub use raydesk_shared::relay::RelayRole;
 
 /// How long a new session's credentials can be used for the first time.
 const HANDSHAKE_TTL_SECS: i64 = 30;
 
 type SessionId = [u8; 16];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RelayRole {
-    Host = 0,
-    Viewer = 1,
-}
-
-impl RelayRole {
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::Host => Self::Viewer,
-            Self::Viewer => Self::Host,
-        }
-    }
-
-    fn from_byte(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Host),
-            1 => Some(Self::Viewer),
-            _ => None,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Transport {
@@ -147,11 +117,9 @@ impl Relay {
                     ..Default::default()
                 }
             }
-            NATIVE_MAGIC if len <= MAX_NATIVE_BODY_LEN && len == body.len() => {
-                let mut native = self.native.lock().unwrap();
-                native.handle(second, body, from, now)
-            }
-            _ => Outcome::default(),
+            _ => RelayFrame::decode(packet).map_or_else(Outcome::default, |frame| {
+                self.native.lock().unwrap().handle(frame, from, now)
+            }),
         }
     }
 

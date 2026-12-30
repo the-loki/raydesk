@@ -1,7 +1,7 @@
 use crate::common::{native::*, stun::*};
 use raydesk_server::{
     ManualClock,
-    relay::{NATIVE_MAGIC, NATIVE_OP_FORWARD, NATIVE_OP_REG_ACK, RelayHub, RelayRole},
+    relay::{RelayHub, RelayRole},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
