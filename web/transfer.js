@@ -192,13 +192,6 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
 
     on($('send-clip'), 'click', () => protocol.sendClipboard())
     on($('pull-clip'), 'click', () => protocol.pullClipboard())
-    on($('toggle-manual-clip'), 'click', () => {
-        const opening = view.dataset.manualClip !== 'open'
-        view.dataset.manualClip = opening ? 'open' : 'closed'
-        $('toggle-manual-clip').setAttribute('aria-expanded', String(opening))
-        hooks.relayout?.()
-        if (opening) $('clip-text').focus()
-    })
     on($('send-text'), 'click', async () => {
         const ok = await protocol.sendText($('clip-text').value)
         if (ok && !session.aborted) $('clip-text').value = ''

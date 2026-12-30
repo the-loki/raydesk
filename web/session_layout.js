@@ -54,6 +54,7 @@ export function computeOverlayLayout(rawFab, viewport, menuSize = DEFAULT_MENU_S
         fab,
         menu: {x: menuX, y: menuY},
         popover: {x: popX, y: popY},
+        toastSide: fab.x > vw - 280 && fab.y > vh - 120 ? 'left' : 'right',
     }
 }
 

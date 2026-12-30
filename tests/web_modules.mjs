@@ -7,7 +7,7 @@ import {
 } from '../web/workbench.js'
 import {createInputChannel, mapViewportPoint} from '../web/input_channel.js'
 import {createTransferProtocol, prettyBytes} from '../web/transfer_protocol.js'
-import {DRAG_THRESHOLD} from '../web/session.js'
+import {createSessionOverlay} from '../web/session_overlay.js'
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {
     decodeHealth,
@@ -429,11 +429,141 @@ test('workbench hides owner data from members and validates account forms before
     assert.equal(sent.at(-1).data.name, '新团队')
 })
 
-test('session overlay clamps free-form logo coordinates, flips menu and popovers inside viewport, and summarizes telemetry', () => {
-    assert.equal(FAB_SIZE, 36)
-    assert.equal(EDGE_MARGIN, 8)
-    assert.equal(DRAG_THRESHOLD, 4)
+const WINDOW = {width: 1280, height: 800}
 
+test('session overlay opens one popover at a time and closes them together with the menu', () => {
+    const overlay = createSessionOverlay()
+    assert.deepEqual(overlay.snapshot(), {
+        menuOpen: false,
+        popover: 'none',
+        manualClip: false,
+        perfVisible: false,
+    })
+
+    overlay.toggleMenu()
+    overlay.togglePopover('keys')
+    assert.equal(overlay.snapshot().popover, 'keys')
+    overlay.togglePopover('files')
+    assert.equal(overlay.snapshot().popover, 'files')
+    overlay.togglePopover('files')
+    assert.equal(overlay.snapshot().popover, 'none')
+    assert.equal(overlay.snapshot().menuOpen, true)
+
+    overlay.togglePopover('clipboard')
+    overlay.toggleMenu()
+    assert.equal(overlay.snapshot().menuOpen, false)
+    assert.equal(overlay.snapshot().popover, 'none')
+
+    // A clipboard the browser refuses to write is offered as text, wherever the user was.
+    overlay.showManualClipboard()
+    assert.equal(overlay.snapshot().menuOpen, true)
+    assert.equal(overlay.snapshot().popover, 'clipboard')
+    assert.equal(overlay.snapshot().manualClip, true)
+})
+
+test('session overlay takes one step back for each press of Escape', () => {
+    const overlay = createSessionOverlay()
+    const escape = {code: 'Escape', repeat: false}
+    overlay.toggleMenu()
+    overlay.togglePopover('files')
+
+    assert.equal(overlay.keydown(escape).handled, true)
+    assert.equal(overlay.snapshot().popover, 'none')
+    assert.equal(overlay.snapshot().menuOpen, true)
+    assert.equal(overlay.keydown({...escape, repeat: true}).handled, true)
+    assert.equal(overlay.snapshot().menuOpen, true, 'Holding Escape must not take a second step')
+    overlay.keyup('Escape')
+
+    assert.equal(overlay.keydown(escape).handled, true)
+    assert.equal(overlay.snapshot().menuOpen, false)
+    overlay.keyup('Escape')
+
+    assert.equal(overlay.keydown(escape).handled, false, 'Escape belongs to the remote desktop now')
+})
+
+test('session overlay recognizes its shortcuts only with their exact modifiers', () => {
+    const overlay = createSessionOverlay()
+    const chord = {ctrlKey: true, shiftKey: true, altKey: false}
+
+    assert.equal(overlay.keydown({...chord, code: 'KeyM'}).handled, true)
+    assert.equal(overlay.snapshot().perfVisible, true)
+    assert.equal(overlay.keydown({...chord, code: 'KeyO'}).handled, true)
+    assert.equal(overlay.snapshot().menuOpen, true)
+    assert.equal(overlay.keydown({...chord, altKey: true, code: 'KeyO'}).handled, false)
+    assert.equal(overlay.keydown({ctrlKey: true, code: 'KeyM'}).handled, false)
+
+    // Ending the session wins over closing the open menu.
+    assert.deepEqual(overlay.keydown({ctrlKey: true, altKey: true, code: 'Escape'}), {
+        handled: true,
+        end: true,
+    })
+    assert.equal(overlay.snapshot().menuOpen, true)
+})
+
+test('session overlay withholds the release of a shortcut key once and never that of a later press', () => {
+    const overlay = createSessionOverlay()
+    const chord = {ctrlKey: true, shiftKey: true, code: 'KeyM'}
+
+    overlay.keydown(chord)
+    assert.equal(overlay.keyup('KeyM'), true)
+    assert.equal(overlay.keydown({code: 'KeyM'}).handled, false)
+    assert.equal(overlay.keyup('KeyM'), false)
+
+    // The release is lost when another window takes the focus while the key is held.
+    overlay.keydown(chord)
+    assert.equal(overlay.keydown({code: 'KeyM'}).handled, false)
+    assert.equal(overlay.keyup('KeyM'), false)
+})
+
+test('session overlay tells a jittery click on the logo from a drag', () => {
+    const overlay = createSessionOverlay()
+    const place = () => overlay.layout(WINDOW).fab
+
+    overlay.dragStart({x: 30, y: 30})
+    assert.equal(overlay.dragMove({x: 34, y: 30}), false)
+    assert.equal(overlay.dragEnd({x: 34, y: 30}), false)
+    assert.equal(overlay.snapshot().menuOpen, true)
+    assert.deepEqual(place(), {x: 12, y: 12})
+
+    // The menu closes as soon as the drag begins, and the release does not open it again.
+    overlay.dragStart({x: 30, y: 30})
+    assert.equal(overlay.dragMove({x: 35, y: 30}), true)
+    assert.equal(overlay.snapshot().menuOpen, false)
+    assert.equal(overlay.dragMove({x: 31, y: 31}), true, 'A drag stays a drag near its origin')
+    assert.equal(overlay.dragEnd({x: 838, y: 478}), true)
+    assert.equal(overlay.snapshot().menuOpen, false)
+    assert.deepEqual(place(), {x: 820, y: 460})
+
+    // The next drag starts from where the window edge stopped the previous one.
+    overlay.dragStart({x: 0, y: 0})
+    overlay.dragMove({x: 5000, y: 5000})
+    assert.deepEqual(place(), {x: 1236, y: 756})
+    overlay.dragCancel()
+    assert.equal(overlay.dragMove({x: 0, y: 0}), false)
+    assert.equal(overlay.dragEnd({x: 0, y: 0}), false)
+    assert.equal(overlay.snapshot().menuOpen, false, 'A cancelled drag is not a click')
+    overlay.dragStart({x: 0, y: 0})
+    overlay.dragEnd({x: 0, y: 0})
+    assert.deepEqual(place(), {x: 1236, y: 756})
+})
+
+test('session overlay starts every session from the same state', () => {
+    const overlay = createSessionOverlay()
+    const fresh = overlay.snapshot()
+    overlay.showManualClipboard()
+    overlay.togglePerf()
+    overlay.dragStart({x: 0, y: 0})
+    overlay.dragMove({x: 300, y: 300})
+    overlay.keydown({ctrlKey: true, shiftKey: true, code: 'KeyM'})
+
+    overlay.reset()
+    assert.deepEqual(overlay.snapshot(), fresh)
+    assert.deepEqual(overlay.layout(WINDOW).fab, {x: 12, y: 12})
+    assert.equal(overlay.dragMove({x: 600, y: 600}), false)
+    assert.equal(overlay.keyup('KeyM'), false)
+})
+
+test('session overlay clamps free-form logo coordinates, flips menu and popovers inside viewport, and summarizes telemetry', () => {
     // Clamping preserves interior coordinates and restricts out-of-bounds or resized positions.
     assert.deepEqual(clampFabPos(820, 460, 1280, 800), {x: 820, y: 460})
     assert.deepEqual(clampFabPos(-40, -10, 1280, 800), {x: 8, y: 8})
@@ -490,6 +620,7 @@ test('session overlay clamps free-form logo coordinates, flips menu and popovers
         width: 256,
         height: 180,
     })
+    assert.equal(tl.toastSide, 'right')
     assert.deepEqual(tl.menu, {x: 12, y: 56})
     assert.deepEqual(tl.popover, {x: 208, y: 56})
 
@@ -498,6 +629,7 @@ test('session overlay clamps free-form logo coordinates, flips menu and popovers
         width: 256,
         height: 180,
     })
+    assert.equal(br.toastSide, 'left', 'The transfer toast makes room for the logo')
     assert.equal(br.menu.x + menuSize.width, 1236 + FAB_SIZE)
     assert.equal(br.menu.y + menuSize.height, 756 - 8)
     assert.equal(br.popover.x + 256, br.menu.x - 8)

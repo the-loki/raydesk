@@ -26,6 +26,7 @@ pub(super) fn routes() -> Router<App> {
         "/workbench.js" => "workbench.js", JS;
         "/session.js" => "session.js", JS;
         "/session_layout.js" => "session_layout.js", JS;
+        "/session_overlay.js" => "session_overlay.js", JS;
         "/session_telemetry.js" => "session_telemetry.js", JS;
         "/input_channel.js" => "input_channel.js", JS;
         "/transfer.js" => "transfer.js", JS;
