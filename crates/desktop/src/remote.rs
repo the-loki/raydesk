@@ -151,6 +151,16 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// One second of picture statistics as shown in the performance bar.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StreamStats {
+    pub decoder: &'static str,
+    pub fps: u32,
+    pub decode_ms: f32,
+    pub bitrate_kbps: u32,
+    pub rtt_ms: Option<f32>,
+}
+
 pub(crate) fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
 }
@@ -186,11 +196,7 @@ pub(crate) struct SessionCore {
     held: u8,
     ready: bool,
     relay: bool,
-    fps: u32,
-    decoder: &'static str,
-    decode_ms: f32,
-    bitrate_kbps: u32,
-    rtt_ms: Option<f32>,
+    stats: StreamStats,
     perf_bar_visible: bool,
     fab_pos: Point<f32>,
     fab_hovered: bool,
@@ -220,11 +226,7 @@ impl SessionCore {
             held: 0,
             ready: false,
             relay: false,
-            fps: 0,
-            decoder: "",
-            decode_ms: 0.0,
-            bitrate_kbps: 0,
-            rtt_ms: None,
+            stats: StreamStats::default(),
             perf_bar_visible: false,
             fab_pos: point(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
             fab_hovered: false,
@@ -240,8 +242,16 @@ impl SessionCore {
         }
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(crate) fn is_ready(&self) -> bool {
         self.ready
+    }
+
+    pub(crate) fn is_relayed(&self) -> bool {
+        self.relay
     }
 
     pub(crate) fn has_picture(&self) -> bool {
@@ -250,6 +260,14 @@ impl SessionCore {
 
     pub(crate) fn dimensions(&self) -> (u32, u32) {
         self.dimensions
+    }
+
+    pub(crate) fn stats(&self) -> &StreamStats {
+        &self.stats
+    }
+
+    pub(crate) fn inbox(&self) -> &[FileInfo] {
+        &self.items
     }
 
     #[cfg(test)]
@@ -284,6 +302,14 @@ impl SessionCore {
         self.fab_dragging
     }
 
+    pub(crate) fn is_fab_hovered(&self) -> bool {
+        self.fab_hovered
+    }
+
+    pub(crate) fn set_fab_hovered(&mut self, hovered: bool) -> bool {
+        std::mem::replace(&mut self.fab_hovered, hovered) != hovered
+    }
+
     pub(crate) fn is_drag_active(&self) -> bool {
         self.drag_active
     }
@@ -300,23 +326,11 @@ impl SessionCore {
         first
     }
 
-    pub(crate) fn on_stats(
-        &mut self,
-        decoder: &'static str,
-        dimensions: (u32, u32),
-        fps: u32,
-        decode_ms: f32,
-        bitrate_kbps: u32,
-        rtt_ms: Option<f32>,
-    ) {
-        self.decoder = decoder;
+    pub(crate) fn on_stats(&mut self, stats: StreamStats, dimensions: (u32, u32)) {
+        self.stats = stats;
         if dimensions.0 > 0 && dimensions.1 > 0 && self.dimensions.0 == 0 {
             self.dimensions = dimensions;
         }
-        self.fps = fps;
-        self.decode_ms = decode_ms;
-        self.bitrate_kbps = bitrate_kbps;
-        self.rtt_ms = rtt_ms;
     }
 
     pub(crate) fn pulse_fab_dot(&mut self, now: Instant) {
@@ -962,14 +976,14 @@ impl Desk {
                                 decode_ms,
                                 bitrate_kbps,
                             } => {
-                                r.core.on_stats(
+                                let stats = StreamStats {
                                     decoder,
-                                    (width, height),
                                     fps,
                                     decode_ms,
                                     bitrate_kbps,
-                                    view.rtt_ms(),
-                                );
+                                    rtt_ms: view.rtt_ms(),
+                                };
+                                r.core.on_stats(stats, (width, height));
                             }
                             Event::Closed(message) => {
                                 s.disconnect(w, cx);
@@ -1243,29 +1257,30 @@ impl Remote {
     }
 
     fn render_perf_bar(&self, pal: &Palette) -> Stateful<Div> {
-        let route_label = if self.core.relay {
+        let route_label = if self.core.is_relayed() {
             "TURN 中继"
         } else {
             "ICE 直连"
         };
-        let route_col = if self.core.relay {
+        let route_col = if self.core.is_relayed() {
             pal.status_warn_fg
         } else {
             pal.status_online_fg
         };
-        let codec_label = if self.core.decoder.is_empty() {
+        let stats = self.core.stats();
+        let codec_label = if stats.decoder.is_empty() {
             "H.264".to_owned()
         } else {
-            format!("H.264 · {}", self.core.decoder)
+            format!("H.264 · {}", stats.decoder)
         };
-        let decode_text = format!("{:.1}ms", self.core.decode_ms);
-        let decode_col = decode_health_color(self.core.decode_ms);
-        let rtt_text = match self.core.rtt_ms {
+        let decode_text = format!("{:.1}ms", stats.decode_ms);
+        let decode_col = decode_health_color(stats.decode_ms);
+        let rtt_text = match stats.rtt_ms {
             Some(ms) if ms >= 10.0 => format!("{:.0}ms", ms),
             Some(ms) => format!("{:.1}ms", ms),
             None => "—".into(),
         };
-        let rtt_col = rtt_health_color(self.core.rtt_ms);
+        let rtt_col = rtt_health_color(stats.rtt_ms);
         let (w, h) = self.core.dimensions();
         let res_text = if w > 0 && h > 0 {
             format!("{w}×{h}")
@@ -1337,13 +1352,9 @@ impl Remote {
                     .child(sep())
                     .child(seg("", res_text, pal.text_primary))
                     .child(sep())
-                    .child(seg("", format!("{} FPS", self.core.fps), pal.text_primary))
+                    .child(seg("", format!("{} FPS", stats.fps), pal.text_primary))
                     .child(sep())
-                    .child(seg(
-                        "",
-                        format_mbps(self.core.bitrate_kbps),
-                        pal.text_primary,
-                    )),
+                    .child(seg("", format_mbps(stats.bitrate_kbps), pal.text_primary)),
             )
     }
 
@@ -1357,7 +1368,7 @@ impl Remote {
     ) -> Stateful<Div> {
         let fab = self.core.fab_origin(viewport);
         let open = self.core.is_menu_open();
-        let hovered = self.core.fab_hovered;
+        let hovered = self.core.is_fab_hovered();
         let dragging = self.core.is_dragging_fab();
         let quiet = viewport.fullscreen && !open && !hovered && !dragging;
         let status_rgb = self.core.fab_status_rgb(now);
@@ -1400,9 +1411,8 @@ impl Remote {
 
         btn.on_hover(cx.listener(|s, over: &bool, _, cx| {
             if let Some(r) = &mut s.remote
-                && r.core.fab_hovered != *over
+                && r.core.set_fab_hovered(*over)
             {
-                r.core.fab_hovered = *over;
                 cx.notify();
             }
         }))
@@ -1465,14 +1475,14 @@ impl Remote {
 
         let route_label = if !self.core.is_ready() {
             "连接中"
-        } else if self.core.relay {
+        } else if self.core.is_relayed() {
             "TURN 中继"
         } else {
             "ICE 直连"
         };
         let (route_fg, route_bg, route_border) = if !self.core.is_ready() {
             (pal.accent_text, pal.bg_surface_3, pal.ring_focus)
-        } else if self.core.relay {
+        } else if self.core.is_relayed() {
             (
                 pal.status_warn_fg,
                 pal.status_warn_bg,
@@ -1501,7 +1511,7 @@ impl Remote {
                 .child(div().w_full().h(px(1.)).bg(rgba(pal.border_subtle)))
         };
 
-        let inbox_count = self.core.items.len();
+        let inbox_count = self.core.inbox().len();
         let files_label: SharedString = if inbox_count > 0 {
             format!("文件与收件箱 ({inbox_count})").into()
         } else {
@@ -1613,7 +1623,7 @@ impl Remote {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(pal.text_primary))
                                     .truncate()
-                                    .child(self.core.name.clone()),
+                                    .child(self.core.name().to_owned()),
                             ),
                     )
                     .child(
@@ -1980,7 +1990,7 @@ impl Remote {
                     .border_1()
                     .border_color(rgba(pal.border_subtle));
 
-                if self.core.items.is_empty() {
+                if self.core.inbox().is_empty() {
                     well = well.child(
                         div()
                             .h(px(26.))
@@ -1997,7 +2007,7 @@ impl Remote {
                         .max_h(px(132.))
                         .overflow_y_scroll()
                         .gap(px(3.));
-                    for (i, file) in self.core.items.iter().enumerate() {
+                    for (i, file) in self.core.inbox().iter().enumerate() {
                         let name = file.name.clone();
                         let short = format_bytes(file.size);
                         rows_box = rows_box.child(
@@ -2428,7 +2438,7 @@ impl Remote {
                             div()
                                 .text_size(px(11.5))
                                 .text_color(rgb(pal.text_secondary))
-                                .child(self.core.name.clone()),
+                                .child(self.core.name().to_owned()),
                         )
                         .child(
                             studio_button(
