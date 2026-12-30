@@ -4,11 +4,12 @@ $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) "raydesk-check-$PID"
 Expand-Archive -LiteralPath $Archive -DestinationPath $work
 
+# An update may replace the scanner as well. Its service then restarts and drops the call, so ask again.
+foreach ($attempt in 1..10) {
+    try { Update-MpSignature -UpdateSource MMPC; break } catch { Write-Warning "$_"; Start-Sleep -Seconds 15 }
+}
 # Hosted runners exclude every drive from scanning and ignore unwanted programs.
 Set-MpPreference -PUAProtection Enabled
-foreach ($source in 'MMPC', 'MicrosoftUpdateServer') {
-    try { Update-MpSignature -UpdateSource $source; break } catch { Write-Warning "$source`: $_" }
-}
 $status = Get-MpComputerStatus
 Write-Host "Defender signatures $($status.AntivirusSignatureVersion), $($status.AntivirusSignatureAge) day(s) old"
 if ($status.AntivirusSignatureAge -gt 3) { throw 'Defender signatures are out of date' }
