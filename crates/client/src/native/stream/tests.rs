@@ -1,7 +1,12 @@
 use super::*;
-use crate::transfer::{CHUNK, Clipboard, Transfer, TransferEvent, wire::Wire};
+use crate::transfer::{
+    CHUNK, Clipboard, Transfer, TransferEvent,
+    wire::{Wire, WireChannel},
+};
+use bytes::Bytes;
 use futures_util::FutureExt;
 use rand::{Rng, SeedableRng, rngs::StdRng};
+use std::{collections::VecDeque, time::Duration};
 
 type Loss = Box<dyn FnMut(Duration, &Frame) -> bool>;
 
@@ -299,12 +304,7 @@ async fn credit_window_sack_fast_retransmit_and_loss_recovery_preserve_messages(
         now = start + Duration::from_millis(step * 5);
         deliver_frames(&mut left_eng, &mut right_eng, now, Some(7), &mut counter);
         deliver_frames(&mut right_eng, &mut left_eng, now, None, &mut counter);
-        while let Ok(pkt) = right_ch.rx.try_recv() {
-            let charge = packet_charge(pkt.data.len());
-            right_ch
-                .shared
-                .unread_bytes
-                .fetch_sub(charge, Ordering::AcqRel);
+        while let Some(Some(pkt)) = right_ch.recv().now_or_never() {
             right_eng.on_app_drained();
             received.push(pkt);
         }
