@@ -2,7 +2,7 @@
 
 用浏览器或 Rust + GPUI 桌面应用，远程操作组织里的 Windows 和 Linux 电脑。一个账号可以加入多个组织。被控机只需配对一次，离线时仍会保留在列表中，在线时实时区分空闲与占用状态。
 
-[连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [性能实测](docs/performance.md) · [复现测试](docs/validation.md)
+[下载安装包](https://github.com/the-loki/raydesk/releases) · [连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [安全审查](docs/security-review.md) · [性能实测](docs/performance.md) · [复现测试](docs/validation.md)
 
 ![GPUI 主控连接 Xfce，顶部性能指标条、188px 悬浮会话菜单与按需展开的「文件与收件箱」浮层显示之前由浏览器上传的操作说明](docs/images/xfce-handoff-native.webp)
 
@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | Linux X11 | GPUI（X11 共享内存呈现、悬浮窗口） | 屏幕共享、XTest 输入、剪贴板、在线改分辨率。用 Xvfb、Xfce 和 MATE 验证。 |
 | Linux Wayland | 原生 GPUI（Wayland 子表面共享内存呈现、LayerShell 悬浮窗） | GNOME、Plasma 使用桌面门户与 PipeWire。Sway 使用 wlroots 协议。三种桌面均在容器里验证。 |
-| Windows x86-64 | GPUI | 主显示器通过 DXGI 采集，可回退 GDI。仅在 Linux 容器交叉构建，尚未做 Windows 运行验证。 |
+| Windows x86-64 | GPUI | 主显示器通过 DXGI 采集，可回退 GDI。在 Linux 容器交叉构建，发布流程用 Microsoft Defender 扫描并检查能否启动，尚未在真实桌面上验证共享与控制。 |
 | 浏览器 | Chromium、Firefox（暮色板岩蓝工作台、16:10 设备卡片、零内联 CSP、可自由拖动悬浮标志与紧凑会话菜单、可开关性能指标条） | 仅作主控端。在 Linux 上验证实际视频、键鼠、剪贴板、文件和中继。Firefox 的测试配置使用 Linux 被控端提供的 VP8。 |
 
 Wayland 能否记住授权取决于桌面门户；不支持 LayerShell 的合成器自动回退到普通悬浮窗。其他合成器需提供兼容的接口。浏览器剪贴板受权限和格式支持限制，文件从剪贴板取回时网页会启动下载。桌面主控端与网页统一采用中调暮色板岩蓝（Twilight Slate）主题，活动会话中的悬浮标志、紧凑菜单、按需功能浮层与性能指标条均采用半透明毛玻璃以贴合远端画面。参见[文件大小限制和桌面环境要求](docs/start.md#剪贴板和文件)。
@@ -58,12 +58,10 @@ Wayland 能否记住授权取决于桌面门户；不支持 LayerShell 的合成
 ```sh
 ./dev image
 ./dev tests/linux.sh
-./dev cargo build --release --locked --workspace --bins --example codec_bench
-./dev python deploy/package.py
-./dev python tests/packages.py
+deploy/packages.sh 12
 ```
 
-默认套件包含 Rust 单元测试与契约测试、GPUI 与 Chromium 实际控制、强制中继、剪贴板、文件往返、组织管理和 Sway。另提供前端核心模块与界面回归测试（`tests/web_modules.py`、`tests/web_ux.py`、`tests/gpui_ux.py`、`tests/test_gpui_driver.py`）。其他桌面、Firefox、隔离网络、弱网、图像对比、独立安装及 Windows 交叉构建的命令见[测试说明](docs/validation.md)。打包产物位于 `dist/`。
+默认套件包含 Rust 单元测试与契约测试、GPUI 与 Chromium 实际控制、强制中继、剪贴板、文件往返、组织管理和 Sway。另提供前端核心模块与界面回归测试（`tests/web_modules.py`、`tests/web_ux.py`、`tests/gpui_ux.py`、`tests/test_gpui_driver.py`）。其他桌面、Firefox、隔离网络、弱网、图像对比、独立安装及 Windows 交叉构建的命令见[测试说明](docs/validation.md)。`deploy/packages.sh` 可构建 `12`、`13`（Debian）、`arch` 和 `windows` 安装包，产物位于 `dist/`。推送版本标签后，GitHub Actions 会构建全部安装包，完成[安全审核](docs/security-review.md#发布门禁)和安装测试后发布。
 
 单机试用可在兼容的 Linux 系统上运行 `raydesk-server`，打开 `http://127.0.0.1:9120`。默认只监听本机。部署到其他机器时使用可信的 HTTPS 服务。
 

@@ -2,6 +2,16 @@
 
 只在有权操作的机器上使用。被控电脑需要已有的图形登录会话。整个组织中的成员都可以请求连接，连接后能查看屏幕、操作键鼠、读取及写入剪贴板、传输文件。请核对服务器、组织和连接者身份。
 
+## 安装
+
+从[发布页面](https://github.com/the-loki/raydesk/releases)下载。`raydesk` 是桌面应用，可主控，也可共享本机。`raydesk-host` 是命令行被控端，`raydesk-server` 是服务端。
+
+- **Arch Linux** 先更新系统，再运行 `sudo pacman -U ./raydesk-版本-1-x86_64.pkg.tar.zst`。界面使用中文，系统没有中文字体时请安装 `noto-fonts-cjk`。
+- **Debian 12 或 13** 运行 `sudo apt install ./文件名.deb`，文件名中的 `deb12` 或 `deb13` 要与系统一致。
+- **Windows x86-64** 解压后运行 `raydesk.exe`。程序没有代码签名，SmartScreen 会提示来源未知。
+
+安装前可用发布页面中的 `SHA256SUMS` 核对文件。只想用浏览器主控时无需安装。
+
 ## 连接第一台电脑
 
 1. 在主控电脑打开管理员提供的 Raydesk HTTPS 地址，或启动桌面应用 `raydesk` 并填写同一个地址。注册或登录。新账号会得到一个自己的组织。注册密钥由服务管理员提供。
@@ -38,9 +48,9 @@ raydesk-host run
 
 默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk-host run --fps 60 --mbps 15 --inbox /path/to/inbox`。使用 `--cpu` 强制软件编码。
 
-**无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关只对本次共享有效。命令行使用 `raydesk-host run --unattended`，按 Ctrl+C 停止。再次上线需重新启动程序。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本仅在 Linux 容器交叉构建，尚未做 Windows 运行测试。
+**无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关只对本次共享有效。命令行使用 `raydesk-host run --unattended`，按 Ctrl+C 停止。再次上线需重新启动程序。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本在 Linux 容器交叉构建，发布前只检查能否启动，尚未在真实桌面上验证共享与控制。
 
-Debian 安装 `raydesk-host` 包后，使用 systemd 用户会话的桌面可选用用户服务。先完成配对和桌面授权，停止其他本机共享实例，再按需执行。服务由当前用户启用，随图形会话结束而停止。
+Debian 或 Arch Linux 安装 `raydesk-host` 包后，使用 systemd 用户会话的桌面可选用用户服务。先完成配对和桌面授权，停止其他本机共享实例，再按需执行。服务由当前用户启用，随图形会话结束而停止。
 
 ```sh
 systemctl --user daemon-reload
