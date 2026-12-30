@@ -1,4 +1,5 @@
-FROM rust:1-bookworm AS build
+ARG BASE=rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19
+FROM ${BASE} AS build
 ARG DEBIAN_FRONTEND=noninteractive
 ARG MIRROR=deb.debian.org
 RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/debian.sources && \
@@ -11,6 +12,9 @@ RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/d
 WORKDIR /src
 ENV CARGO_NET_RETRY=6 CARGO_HTTP_TIMEOUT=90
 RUN rustup component add rustfmt clippy
+ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
+COPY deploy/nvenc-header.sh /tmp/
+RUN sh /tmp/nvenc-header.sh
 FROM build AS test
 ARG TEST_UID=1000
 RUN getent passwd "$TEST_UID" >/dev/null || useradd -u "$TEST_UID" -M -d /src/.cache/home raytest
@@ -25,6 +29,3 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python3 -m venv --system-site-packages /opt/qa && \
     /opt/qa/bin/pip install --no-cache-dir playwright==1.56.0
 ENV PATH="/opt/qa/bin:${PATH}"
-ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
-COPY deploy/nvenc-header.sh /tmp/
-RUN sh /tmp/nvenc-header.sh
