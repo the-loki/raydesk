@@ -222,7 +222,6 @@ pub(crate) enum PaletteItem {
     CreateOrg,
     JoinOrg,
     OpenSharing,
-    ToggleTheme,
     ChangePassword,
 }
 
@@ -231,7 +230,6 @@ pub(crate) enum PaletteCommand {
     Connect(Device),
     OpenDialog(Action),
     OpenSharing,
-    ToggleTheme,
 }
 
 pub(crate) enum MutationOutcome {
@@ -622,7 +620,6 @@ impl<C: AccountClient> DesktopHub<C> {
                 Some(PaletteCommand::OpenDialog(Action::Join))
             }
             PaletteItem::OpenSharing => Some(PaletteCommand::OpenSharing),
-            PaletteItem::ToggleTheme => Some(PaletteCommand::ToggleTheme),
             PaletteItem::ChangePassword => {
                 self.open_dialog(Action::Password);
                 Some(PaletteCommand::OpenDialog(Action::Password))
@@ -833,11 +830,6 @@ pub(super) fn palette_entries(
         ("创建组织 新建 create org", PaletteItem::CreateOrg, true),
         ("加入组织 邀请码 join org", PaletteItem::JoinOrg, true),
         ("本机共享 被控机 host share", PaletteItem::OpenSharing, true),
-        (
-            "切换主题 浅色 深色 light dark theme",
-            PaletteItem::ToggleTheme,
-            true,
-        ),
         ("修改密码 账号 password", PaletteItem::ChangePassword, true),
     ];
     for (keywords, item, allowed) in actions {
@@ -852,18 +844,18 @@ fn mini_desktop_art(device: &Device) -> Div {
     let variant = (device.id.unsigned_abs() % 4) as usize;
     let dim = !device.online;
     let primary_line = if device.online && !device.busy {
-        0x34d39952
+        0x5eead466
     } else if device.busy {
-        0xfbbf2452
+        0xfcd34d66
     } else {
-        0x94a3b829
+        0xc2cedf38
     };
     let secondary_line = if device.online && !device.busy {
-        0x5b7bff47
+        0x6394ff59
     } else if device.busy {
-        0xfbbf2438
+        0xfcd34d47
     } else {
-        0x94a3b81f
+        0xc2cedf29
     };
 
     let stage = div()
@@ -871,7 +863,7 @@ fn mini_desktop_art(device: &Device) -> Div {
         .top_0()
         .left_0()
         .size_full()
-        .when(dim, |el| el.opacity(0.48));
+        .when(dim, |el| el.opacity(0.62));
 
     match variant {
         0 => stage
@@ -883,9 +875,9 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w(px(168.))
                     .h(px(78.))
                     .rounded(px(7.))
-                    .bg(rgba(0x0b101cc8))
+                    .bg(rgba(0x253048cc))
                     .border_1()
-                    .border_color(rgba(0xffffff12))
+                    .border_color(rgba(0xffffff1f))
                     .p(px(8.))
                     .flex()
                     .flex_col()
@@ -909,14 +901,14 @@ fn mini_desktop_art(device: &Device) -> Div {
                             .w(px(84.))
                             .h(px(4.))
                             .rounded_full()
-                            .bg(rgba(0xffffff1a)),
+                            .bg(rgba(0xffffff24)),
                     )
                     .child(
                         div()
                             .w(px(124.))
                             .h(px(4.))
                             .rounded_full()
-                            .bg(rgba(0xffffff12)),
+                            .bg(rgba(0xffffff1a)),
                     )
                     .child(
                         div()
@@ -934,9 +926,9 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w(px(106.))
                     .h(px(62.))
                     .rounded(px(7.))
-                    .bg(rgba(0x0c1220cc))
+                    .bg(rgba(0x253048d6))
                     .border_1()
-                    .border_color(rgba(0xffffff14))
+                    .border_color(rgba(0xffffff21))
                     .p(px(8.))
                     .flex()
                     .flex_col()
@@ -946,7 +938,7 @@ fn mini_desktop_art(device: &Device) -> Div {
                             .w(px(48.))
                             .h(px(4.))
                             .rounded_full()
-                            .bg(rgba(0xffffff1e)),
+                            .bg(rgba(0xffffff26)),
                     )
                     .child(
                         row()
@@ -995,7 +987,7 @@ fn mini_desktop_art(device: &Device) -> Div {
                     div()
                         .size(px(74.))
                         .rounded_full()
-                        .bg(rgba(0x4361ee18))
+                        .bg(rgba(0x526fe429))
                         .border_1()
                         .border_color(rgba(primary_line)),
                 ),
@@ -1053,9 +1045,9 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w(px(126.))
                     .h(px(64.))
                     .rounded(px(7.))
-                    .bg(rgba(0x0c111ecc))
+                    .bg(rgba(0x253048d6))
                     .border_1()
-                    .border_color(rgba(0xffffff14))
+                    .border_color(rgba(0xffffff21))
                     .p(px(9.))
                     .flex()
                     .flex_col()
@@ -1072,7 +1064,7 @@ fn mini_desktop_art(device: &Device) -> Div {
                             .w(px(98.))
                             .h(px(4.))
                             .rounded_full()
-                            .bg(rgba(0xffffff18)),
+                            .bg(rgba(0xffffff24)),
                     )
                     .child(
                         div()
@@ -1093,9 +1085,9 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w_full()
                     .h(px(20.))
                     .rounded(px(5.))
-                    .bg(rgba(0x0c101a99))
+                    .bg(rgba(0x253048b8))
                     .border_1()
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(rgba(0xffffff1a))
                     .px(px(8.))
                     .flex()
                     .items_center()
@@ -1106,7 +1098,7 @@ fn mini_desktop_art(device: &Device) -> Div {
                             .w(px(88.))
                             .h(px(3.5))
                             .rounded_full()
-                            .bg(rgba(0xffffff1a)),
+                            .bg(rgba(0xffffff24)),
                     ),
             )
             .child(
@@ -1114,9 +1106,9 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w_full()
                     .h(px(20.))
                     .rounded(px(5.))
-                    .bg(rgba(0x0c101a99))
+                    .bg(rgba(0x253048b8))
                     .border_1()
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(rgba(0xffffff1a))
                     .px(px(8.))
                     .flex()
                     .items_center()
@@ -1127,7 +1119,7 @@ fn mini_desktop_art(device: &Device) -> Div {
                             .w(px(116.))
                             .h(px(3.5))
                             .rounded_full()
-                            .bg(rgba(0xffffff16)),
+                            .bg(rgba(0xffffff1f)),
                     ),
             )
             .child(
@@ -1135,20 +1127,20 @@ fn mini_desktop_art(device: &Device) -> Div {
                     .w_full()
                     .h(px(20.))
                     .rounded(px(5.))
-                    .bg(rgba(0x0c101a99))
+                    .bg(rgba(0x253048b8))
                     .border_1()
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(rgba(0xffffff1a))
                     .px(px(8.))
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(div().size(px(4.)).rounded_full().bg(rgba(0xffffff24)))
+                    .child(div().size(px(4.)).rounded_full().bg(rgba(0xffffff2e)))
                     .child(
                         div()
                             .w(px(64.))
                             .h(px(3.5))
                             .rounded_full()
-                            .bg(rgba(0xffffff12)),
+                            .bg(rgba(0xffffff1c)),
                     ),
             ),
     }
@@ -1232,14 +1224,11 @@ impl Desk {
             PaletteCommand::Connect(device) => self.connect(device, w, cx),
             PaletteCommand::OpenDialog(action) => self.setup_dialog_fields(action, w, cx),
             PaletteCommand::OpenSharing => self.open_sharing(w, cx),
-            PaletteCommand::ToggleTheme => {
-                toggle_theme(cx);
-            }
         }
     }
 
     pub(crate) fn render_org_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let pal = palette(cx);
+        let pal = palette();
         let Some(profile) = self.hub.profile() else {
             return div().id("org-menu-empty");
         };
@@ -1259,7 +1248,7 @@ impl Desk {
             .bg(rgb(pal.bg_hud_solid))
             .border_1()
             .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
+            .shadow(hud_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         for (i, org) in profile.orgs.iter().enumerate() {
@@ -1417,7 +1406,7 @@ impl Desk {
     }
 
     pub(crate) fn render_palette(&mut self, cx: &Context<Self>) -> Stateful<Div> {
-        let pal = palette(cx);
+        let pal = palette();
         self.sync_palette_field(cx);
         let (Some((entries, selected)), Some(query_field)) =
             (self.hub.palette_view(), self.palette_query.clone())
@@ -1451,7 +1440,7 @@ impl Desk {
                     org_name, device, ..
                 } => {
                     let (badge, fg_col, bg_col, border_col) =
-                        device_status_for(&pal, device.online, device.busy);
+                        device_status_for(pal, device.online, device.busy);
                     row()
                         .justify_between()
                         .w_full()
@@ -1543,15 +1532,6 @@ impl Desk {
                         PaletteItem::CreateOrg => ("icon/org.svg", "创建组织", "新建"),
                         PaletteItem::JoinOrg => ("icon/key.svg", "加入组织", "邀请码"),
                         PaletteItem::OpenSharing => ("icon/cast.svg", "本机共享", "被控机"),
-                        PaletteItem::ToggleTheme => (
-                            pal.mode.toggle_icon(),
-                            "切换主题",
-                            if pal.mode == ThemeMode::Light {
-                                "深色"
-                            } else {
-                                "浅色"
-                            },
-                        ),
                         PaletteItem::ChangePassword => ("icon/shield.svg", "修改密码", "账号"),
                         PaletteItem::Connect { .. } | PaletteItem::SwitchOrg { .. } => {
                             unreachable!()
@@ -1635,7 +1615,7 @@ impl Desk {
             .bg(rgb(pal.bg_hud_solid))
             .border_1()
             .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
+            .shadow(hud_shadow())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 row()
@@ -1946,7 +1926,7 @@ impl Desk {
                     .w_full()
                     .items_center()
                     .gap(px(8.))
-                    .child(brand_emblem(32., 9., 16., pal).mb(px(4.)))
+                    .child(brand_emblem(30., 8.).mb(px(4.)))
                     .child(rail_icon_btn(
                         "devices-tab",
                         "我的设备",
@@ -1994,15 +1974,6 @@ impl Desk {
                     .items_center()
                     .gap(px(6.))
                     .child(bottom_icon_btn(
-                        "rail-theme",
-                        "切换主题",
-                        pal.mode.toggle_icon(),
-                        false,
-                        |_, _, cx| {
-                            toggle_theme(cx);
-                        },
-                    ))
-                    .child(bottom_icon_btn(
                         "password",
                         "修改密码",
                         "icon/key.svg",
@@ -2040,7 +2011,7 @@ impl Desk {
     }
 
     pub(super) fn devices(&self, p: &Profile, w: &Window, cx: &Context<Self>) -> Div {
-        let pal = palette(cx);
+        let pal = palette();
         let in_management = self.hub.tab() == HubTab::Organization;
         let rail_section = if in_management {
             RailSection::Organization
@@ -2051,9 +2022,9 @@ impl Desk {
         let mut content = col().flex_1().min_w_0().h_full().bg(rgb(pal.bg_app));
         if let Some(org) = p.orgs.get(self.hub.active_org_index()) {
             content = if in_management {
-                self.members(content, p, org, &pal, cx)
+                self.members(content, p, org, pal, cx)
             } else {
-                self.machines(content, org, w, &pal, cx)
+                self.machines(content, org, w, pal, cx)
             };
         }
         let status = self.hub.status();
@@ -2071,7 +2042,7 @@ impl Desk {
             .size_full()
             .gap(px(0.))
             .bg(rgb(pal.bg_app))
-            .child(self.render_rail(rail_section, p, &pal, cx))
+            .child(self.render_rail(rail_section, p, pal, cx))
             .child(content)
     }
 
@@ -2210,7 +2181,7 @@ impl Desk {
                         .bg(rgb(pal.bg_surface_1))
                         .border_1()
                         .border_color(rgba(pal.border_subtle))
-                        .shadow(card_shadow_for(pal.mode))
+                        .shadow(card_shadow())
                         .items_center()
                         .child(
                             div()
@@ -2275,26 +2246,26 @@ impl Desk {
             let is_selected = selected_idx == Some(idx);
             let group_name = SharedString::from(format!("card-{idx}"));
             let (status_text, status_fg, status_bg, status_border) =
-                device_status_for(&session_palette(), d.online, d.busy);
+                device_status_for(pal, d.online, d.busy);
             let monogram = host_monogram(&d.name);
 
             let stage_bg = if connectable {
                 linear_gradient(
                     140.,
-                    linear_color_stop(rgb(0x16233b), 0.),
-                    linear_color_stop(rgb(0x0c1422), 1.),
+                    linear_color_stop(rgb(0x29395c), 0.),
+                    linear_color_stop(rgb(0x1e2840), 1.),
                 )
             } else if d.online {
                 linear_gradient(
                     140.,
-                    linear_color_stop(rgb(0x251d14), 0.),
-                    linear_color_stop(rgb(0x0f121b), 1.),
+                    linear_color_stop(rgb(0x3e3631), 0.),
+                    linear_color_stop(rgb(0x22293c), 1.),
                 )
             } else {
                 linear_gradient(
                     140.,
-                    linear_color_stop(rgb(0x151923), 0.),
-                    linear_color_stop(rgb(0x0d1017), 1.),
+                    linear_color_stop(rgb(0x2b3244), 0.),
+                    linear_color_stop(rgb(0x232a3a), 1.),
                 )
             };
 
@@ -2328,15 +2299,19 @@ impl Desk {
                             div()
                                 .size(px(36.))
                                 .rounded(px(10.))
-                                .bg(rgba(0x0c101ad8))
+                                .bg(rgba(0x252c3ed1))
                                 .border_1()
-                                .border_color(rgba(0xffffff1a))
+                                .border_color(rgba(0xffffff2e))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(if d.online { 0xe2e8f0 } else { 0x94a3b8 }))
+                                .text_color(rgb(if d.online {
+                                    pal.text_primary
+                                } else {
+                                    pal.status_offline_fg
+                                }))
                                 .child(monogram),
                         ),
                 )
@@ -2369,14 +2344,14 @@ impl Desk {
                         .h(px(20.))
                         .px(px(6.))
                         .rounded(px(5.))
-                        .bg(rgba(0x0a0d14bd))
+                        .bg(rgba(0x212838d1))
                         .border_1()
-                        .border_color(rgba(0xffffff14))
+                        .border_color(rgba(0xffffff1f))
                         .flex()
                         .items_center()
                         .font_family(FONT_MONO)
                         .text_size(px(10.5))
-                        .text_color(rgb(0x94a3b8))
+                        .text_color(rgb(pal.text_muted))
                         .child(format!("#{}", d.id)),
                 );
 
@@ -2384,7 +2359,7 @@ impl Desk {
             let hover_del_bg = pal.danger_ghost_bg;
             let hover_del_fg = pal.danger_ghost_fg;
             let action_btn = if connectable {
-                let hover_grad = brand_hover_gradient(pal);
+                let hover_grad = brand_hover_gradient();
                 div()
                     .id(("connect", d.id as usize))
                     .role(Role::Button)
@@ -2392,10 +2367,10 @@ impl Desk {
                     .w(px(58.))
                     .h(px(28.))
                     .rounded_full()
-                    .bg(brand_gradient(pal))
+                    .bg(brand_gradient())
                     .border_1()
                     .border_color(rgba(0xffffff24))
-                    .shadow(accent_shadow_for(pal.mode))
+                    .shadow(accent_shadow())
                     .flex()
                     .flex_none()
                     .items_center()
@@ -2449,7 +2424,7 @@ impl Desk {
                     .justify_center()
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(pal.text_muted_aa))
+                    .text_color(rgb(pal.text_muted))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(offline_hover)))
                     .child("离线")
@@ -2551,7 +2526,7 @@ impl Desk {
                 } else {
                     rgba(pal.border_subtle)
                 })
-                .shadow(card_shadow_for(pal.mode))
+                .shadow(card_shadow())
                 .when(connectable && !is_selected, |el| {
                     el.hover(move |s| s.border_color(rgba(accent_hover_border)))
                 })
@@ -2678,7 +2653,7 @@ impl Desk {
                     .bg(rgb(pal.bg_surface_1))
                     .border_1()
                     .border_color(rgba(pal.border_subtle))
-                    .shadow(card_shadow_for(pal.mode))
+                    .shadow(card_shadow())
                     .justify_between()
                     .child(
                         div()
@@ -2758,7 +2733,7 @@ impl Desk {
                     .bg(rgb(pal.bg_surface_1))
                     .border_1()
                     .border_color(rgba(pal.border_subtle))
-                    .shadow(card_shadow_for(pal.mode))
+                    .shadow(card_shadow())
                     .gap(px(10.))
                     .child(icon("icon/shield.svg", 15., pal.accent_text))
                     .child(
@@ -2780,7 +2755,7 @@ impl Desk {
             .bg(rgb(pal.bg_surface_1))
             .border_1()
             .border_color(rgba(pal.border_subtle))
-            .shadow(card_shadow_for(pal.mode))
+            .shadow(card_shadow())
             .overflow_hidden()
             .child(
                 row()
@@ -2974,7 +2949,7 @@ impl Desk {
     }
 
     pub(crate) fn render_dialog(&self, dialog: &DialogState, cx: &Context<Self>) -> Stateful<Div> {
-        let pal = palette(cx);
+        let pal = palette();
         let status = self.hub.status();
         let busy = self.hub.is_busy();
         let org_name = self
@@ -3014,77 +2989,78 @@ impl Desk {
         let copied = status.contains("已复制");
         let hover_close = pal.bg_surface_2;
 
-        let mut card = col()
-            .id("modal-card")
-            .role(Role::Dialog)
-            .aria_label(title)
-            .w(px(if is_code_sheet { 396. } else { 368. }))
-            .p(px(18.))
-            .gap(px(12.))
-            .rounded(px(14.))
-            .bg(rgb(pal.bg_hud_solid))
-            .border_1()
-            .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                row()
-                    .h(px(24.))
-                    .justify_between()
-                    .child(row().gap(px(7.)).child(heading(title, &pal)).when(
-                        is_code_sheet,
-                        |el| {
-                            el.child(
-                                div()
-                                    .h(px(20.))
-                                    .px(px(7.))
-                                    .rounded_full()
-                                    .bg(rgb(pal.bg_surface_3))
-                                    .border_1()
-                                    .border_color(rgba(pal.accent_border))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(pal.accent_text))
-                                    .child(org_name.to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .h(px(20.))
-                                    .px(px(7.))
-                                    .rounded_full()
-                                    .bg(rgb(pal.status_warn_bg))
-                                    .border_1()
-                                    .border_color(rgb(pal.status_warn_border))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(pal.status_warn_fg))
-                                    .child("10m 有效"),
-                            )
-                        },
-                    ))
-                    .child(
-                        div()
-                            .id("dismiss-x")
-                            .role(Role::Button)
-                            .aria_label("关闭")
-                            .size(px(24.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(hover_close)))
-                            .child(icon("icon/close.svg", 12.5, pal.text_secondary))
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                s.dismiss(w, cx);
-                                cx.notify();
-                            })),
-                    ),
-            );
+        let mut card =
+            col()
+                .id("modal-card")
+                .role(Role::Dialog)
+                .aria_label(title)
+                .w(px(if is_code_sheet { 396. } else { 368. }))
+                .p(px(18.))
+                .gap(px(12.))
+                .rounded(px(14.))
+                .bg(rgb(pal.bg_hud_solid))
+                .border_1()
+                .border_color(rgba(pal.border_strong))
+                .shadow(hud_shadow())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    row()
+                        .h(px(24.))
+                        .justify_between()
+                        .child(row().gap(px(7.)).child(heading(title, pal)).when(
+                            is_code_sheet,
+                            |el| {
+                                el.child(
+                                    div()
+                                        .h(px(20.))
+                                        .px(px(7.))
+                                        .rounded_full()
+                                        .bg(rgb(pal.bg_surface_3))
+                                        .border_1()
+                                        .border_color(rgba(pal.accent_border))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(pal.accent_text))
+                                        .child(org_name.to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(20.))
+                                        .px(px(7.))
+                                        .rounded_full()
+                                        .bg(rgb(pal.status_warn_bg))
+                                        .border_1()
+                                        .border_color(rgb(pal.status_warn_border))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(pal.status_warn_fg))
+                                        .child("10m 有效"),
+                                )
+                            },
+                        ))
+                        .child(
+                            div()
+                                .id("dismiss-x")
+                                .role(Role::Button)
+                                .aria_label("关闭")
+                                .size(px(24.))
+                                .rounded(px(6.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(hover_close)))
+                                .child(icon("icon/close.svg", 12.5, pal.text_secondary))
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.dismiss(w, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                );
 
         if let Some(target_text) = subtitle {
             card = card.child(
@@ -3252,7 +3228,7 @@ mod tests {
         AccountClient, Action, DesktopHub, HubTab, Overlay, PaletteCommand, PaletteItem,
         SubmitEffect, device_status_for, fuzzy_match, host_monogram,
     };
-    use crate::theme::{Palette, ThemeMode};
+    use crate::theme::palette;
     use anyhow::{Result, bail};
     use raydesk_shared::{CreatedEntity, Device, IssuedCode, Member, Org, Profile, Role};
     use std::sync::{Arc, Mutex};
@@ -3644,7 +3620,7 @@ mod tests {
     }
 
     #[test]
-    fn command_palette_matches_machines_org_switches_theme_and_owner_actions() {
+    fn command_palette_matches_machines_org_switches_and_owner_actions_without_theme_toggle() {
         let profile = sample_profile();
         let client = MemoryAccountClient::new(profile.clone(), "secret-pass-12");
         let mut hub = DesktopHub::new();
@@ -3665,13 +3641,12 @@ mod tests {
         assert!(
             member_all
                 .iter()
-                .any(|i| matches!(i, PaletteItem::ToggleTheme))
-        );
-        assert!(
-            member_all
-                .iter()
                 .any(|i| matches!(i, PaletteItem::SwitchOrg { org_index: 1, .. }))
         );
+
+        hub.set_palette_query("theme");
+        let (theme_hits, _) = hub.palette_view().unwrap();
+        assert!(theme_hits.is_empty());
 
         hub.select_org(1);
         hub.open_palette();
@@ -3705,35 +3680,33 @@ mod tests {
         assert_eq!(host_monogram("Render-Node-02"), "RN");
         assert_eq!(host_monogram("Library"), "LI");
 
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            let pal = Palette::for_mode(mode);
-            assert_eq!(
-                device_status_for(&pal, true, false),
-                (
-                    "空闲",
-                    pal.status_online_fg,
-                    pal.status_online_bg,
-                    pal.status_online_border
-                )
-            );
-            assert_eq!(
-                device_status_for(&pal, true, true),
-                (
-                    "占用中",
-                    pal.status_warn_fg,
-                    pal.status_warn_bg,
-                    pal.status_warn_border
-                )
-            );
-            assert_eq!(
-                device_status_for(&pal, false, false),
-                (
-                    "离线",
-                    pal.status_offline_fg,
-                    pal.status_offline_bg,
-                    pal.status_offline_border
-                )
-            );
-        }
+        let pal = palette();
+        assert_eq!(
+            device_status_for(pal, true, false),
+            (
+                "空闲",
+                pal.status_online_fg,
+                pal.status_online_bg,
+                pal.status_online_border
+            )
+        );
+        assert_eq!(
+            device_status_for(pal, true, true),
+            (
+                "占用中",
+                pal.status_warn_fg,
+                pal.status_warn_bg,
+                pal.status_warn_border
+            )
+        );
+        assert_eq!(
+            device_status_for(pal, false, false),
+            (
+                "离线",
+                pal.status_offline_fg,
+                pal.status_offline_bg,
+                pal.status_offline_border
+            )
+        );
     }
 }

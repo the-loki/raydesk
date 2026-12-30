@@ -170,6 +170,14 @@ def exercise(app, drv, work):
 
     if os.getenv("EXPECT_WAYLAND_SHM"):
         assert buffers() == 3, "Expected three shared video buffers"
+    drv.drag_session_fab(340, 120, pause=0.25)
+    assert drv.canvas_has_channel(0), "Dragging floating logo leaked click to remote host"
+    if os.getenv("EXPECT_WAYLAND_SHM"):
+        wait_for(lambda: buffers() == 3, 4)
+    drv.drag_session_fab(12, 12, pause=0.25)
+    assert drv.canvas_has_channel(0), "Returning floating logo leaked click to remote host"
+    if os.getenv("EXPECT_WAYLAND_SHM"):
+        wait_for(lambda: buffers() == 3, 4)
     drv.capture(ART / f"{prefix}-control.png")
     clipboard(drv, work)
     cycles = int(os.getenv("CYCLES", "3"))

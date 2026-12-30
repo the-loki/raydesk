@@ -11,7 +11,7 @@ use std::{
     os::fd::AsFd,
     rc::Rc,
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -232,16 +232,15 @@ fn rounded_box_sdf(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32)
     (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - r
 }
 
-fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let len2 = vx * vx + vy * vy;
-    let t = if len2 <= 1e-6 {
-        0.0
-    } else {
-        (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0)
-    };
-    (px - (ax + vx * t)).hypot(py - (ay + vy * t))
+const LOGO_PNG: &[u8] = include_bytes!("../../../web/logo.png");
+static LOGO_RGBA: OnceLock<image::RgbaImage> = OnceLock::new();
+
+fn decoded_logo() -> &'static image::RgbaImage {
+    LOGO_RGBA.get_or_init(|| {
+        image::load_from_memory_with_format(LOGO_PNG, image::ImageFormat::Png)
+            .expect("embedded logo.png must be a valid PNG")
+            .to_rgba8()
+    })
 }
 
 pub(crate) fn rasterize_fab_badge(
@@ -259,27 +258,31 @@ pub(crate) fn rasterize_fab_badge(
     } else if quiet {
         0.42
     } else {
-        0.88
+        0.92
     };
     let (br, bg, bb, ba) = if hovered {
-        (0x5b, 0x7b, 0xff, 0.95)
+        (0x63, 0x94, 0xff, 0.95)
     } else {
-        (0xff, 0xff, 0xff, 0.22)
+        (0xff, 0xff, 0xff, 0.28)
     };
     let sr = ((status_rgb >> 16) & 0xff) as u8;
     let sg = ((status_rgb >> 8) & 0xff) as u8;
     let sb = (status_rgb & 0xff) as u8;
 
-    let scale = s / 34.0;
-    let dot_cx = 27.0 * scale;
-    let dot_cy = 27.0 * scale;
-    let dot_r = 3.0 * scale;
-    let ring_r = 4.5 * scale;
+    let icon_px = (s * (30.0 / 36.0)).round().clamp(1.0, s) as u32;
+    let icon_img = image::imageops::resize(
+        decoded_logo(),
+        icon_px,
+        icon_px,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let icon_off = ((size - icon_px) / 2) as i32;
 
-    let frame_hx = 7.4 * scale;
-    let frame_hy = 6.4 * scale;
-    let frame_r = 2.6 * scale;
-    let stroke_w = 0.85 * scale;
+    let scale = s / 36.0;
+    let dot_cx = 30.0 * scale;
+    let dot_cy = 30.0 * scale;
+    let dot_r = 3.25 * scale;
+    let ring_r = 4.6 * scale;
 
     for y in 0..size {
         for x in 0..size {
@@ -290,66 +293,40 @@ pub(crate) fn rasterize_fab_badge(
 
             let d = rounded_box_sdf(px, py, half, half, half - 0.5, half - 0.5, radius);
             let body_cov = (0.5 - d).clamp(0.0, 1.0);
-            if body_cov > 0.0 {
-                let bg_alpha = if hovered { 0.94 } else { 0.82 } * opacity * body_cov;
-                blend_premul(pix, 0x0e, 0x12, 0x1c, bg_alpha);
-                let border_cov = (1.0 - (d + 0.7).abs()).clamp(0.0, 1.0) * body_cov;
-                if border_cov > 0.0 {
-                    blend_premul(pix, br, bg, bb, ba * opacity * border_cov);
+            if body_cov <= 0.0 {
+                continue;
+            }
+
+            let bg_alpha = if hovered { 0.94 } else { 0.86 } * opacity * body_cov;
+            blend_premul(pix, 0x2b, 0x34, 0x4a, bg_alpha);
+            let border_cov = (1.0 - (d + 0.7).abs()).clamp(0.0, 1.0) * body_cov;
+            if border_cov > 0.0 {
+                blend_premul(pix, br, bg, bb, ba * opacity * border_cov);
+            }
+
+            let ix = x as i32 - icon_off;
+            let iy = y as i32 - icon_off;
+            if ix >= 0 && iy >= 0 && (ix as u32) < icon_px && (iy as u32) < icon_px {
+                let [lr, lg, lb, la] = icon_img.get_pixel(ix as u32, iy as u32).0;
+                if la > 0 {
+                    blend_premul(
+                        pix,
+                        lr,
+                        lg,
+                        lb,
+                        (f32::from(la) / 255.0) * opacity * body_cov,
+                    );
                 }
             }
 
-            // Geometric prism-ray viewport emblem centered in the badge.
-            let fd = rounded_box_sdf(px, py, half, half, frame_hx, frame_hy, frame_r);
-            let frame_cov = (stroke_w - fd.abs()).clamp(0.0, 1.0);
-            let c1 = seg_dist(
-                px,
-                py,
-                14.5 * scale,
-                14.0 * scale,
-                18.2 * scale,
-                17.0 * scale,
-            )
-            .min(seg_dist(
-                px,
-                py,
-                18.2 * scale,
-                17.0 * scale,
-                14.5 * scale,
-                20.0 * scale,
-            ));
-            let c2 = seg_dist(
-                px,
-                py,
-                18.8 * scale,
-                14.2 * scale,
-                21.4 * scale,
-                17.0 * scale,
-            )
-            .min(seg_dist(
-                px,
-                py,
-                21.4 * scale,
-                17.0 * scale,
-                18.8 * scale,
-                19.8 * scale,
-            ));
-            let glyph_cov = frame_cov
-                .max((stroke_w * 1.1 - c1).clamp(0.0, 1.0))
-                .max(((stroke_w - c2).clamp(0.0, 1.0)) * 0.75);
-            if glyph_cov > 0.0 && body_cov > 0.0 {
-                blend_premul(pix, 0xf1, 0xf5, 0xfb, glyph_cov * opacity);
-            }
-
-            // Bottom-right live status dot with dark ring cutout.
             let dd = (px - dot_cx).hypot(py - dot_cy);
             let ring_cov = (ring_r + 0.5 - dd).clamp(0.0, 1.0);
-            if ring_cov > 0.0 && body_cov > 0.0 {
-                blend_premul(pix, 0x0e, 0x12, 0x1c, ring_cov * opacity);
+            if ring_cov > 0.0 {
+                blend_premul(pix, 0x2b, 0x34, 0x4a, ring_cov * opacity);
             }
             let dot_cov = (dot_r + 0.5 - dd).clamp(0.0, 1.0);
-            if dot_cov > 0.0 && body_cov > 0.0 {
-                blend_premul(pix, sr, sg, sb, dot_cov * opacity.max(0.75));
+            if dot_cov > 0.0 {
+                blend_premul(pix, sr, sg, sb, dot_cov * opacity.max(0.8));
             }
         }
     }
@@ -639,19 +616,32 @@ impl Drop for Output {
 }
 
 #[test]
-fn fab_badge_rasterizer_renders_transparent_corners_obsidian_fill_and_status_dot() {
-    let pixels = rasterize_fab_badge(34, 10.0, 0x34d399, false, false);
-    assert_eq!(pixels.len(), 34 * 34 * 4);
+fn fab_badge_rasterizer_renders_twilight_housing_embedded_logo_and_status_dot() {
+    let pixels = rasterize_fab_badge(36, 10.0, 0x5eead4, false, false);
+    assert_eq!(pixels.len(), 36 * 36 * 4);
     let px = |x: usize, y: usize| -> [u8; 4] {
-        let i = (y * 34 + x) * 4;
+        let i = (y * 36 + x) * 4;
+        // ARGB8888 little-endian memory order is [B, G, R, A].
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
     };
     // Outer rounded corner stays fully transparent.
     assert_eq!(px(0, 0)[3], 0);
-    // Interior obsidian fill is dark translucent.
-    let fill = px(6, 17);
-    assert!(fill[3] > 150 && fill[2] < 40 && fill[1] < 40 && fill[0] < 50);
-    // Bottom-right emerald status dot renders green-dominant premultiplied pixel.
-    let dot = px(27, 27);
-    assert!(dot[1] > dot[2] && dot[1] > 120 && dot[3] > 180);
+    // Frosted Twilight Slate outer housing edge is slate-blue (B > G > R, translucent).
+    let edge = px(1, 18);
+    assert!(
+        edge[3] > 140 && edge[0] > edge[1] && edge[1] >= edge[2],
+        "{edge:?}"
+    );
+    // Embedded sapphire-iris bespoke logo paints vibrant blue-dominant pixels inside the bezel.
+    let logo_tl = px(8, 8);
+    assert!(
+        logo_tl[3] > 200 && logo_tl[0] > 150 && logo_tl[0] > logo_tl[2] + 40,
+        "{logo_tl:?}"
+    );
+    // Bottom-right mint-teal status dot renders bright cyan-green premultiplied pixel.
+    let dot = px(30, 30);
+    assert!(
+        dot[3] > 200 && dot[1] > 150 && dot[0] > 130 && dot[1] > dot[2] + 40,
+        "{dot:?}"
+    );
 }

@@ -1,4 +1,4 @@
-use crate::theme::{FONT_MONO, ThemeState, palette};
+use crate::theme::{FONT_MONO, palette};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -26,22 +26,18 @@ impl Field {
         compact: bool,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.new(|cx| {
-            cx.observe_global::<ThemeState>(|_, cx| cx.notify())
-                .detach();
-            Self {
-                focus: cx.focus_handle(),
-                label,
-                placeholder,
-                secret,
-                monospace,
-                compact,
-                anchor: value.len(),
-                caret: value.len(),
-                value,
-                marked: None,
-                layout: None,
-            }
+        cx.new(|cx| Self {
+            focus: cx.focus_handle(),
+            label,
+            placeholder,
+            secret,
+            monospace,
+            compact,
+            anchor: value.len(),
+            caret: value.len(),
+            value,
+            marked: None,
+            layout: None,
         })
     }
 
@@ -285,7 +281,7 @@ impl EntityInputHandler for Field {
 
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = palette(cx);
+        let pal = palette();
         let entity = cx.entity();
         let active = self.active(window);
         let is_empty = self.value.is_empty();

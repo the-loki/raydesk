@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn x11_fab_cutout_strips_generate_symmetric_rounded_hole_and_clip_outside_video() {
+    fn x11_fab_cutout_strips_generate_symmetric_rounded_hole_at_arbitrary_positions_and_clip() {
         let rect = SurfaceRect {
             x: 0,
             y: 0,
@@ -434,28 +434,48 @@ mod tests {
         let fab = FabOverlay {
             x: 12.0,
             y: 12.0,
-            size: 34.0,
+            size: 36.0,
             radius: 10.0,
-            status_rgb: 0x34d399,
+            status_rgb: 0x5eead4,
             hovered: false,
             fullscreen_quiet: false,
         };
         let strips = x11_fab_cutout_strips(rect, fab, 1.0);
         assert_eq!(strips.len(), 21);
         assert_eq!(strips[0].1, 12);
-        assert!(strips[0].2 < 34);
-        assert_eq!(strips[10], (12, 22, 34, 14));
-        assert_eq!(strips[20].1, 45);
+        assert!(strips[0].2 < 36);
+        assert_eq!(strips[10], (12, 22, 36, 16));
+        assert_eq!(strips[20].1, 47);
         assert_eq!(strips[0].2, strips[20].2);
 
-        let outside = SurfaceRect {
+        // Arbitrary free-dragged coordinates in center-right and near bottom-right corner.
+        let dragged = FabOverlay {
+            x: 413.0,
+            y: 287.0,
+            ..fab
+        };
+        let dragged_strips = x11_fab_cutout_strips(rect, dragged, 1.0);
+        assert_eq!(dragged_strips.len(), 21);
+        assert_eq!(dragged_strips[10], (413, 297, 36, 16));
+
+        // Partial overlap across letterbox margin clips cleanly to video rect bounds.
+        let letterboxed = SurfaceRect {
             x: 100,
             y: 0,
             width: 600,
             height: 600,
             source: (600, 600),
         };
-        assert!(x11_fab_cutout_strips(outside, fab, 1.0).is_empty());
+        let straddling = FabOverlay {
+            x: 84.0,
+            y: 40.0,
+            ..fab
+        };
+        let partial = x11_fab_cutout_strips(letterboxed, straddling, 1.0);
+        assert!(!partial.is_empty());
+        assert!(partial.iter().all(|&(x, _, w, _)| x == 0 && w <= 20));
+
+        assert!(x11_fab_cutout_strips(letterboxed, fab, 1.0).is_empty());
 
         let scaled = x11_fab_cutout_strips(
             SurfaceRect {
@@ -468,7 +488,7 @@ mod tests {
             fab,
             2.0,
         );
-        assert_eq!(scaled[20], (24, 44, 68, 28));
+        assert_eq!(scaled[20], (24, 44, 72, 32));
     }
 
     #[test]

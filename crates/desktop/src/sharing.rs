@@ -749,8 +749,6 @@ struct SharingPillWindow {
 impl SharingPillWindow {
     fn new(desk: Entity<Desk>, cx: &mut Context<Self>) -> Self {
         cx.observe(&desk, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<ThemeState>(|_, cx| cx.notify())
-            .detach();
         Self {
             desk,
             focus: cx.focus_handle(),
@@ -760,7 +758,7 @@ impl SharingPillWindow {
 
 impl Render for SharingPillWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = palette(cx);
+        let pal = palette();
         let csd = matches!(w.window_decorations(), Decorations::Client { .. })
             || cfg!(target_os = "windows");
         let pill = self
@@ -975,15 +973,13 @@ impl ConsentCardWindow {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         cx.observe(&desk, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<ThemeState>(|_, cx| cx.notify())
-            .detach();
         Self { desk, focus }
     }
 }
 
 impl Render for ConsentCardWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = palette(cx);
+        let pal = palette();
         let csd = matches!(w.window_decorations(), Decorations::Client { .. })
             || cfg!(target_os = "windows");
         let consent = self
@@ -1010,7 +1006,7 @@ impl Render for ConsentCardWindow {
         let desk_approve = self.desk.clone();
         let desk_key = self.desk.clone();
         let decline_hover = pal.bg_surface_2_hover;
-        let approve_hover = brand_hover_gradient(&pal);
+        let approve_hover = brand_hover_gradient();
         let ratio = (consent.remaining_secs as f32 / 60.0).clamp(0.0, 1.0);
         let urgent = consent.remaining_secs <= 15;
         let countdown_fg = if urgent {
@@ -1024,10 +1020,7 @@ impl Render for ConsentCardWindow {
             .next()
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "U".into());
-        let border_col = match pal.mode {
-            ThemeMode::Dark => rgba(0xfbbf246b),
-            ThemeMode::Light => rgb(pal.status_warn_border),
-        };
+        let border_col = rgba(0xfcd34d7a);
 
         col()
             .size_full()
@@ -1205,13 +1198,13 @@ impl Render for ConsentCardWindow {
                             .h(px(32.))
                             .rounded(px(8.))
                             .when(consent.cooldown_complete, |el| {
-                                el.bg(brand_gradient(&pal))
+                                el.bg(brand_gradient())
                                     .border_1()
                                     .border_color(rgba(0xffffff24))
                                     .hover(move |s| s.bg(approve_hover))
                             })
                             .when(!consent.cooldown_complete, |el| {
-                                el.bg(rgb(0x2b3b78))
+                                el.bg(rgb(0x3b4d7c))
                                     .border_1()
                                     .border_color(rgba(0xffffff1a))
                             })
@@ -1635,7 +1628,7 @@ impl Sharing {
                 .justify_center()
                 .gap(px(1.))
                 .when(selected, |el| {
-                    el.bg(brand_gradient(pal))
+                    el.bg(brand_gradient())
                         .border_1()
                         .border_color(rgba(0xffffff24))
                         .shadow(vec![BoxShadow {
@@ -1690,40 +1683,56 @@ impl Sharing {
         fps: u32,
         mbps: u32,
     ) -> Div {
+        let pal = palette();
         let stage_bg = if active {
             linear_gradient(
                 145.,
-                linear_color_stop(rgb(0x0f2a22), 0.),
-                linear_color_stop(rgb(0x0a131b), 1.),
+                linear_color_stop(rgb(0x1f3f42), 0.),
+                linear_color_stop(rgb(0x1f2b40), 1.),
             )
         } else if unattended {
             linear_gradient(
                 145.,
-                linear_color_stop(rgb(0x281e10), 0.),
-                linear_color_stop(rgb(0x0d121d), 1.),
+                linear_color_stop(rgb(0x3f3629), 0.),
+                linear_color_stop(rgb(0x232b40), 1.),
             )
         } else {
             linear_gradient(
                 145.,
-                linear_color_stop(rgb(0x16223a), 0.),
-                linear_color_stop(rgb(0x0b111d), 1.),
+                linear_color_stop(rgb(0x2a3b5e), 0.),
+                linear_color_stop(rgb(0x1f2940), 1.),
             )
         };
         let (pill_label, dot_col, pill_bg, pill_border) = if let Some(user) = controller {
-            (format!("{user} 控制中"), 0x34d399, 0x0b2620e6, 0x165242)
+            (
+                format!("{user} 控制中"),
+                pal.status_online_fg,
+                (pal.status_online_bg << 8) | 0xe6,
+                pal.status_online_border,
+            )
         } else if active {
-            ("正在共享".into(), 0x34d399, 0x0b2620e6, 0x165242)
+            (
+                "正在共享".into(),
+                pal.status_online_fg,
+                (pal.status_online_bg << 8) | 0xe6,
+                pal.status_online_border,
+            )
         } else if unattended {
-            ("无人值守待命".into(), 0xfbbf24, 0x291d0be6, 0x5c3e14)
+            (
+                "无人值守待命".into(),
+                pal.status_warn_fg,
+                (pal.status_warn_bg << 8) | 0xe6,
+                pal.status_warn_border,
+            )
         } else {
-            ("待机就绪".into(), 0x5b7bff, 0x0c1428e6, 0x273a6e)
+            ("待机就绪".into(), pal.ring_focus, 0x253252e6, 0x3e5791)
         };
         let ring_color = if active {
-            rgba(0x34d3992e)
+            rgba(0x5eead43d)
         } else if unattended {
-            rgba(0xfbbf242b)
+            rgba(0xfcd34d38)
         } else {
-            rgba(0x5b7bff29)
+            rgba(0x6394ff38)
         };
 
         div()
@@ -1735,9 +1744,9 @@ impl Sharing {
             .bg(stage_bg)
             .border_1()
             .border_color(if active {
-                rgba(0x34d39940)
+                rgba(0x5eead44d)
             } else {
-                rgba(0xffffff12)
+                rgba(pal.border_subtle)
             })
             .flex()
             .items_center()
@@ -1767,9 +1776,9 @@ impl Sharing {
                                     .p(px(5.))
                                     .gap(px(4.))
                                     .rounded(px(7.))
-                                    .bg(rgba(0x0b101cd9))
+                                    .bg(rgba(0x252c3ed9))
                                     .border_1()
-                                    .border_color(rgba(0xffffff21))
+                                    .border_color(rgba(0xffffff26))
                                     .child(
                                         row()
                                             .gap(px(4.))
@@ -1778,14 +1787,14 @@ impl Sharing {
                                                     .w(px(28.))
                                                     .h(px(18.))
                                                     .rounded(px(3.))
-                                                    .bg(rgba(0x4361ee40)),
+                                                    .bg(rgba(0x416ce352)),
                                             )
                                             .child(
                                                 div()
                                                     .flex_1()
                                                     .h(px(18.))
                                                     .rounded(px(3.))
-                                                    .bg(rgba(0x34d39938)),
+                                                    .bg(rgba(0x5eead448)),
                                             ),
                                     )
                                     .child(
@@ -1793,7 +1802,7 @@ impl Sharing {
                                             .w_full()
                                             .h(px(10.))
                                             .rounded(px(3.))
-                                            .bg(rgba(0xffffff12)),
+                                            .bg(rgba(0xffffff1a)),
                                     ),
                             ),
                     ),
@@ -1815,7 +1824,11 @@ impl Sharing {
                         div()
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if active { 0x34d399 } else { 0xf1f5fb }))
+                            .text_color(rgb(if active {
+                                pal.status_online_fg
+                            } else {
+                                pal.text_primary
+                            }))
                             .child(pill_label),
                     ),
             )
@@ -1827,14 +1840,14 @@ impl Sharing {
                     .h(px(21.))
                     .px(px(8.))
                     .rounded(px(6.))
-                    .bg(rgba(0x090c14cc))
+                    .bg(rgba(0x212838d4))
                     .border_1()
-                    .border_color(rgba(0xffffff14))
+                    .border_color(rgba(0xffffff1f))
                     .flex()
                     .items_center()
                     .font_family(FONT_MONO)
                     .text_size(px(10.5))
-                    .text_color(rgb(0x9eaac0))
+                    .text_color(rgb(pal.text_secondary))
                     .child(format!("{fps} FPS · {mbps} Mbps")),
             )
     }
@@ -1846,7 +1859,7 @@ impl Sharing {
         has_rail: bool,
         cx: &Context<Desk>,
     ) -> Div {
-        let pal = palette(cx);
+        let pal = palette();
         let proj = self.core.projection(Instant::now());
         let active = self.core.is_active();
         let has_floating_consent = self.consent_window.is_some();
@@ -1863,27 +1876,22 @@ impl Sharing {
                 .child(
                     row()
                         .gap(px(10.))
-                        .when(!has_rail, |el| el.child(brand_emblem(26., 7., 14., &pal)))
-                        .child(heading("本机共享", &pal))
+                        .when(!has_rail, |el| el.child(brand_emblem(26., 7.)))
+                        .child(heading("本机共享", pal))
                         .children(status_pill),
                 )
                 .when(!has_rail, |el| {
                     el.child(
-                        row()
-                            .gap(px(8.))
-                            .child(
-                                studio_button(
-                                    "back",
-                                    "返回登录",
-                                    Some("icon/arrow-left.svg"),
-                                    BtnKind::Secondary,
-                                    cx,
-                                    Desk::leave_sharing,
-                                )
-                                .w(px(84.))
-                                .h(px(30.)),
-                            )
-                            .child(theme_toggle_button("sharing-theme", &pal, 30., cx)),
+                        studio_button(
+                            "back",
+                            "返回登录",
+                            Some("icon/arrow-left.svg"),
+                            BtnKind::Secondary,
+                            cx,
+                            Desk::leave_sharing,
+                        )
+                        .w(px(84.))
+                        .h(px(30.)),
                     )
                 })
         };
@@ -1898,7 +1906,7 @@ impl Sharing {
                     .bg(rgb(pal.bg_surface_1))
                     .border_1()
                     .border_color(rgba(pal.border_strong))
-                    .shadow(hud_shadow_for(pal.mode))
+                    .shadow(hud_shadow())
                     .child(
                         row()
                             .gap(px(10.))
@@ -1906,8 +1914,8 @@ impl Sharing {
                                 div()
                                     .size(px(36.))
                                     .rounded(px(10.))
-                                    .bg(brand_gradient(&pal))
-                                    .shadow(accent_shadow_for(pal.mode))
+                                    .bg(brand_gradient())
+                                    .shadow(accent_shadow())
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1916,7 +1924,7 @@ impl Sharing {
                             .child(
                                 col()
                                     .gap(px(2.))
-                                    .child(heading("登记本机为被控机", &pal))
+                                    .child(heading("登记本机为被控机", pal))
                                     .child(
                                         div()
                                             .text_size(px(11.5))
@@ -1992,7 +2000,7 @@ impl Sharing {
                 inbox,
                 status,
             } => self.render_enrolled_studio(
-                &pal,
+                pal,
                 has_rail,
                 header(Some(
                     div()
@@ -2034,7 +2042,7 @@ impl Sharing {
                 unattended,
                 inbox,
             } => self.render_enrolled_studio(
-                &pal,
+                pal,
                 has_rail,
                 header(Some(
                     div()
@@ -2079,7 +2087,7 @@ impl Sharing {
                 live_summary,
                 consent,
             } => self.render_enrolled_studio(
-                &pal,
+                pal,
                 has_rail,
                 header(Some(
                     row()
@@ -2170,7 +2178,7 @@ impl Sharing {
             .bg(rgb(pal.bg_surface_1))
             .border_1()
             .border_color(rgba(pal.border_subtle))
-            .shadow(card_shadow_for(pal.mode))
+            .shadow(card_shadow())
             .justify_between()
             .child(
                 col()
@@ -2192,7 +2200,7 @@ impl Sharing {
                                     .child(
                                         div()
                                             .text_size(px(11.))
-                                            .text_color(rgb(pal.text_muted_aa))
+                                            .text_color(rgb(pal.text_muted))
                                             .child("所属组织"),
                                     )
                                     .child(
@@ -2256,7 +2264,7 @@ impl Sharing {
                                 div()
                                     .font_family(FONT_MONO)
                                     .text_size(px(10.5))
-                                    .text_color(rgb(pal.text_muted_aa))
+                                    .text_color(rgb(pal.text_muted))
                                     .truncate()
                                     .child(inbox_label),
                             ),
@@ -2326,11 +2334,11 @@ impl Sharing {
                             .gap(px(6.))
                             .cursor_pointer()
                             .text_size(px(12.))
-                            .text_color(rgb(pal.text_muted_aa))
+                            .text_color(rgb(pal.text_muted))
                             .hover(move |s| {
                                 s.bg(rgb(unlink_hover_bg)).text_color(rgb(unlink_hover_fg))
                             })
-                            .child(icon("icon/trash.svg", 13., pal.text_muted_aa))
+                            .child(icon("icon/trash.svg", 13., pal.text_muted))
                             .child("解除配对")
                             .on_click(cx.listener(|s, _, w, cx| {
                                 s.remove_pairing(w, cx);
@@ -2479,7 +2487,7 @@ impl Sharing {
                     div()
                         .font_family(FONT_MONO)
                         .text_size(px(11.))
-                        .text_color(rgb(pal.text_muted_aa))
+                        .text_color(rgb(pal.text_muted))
                         .child(format!("{mbps} Mbps")),
                 )
         } else {
@@ -2552,7 +2560,7 @@ impl Sharing {
             .bg(rgb(pal.bg_surface_1))
             .border_1()
             .border_color(rgba(pal.border_subtle))
-            .shadow(card_shadow_for(pal.mode))
+            .shadow(card_shadow())
             .justify_between()
             .child(
                 col()
@@ -2575,7 +2583,7 @@ impl Sharing {
                                         div()
                                             .font_family(FONT_MONO)
                                             .text_size(px(11.))
-                                            .text_color(rgb(pal.text_muted_aa))
+                                            .text_color(rgb(pal.text_muted))
                                             .child(if active {
                                                 "共享中锁定"
                                             } else {

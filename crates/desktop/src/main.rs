@@ -22,6 +22,7 @@ impl AssetSource for Assets {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         let bytes: &[u8] = match path {
+            "logo.png" => include_bytes!("../../../web/logo.png"),
             "logo.svg" => include_bytes!("../../../web/logo.svg"),
             "desks.svg" => include_bytes!("../../../web/desks.svg"),
             _ => return Ok(None),
@@ -57,51 +58,20 @@ pub(crate) fn heading(text: impl Into<SharedString>, pal: &Palette) -> Div {
         .child(text.into())
 }
 
-pub(crate) fn brand_emblem(size_px: f32, radius_px: f32, icon_px: f32, pal: &Palette) -> Div {
+pub(crate) fn brand_emblem(size_px: f32, radius_px: f32) -> Div {
     div()
         .size(px(size_px))
         .rounded(px(radius_px))
-        .bg(brand_gradient(pal))
-        .border_1()
-        .border_color(rgba(0xffffff29))
-        .shadow(accent_shadow_for(pal.mode))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .child(icon("icon/logo.svg", icon_px, pal.text_on_accent))
-}
-
-pub(crate) fn theme_toggle_button(
-    id: &'static str,
-    pal: &Palette,
-    size_px: f32,
-    cx: &Context<Desk>,
-) -> Stateful<Div> {
-    let hover_bg = pal.bg_surface_2_hover;
-    let hover_border = pal.accent_border;
-    let fg = pal.text_secondary;
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label("切换主题")
-        .size(px(size_px))
-        .rounded(px(8.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .bg(rgba(pal.bg_hud_glass))
-        .border_1()
-        .border_color(rgba(pal.border_strong))
-        .shadow(card_shadow_for(pal.mode))
-        .hover(move |s| s.bg(rgb(hover_bg)).border_color(rgba(hover_border)))
-        .child(icon(pal.mode.toggle_icon(), 14., fg))
-        .on_click(cx.listener(|_, _, _, cx| {
-            toggle_theme(cx);
-            cx.notify();
-        }))
+        .child(
+            img("logo.png")
+                .size(px(size_px))
+                .rounded(px(radius_px))
+                .object_fit(ObjectFit::Contain),
+        )
 }
 
 pub(crate) fn studio_button(
@@ -112,7 +82,7 @@ pub(crate) fn studio_button(
     cx: &Context<Desk>,
     action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
 ) -> Stateful<Div> {
-    let pal = palette(cx);
+    let pal = palette();
     let text_shared: SharedString = text.into();
     let base = div()
         .id(id)
@@ -131,11 +101,11 @@ pub(crate) fn studio_button(
 
     let styled = match kind {
         BtnKind::Primary => {
-            let hover_grad = brand_hover_gradient(&pal);
-            base.bg(brand_gradient(&pal))
+            let hover_grad = brand_hover_gradient();
+            base.bg(brand_gradient())
                 .border_1()
                 .border_color(rgba(0xffffff24))
-                .shadow(accent_shadow_for(pal.mode))
+                .shadow(accent_shadow())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(pal.text_on_accent))
                 .hover(move |s| s.bg(hover_grad))
@@ -230,8 +200,6 @@ pub(crate) struct Desk {
 
 impl Desk {
     fn new(w: &mut Window, cx: &mut Context<Self>, platform: std::rc::Rc<dyn Platform>) -> Self {
-        cx.observe_global::<ThemeState>(|_, cx| cx.notify())
-            .detach();
         let endpoint =
             std::env::var("RAYDESK_SERVER").unwrap_or_else(|_| "http://127.0.0.1:9120".into());
         let user = Field::new_styled(
@@ -418,7 +386,7 @@ impl Desk {
                 remote.core.toggle_menu();
                 w.prevent_default();
                 cx.notify();
-            } else if k.key == "escape" && remote.dismiss_overlay() {
+            } else if k.key == "escape" && remote.dismiss_step() {
                 cx.notify();
             } else if remote.local_paste(k) {
                 if !e.is_held {
@@ -521,7 +489,7 @@ impl Desk {
     }
 
     fn login(&self, cx: &Context<Self>) -> Div {
-        let pal = palette(cx);
+        let pal = palette();
         let sign = self.hub.is_registering();
         let busy = self.hub.is_busy();
         let status = self.hub.status();
@@ -531,77 +499,69 @@ impl Desk {
         let hover_border = pal.accent_border;
         let hover_link = pal.text_primary;
 
-        let backdrop = match pal.mode {
-            ThemeMode::Dark => linear_gradient(
-                165.,
-                linear_color_stop(rgb(0x131a2f), 0.),
-                linear_color_stop(rgb(0x090c14), 1.),
-            ),
-            ThemeMode::Light => rgb(pal.bg_app).into(),
-        };
+        let backdrop = linear_gradient(
+            165.,
+            linear_color_stop(rgb(0x313b54), 0.),
+            linear_color_stop(rgb(0x262e42), 1.),
+        );
 
-        let corner = row()
+        let corner = div()
+            .id("host")
+            .role(Role::Button)
+            .aria_label(if sharing_live {
+                "共享中"
+            } else {
+                "本机共享"
+            })
             .absolute()
             .top(px(14.))
             .right(px(16.))
-            .gap(px(8.))
+            .w(px(92.))
+            .h(px(30.))
+            .px(px(10.))
+            .rounded(px(8.))
+            .bg(rgba(pal.bg_hud_glass))
+            .border_1()
+            .border_color(rgba(pal.border_strong))
+            .shadow(card_shadow())
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(hover_glass)).border_color(rgba(hover_border)))
+            .when(sharing_live, |el| {
+                el.child(
+                    div()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(pal.status_online_fg)),
+                )
+            })
+            .child(icon(
+                "icon/cast.svg",
+                13.,
+                if sharing_live {
+                    pal.status_online_fg
+                } else {
+                    pal.text_secondary
+                },
+            ))
             .child(
                 div()
-                    .id("host")
-                    .role(Role::Button)
-                    .aria_label(if sharing_live {
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(pal.text_primary))
+                    .child(if sharing_live {
                         "共享中"
                     } else {
                         "本机共享"
-                    })
-                    .w(px(92.))
-                    .h(px(30.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .bg(rgba(pal.bg_hud_glass))
-                    .border_1()
-                    .border_color(rgba(pal.border_strong))
-                    .shadow(card_shadow_for(pal.mode))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(hover_glass)).border_color(rgba(hover_border)))
-                    .when(sharing_live, |el| {
-                        el.child(
-                            div()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(rgb(pal.status_online_fg)),
-                        )
-                    })
-                    .child(icon(
-                        "icon/cast.svg",
-                        13.,
-                        if sharing_live {
-                            pal.status_online_fg
-                        } else {
-                            pal.text_secondary
-                        },
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.text_primary))
-                            .child(if sharing_live {
-                                "共享中"
-                            } else {
-                                "本机共享"
-                            }),
-                    )
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.open_sharing(w, cx);
-                        cx.notify();
-                    })),
+                    }),
             )
-            .child(theme_toggle_button("auth-theme", &pal, 30., cx));
+            .on_click(cx.listener(|s, _, w, cx| {
+                s.open_sharing(w, cx);
+                cx.notify();
+            }));
 
         let server_footer = if self.server_expanded {
             col()
@@ -613,7 +573,7 @@ impl Desk {
                         .child(
                             div()
                                 .text_size(px(11.))
-                                .text_color(rgb(pal.text_muted_aa))
+                                .text_color(rgb(pal.text_muted))
                                 .child("服务器地址"),
                         )
                         .child(
@@ -660,10 +620,10 @@ impl Desk {
                         div()
                             .font_family(FONT_MONO)
                             .text_size(px(11.))
-                            .text_color(rgb(pal.text_muted_aa))
+                            .text_color(rgb(pal.text_muted))
                             .child(format!("服务器 · {server_label}")),
                     )
-                    .child(icon("icon/edit.svg", 10.5, pal.text_muted_aa)),
+                    .child(icon("icon/edit.svg", 10.5, pal.text_muted)),
             )
         };
 
@@ -675,13 +635,13 @@ impl Desk {
             .bg(rgb(pal.bg_surface_1))
             .border_1()
             .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow_for(pal.mode))
+            .shadow(hud_shadow())
             .child(
                 col()
                     .items_center()
                     .gap(px(6.))
                     .pb(px(2.))
-                    .child(brand_emblem(40., 11., 20., &pal))
+                    .child(brand_emblem(44., 11.))
                     .child(
                         div()
                             .pt(px(2.))
@@ -789,7 +749,7 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = palette(cx);
+        let pal = palette();
         let in_hub = self.remote.is_none() && !self.view_sharing && self.hub.is_authenticated();
         let body = if let Some(remote) = &mut self.remote {
             remote.render(w, cx, &mut self.surface)
@@ -803,7 +763,7 @@ impl Render for Desk {
                     .size_full()
                     .gap(px(0.))
                     .bg(rgb(pal.bg_app))
-                    .child(self.render_rail(RailSection::Sharing, &p, &pal, cx))
+                    .child(self.render_rail(RailSection::Sharing, &p, pal, cx))
                     .child(div().flex_1().min_w_0().h_full().child(sharing_content))
             } else {
                 sharing_content
@@ -884,7 +844,6 @@ fn main() {
     Application::with_platform(platform.clone())
         .with_assets(Assets)
         .run(move |cx| {
-            cx.set_global(ThemeState(ThemeMode::from_env()));
             let bounds = Bounds::centered(None, size(px(LAUNCHER_WIDTH), px(LAUNCHER_HEIGHT)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

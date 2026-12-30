@@ -1,8 +1,7 @@
-"""Verify Parsec Obsidian Studio GPUI dark/light surfaces, zero-copy FAB overlays, and Wayland LayerShell floating windows."""
+"""Verify Raydesk Twilight Slate GPUI surfaces, bespoke logo, free-drag FAB, compact Parsec menu & on-demand popovers."""
 from contextlib import contextmanager
 from pathlib import Path
 import os
-import subprocess as sp
 import sys
 import tempfile
 import time
@@ -15,10 +14,10 @@ from gpui_driver import (
     LAUNCHER_SIZE,
     auth_surface_probe_point,
     centered_origin,
+    compute_overlay_layout,
     consent_surface_probe_point,
     hub_surface_probe_point,
-    is_cloud_slate_light,
-    is_obsidian_dark,
+    is_twilight_slate,
 )
 from harness import (
     ART,
@@ -34,22 +33,22 @@ from harness import (
     x11_display,
 )
 
-LIVE_DIR = Path(os.environ.get("RAYDESK_SHOT_DIR", str(ART / "gpui-v2")))
+LIVE_DIR = Path(os.environ.get("RAYDESK_SHOT_DIR", str(ART / "gpui-twilight")))
 SWAY_SCREEN_SIZE = (1280, 800)
 
 
 def make_remote_wallpaper(width=780, height=520):
-    """Render a realistic dark workstation desktop on :91 for live session capture."""
-    img = Image.new("RGB", (width, height), (12, 16, 28))
+    """Render a realistic workstation desktop on :91 for live session capture."""
+    img = Image.new("RGB", (width, height), (20, 27, 42))
     draw = ImageDraw.Draw(img)
     for gx in range(0, width, 36):
-        draw.line([(gx, 0), (gx, height)], fill=(19, 25, 42), width=1)
+        draw.line([(gx, 0), (gx, height)], fill=(28, 37, 56), width=1)
     for gy in range(0, height, 36):
-        draw.line([(0, gy), (width, gy)], fill=(19, 25, 42), width=1)
+        draw.line([(0, gy), (width, gy)], fill=(28, 37, 56), width=1)
     draw.rounded_rectangle(
-        (36, 44, 520, 470), radius=10, fill=(10, 14, 24), outline=(48, 62, 86), width=2
+        (36, 44, 520, 470), radius=10, fill=(16, 22, 35), outline=(62, 78, 108), width=2
     )
-    draw.rectangle((38, 46, 518, 74), fill=(19, 27, 42))
+    draw.rectangle((38, 46, 518, 74), fill=(26, 35, 54))
     draw.ellipse((52, 55, 60, 63), fill=(239, 68, 68))
     draw.ellipse((68, 55, 76, 63), fill=(245, 158, 11))
     draw.ellipse((84, 55, 92, 63), fill=(34, 197, 94))
@@ -62,78 +61,78 @@ def make_remote_wallpaper(width=780, height=520):
     draw.text(
         (108, 54),
         "studio-workstation: ~/raydesk/crates/desktop",
-        fill=(203, 213, 225),
+        fill=(210, 220, 236),
         font=small,
     )
     lines = [
-        ("$ cargo test --workspace --locked", (56, 189, 248)),
-        ("   Compiling raydesk-client v0.1.0", (148, 163, 184)),
-        ("    Finished `test` profile in 0.38s", (34, 197, 94)),
+        ("$ cargo test --workspace --locked", (96, 185, 252)),
+        ("   Compiling raydesk-client v0.1.0", (166, 182, 206)),
+        ("    Finished `test` profile in 0.38s", (94, 234, 212)),
         ("", (148, 163, 184)),
-        ("fn decode_zero_copy(frame: &Captured) -> Result<()> {", (192, 132, 252)),
-        ("    let target = pool.acquire_writable()?;", (248, 250, 252)),
-        ("    decoder.decode_into(frame, target)?;", (248, 250, 252)),
-        ("    Ok(())", (52, 211, 153)),
-        ("}", (192, 132, 252)),
+        ("fn decode_zero_copy(frame: &Captured) -> Result<()> {", (192, 148, 252)),
+        ("    let target = pool.acquire_writable()?;", (244, 247, 252)),
+        ("    decoder.decode_into(frame, target)?;", (244, 247, 252)),
+        ("    Ok(())", (94, 234, 212)),
+        ("}", (192, 148, 252)),
         ("", (148, 163, 184)),
-        ("P50 input-to-photon: 4.82 ms @ 120 Hz", (250, 204, 21)),
+        ("P50 input-to-photon: 4.82 ms @ 120 Hz", (252, 211, 77)),
     ]
     y = 92
     for text, color in lines:
         draw.text((56, y), text, fill=color, font=font)
         y += 24
     draw.rounded_rectangle(
-        (544, 44, 744, 260), radius=10, fill=(13, 19, 32), outline=(45, 60, 86), width=2
+        (544, 44, 744, 260), radius=10, fill=(22, 30, 48), outline=(58, 74, 104), width=2
     )
-    draw.text((560, 62), "MEDIA PIPELINE", fill=(148, 163, 184), font=small)
-    draw.text((560, 90), "H.264 4:2:0", fill=(248, 250, 252), font=font)
-    draw.text((560, 116), "780 x 520  60 FPS", fill=(34, 197, 94), font=small)
-    draw.rounded_rectangle((560, 150, 726, 164), radius=4, fill=(30, 41, 59))
-    draw.rounded_rectangle((560, 150, 684, 164), radius=4, fill=(67, 97, 238))
-    draw.text((560, 184), "Frame Budget: 1.2 ms", fill=(148, 163, 184), font=small)
+    draw.text((560, 62), "MEDIA PIPELINE", fill=(166, 182, 206), font=small)
+    draw.text((560, 90), "H.264 4:2:0", fill=(244, 247, 252), font=font)
+    draw.text((560, 116), "780 x 520  60 FPS", fill=(94, 234, 212), font=small)
+    draw.rounded_rectangle((560, 150, 726, 164), radius=4, fill=(39, 51, 76))
+    draw.rounded_rectangle((560, 150, 684, 164), radius=4, fill=(65, 108, 227))
+    draw.text((560, 184), "Frame Budget: 1.2 ms", fill=(166, 182, 206), font=small)
     return img
 
 
 def make_controller_backdrop(path, width=1280, height=800):
-    """Create a deep studio desktop wallpaper that frames both dark and light launcher windows."""
+    """Create a calm architectural desktop wallpaper behind the Twilight Slate launcher."""
     img = Image.new("RGB", (width, height))
     draw = ImageDraw.Draw(img)
     for y in range(height):
         t = y / max(1, height - 1)
-        r = int(26 * (1 - t) + 14 * t)
-        g = int(34 * (1 - t) + 20 * t)
-        b = int(52 * (1 - t) + 32 * t)
+        r = int(31 * (1 - t) + 19 * t)
+        g = int(39 * (1 - t) + 25 * t)
+        b = int(58 * (1 - t) + 40 * t)
         draw.line([(0, y), (width, y)], fill=(r, g, b))
     for gx in range(0, width, 64):
-        draw.line([(gx, 0), (gx, height)], fill=(30, 40, 60), width=1)
-    draw.rectangle((0, 0, width, 24), fill=(11, 15, 24))
+        draw.line([(gx, 0), (gx, height)], fill=(38, 48, 70), width=1)
+    draw.rectangle((0, 0, width, 24), fill=(24, 30, 44))
     try:
         small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 11)
     except Exception:
         small = ImageFont.load_default()
-    draw.text((16, 5), "Workstation Desktop  ·  1280×800", fill=(160, 174, 198), font=small)
-    draw.text((width - 132, 5), "Wayland  ·  120Hz", fill=(125, 137, 161), font=small)
+    draw.text((16, 5), "Workstation Desktop  ·  1280×800", fill=(178, 193, 216), font=small)
+    draw.text((width - 132, 5), "Wayland  ·  120Hz", fill=(154, 170, 198), font=small)
     img.save(path)
 
 
 def make_host_desktop_backdrop(path, width=1280, height=800):
     """Create a host developer desktop backdrop for floating sharing and consent overlays."""
-    img = Image.new("RGB", (width, height), (18, 24, 38))
+    img = Image.new("RGB", (width, height), (24, 31, 46))
     draw = ImageDraw.Draw(img)
     for y in range(height):
         t = y / max(1, height - 1)
         draw.line(
             [(0, y), (width, y)],
             fill=(
-                int(24 * (1 - t) + 12 * t),
-                int(32 * (1 - t) + 17 * t),
-                int(48 * (1 - t) + 28 * t),
+                int(30 * (1 - t) + 18 * t),
+                int(38 * (1 - t) + 24 * t),
+                int(56 * (1 - t) + 38 * t),
             ),
         )
     draw.rounded_rectangle(
-        (44, 52, 820, 736), radius=12, fill=(11, 16, 26), outline=(44, 56, 78), width=2
+        (44, 52, 820, 736), radius=12, fill=(19, 25, 39), outline=(56, 70, 96), width=2
     )
-    draw.rectangle((46, 54, 818, 86), fill=(18, 25, 39))
+    draw.rectangle((46, 54, 818, 86), fill=(28, 36, 54))
     draw.ellipse((64, 65, 73, 74), fill=(239, 68, 68))
     draw.ellipse((80, 65, 89, 74), fill=(245, 158, 11))
     draw.ellipse((96, 65, 105, 74), fill=(34, 197, 94))
@@ -144,20 +143,20 @@ def make_host_desktop_backdrop(path, width=1280, height=800):
         font = ImageFont.load_default()
         small = font
     draw.text(
-        (124, 64), "local-workstation — nvim src/pipeline.rs", fill=(203, 213, 225), font=small
+        (124, 64), "local-workstation — nvim src/pipeline.rs", fill=(210, 220, 236), font=small
     )
     code_lines = [
-        ("pub struct FramePipeline {", (192, 132, 252)),
+        ("pub struct FramePipeline {", (192, 148, 252)),
         ("    encoder: HardwareEncoder,", (226, 232, 240)),
         ("    pacing: VideoBudget,", (226, 232, 240)),
         ("    target_fps: u32,", (226, 232, 240)),
-        ("}", (192, 132, 252)),
+        ("}", (192, 148, 252)),
         ("", (148, 163, 184)),
-        ("impl FramePipeline {", (192, 132, 252)),
-        ("    pub fn dispatch_next(&mut self, ts: Instant) -> Sample {", (56, 189, 248)),
+        ("impl FramePipeline {", (192, 148, 252)),
+        ("    pub fn dispatch_next(&mut self, ts: Instant) -> Sample {", (96, 185, 252)),
         ("        self.encoder.submit_low_latency(ts)", (226, 232, 240)),
-        ("    }", (56, 189, 248)),
-        ("}", (192, 132, 252)),
+        ("    }", (96, 185, 252)),
+        ("}", (192, 148, 252)),
     ]
     cy = 114
     for text, color in code_lines:
@@ -203,11 +202,16 @@ while True:
 
 
 def web_upload_file(page, file_payload):
-    files_btn = page.get_by_role("button", name="文件", exact=True)
-    if files_btn.count() and files_btn.first.is_visible():
-        files_btn.first.click()
+    menu_btn = page.get_by_role("button", name="会话菜单", exact=True)
+    if menu_btn.count() and menu_btn.first.is_visible():
+        menu_btn.first.click()
+        files_row = page.locator("#menu-files")
+        if files_row.count() and files_row.first.is_visible():
+            files_row.first.click()
     else:
-        page.get_by_role("button", name="会话菜单", exact=True).click()
+        files_btn = page.get_by_role("button", name="文件", exact=True)
+        if files_btn.count() and files_btn.first.is_visible():
+            files_btn.first.click()
     page.get_by_label("发送文件", exact=True).set_input_files(file_payload)
 
 
@@ -304,48 +308,25 @@ def main():
                             assert app.poll() is None
                             ctrl.xdo("type", "alice")
                             time.sleep(0.25)
-                            ctrl.capture(LIVE_DIR / "01-gpui-auth.png")
+                            ctrl.capture(LIVE_DIR / "01-gpui-auth-twilight.png")
                             bg_px = ctrl.window_pixel(*auth_surface_probe_point())
-                            assert is_obsidian_dark(
+                            assert is_twilight_slate(
                                 bg_px
-                            ), f"Expected Obsidian Studio dark auth surface, got {bg_px}"
+                            ), f"Expected Twilight Slate auth surface, got {bg_px}"
 
                             ctrl.xdo("key", "Tab")
                             ctrl.xdo("type", DEFAULT_PASSWORD)
                             ctrl.xdo("key", "Return")
                             time.sleep(1.1)
 
-                            ctrl.capture(LIVE_DIR / "02-gpui-hub-dark.png")
-                            hub_dark = ctrl.window_pixel(*hub_surface_probe_point())
-                            assert is_obsidian_dark(
-                                hub_dark
-                            ), f"Expected Obsidian Studio dark hub surface, got {hub_dark}"
-
-                            ctrl.switch_rail_tab("theme", pause=0.4)
-                            ctrl.capture(LIVE_DIR / "03-gpui-hub-light.png")
-                            light_px = ctrl.window_pixel(*hub_surface_probe_point())
-                            assert is_cloud_slate_light(
-                                light_px
-                            ), f"Expected Cloud Slate light hub surface after toggle, got {light_px}"
-                            ctrl.switch_rail_tab("theme", pause=0.35)
-                            restored_px = ctrl.window_pixel(*hub_surface_probe_point())
-                            assert is_obsidian_dark(
-                                restored_px
-                            ), f"Expected Obsidian dark hub restore, got {restored_px}"
-
-                            ctrl.xdo("key", "ctrl+k")
-                            time.sleep(0.35)
-                            ctrl.capture(LIVE_DIR / "04-gpui-palette.png")
-                            ctrl.xdo("key", "Escape")
-                            time.sleep(0.3)
-
-                            ctrl.click_add_device(pause=0.6)
-                            ctrl.capture(LIVE_DIR / "05-gpui-pairing.png")
-                            ctrl.xdo("key", "Escape")
-                            time.sleep(0.3)
+                            ctrl.capture(LIVE_DIR / "02-gpui-hub-twilight.png")
+                            hub_px = ctrl.window_pixel(*hub_surface_probe_point())
+                            assert is_twilight_slate(
+                                hub_px
+                            ), f"Expected Twilight Slate hub surface, got {hub_px}"
 
                             ctrl.switch_rail_tab("org", pause=0.45)
-                            ctrl.capture(LIVE_DIR / "06-gpui-org.png")
+                            ctrl.capture(LIVE_DIR / "03-gpui-org-twilight.png")
 
                             ctrl.switch_rail_tab("devices", pause=0.35)
                             ctrl.connect_first_keyboard()
@@ -359,15 +340,45 @@ def main():
                                 4,
                             )
 
-                            # Clean zero-chrome session with Parsec Perf Bar toggled ON
-                            ctrl.toggle_perf_bar(pause=0.45)
-                            ctrl.capture(LIVE_DIR / "07-gpui-session-clean-perf.png")
+                            # Free-form arbitrary drag of floating logo to (520, 56), verify zero-copy resumes.
+                            dragged = ctrl.drag_session_fab(520, 56, pause=0.35)
+                            assert dragged == (520, 56), dragged
+                            wait_for(
+                                lambda: Path(f"/proc/{app.pid}/maps")
+                                .read_text()
+                                .count("/memfd:raydesk-video")
+                                == 3,
+                                4,
+                            )
 
-                            # Open 34x34 FAB Popover Menu + expand hug-content inline Inbox
-                            ctrl.open_session_inbox(pause=0.6)
-                            ctrl.capture(LIVE_DIR / "08-gpui-session-menu-inbox.png")
+                            # Toggle top perf bar ON and open ONLY the compact 188px Parsec popup menu.
+                            ctrl.toggle_perf_bar(pause=0.35)
+                            ctrl.toggle_session_menu(pause=0.45)
+                            ctrl.capture(LIVE_DIR / "06-gpui-session-menu-only.png")
+                            assert ctrl.menu_overlay_is_visible(), "Expected Twilight Slate compact menu"
+                            layout = compute_overlay_layout(dragged, LAUNCHER_SIZE, "files")
+                            px, py = layout["popover"]
+                            # Verify no big inbox/keys panel is open before explicitly clicking a submenu.
+                            before_pop = ctrl.window_pixel(px + 120, py + 70)
+                            assert not is_twilight_slate(
+                                before_pop
+                            ), f"Popover area should show remote video before click, got {before_pop}"
 
-                            # Dismiss menu + perf bar -> verify zero-copy 3 video memfds restore
+                            # Explicitly click "文件与收件箱 ▸": on-demand popover opens to the left of menu!
+                            ctrl.click_session_menu("files", pause=0.6)
+                            ctrl.capture(LIVE_DIR / "07-gpui-session-inbox-popover.png")
+                            after_pop = ctrl.window_pixel(px + 120, py + 20)
+                            assert is_twilight_slate(
+                                after_pop
+                            ), f"Expected Twilight Slate files popover after click, got {after_pop}"
+
+                            # Stepped Esc: 1st Esc closes popover ONLY (menu stays open); 2nd Esc closes menu.
+                            ctrl.close_session_popover(pause=0.3)
+                            assert ctrl.menu_overlay_is_visible(), "1st Esc should keep compact menu open"
+                            cleared_pop = ctrl.window_pixel(px + 120, py + 20)
+                            assert not is_twilight_slate(
+                                cleared_pop
+                            ), f"1st Esc should close files popover, got {cleared_pop}"
                             ctrl.close_session_menu(pause=0.25)
                             ctrl.toggle_perf_bar(pause=0.35)
                             wait_for(
@@ -421,7 +432,7 @@ def main():
 
                             hdrv.select_sharing_fps(120, pause=0.3, has_rail=True)
                             hdrv.toggle_unattended(pause=0.35, has_rail=True)
-                            hdrv.capture(LIVE_DIR / "09-gpui-sharing-standby.png")
+                            hdrv.capture(LIVE_DIR / "04-gpui-sharing-standby.png")
 
                             hdrv.toggle_unattended(pause=0.25, has_rail=True)
                             hdrv.start_host_sharing(via_click=True, pause=0.6, has_rail=True)
@@ -441,37 +452,24 @@ def main():
                             target_connect.click()
                             time.sleep(0.35)
 
-                            # Verify initial anti-focus-steal Enter cooldown
+                            # Verify initial anti-focus-steal Enter cooldown.
                             hdrv.xdo("key", "Return")
                             time.sleep(0.2)
                             assert (
                                 alice_page.locator("video").evaluate("v => v.videoWidth") == 0
                             ), "Enter during initial cooldown must be ignored"
 
-                            # Capture main live console + floating top-right pill + bottom-right consent card together!
+                            # Capture main live console + top-right pill + bottom-right consent card together.
                             shot_live = hdrv.capture(
-                                LIVE_DIR / "10-gpui-live-pill-consent.png"
+                                LIVE_DIR / "05-gpui-live-pill-consent.png"
                             )
                             consent_probe = consent_surface_probe_point(
                                 screen_width=screen_w, screen_height=screen_h
                             )
-                            c_dark = shot_live.getpixel(consent_probe)[:3]
-                            assert is_obsidian_dark(
-                                c_dark
-                            ), f"Expected Obsidian dark consent card, got {c_dark}"
-
-                            # Toggle light theme on main window via left rail and verify floating consent card live-syncs
-                            hdrv.switch_rail_tab("theme", pause=0.4)
-                            shot_light = hdrv.capture(
-                                LIVE_DIR / "11-gpui-light-pill-consent.png"
-                            )
-                            c_light = shot_light.getpixel(consent_probe)[:3]
-                            assert is_cloud_slate_light(
-                                c_light
-                            ), f"Expected live-synced Cloud Slate light consent card, got {c_light}"
-
-                            # Toggle back to Obsidian dark
-                            hdrv.switch_rail_tab("theme", pause=0.3)
+                            c_px = shot_live.getpixel(consent_probe)[:3]
+                            assert is_twilight_slate(
+                                c_px
+                            ), f"Expected Twilight Slate consent card, got {c_px}"
 
                             hdrv.approve_consent(
                                 screen_width=screen_w, screen_height=screen_h
@@ -494,13 +492,13 @@ def main():
                             )
                             time.sleep(0.4)
 
-                            hdrv.capture(LIVE_DIR / "12-gpui-pill-file-toast.png")
-
                             hdrv.stop_sharing_pill(screen_width=screen_w)
                             expect(alice_page.locator("#session")).to_be_hidden(timeout=5000)
 
                     browser.close()
-                    print("Parsec Obsidian Studio GPUI surfaces and all 12 live Wayland screenshots succeeded.")
+                    print(
+                        "Raydesk Twilight Slate GPUI surfaces, free-drag FAB, compact Parsec menu & all 7 live Wayland screenshots succeeded."
+                    )
                 finally:
                     host_busy_cm.__exit__(None, None, None)
                     host_idle_cm.__exit__(None, None, None)

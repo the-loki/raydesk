@@ -13,37 +13,58 @@ import harness
 
 
 class GpuiGeometryTests(unittest.TestCase):
-    def test_zero_bar_session_fab_and_popover_menu_geometry(self):
+    def test_zero_bar_session_fab_free_drag_and_compact_parsec_menu_geometry(self):
         self.assertEqual(gd.LAUNCHER_SIZE, (780, 520))
         self.assertEqual(gd.RAIL_WIDTH, 54)
         self.assertEqual(gd.SESSION_BAR_HEIGHT, 0)
-        self.assertEqual(gd.FAB_SIZE, 34)
-        self.assertEqual(gd.MENU_WIDTH, 256)
-        self.assertEqual(gd.DISCONNECT_ANCHOR_RGB, (225, 29, 72))
+        self.assertEqual(gd.FAB_SIZE, 36)
+        self.assertEqual(gd.FAB_DEFAULT_ORIGIN, 12)
+        self.assertEqual(gd.EDGE_MARGIN, 8)
+        self.assertEqual(gd.MENU_WIDTH, 188)
+        self.assertEqual(gd.MENU_HEIGHT, 250)
 
-        self.assertEqual(gd.session_fab_point("top-left", 780, 520), (29, 29))
-        self.assertEqual(gd.session_fab_point("top-right", 780, 520), (751, 29))
-        self.assertEqual(gd.session_fab_point("bottom-left", 780, 520), (29, 491))
-        self.assertEqual(gd.session_fab_point("bottom-right", 780, 520), (751, 491))
-        self.assertEqual(gd.session_fab_point("top-center", 780, 520), (390, 29))
+        # Default (12, 12) and arbitrary clamped positions.
+        self.assertEqual(gd.clamp_fab_pos(12, 12, 780, 520), (12, 12))
+        self.assertEqual(gd.clamp_fab_pos(-50, 0, 780, 520), (8, 8))
+        self.assertEqual(gd.clamp_fab_pos(999, 999, 780, 520), (736, 476))
+        self.assertEqual(gd.session_fab_point((12, 12), 780, 520), (30, 30))
+        self.assertEqual(gd.session_fab_point((420, 260), 780, 520), (438, 278))
 
-        self.assertEqual(gd.session_menu_point("perf"), (140, 113))
-        self.assertEqual(gd.session_menu_point("push"), (80, 241))
-        self.assertEqual(gd.session_menu_point("pull"), (200, 241))
-        self.assertEqual(gd.session_menu_point("files"), (200, 291))
-        self.assertEqual(gd.session_menu_point("fullscreen"), (80, 324))
-        self.assertEqual(gd.session_menu_point("disconnect"), (140, 354))
-        self.assertEqual(gd.inbox_download_point(0), (235, 325))
-        self.assertEqual(gd.inbox_download_point(1), (235, 352))
+        # Default top-left (12, 12): menu at (12, 56), popover to right at (208, 56).
+        layout = gd.compute_overlay_layout((12, 12), (780, 520), "files")
+        self.assertEqual(layout["fab"], (12, 12))
+        self.assertEqual(layout["menu"], (12, 56))
+        self.assertEqual(layout["popover"], (208, 56))
+
+        # Dragged to bottom-right (736, 476): menu flips left & above; popover flips left of menu.
+        br = gd.compute_overlay_layout((736, 476), (780, 520), "files")
+        self.assertEqual(br["fab"], (736, 476))
+        self.assertEqual(br["menu"], (584, 218))
+        self.assertEqual(br["popover"], (320, 218))
+
+        self.assertEqual(gd.session_menu_point("perf"), (106, 117))
+        self.assertEqual(gd.session_menu_point("keys"), (106, 149))
+        self.assertEqual(gd.session_menu_point("clipboard"), (106, 181))
+        self.assertEqual(gd.session_menu_point("files"), (106, 213))
+        self.assertEqual(gd.session_menu_point("fullscreen"), (106, 245))
+        self.assertEqual(gd.session_menu_point("disconnect"), (106, 284))
+
+        self.assertEqual(gd.session_popover_point("key-cad"), (266, 105))
+        self.assertEqual(gd.session_popover_point("key-win"), (369, 105))
+        self.assertEqual(gd.session_popover_point("push"), (269, 109))
+        self.assertEqual(gd.session_popover_point("pull"), (379, 109))
+        self.assertEqual(gd.inbox_download_point(0), (433, 116))
+        self.assertEqual(gd.inbox_download_point(1), (433, 145))
 
     def test_hub_rail_and_hero_card_grid_scale_across_window_widths(self):
-        self.assertEqual(gd.rail_tab_point("devices", 520), (27, 74))
-        self.assertEqual(gd.rail_tab_point("org", 520), (27, 118))
-        self.assertEqual(gd.rail_tab_point("sharing", 520), (27, 162))
-        self.assertEqual(gd.rail_tab_point("palette", 520), (27, 206))
-        self.assertEqual(gd.rail_tab_point("theme", 520), (27, 387))
+        self.assertEqual(gd.rail_tab_point("devices", 520), (27, 72))
+        self.assertEqual(gd.rail_tab_point("org", 520), (27, 116))
+        self.assertEqual(gd.rail_tab_point("sharing", 520), (27, 160))
+        self.assertEqual(gd.rail_tab_point("palette", 520), (27, 204))
         self.assertEqual(gd.rail_tab_point("password", 520), (27, 423))
         self.assertEqual(gd.rail_tab_point("logout", 520), (27, 493))
+        with self.assertRaises(ValueError):
+            gd.rail_tab_point("theme", 520)
 
         self.assertEqual(gd.add_device_point(780), (718, 24))
         self.assertEqual(gd.org_header_action_point("create", 780), (550, 24))
@@ -69,8 +90,8 @@ class GpuiGeometryTests(unittest.TestCase):
         self.assertEqual(gd.CONSENT_CARD_SIZE, (324, 186))
         self.assertEqual(gd.centered_origin(1280, 800), (250, 140))
 
-        self.assertEqual(gd.auth_host_sharing_point(780), (680, 29))
-        self.assertEqual(gd.sharing_theme_toggle_point(780), (749, 29))
+        self.assertEqual(gd.auth_host_sharing_point(780), (718, 29))
+        self.assertEqual(gd.sharing_back_point(780), (722, 26))
         self.assertEqual(gd.sharing_fps_point(30, 780), (408, 162))
         self.assertEqual(gd.sharing_fps_point(60, 780), (534, 162))
         self.assertEqual(gd.sharing_fps_point(120, 780), (660, 162))
@@ -115,28 +136,28 @@ class GpuiGeometryTests(unittest.TestCase):
         self.assertEqual(gd.direct_surface_bounds(800, 592, (800, 600)), (6, 0, 789, 592))
         self.assertEqual(gd.direct_surface_bounds(1600, 1200, (800, 600)), (0, 0, 1600, 1200))
 
-    def test_obsidian_dark_cloud_slate_light_and_scrim_probes(self):
-        self.assertTrue(gd.is_obsidian_dark((13, 16, 24)))
-        self.assertTrue(gd.is_obsidian_dark((16, 20, 31)))
-        self.assertFalse(gd.is_obsidian_dark((242, 244, 248)))
-        self.assertTrue(gd.is_cloud_slate_light((242, 244, 248)))
-        self.assertFalse(gd.is_cloud_slate_light((13, 16, 24)))
-        self.assertTrue(gd.is_hub_background((13, 16, 24)))
-        self.assertTrue(gd.is_hub_background((242, 244, 248)))
+    def test_twilight_slate_surface_accent_and_scrim_probes(self):
+        self.assertTrue(gd.is_twilight_slate((44, 52, 72)))
+        self.assertTrue(gd.is_twilight_slate((53, 63, 87)))
+        self.assertTrue(gd.is_twilight_slate((43, 52, 74)))
+        self.assertFalse(gd.is_twilight_slate((13, 16, 24)))
+        self.assertFalse(gd.is_twilight_slate((242, 244, 248)))
+        self.assertTrue(gd.is_hub_background((44, 52, 72)))
+        self.assertFalse(gd.is_hub_background((13, 16, 24)))
+        self.assertFalse(gd.is_hub_background((242, 244, 248)))
         self.assertFalse(gd.is_hub_background((229, 47, 47)))
-        self.assertTrue(gd.is_primary_accent((67, 97, 238)))
-        self.assertTrue(gd.is_primary_accent((89, 117, 255)))
+        self.assertTrue(gd.is_primary_accent((65, 108, 227)))
+        self.assertTrue(gd.is_primary_accent((56, 98, 214)))
+        self.assertTrue(gd.is_brand_blue((47, 143, 230)))
         self.assertFalse(gd.is_primary_accent((220, 220, 220)))
         self.assertTrue(gd.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(gd.is_dominant_channel((140, 140, 140), 1))
 
         self.assertEqual(gd.modal_scrim_probe_point(780, 520), (756, 496))
-        self.assertTrue(gd.is_modal_scrim_clear((13, 16, 24)))
-        self.assertFalse(gd.is_modal_scrim_clear((7, 9, 15)))
-        self.assertTrue(gd.is_modal_scrim_clear((242, 244, 248)))
-        self.assertFalse(gd.is_modal_scrim_clear((172, 176, 188)))
+        self.assertTrue(gd.is_modal_scrim_clear((44, 52, 72)))
+        self.assertFalse(gd.is_modal_scrim_clear((29, 36, 51)))
 
-    def test_semantic_driver_dispatches_window_and_wayland_actions(self):
+    def test_semantic_driver_dispatches_compact_menu_popovers_and_free_drag(self):
         calls = []
 
         def fake_xdo(*args):
@@ -157,12 +178,15 @@ class GpuiGeometryTests(unittest.TestCase):
         self.assertIn(("key", "Tab"), calls)
         self.assertIn(("type", "secret-pass"), calls)
         self.assertIn(("key", "Return"), calls)
-        self.assertIn(("mousemove", "--window", "99", 29, 29, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 200, 291, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 235, 325, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 80, 241, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 200, 241, "click", 1), calls)
-        self.assertIn(("mousemove", "--window", "99", 80, 324, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 30, 30, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 106, 213, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 433, 116, "click", 1), calls)
+        # Opening inbox opened a popover so close_session_menu sends stepped Esc twice.
+        self.assertEqual(calls.count(("key", "Escape")), 2)
+        self.assertIn(("mousemove", "--window", "99", 106, 181, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 269, 109, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 379, 109, "click", 1), calls)
+        self.assertIn(("mousemove", "--window", "99", 106, 245, "click", 1), calls)
 
         wl_calls = []
         wl = gd.GpuiDriver(
@@ -178,10 +202,10 @@ class GpuiGeometryTests(unittest.TestCase):
         wl.toggle_unattended(pause=0)
         wl.approve_consent(screen_width=1280, screen_height=800, pause=0)
 
-        self.assertIn(("mousemove", 277, 258, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 277, 256, "click", 1), wl_calls)
         self.assertIn(("mousemove", 968, 164, "click", 1), wl_calls)
         self.assertIn(("mousemove", 541, 336, "click", 1), wl_calls)
-        self.assertIn(("mousemove", 930, 169, "click", 1), wl_calls)
+        self.assertIn(("mousemove", 968, 169, "click", 1), wl_calls)
         self.assertIn(("mousemove", 910, 302, "click", 1), wl_calls)
         self.assertIn(("mousemove", 784, 402, "click", 1), wl_calls)
         self.assertIn(("mousemove", 1178, 754, "click", 1), wl_calls)

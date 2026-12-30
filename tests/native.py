@@ -208,6 +208,17 @@ def resize_video(drv, work):
                 "X11 direct decode 800x600" in (work / "viewer.log").read_text()
             ), "No direct decode to shared pixels"
         print("Clipboard completion and expose kept shared video active.")
+    # Free-form arbitrary FAB drag must not leak pointer clicks to the remote host
+    # and must keep X11 zero-copy video active with dynamically updated cutout.
+    drv.drag_session_fab(420, 140, pause=0.25)
+    assert drv.canvas_has_channel(0), "Dragging floating logo leaked click to remote host"
+    if os.getenv("EXPECT_XSHM"):
+        wait_for(direct, 4)
+    drv.drag_session_fab(12, 12, pause=0.25)
+    assert drv.canvas_has_channel(0), "Returning floating logo leaked click to remote host"
+    if os.getenv("EXPECT_XSHM"):
+        wait_for(direct, 4)
+    print("Free-form floating logo drag preserved zero-copy X11 cutout with zero click leak.")
     drv.resize_for_canvas(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
