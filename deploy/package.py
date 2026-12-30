@@ -27,7 +27,8 @@ def notices(target, path, portable=False, package=None):
         "--format-version","1","--filter-platform",target,*flags]))
     # A Linux test dependency can also be a Windows runtime dependency. Let
     # Cargo filter both the target and the dependency kind for each artifact.
-    selection = ["-p",package] if package else ["--workspace"]
+    crate = "raydesk-client" if package=="raydesk-host" else package
+    selection = ["-p",crate] if package else ["--workspace"]
     tree = sp.check_output(["cargo","tree","--locked","--offline","--target",target,
         "--edges","normal","--prefix","none","--format","{p}",*selection,*flags],text=True)
     included = {tuple(line.split()[:2]) for line in tree.splitlines() if line.strip()}
@@ -74,8 +75,7 @@ def deb(app, binary, suite, work):
     (root/"usr/bin").mkdir()
     program = root/"usr/bin"/app
     shutil.copy2(binary,program)
-    package = "raydesk-client" if app=="raydesk-host" else app
-    notices("x86_64-unknown-linux-gnu",doc/"copyright",package=package)
+    notices("x86_64-unknown-linux-gnu",doc/"copyright",package=app)
     shutil.copyfile(guide,doc/"README.md")
     dependencies = sp.check_output(["dpkg-shlibdeps","-O",program.relative_to(work)],
                                    cwd=work,text=True).strip().removeprefix("shlibs:Depends=")
@@ -171,9 +171,11 @@ with tempfile.TemporaryDirectory() as tmp:
         linux(Path(tmp),portable=True)
     elif sys.argv[1:] == ["services"]:
         services(Path(tmp))
+    elif len(sys.argv)==4 and sys.argv[1]=="notices" and sys.argv[2] in apps:
+        notices("x86_64-unknown-linux-gnu",Path(sys.argv[3]),package=sys.argv[2])
     elif sys.argv[1:] == ["version"]:
         print(version)
     elif not sys.argv[1:]:
         linux(Path(tmp))
     else:
-        sys.exit("usage: python deploy/package.py [portable|windows|services|version]")
+        sys.exit("usage: python deploy/package.py [portable|windows|services|version|notices APP FILE]")

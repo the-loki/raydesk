@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import pixel
+from browser_page import pixel
 from harness import ART, host, process, verify_assets, wait_for
 from organizations import button, code
 

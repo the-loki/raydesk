@@ -1,6 +1,6 @@
 # 验收范围
 
-运行测试的系统为容器内的 Linux。容器不挂载宿主桌面、剪贴板、用户配置或真实文件。Windows 可交叉构建，运行效果须待实机验证。
+运行测试的系统为容器内的 Linux。容器不挂载宿主桌面、剪贴板、用户配置或真实文件。Windows 程序交叉构建，发布流程在 GitHub 的 Windows 环境中检查能否启动，共享与控制的效果须待实机验证。
 
 | 公开接口 | 主要验证 | 边界 |
 | --- | --- | --- |
@@ -181,7 +181,7 @@ docker build ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} -t raydesk-win-b
 RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
 ```
 
-脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果和导入库，未运行 Windows 版 Raydesk。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 被控端支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。可选用 NVENC 编码，软件编解码使用 OpenH264。导入表检查确保启动程序无需安装 NVIDIA 驱动。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
+脚本在 Linux 容器内用 Wine 运行 Microsoft SDK 的 FXC 编译器，为 GPUI 生成 16 个 Direct3D 着色器。只检查着色器格式、交叉编译结果、导入库和重定位表，未运行 Windows 版 Raydesk。旧版 GNU ld 会把线程局部变量的偏移误标为地址，Windows 随机化加载地址时会改坏它们，程序一启动就崩溃。Wine 按固定地址加载程序，发现不了这个问题，因此脚本拒绝含 32 位地址重定位的程序。两个 x64 程序位于 `target/x86_64-pc-windows-gnu/release/`。Windows 被控端支持主显示器 DXGI 桌面复制，创建失败时回退到 GDI。可选用 NVENC 编码，软件编解码使用 OpenH264。导入表检查确保启动程序无需安装 NVIDIA 驱动。需在已登录用户的交互式桌面中运行。程序不尝试控制安全桌面或提升操作权限。
 
 ## OpenH264 构建
 
@@ -394,25 +394,23 @@ Linux 的两个客户端程序在启动线程前将 [glibc 的大块映射阈值
 
 ## 安装包与独立安装测试
 
-发布构建、打包和运行验证均在 Linux 容器中进行。先按上文构建开发镜像、GNOME 镜像和 Windows 工具链。Windows 构建结束后，使用 Linux 开发镜像中的 Python 整理和检查压缩包。
+构建、打包和 Linux 安装测试均在容器中进行。`deploy/packages.sh` 为一个系统准备固定摘要的构建镜像，编译后检查包的内容，产物写入 `dist/`。`tests/packages.sh` 在干净的 Debian 或 Arch Linux 容器中安装这些包，并实际控制一次桌面。
 
 ```sh
-./dev cargo build --locked --release --workspace --bins
-./dev python deploy/package.py
-./dev python tests/packages.py
-RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked --release --workspace --bins
-RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie python deploy/package.py
-RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie python tests/packages.py
-RAYDESK_IMAGE=raydesk-win-build ./dev deploy/windows-build.sh
-./dev python deploy/package.py windows
-./dev python tests/packages.py windows
+deploy/packages.sh 12
+deploy/packages.sh 13
+deploy/packages.sh arch
+deploy/packages.sh windows
 tests/packages.sh 12
 tests/packages.sh 13
+tests/packages.sh arch
 ```
 
-`dist/` 下的两个 Linux 压缩包分别对应 Debian 12、13 的动态库。每个版本同时生成桌面、命令行被控端和服务端三个可单独安装的 deb 包。安装命令行被控端会放置一个可选的 systemd 用户服务，默认不启用。Windows 压缩包包含桌面应用与命令行被控端。
+`dist/` 下的两个 Linux 压缩包分别对应 Debian 12、13 的动态库。每个系统同时生成桌面、命令行被控端和服务端三个可单独安装的包，Debian 为 deb，Arch Linux 为 `pkg.tar.zst`。安装命令行被控端会放置一个可选的 systemd 用户服务，默认不启用。Windows 压缩包包含桌面应用与命令行被控端。
 
-打包器从当前锁文件对应的目标依赖图提取组件名称、版本、上游地址和本地附带的授权文本。安装包测试解包后比对文件摘要和依赖。独立环境使用精简的 Debian 系镜像，安装 X11 测试依赖和本地产物，检查桌面文件与服务单元。运行时只挂载测试脚本和输出目录，调用 `/usr/bin` 中的程序。测试网络无公网出口，保留 ICE 需要的非回环接口。
+`.github/workflows/release.yml` 对每个拉取请求运行同样的步骤，并增加[安全审核](security-review.md#发布门禁)，以及在 Windows 上用 Microsoft Defender 扫描和启动程序的 `tests/windows.ps1`。推送 `v` 加版本号的标签后，全部任务通过才会发布。`deploy/release.py` 收集安装包，生成依赖清单、`SHA256SUMS` 和发布说明，由 `tests/release.py` 检查。
+
+打包器从当前锁文件对应的目标依赖图提取组件名称、版本、上游地址和本地附带的授权文本。安装包测试解包后比对文件摘要和依赖。独立环境使用精简的 Debian 或 Arch Linux 镜像，安装 X11 测试依赖和本地产物，检查桌面文件与服务单元。运行时只挂载测试脚本和输出目录，调用 `/usr/bin` 中的程序。测试网络无公网出口，保留 ICE 需要的非回环接口。
 
 ### 离线安装页和完整压缩包
 

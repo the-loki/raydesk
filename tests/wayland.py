@@ -5,7 +5,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, exchange_clipboard, open_session_menu, pixel
+from browser_page import enroll, exchange_clipboard, open_session_menu, pixel
 from harness import ART, host, network, process, server, wait_for
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

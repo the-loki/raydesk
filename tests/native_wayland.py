@@ -9,11 +9,11 @@ import sys
 import tempfile
 import time
 
-from gpui_driver import GpuiDriver, LAUNCHER_SIZE
+from gpui_driver import GpuiDriver
+from gpui_geometry import LAUNCHER_SIZE
 from harness import (
     ART,
     BIN,
-    DEFAULT_PASSWORD,
     host,
     network,
     process,
@@ -156,7 +156,12 @@ def exercise(app, drv, work):
     time.sleep(3)
     assert app.poll() is None
     drv.capture(ART / f"{prefix}-login.png")
-    drv.login_keyboard("alice", DEFAULT_PASSWORD, settle=1.2)
+    drv.login_keyboard()
+    if desktop == "sway":
+        wait_for(drv.is_signed_in, 15)
+        drv.wait_connect_ready()
+    else:
+        time.sleep(1.2)
     drv.capture(ART / f"{prefix}-home.png")
     drv.connect_first_keyboard()
     wait_for(lambda: drv.canvas_has_channel(2), 12)

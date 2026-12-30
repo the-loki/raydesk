@@ -24,8 +24,9 @@ with tempfile.TemporaryDirectory() as folder:
 
         drv = GpuiDriver()
         drv.wait_main_window(app, timeout=18)
-        time.sleep(1.5)
-        drv.login_keyboard("alice", DEFAULT_PASSWORD, settle=0.9)
+        wait_for(drv.is_signed_out, 15)
+        drv.login_keyboard()
+        wait_for(drv.is_signed_in, 15)
         drv.wait_modal_closed()
         drv.save_native_screenshot("home")
 

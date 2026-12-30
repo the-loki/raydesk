@@ -1,8 +1,8 @@
-FROM rust:1-bookworm AS compiler
+FROM rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS compiler
 ENV RAYDESK_NVENC_INCLUDE=/opt/raydesk/nvcodec
 COPY deploy/nvenc-header.sh /tmp/
 RUN sh /tmp/nvenc-header.sh
-FROM python:3.12-slim-trixie AS test
+FROM python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS test
 ARG TEST_UID=1000
 ARG DEBIAN_FRONTEND=noninteractive
 ARG MIRROR=deb.debian.org

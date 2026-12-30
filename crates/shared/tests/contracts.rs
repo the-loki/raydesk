@@ -1,6 +1,7 @@
 use raydesk_shared::{
     CreatedEntity, Credentials, Device, IssuedCode, Member, Named, Org, PairRequest,
     PasswordChange, Profile, RedeemCode, Role,
+    relay::{RelayFrame, RelayRole},
     signal::{IceCandidate, IceServer, SessionCapabilities, SignalMessage, TransportMode},
     validate_account_name, validate_label, validate_password,
 };
@@ -361,4 +362,77 @@ fn native_signaling_messages_and_transport_mode_round_trip_wire_json() {
         serde_json::from_value::<SignalMessage>(candidate_json).unwrap(),
         candidate
     );
+}
+
+#[test]
+fn relay_frames_keep_their_wire_layout_and_reject_anything_else() {
+    let session_id = [0x11; 16];
+    let id = [0x11u8; 16];
+    let cases: [(RelayFrame, Vec<u8>); 5] = [
+        (
+            RelayFrame::Register {
+                session_id,
+                role: RelayRole::Viewer,
+                token: [0x22; 32],
+            },
+            [&[0xD2, 0x01, 0, 49][..], &id, &[1], &[0x22; 32]].concat(),
+        ),
+        (
+            RelayFrame::RegAck {
+                session_id,
+                accepted: true,
+            },
+            [&[0xD2, 0x02, 0, 17][..], &id, &[0]].concat(),
+        ),
+        (
+            RelayFrame::RegAck {
+                session_id,
+                accepted: false,
+            },
+            [&[0xD2, 0x02, 0, 17][..], &id, &[1]].concat(),
+        ),
+        (
+            RelayFrame::Forward {
+                session_id,
+                role: RelayRole::Host,
+                datagram: b"sealed",
+            },
+            [&[0xD2, 0x03, 0, 23][..], &id, &[0], b"sealed"].concat(),
+        ),
+        (
+            RelayFrame::Keepalive {
+                session_id,
+                role: RelayRole::Host,
+            },
+            [&[0xD2, 0x04, 0, 17][..], &id, &[0]].concat(),
+        ),
+    ];
+    for (frame, wire) in &cases {
+        assert_eq!(&frame.encode(), wire);
+        assert_eq!(RelayFrame::decode(wire), Some(*frame));
+        let head = wire[..4].try_into().unwrap();
+        assert_eq!(RelayFrame::body_len(head), Some(wire.len() - 4));
+        assert_eq!(RelayFrame::decode(&wire[..wire.len() - 1]), None);
+        assert_eq!(RelayFrame::decode(&[&wire[..], &[0]].concat()), None);
+    }
+
+    let frame = |opcode, byte, payload: &[u8]| {
+        let len = (17 + payload.len()) as u16;
+        let [hi, lo] = len.to_be_bytes();
+        [&[0xD2, opcode, hi, lo][..], &id, &[byte], payload].concat()
+    };
+    assert!(RelayFrame::decode(&frame(3, 0, &[7; 1303])).is_some());
+    for bad in [
+        frame(3, 0, &[7; 1304]),
+        frame(3, 0, &[]),
+        frame(3, 2, &[7]),
+        frame(1, 0, &[7; 31]),
+        frame(4, 0, &[7]),
+        frame(5, 0, &[]),
+        vec![0xC1, 4, 0, 0],
+        vec![0xD2],
+        vec![],
+    ] {
+        assert_eq!(RelayFrame::decode(&bad), None, "{bad:?}");
+    }
 }

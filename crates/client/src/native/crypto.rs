@@ -3,6 +3,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag, aead::AeadInPlace};
 use hmac::{Hmac, Mac};
 use rand::{RngCore, rngs::OsRng};
+pub(crate) use raydesk_shared::relay::RelayRole as Role;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -12,34 +13,6 @@ pub(crate) const TAG_LEN: usize = 16;
 pub(crate) const MAX_PLAINTEXT: usize = 1174;
 pub(crate) const MAX_DATAGRAM: usize = HEADER_LEN + MAX_PLAINTEXT + TAG_LEN;
 const REPLAY_WINDOW: u64 = 512;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum Role {
-    Host = 0,
-    Viewer = 1,
-}
-
-impl Role {
-    pub fn as_byte(self) -> u8 {
-        self as u8
-    }
-
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::Host => Self::Viewer,
-            Self::Viewer => Self::Host,
-        }
-    }
-
-    pub fn from_byte(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Host),
-            1 => Some(Self::Viewer),
-            _ => None,
-        }
-    }
-}
 
 pub(crate) struct EphemeralKey {
     secret: StaticSecret,

@@ -9,13 +9,8 @@ import sys
 import tempfile
 import time
 
-from gpui_driver import (
-    GpuiDriver,
-    LAUNCHER_SIZE,
-    direct_surface_bounds,
-    launch_gpui,
-    xdo,
-)
+from gpui_driver import GpuiDriver, launch_gpui
+from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
 from harness import (
     check_drag,
     check_wheel,
@@ -160,7 +155,7 @@ def resize_video(drv, work):
                 return child
         return False
 
-    drv.resize_for_canvas(*HOST_SOURCE_SIZE)
+    drv.resize_window(*HOST_SOURCE_SIZE)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
     drv.click_canvas()
@@ -219,7 +214,7 @@ def resize_video(drv, work):
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 4)
     print("Free-form floating logo drag preserved zero-copy X11 cutout with zero click leak.")
-    drv.resize_for_canvas(800, 592)
+    drv.resize_window(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
     drv.click_canvas()
@@ -234,7 +229,7 @@ def resize_video(drv, work):
         wait_for(lambda: "X11 direct decode 789x592" in (work / "viewer.log").read_text(), 4)
     print("Downscaled video with odd pixel width preserved pointer alignment.")
     if os.getenv("EXPECT_XSHM"):
-        drv.resize_for_canvas(1600, 1200)
+        drv.resize_window(1600, 1200)
         wait_for(direct, 4)
         drv.click_canvas()
         wait_for(lambda: drv.canvas_has_channel(1))
@@ -309,16 +304,27 @@ def app(work, url, endpoint):
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
 
 
+@contextmanager
+def window_manager():
+    """Yield once openbox owns the root window: map requests sent during its startup are lost."""
+    with process("openbox", "--sm-disable"):
+        wait_for(
+            lambda: "window id" in sp.check_output(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], text=True)
+        )
+        yield
+
+
 def fullscreen(work, url):
     screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
-    with process("openbox", "--sm-disable"), launch_gpui(work, url) as drv:
+    with window_manager(), launch_gpui(work, url) as drv:
         wait_for(lambda: drv.canvas_has_channel(2), 15)
+
+        def wait_window_size(size):
+            wait_for(lambda: "%dx%d" % size in drv.xdo("getwindowgeometry", drv.wid), 4)
+
         drv.toggle_fullscreen()
         try:
-            wait_for(
-                lambda: f"{screen_w}x{screen_h}" in drv.xdo("getwindowgeometry", drv.wid),
-                4,
-            )
+            wait_window_size(FULLSCREEN_MONITOR_SIZE)
             drv.size = FULLSCREEN_MONITOR_SIZE
             wait_for(drv.fullscreen_top_is_video, 5)
             drv.click_canvas(fullscreen=True)
@@ -331,12 +337,13 @@ def fullscreen(work, url):
             wait_for(lambda: drv.menu_overlay_is_visible(fullscreen=True), 5)
             drv.save_native_screenshot("overlay")
             drv.click_session_menu("fullscreen", fullscreen=True)
-            wait_for(
-                lambda: f"{LAUNCHER_SIZE[0]}x{LAUNCHER_SIZE[1]}"
-                in drv.xdo("getwindowgeometry", drv.wid),
-                4,
-            )
+            wait_window_size(LAUNCHER_SIZE)
+            drv.size = LAUNCHER_SIZE
+            time.sleep(0.4)
+            drv.toggle_fullscreen()
+            wait_window_size(FULLSCREEN_MONITOR_SIZE)
             drv.disconnect_shortcut()
+            wait_window_size(LAUNCHER_SIZE)
         except Exception:
             drv.save_native_screenshot("fullscreen-error")
             raise

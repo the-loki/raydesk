@@ -26,22 +26,16 @@ export function deviceStatus(device) {
     }
 }
 
+// Same rule as the desktop app, so a machine carries the same letters everywhere.
 export function deviceMonogram(name) {
-    const clean = String(name || '').trim()
-    if (!clean) return 'RD'
-    const asciiParts = clean.match(/[A-Za-z0-9]+/g)
-    if (asciiParts && asciiParts.length >= 2) {
-        const first = asciiParts[0][0]
-        const last = asciiParts[asciiParts.length - 1]
-        if (/^\d+$/.test(last)) {
-            return (first + last.slice(-1)).toUpperCase()
-        }
-        return (first + asciiParts[1][0]).toUpperCase()
+    const text = String(name || '')
+    const [first, second] = (text.match(/[\p{Alphabetic}\p{N}]+/gu) || []).map(word => [...word])
+    let letters = [...text.replace(/\s/g, '')].slice(0, 2)
+    if (second) {
+        const latinThenOther = /[A-Za-z0-9]/.test(first[0]) && second[0] > '\x7f'
+        letters = latinThenOther && first.length > 1 ? first.slice(0, 2) : [first[0], second[0]]
     }
-    if (asciiParts && asciiParts.length === 1 && asciiParts[0].length >= 2) {
-        return asciiParts[0].slice(0, 2).toUpperCase()
-    }
-    return [...clean].slice(0, 2).join('').toUpperCase()
+    return letters.join('').toUpperCase() || 'RD'
 }
 
 export function deviceArtKey(device) {
@@ -88,7 +82,10 @@ export function createWorkbench({request} = {}) {
     let filterQuery = ''
     let selectedDeviceId = null
     let userSelectedDevice = false
-    let refreshNumber = 0
+    let refreshing = null
+    let nextRefresh = null
+    let wantedOrgId = null
+    let rendered = false
     let paletteOpen = false
     let paletteQuery = ''
     let paletteCursor = 0
@@ -291,7 +288,6 @@ export function createWorkbench({request} = {}) {
                 selectedDeviceId: null,
                 showEmptyFleet: false,
                 showFilterEmpty: false,
-                showListHeader: false,
                 palette: buildPalette(),
             }
         }
@@ -331,7 +327,6 @@ export function createWorkbench({request} = {}) {
                 selectedDeviceId: null,
                 showEmptyFleet: true,
                 showFilterEmpty: false,
-                showListHeader: false,
                 palette: buildPalette(),
             }
         }
@@ -384,13 +379,13 @@ export function createWorkbench({request} = {}) {
             selectedDeviceId,
             showEmptyFleet: stats.all === 0,
             showFilterEmpty: stats.all > 0 && visibleDevices.length === 0,
-            showListHeader: viewMode === 'list' && visibleDevices.length > 0,
             palette: buildPalette(),
         }
     }
 
     function setProfile(nextProfile, preferredOrgId) {
         profile = nextProfile || null
+        rendered = false
         if (!profile) {
             activeOrgId = null
             activeView = 'devices'
@@ -412,6 +407,34 @@ export function createWorkbench({request} = {}) {
         convergeSelection()
     }
 
+    async function loadProfile() {
+        const asked = wantedOrgId
+        const next = (await request('session')) || null
+        const preferred = asked === wantedOrgId ? asked : null
+        if (preferred !== null) wantedOrgId = null
+        else if (profile !== undefined && JSON.stringify(next) === JSON.stringify(profile)) return
+        setProfile(next, preferred)
+    }
+
+    // Resolves once the profile is at least as new as this call. Only one request runs at a time:
+    // calls made meanwhile share a single follow-up, because the running one may predate them.
+    function refresh(preferredOrgId) {
+        if (preferredOrgId !== undefined && preferredOrgId !== null) wantedOrgId = preferredOrgId
+        if (!refreshing) {
+            refreshing = loadProfile().finally(() => {
+                refreshing = null
+            })
+            return refreshing
+        }
+        nextRefresh ??= refreshing
+            .catch(() => {})
+            .then(() => {
+                nextRefresh = null
+                return refresh()
+            })
+        return nextRefresh
+    }
+
     function resetFilters() {
         statusFilter = 'all'
         filterQuery = ''
@@ -425,6 +448,7 @@ export function createWorkbench({request} = {}) {
         selectOrg(orgId) {
             if (!profile) return false
             const next = profile.orgs.find(org => String(org.id) === String(orgId))
+            wantedOrgId = null
             if (!next || next.id === activeOrgId) return false
             activeOrgId = next.id
             resetFilters()
@@ -510,22 +534,11 @@ export function createWorkbench({request} = {}) {
             const pal = buildPalette()
             return pal.actionableItems[pal.activeActionIndex] || null
         },
-        async refresh(preferredOrgId, {sessionOpen = false} = {}) {
-            const req = ++refreshNumber
-            const next = (await request('session')) || null
-            if (req !== refreshNumber || sessionOpen) {
-                return {changed: false, snapshot: snapshot()}
-            }
-            const hasPreferred = preferredOrgId !== undefined && preferredOrgId !== null
-            if (
-                !hasPreferred &&
-                profile !== undefined &&
-                JSON.stringify(next) === JSON.stringify(profile)
-            ) {
-                return {changed: false, snapshot: snapshot()}
-            }
-            setProfile(next, preferredOrgId)
-            return {changed: true, snapshot: snapshot()}
+        refresh,
+        // Whether the profile changed since the page last drew it.
+        needsRender: () => !rendered,
+        markRendered() {
+            rendered = true
         },
         async authenticate({signup, name, password, signupKey}) {
             await request(signup ? 'register' : 'login', {

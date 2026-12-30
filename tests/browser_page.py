@@ -1,0 +1,199 @@
+"""What a person does in the web controller: sign up, open a menu, exchange files and clipboards."""
+import subprocess as sp
+
+from playwright.sync_api import expect
+
+from harness import ART, DEFAULT_PASSWORD, wait_for
+
+
+def enroll(page, url):
+    page.goto(url, wait_until="networkidle")
+    page.screenshot(path=ART / "login.png")
+    page.get_by_role("button", name="注册账号").click(timeout=3000)
+    page.get_by_label("用户名", exact=True).fill("alice")
+    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
+    page.get_by_role("button", name="创建账号").click()
+    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
+    page.get_by_role("button", name="退出登录").click()
+    page.get_by_label("用户名", exact=True).fill("alice")
+    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
+    page.get_by_role("button", name="登录", exact=True).click()
+    page.get_by_role("button", name="添加设备").first.click()
+    expect(page.get_by_label("配对码",exact=True)).to_be_visible()
+    code=page.get_by_label("配对码",exact=True).input_value()
+    assert len(code)>=32
+    page.keyboard.press("Escape")
+    return code
+
+
+def pixel(page, channel):
+    page.wait_for_function("""channel=>{
+        const v = document.querySelector("video")
+        if (!v || !v.videoWidth) return false
+        const ctx = document.createElement("canvas").getContext("2d")
+        ctx.drawImage(v,v.videoWidth/4,v.videoHeight/4,1,1,0,0,1,1)
+        const p = ctx.getImageData(0,0,1,1).data
+        return p[channel] > 140 && p[(channel+1)%3] < 125 && p[(channel+2)%3] < 125
+    }""", arg=channel, timeout=15000)
+
+
+def open_session_menu(page):
+    if page.locator("#session").get_attribute("data-menu") != "open":
+        page.locator("#session-fab").click()
+    expect(page.locator("#session-menu")).to_be_visible()
+
+
+def close_session_menu(page):
+    if page.locator("#session").get_attribute("data-menu") == "open":
+        page.locator("#session-fab").click()
+    expect(page.locator("#session-menu")).to_be_hidden()
+    expect(page.locator("#session")).to_have_attribute("data-popover", "none")
+
+
+def open_session_popover(page, name):
+    open_session_menu(page)
+    if page.locator("#session").get_attribute("data-popover") != name:
+        page.locator(f"#menu-{name}").click()
+    expect(page.locator(f"#popover-{name}")).to_be_visible()
+
+
+def open_session_inbox(page):
+    open_session_popover(page, "files")
+
+
+def exchange_files(page, work):
+    # A quick file selection can arrive while the directory is still loading.
+    # Delay the offer to exercise pacing even when both peers run on loopback.
+    page.evaluate("""()=>{
+        const send = RTCDataChannel.prototype.send
+        window.flushes = 0
+        RTCDataChannel.prototype.send=function(data) {
+            if (this.label==='files' && typeof data==='string') {
+                const type = JSON.parse(data).type
+                if (type==='list' || type==='send') {
+                    setTimeout(()=>send.call(this,data),type==='list' ? 500 : 25)
+                    return
+                }
+                if (type==='sync') window.flushes++
+                if (type==='end') RTCDataChannel.prototype.send=send
+            }
+            return send.call(this,data)
+        }
+    }""")
+    open_session_inbox(page)
+    payload=bytes(range(256))*8192+b"file-tail"
+    page.get_by_label("发送文件",exact=True).set_input_files(
+        {"name":"测试包.dat","mimeType":"application/octet-stream","buffer":payload})
+    target=work/"inbox"/"测试包.dat"
+    page.locator("video").click()
+    pixel(page,1)
+    wait_for(lambda:target.exists(),20)
+    assert target.read_bytes()==payload
+    assert page.evaluate("window.flushes") > 0, "No flow control for a delayed link"
+    open_session_inbox(page)
+    entry=page.get_by_role("button",name="下载 测试包.dat")
+    expect(entry).to_be_enabled()
+    with page.expect_download(timeout=15000) as event:
+        entry.click()
+    assert event.value.suggested_filename=="测试包.dat"
+    assert event.value.path().read_bytes()==payload
+    close_session_menu(page)
+    print("Bidirectional 2 MiB transfer with concurrent input passed.")
+
+
+def exchange_clipboard(page,work,wayland=False):
+    from io import BytesIO
+    from PIL import Image
+    def mime(fmt):
+        return "text/plain;charset=utf-8" if fmt=="UTF8_STRING" else fmt
+    def read(fmt):
+        if wayland:
+            return sp.check_output(["wl-paste","-n","-t",mime(fmt)],timeout=5,stderr=sp.DEVNULL)
+        return sp.check_output(["xclip","-selection","clipboard","-out","-t",fmt],timeout=5,stderr=sp.DEVNULL)
+    def put(fmt,data):
+        if wayland:
+            return sp.run(["wl-copy","-t",mime(fmt)],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    open_session_popover(page, "clipboard")
+    send=page.get_by_role("button",name="发送剪贴板",exact=True)
+    pull=page.get_by_role("button",name="取回剪贴板",exact=True)
+    status=page.locator("#file-status")
+    text="来自主控的文字 🌏\n第二行"
+    page.evaluate("(t)=>navigator.clipboard.writeText(t)",text)
+    send.click()
+    expect(status).to_have_text("已更新远端剪贴板")
+    assert read("UTF8_STRING").decode()==text
+    remote="远端数据 — hello"
+    put("UTF8_STRING",remote.encode())
+    pull.click()
+    expect(status).to_have_text("已复制到本机")
+    assert page.evaluate("navigator.clipboard.readText()")==remote
+    page.evaluate("""async ()=>{
+        const c=document.createElement('canvas')
+        c.width=50; c.height=30
+        const g=c.getContext('2d')
+        g.fillStyle='#6766e1';g.fillRect(0,0,50,30)
+        const blob=await new Promise(r=>c.toBlob(r))
+        await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])
+    }""")
+    send.click()
+    expect(status).to_have_text("已更新远端剪贴板")
+    image=Image.open(BytesIO(read("image/png"))).convert("RGB")
+    assert image.size==(50,30) and image.getpixel((3,3))==(103,102,225)
+    png=BytesIO()
+    Image.new("RGB",(23,45),(24,88,222)).save(png,"PNG")
+    put("image/png",png.getvalue())
+    pull.click()
+    expect(status).to_have_text("已复制到本机")
+    result=page.evaluate("""async ()=>{
+        const blob=await (await navigator.clipboard.read())[0].getType('image/png')
+        const bitmap=await createImageBitmap(blob)
+        const ctx=document.createElement('canvas').getContext('2d')
+        ctx.drawImage(bitmap,0,0)
+        return [bitmap.width,bitmap.height,...ctx.getImageData(0,0,1,1).data]
+    }""")
+    assert result==[23,45,24,88,222,255],result
+    source=work/"源 文件.txt"
+    source.write_bytes(b"file from remote clipboard")
+    put("text/uri-list",(source.as_uri()+"\r\n").encode())
+    with page.expect_download() as event:
+        pull.click()
+    assert event.value.path().read_bytes()==source.read_bytes()
+    close_session_menu(page)
+    page.locator("video").focus()
+    page.evaluate("navigator.clipboard.writeText('actual keyboard paste')")
+    page.keyboard.press("Control+v")
+    pasted = work / "pasted"
+    wait_for(pasted.exists, 5)
+    assert pasted.read_bytes() == b"actual keyboard paste"
+    pasted.unlink()
+    assert read("UTF8_STRING") == b"actual keyboard paste"
+    for shortcut in ("Control+c", "Control+x"):
+        page.keyboard.press(shortcut)
+        wait_for(lambda: read("UTF8_STRING") == b"remote selection")
+        page.keyboard.press("Control+v")
+        wait_for(pasted.exists, 5)
+        assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
+        pasted.unlink()
+        assert page.evaluate("navigator.clipboard.readText()") == "actual keyboard paste"
+        page.locator("video").blur()
+        page.locator("video").focus()
+        page.keyboard.press("Control+v")
+        wait_for(pasted.exists, 5)
+        assert pasted.read_bytes() == b"actual keyboard paste"
+        pasted.unlink()
+    page.evaluate("""()=>{
+        const transfer=new DataTransfer()
+        transfer.items.add(new File(['from the browser'],'来自浏览器.txt',{type:'text/plain'}))
+        const video=document.querySelector('video')
+        video.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,cancelable:true}))
+        video.blur()
+        video.focus()
+    }""")
+    target=work/"inbox"/"来自浏览器.txt"
+    wait_for(target.exists)
+    assert target.read_bytes()==b"from the browser"
+    wait_for(lambda:target.as_uri() in read("text/uri-list").decode())
+    page.wait_for_timeout(250)
+    assert not pasted.exists(), "A delayed paste targeted a different input focus."
+    print("Browser and system clipboard text, PNG and files passed.")

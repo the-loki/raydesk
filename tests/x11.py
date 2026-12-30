@@ -7,8 +7,9 @@ import time
 from PIL import ImageGrab
 from playwright.sync_api import expect, sync_playwright
 
-from browser import close_session_menu, enroll, open_session_menu, open_session_popover
-from gpui_driver import is_dominant_channel, launch_gpui, xdo
+from browser_page import close_session_menu, enroll, open_session_menu, open_session_popover
+from gpui_driver import launch_gpui, xdo
+from gpui_probes import is_dominant_channel
 from harness import (
     ART,
     host,

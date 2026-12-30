@@ -8,7 +8,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import (
+from browser_page import (
     close_session_menu,
     exchange_clipboard,
     exchange_files,

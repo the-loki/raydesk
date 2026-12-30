@@ -100,7 +100,7 @@ fn nvenc_adapts_to_rate_changes_without_padding_idle_frames() -> Result<()> {
     use std::time::{Duration, Instant};
     let period = Duration::from_secs_f64(1. / 60.);
     let mut now = Instant::now();
-    let mut budget = crate::rate::VideoBudget::new(now, period);
+    let mut budget = crate::capture_schedule::VideoBudget::new(now, period);
     let mut encoder = Encoder::new(640, 360, 60, 4_000_000, Acceleration::Nvidia)?;
     let mut decoder = Decoder::new()?;
     let mut rates = Vec::new();

@@ -1,0 +1,82 @@
+# Reviewed addresses, libraries and programs. Columns: kind value reason.
+#
+# source, web, binary: hosts in the source, in web/ and in released programs
+# elf, pe: libraries that released programs link, with * as a wildcard and without the ELF version
+# program: programs that may run while the released ones are observed
+
+source github.com project page and pinned downloads
+source raw.githubusercontent.com NVIDIA codec headers, pinned by hash
+source api.nuget.org Windows SDK shader compiler, pinned by hash
+source deb.debian.org signed Debian packages for build and test images
+source pypi.org Playwright for the test images
+source www.w3.org XML namespace, never contacted
+source cli.github.com link in the release notes
+source www.webrtc.org RTP extension identifier, never contacted
+
+web www.w3.org XML namespace, never contacted
+
+binary github.com links in error messages and shader comments
+binary docs.rs links in error messages
+binary www.w3.org SVG and XML namespaces
+binary www.w3.or first part of the W3C namespaces, compilers split literals
+binary www.webrtc.org RTP extension identifiers
+binary www.ietf.org RTP extension identifiers
+binary www.freedesktop.org D-Bus introspection document type
+binary dbus.freedesktop.org links in D-Bus error messages
+binary registry.khronos.org links in graphics error messages and shader comments
+binary bottosson.github.io shader comment
+binary gamedev.stackexchange.com shader comment
+binary raphlinus.github.io shader comment
+binary schemas.microsoft.com Windows manifest namespaces
+binary ns.adobe.com image metadata namespace
+binary ns.adobe. first part of the image metadata namespace
+binary ns.adobe.be.com overlapping parts of the image metadata namespace
+binary 224.0.0.251 multicast DNS for browser candidates on the local network
+
+elf ld-linux-x86-64.so C runtime
+elf libc.so C runtime
+elf libm.so C runtime
+elf libgcc_s.so unwinding
+elf libpipewire-0.3.so Wayland screen capture
+elf libavcodec.so hardware video codecs
+elf libavutil.so hardware video codecs
+elf libswscale.so hardware video codecs
+elf libxcb.so X11 window
+elf libxkbcommon.so keyboard layouts
+elf libxkbcommon-x11.so keyboard layouts
+
+pe advapi32.dll security and random numbers
+pe api-ms-win-core-path-l1-1-0.dll path functions
+pe api-ms-win-core-synch-l1-2-0.dll thread synchronisation
+pe api-ms-win-core-winrt-*.dll Windows Runtime activation
+pe api-ms-win-shcore-scaling-l1-1-1.dll display scaling
+pe bcrypt.dll cryptography
+pe bcryptprimitives.dll random numbers
+pe combase.dll COM runtime
+pe comctl32.dll window subclassing
+pe crypt32.dll system certificates
+pe d3d11.dll graphics
+pe dcomp.dll window composition
+pe dwmapi.dll window composition
+pe dwrite.dll fonts
+pe dxgi.dll graphics and screen capture
+pe gdi32.dll graphics and screen capture
+pe icuuc.dll text segmentation
+pe imm32.dll input methods
+pe iphlpapi.dll network adapters
+pe kernel32.dll C runtime
+pe msvcrt.dll C runtime
+pe ntdll.dll C runtime
+pe ole32.dll COM runtime
+pe oleaut32.dll COM runtime
+pe shell32.dll known folders and file dialogs
+pe uiautomationcore.dll accessibility
+pe user32.dll windows, input and clipboard
+pe userenv.dll user profile folder
+pe winmm.dll timers
+pe ws2_32.dll sockets
+
+program raydesk released program
+program raydesk-host released program
+program raydesk-server released program
+program timeout stops the observed program

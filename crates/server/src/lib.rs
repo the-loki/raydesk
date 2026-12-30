@@ -1,3 +1,4 @@
+mod attempts;
 mod orgs;
 pub mod relay;
 mod signal;
@@ -108,7 +109,7 @@ struct App {
     relay: Option<relay::RelayHub>,
     auth_changed: Arc<tokio::sync::watch::Sender<u64>>,
     config: Arc<Config>,
-    attempts: Arc<Mutex<std::collections::HashMap<String, (i64, u8)>>>,
+    attempts: Arc<Mutex<attempts::Attempts>>,
     hashing: Arc<tokio::sync::Semaphore>,
 }
 
@@ -146,7 +147,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         )?),
         None => None,
     };
-    let db = Connection::open(&config.db)?;
+    let db = open_database(&config.db)?;
     db.execute_batch(include_str!("schema.sql"))?;
     let origin = config.origin.clone();
     let (auth_changed, _) = tokio::sync::watch::channel(0u64);
@@ -172,6 +173,20 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         .layer(axum::extract::DefaultBodyLimit::max(8192))
         .layer(axum::middleware::from_fn_with_state(origin, boundary))
         .with_state(app))
+}
+
+/// Creates a missing database for its owner alone. SQLite gives its journals the same mode.
+fn open_database(path: &Path) -> anyhow::Result<Connection> {
+    #[cfg(unix)]
+    if path != Path::new(":memory:") {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(path)?;
+    }
+    Ok(Connection::open(path)?)
 }
 
 struct Error(StatusCode, &'static str);
@@ -258,10 +273,10 @@ fn matches_password(password: &str, hash: &str) -> Result<bool> {
         .is_ok())
 }
 
-async fn password_task(
+async fn password_task<T: Send + 'static>(
     permit: tokio::sync::OwnedSemaphorePermit,
-    work: impl FnOnce() -> Result<String> + Send + 'static,
-) -> Result<String> {
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let result = work();
@@ -273,7 +288,10 @@ async fn password_task(
 }
 
 async fn register(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
-    if app.config.signup_key.is_some() && app.config.signup_key != input.signup_key {
+    // Comparing digests keeps the time of a refusal from revealing how much of a guess was right.
+    if let Some(key) = &app.config.signup_key
+        && input.signup_key.as_deref().map(digest) != Some(digest(key))
+    {
         return Err(Error(StatusCode::FORBIDDEN, "请向服务管理员索取注册码"));
     }
     let name = validate_account_name(&input.name).map_err(bad_request)?;
@@ -377,7 +395,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
 
 async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
     let permit = app.capacity(&input.name)?;
-    let (id, hash): (i64, String) = app
+    let account: Option<(i64, String)> = app
         .db
         .lock()
         .map_err(|_| INTERNAL)?
@@ -386,13 +404,12 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
             [input.name.trim()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?
-        .ok_or(AUTH)?;
-    let checked = password_task(permit, move || {
-        if !matches_password(&input.password, &hash)? {
-            return Err(AUTH);
-        }
-        Ok(hash)
+        .optional()?;
+    let (id, checked) = password_task(permit, move || match account {
+        Some((id, hash)) if matches_password(&input.password, &hash)? => Ok((id, hash)),
+        Some(_) => Err(AUTH),
+        // A quick refusal would tell strangers which names have an account.
+        None => hash_password(&input.password).and(Err(AUTH)),
     })
     .await?;
     let now = app.now();
@@ -408,7 +425,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
     app.attempts
         .lock()
         .map_err(|_| INTERNAL)?
-        .remove(&input.name.trim().to_ascii_lowercase());
+        .forget(&input.name);
     new_session(&db, id, now)
 }
 
@@ -533,19 +550,15 @@ impl App {
 
     fn capacity(&self, name: &str) -> Result<tokio::sync::OwnedSemaphorePermit> {
         const BUSY: Error = Error(StatusCode::TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试");
+        if name.len() > 128 {
+            return Err(BUSY);
+        }
+        // A counted try always pays for a hash, so names cannot be pushed out for free.
+        let permit = self.hashing.clone().try_acquire_owned().map_err(|_| BUSY)?;
         let mut attempts = self.attempts.lock().map_err(|_| INTERNAL)?;
-        let now = self.now();
-        attempts.retain(|_, (start, _)| *start + 60 > now);
-        if attempts.len() >= 1024 || name.len() > 128 {
+        if !attempts.admit(name, self.now()) {
             return Err(BUSY);
         }
-        let entry = attempts
-            .entry(name.trim().to_ascii_lowercase())
-            .or_insert((now, 0));
-        if entry.1 >= 8 {
-            return Err(BUSY);
-        }
-        entry.1 += 1;
-        self.hashing.clone().try_acquire_owned().map_err(|_| BUSY)
+        Ok(permit)
     }
 }

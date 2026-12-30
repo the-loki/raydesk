@@ -5,7 +5,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import pixel
+from browser_page import pixel
 from harness import ART, host, process, server
 
 

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-cargo fetch --locked --target x86_64-pc-windows-gnu
+# Packaging later lists the dependencies offline, which also reads the crates of the build host.
+cargo fetch --locked
 export GPUI_SHADERS_DIR="/src/target/shaders"
 mkdir -p "$GPUI_SHADERS_DIR"
 cp "$CARGO_HOME"/registry/src/*/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl "$GPUI_SHADERS_DIR/"
@@ -24,6 +25,11 @@ for binary in raydesk raydesk-host; do
     test -s "$path"
     if x86_64-w64-mingw32-objdump -p "$path" | grep -Ei 'DLL Name: (lib(stdc\+\+|gcc|winpthread)|nvcuda|nvencodeapi|nvcuvid)'; then
         echo "Unexpected MinGW runtime or NVIDIA driver dependency in $path" >&2
+        exit 1
+    fi
+    # Older GNU ld versions mark thread-local offsets as addresses. Windows then changes them when it moves the program.
+    if x86_64-w64-mingw32-objdump -p "$path" | grep -q ' HIGHLOW$'; then
+        echo "$path contains 32-bit addresses and would crash on Windows" >&2
         exit 1
     fi
 done

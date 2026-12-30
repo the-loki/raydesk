@@ -11,7 +11,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import pixel
+from browser_page import pixel
 from gpui_driver import launch_gpui
 from harness import ART, BIN, DEFAULT_PASSWORD, host, process, register_host_code, wait_for
 

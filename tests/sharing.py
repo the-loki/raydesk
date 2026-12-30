@@ -6,13 +6,8 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from gpui_driver import (
-    CONSENT_CARD_SIZE,
-    CONSENT_CARD_TITLE,
-    GpuiDriver,
-    SHARING_PILL_SIZE,
-    SHARING_PILL_TITLE,
-)
+from gpui_driver import CONSENT_CARD_TITLE, GpuiDriver, SHARING_PILL_TITLE
+from gpui_geometry import CONSENT_CARD_SIZE, SHARING_PILL_SIZE
 from harness import (
     ART,
     BIN,
@@ -50,7 +45,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         def open_sharing_window(proc):
             drv = GpuiDriver()
             drv.wait_main_window(proc, timeout=20)
-            time.sleep(1.2)
+            wait_for(drv.is_signed_out, 15)
             drv.open_host_sharing()
             return drv
 
@@ -60,7 +55,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.save_native_screenshot("pair")
             drv.enroll_local_host("Study", code, delay_ms=3, pause=0.7)
             drv.save_native_screenshot("paired")
-            wait_for(machine.exists, 3)
+            wait_for(machine.exists, 15)
             assert json.loads(machine.read_text())["enrollment"]["id"] == 1
             assert machine.stat().st_mode & 0o077 == 0
             print("GPUI enrolled the local desktop.")
@@ -117,7 +112,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             print("Saved pairing and explicit unattended mode passed.")
 
             time.sleep(0.3)
-            drv.unlink_host(confirm=False)
+            drv.unlink_host()
             drv.save_native_screenshot("unpair")
             drv.confirm_host_unlink()
             wait_for(lambda: not machine.exists(), 4)

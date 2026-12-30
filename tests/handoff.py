@@ -5,8 +5,8 @@ import time
 
 from playwright.sync_api import expect
 
-from browser import open_session_inbox
-from gpui_driver import launch_gpui, window_size_for_canvas, xdo
+from browser_page import open_session_inbox
+from gpui_driver import launch_gpui, xdo
 from harness import ART, wait_for, x11_display
 
 HANDOFF_CANVAS_SIZE = (1280, 900)
@@ -87,10 +87,9 @@ def resume(url, work, note, desktop):
     profile = work / "controller"
     profile.mkdir()
     local = ":92"
-    win_w, win_h = window_size_for_canvas(*HANDOFF_CANVAS_SIZE)
     original = os.environ.copy()
     try:
-        with x11_display(local, f"{win_w}x{win_h}x24"):
+        with x11_display(local, "%dx%dx24" % HANDOFF_CANVAS_SIZE):
             os.environ.update(
                 DISPLAY=local,
                 VK_ICD_FILENAMES="/dev/null",
@@ -99,7 +98,7 @@ def resume(url, work, note, desktop):
                 XDG_CACHE_HOME=str(profile / "cache"),
             )
             with launch_gpui(profile, url, connect=False) as drv:
-                drv.resize_for_canvas(*HANDOFF_CANVAS_SIZE, move_to=(0, 0))
+                drv.resize_window(*HANDOFF_CANVAS_SIZE, move_to=(0, 0))
                 drv.connect_first_keyboard()
                 wait_for(
                     lambda: "X11 direct decode 1280x900" in (profile / "viewer.log").read_text(),
