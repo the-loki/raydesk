@@ -55,6 +55,25 @@ def pixel(page, channel):
     }""", arg=channel, timeout=15000)
 
 
+def open_session_menu(page):
+    if page.locator("#session").get_attribute("data-menu") != "open":
+        page.locator("#session-fab").click()
+    expect(page.locator("#session-menu")).to_be_visible()
+
+
+def close_session_menu(page):
+    if page.locator("#session").get_attribute("data-menu") == "open":
+        page.locator("#session-fab").click()
+    expect(page.locator("#session-menu")).to_be_hidden()
+
+
+def open_session_inbox(page):
+    open_session_menu(page)
+    if page.locator("#session").get_attribute("data-inbox") != "open":
+        page.locator("#inbox-toggle").click()
+    expect(page.locator(".menu-inbox-panel")).to_be_visible()
+
+
 def exchange_files(page, work):
     # A quick file selection can arrive while the directory is still loading.
     # Delay the offer to exercise pacing even when both peers run on loopback.
@@ -74,7 +93,7 @@ def exchange_files(page, work):
             return send.call(this,data)
         }
     }""")
-    page.get_by_role("button",name="文件",exact=True).click()
+    open_session_inbox(page)
     payload=bytes(range(256))*8192+b"file-tail"
     page.get_by_label("发送文件",exact=True).set_input_files(
         {"name":"测试包.dat","mimeType":"application/octet-stream","buffer":payload})
@@ -84,13 +103,14 @@ def exchange_files(page, work):
     wait_for(lambda:target.exists(),20)
     assert target.read_bytes()==payload
     assert page.evaluate("window.flushes") > 0, "No flow control for a delayed link"
+    open_session_inbox(page)
     entry=page.get_by_role("button",name="下载 测试包.dat")
     expect(entry).to_be_enabled()
     with page.expect_download(timeout=15000) as event:
         entry.click()
     assert event.value.suggested_filename=="测试包.dat"
     assert event.value.path().read_bytes()==payload
-    page.get_by_role("button",name="关闭工具面板").click()
+    close_session_menu(page)
     print("Bidirectional 2 MiB transfer with concurrent input passed.")
 
 
@@ -107,9 +127,9 @@ def exchange_clipboard(page,work,wayland=False):
         if wayland:
             return sp.run(["wl-copy","-t",mime(fmt)],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
-    page.get_by_role("button",name="剪贴板",exact=True).click()
-    send=page.get_by_role("button",name="发送到远端",exact=True)
-    pull=page.get_by_role("button",name="取回到本机",exact=True)
+    open_session_menu(page)
+    send=page.get_by_role("button",name="发送剪贴板",exact=True)
+    pull=page.get_by_role("button",name="取回剪贴板",exact=True)
     status=page.locator("#file-status")
     text="来自主控的文字 🌏\n第二行"
     page.evaluate("(t)=>navigator.clipboard.writeText(t)",text)
@@ -152,7 +172,7 @@ def exchange_clipboard(page,work,wayland=False):
     with page.expect_download() as event:
         pull.click()
     assert event.value.path().read_bytes()==source.read_bytes()
-    page.get_by_role("button",name="关闭工具面板").click()
+    close_session_menu(page)
     page.locator("video").focus()
     page.evaluate("navigator.clipboard.writeText('actual keyboard paste')")
     page.keyboard.press("Control+v")
@@ -411,21 +431,23 @@ def operate(page,work):
     pixel(page,0)
     route="中继" if "--relay" in sys.argv else "直连"
     expect(page.locator("#route")).to_contain_text(route)
-    print("Selected ICE path",page.locator("#route").inner_text())
+    print("Selected ICE path",page.locator("#route").text_content())
     page.screenshot(path=ART/("relay.png" if "--relay" in sys.argv else "session.png"))
     print("Real video, click and key feedback passed.")
+    open_session_menu(page)
     page.get_by_role("button",name="全屏",exact=True).click()
     page.wait_for_function("() => document.fullscreenElement === document.getElementById('session')")
     page.mouse.move(700,400)
     page.wait_for_function("""() => {
         const r = document.querySelector('video').getBoundingClientRect()
+        const s = document.getElementById('session')
         return r.top===0 && r.height===innerHeight && r.width===innerWidth &&
-            document.querySelector('.toolbar').getBoundingClientRect().bottom<2
+            s.dataset.menu==='closed' && s.dataset.fullscreen==='true'
     }""",timeout=3000)
-    page.mouse.move(690,1)
+    open_session_menu(page)
     page.get_by_role("button",name="退出全屏",exact=True).click(timeout=3000)
     page.wait_for_function("() => !document.fullscreenElement")
-    print("Full screen browser video and overlay toolbar passed.")
+    print("Full screen browser video and floating session menu passed.")
     resize_desktop(page)
     delayed_input(page,work)
     lost_final_move(page)
@@ -435,7 +457,7 @@ def operate(page,work):
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.
-    page.get_by_role("button", name="剪贴板", exact=True).click()
+    open_session_menu(page)
     sp.run(["xclip","-selection","clipboard","-in","-target","UTF8_STRING"],
            input=b"pending remote clipboard", stdout=sp.DEVNULL, stderr=sp.DEVNULL, check=True)
     page.evaluate("""() => {
@@ -443,9 +465,9 @@ def operate(page,work):
             window.denyWrite = () => reject(new DOMException("denied","NotAllowedError"))
         })
     }""")
-    page.get_by_role("button", name="取回到本机").click()
+    page.get_by_role("button", name="取回剪贴板", exact=True).click()
     page.wait_for_function("() => !!window.denyWrite")
-    page.get_by_role("button",name="关闭工具面板").click()
+    close_session_menu(page)
     from Xlib import display
     remote=display.Display()
     page.locator("video").focus()

@@ -1,18 +1,79 @@
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
 
 const $ = id => document.getElementById(id)
+const SVG_NS = 'http://www.w3.org/2000/svg'
 
-export function transfers(dc, on, notice, input, session, onCloseDrawer) {
+function svgIcon(name, sizeClass = 'icon-xs') {
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('class', `icon ${sizeClass}`.trim())
+    svg.setAttribute('aria-hidden', 'true')
+    const use = document.createElementNS(SVG_NS, 'use')
+    use.setAttribute('href', '#i-' + name)
+    svg.append(use)
+    return svg
+}
+
+export function transfers(dc, on, notice, input, session, hooks = {}) {
+    const view = $('session')
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = CHUNK_BYTES
 
+    let toastTimer = null
+    let transferStartMs = 0
+    let transferActive = false
+
+    function hideToastLater() {
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => {
+            if (!session.aborted && !transferActive) {
+                view.dataset.toast = 'hidden'
+            }
+        }, 3500)
+    }
+
     function renderProgress(text, n, size) {
         if (session.aborted) return
+        clearTimeout(toastTimer)
         $('file-status').textContent = text
-        $('progress').hidden = size === undefined
+        const progressEl = $('progress')
+        const metaEl = $('transfer-meta')
+
+        if (!text) {
+            transferActive = false
+            transferStartMs = 0
+            progressEl.hidden = true
+            metaEl.textContent = ''
+            view.dataset.toast = 'hidden'
+            return
+        }
+
+        view.dataset.toast = 'visible'
         if (size !== undefined) {
-            $('progress').max = size || 1
-            $('progress').value = n || 0
+            if (!transferActive) {
+                transferActive = true
+                transferStartMs = performance.now()
+            }
+            progressEl.hidden = false
+            progressEl.max = size || 1
+            progressEl.value = n || 0
+            const pct = size > 0 ? Math.min(100, Math.round(((n || 0) / size) * 100)) : 100
+            const elapsedSec = (performance.now() - transferStartMs) / 1000
+            if (elapsedSec >= 0.25 && n > 0) {
+                const rate = n / elapsedSec
+                const rateText =
+                    rate >= 1024 ** 2
+                        ? (rate / 1024 ** 2).toFixed(1) + ' MB/s'
+                        : Math.round(rate / 1024) + ' KB/s'
+                metaEl.textContent = `${pct}% · ${rateText}`
+            } else {
+                metaEl.textContent = `${pct}%`
+            }
+        } else {
+            transferActive = false
+            transferStartMs = 0
+            progressEl.hidden = true
+            metaEl.textContent = ''
+            hideToastLater()
         }
     }
 
@@ -42,26 +103,29 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
         onNotice: notice,
         onError: err => console.error('文件交换异常', err.message),
         onInbox(files) {
+            $('inbox-toggle-label').textContent = files.length
+                ? `收件箱 (${files.length})`
+                : '收件箱'
             $('inbox').replaceChildren(
                 ...files.map(file => {
                     const row = document.createElement('li')
-                    const meta = document.createElement('div')
-                    meta.className = 'inbox-item-meta'
+                    row.className = 'inbox-row'
                     const name = document.createElement('span')
-                    name.className = 'inbox-item-name'
+                    name.className = 'inbox-file-name'
                     name.textContent = file.name
-                    const size = document.createElement('small')
-                    size.className = 'inbox-item-size mono'
+                    name.title = file.name
+                    const size = document.createElement('span')
+                    size.className = 'inbox-file-size mono'
                     size.textContent = prettyBytes(file.size)
-                    meta.append(name, size)
 
                     const button = document.createElement('button')
                     button.type = 'button'
-                    button.className = 'btn btn-secondary btn-sm'
-                    button.textContent = '下载'
+                    button.className = 'inbox-dl-btn'
                     button.setAttribute('aria-label', '下载 ' + file.name)
+                    button.title = '下载 ' + file.name
+                    button.append(svgIcon('download'))
                     button.onclick = () => protocol.download(file)
-                    row.append(meta, button)
+                    row.append(name, size, button)
                     return row
                 })
             )
@@ -76,7 +140,7 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
         },
         saveBlob,
         async readClipboard() {
-            if (!navigator.clipboard) throw new Error('需要 HTTPS，或使用下方文本框')
+            if (!navigator.clipboard) throw new Error('需要 HTTPS，或点击「手动」输入文本')
             const items = navigator.clipboard.read ? await navigator.clipboard.read() : []
             for (const type of ['image/png', 'text/plain']) {
                 const item = items.find(value => value.types.includes(type))
@@ -96,6 +160,9 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
             else await navigator.clipboard.write([new ClipboardItem({'image/png': blob})])
         },
         onClipboardFallback({text}) {
+            hooks.openMenu?.()
+            view.dataset.manualClip = 'open'
+            $('toggle-manual-clip').setAttribute('aria-expanded', 'true')
             $('clip-text').value = text
             $('clip-text').select()
         },
@@ -106,6 +173,7 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
     session.addEventListener(
         'abort',
         () => {
+            clearTimeout(toastTimer)
             delete $('stage').dataset.drop
             protocol.abort(session.reason)
             dc.onbufferedamountlow?.()
@@ -123,26 +191,14 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
         protocol.refreshInbox()
     }
 
-    function panel(files) {
-        $('diagnostics-popover').hidden = true
-        $('keys-popover').hidden = true
-        $('telemetry-btn').setAttribute('aria-expanded', 'false')
-        $('keys-btn').setAttribute('aria-expanded', 'false')
-        $('session-hud').dataset.hudState = 'expanded'
-        $('tools').hidden = false
-        $('file-tools').hidden = !files
-        $('clip-tools').hidden = files
-        $('tab-files').setAttribute('aria-selected', String(files))
-        $('tab-clip').setAttribute('aria-selected', String(!files))
-        $('files').setAttribute('aria-expanded', String(files))
-        $('clipboard').setAttribute('aria-expanded', String(!files))
-        if (!protocol.isBusy()) renderProgress('')
-    }
-
-    on($('clipboard'), 'click', () => panel(false))
-    on($('tab-clip'), 'click', () => panel(false))
     on($('send-clip'), 'click', () => protocol.sendClipboard())
     on($('pull-clip'), 'click', () => protocol.pullClipboard())
+    on($('toggle-manual-clip'), 'click', () => {
+        const opening = view.dataset.manualClip !== 'open'
+        view.dataset.manualClip = opening ? 'open' : 'closed'
+        $('toggle-manual-clip').setAttribute('aria-expanded', String(opening))
+        if (opening) $('clip-text').focus()
+    })
     on($('send-text'), 'click', async () => {
         const ok = await protocol.sendText($('clip-text').value)
         if (ok && !session.aborted) $('clip-text').value = ''
@@ -165,30 +221,25 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
             const files = [...e.clipboardData.files]
             const text = e.clipboardData.getData('text/plain')
             e.preventDefault()
-            protocol.paste({files, text})
+            protocol.paste({files, text}).then(ok => {
+                if (ok && !session.aborted) hooks.pulsePaste?.()
+            })
         },
         {capture: true, signal: session}
     )
 
-    on($('files'), 'click', () => {
-        panel(true)
-        refresh()
-    })
-    on($('tab-files'), 'click', () => {
-        panel(true)
-        refresh()
-    })
-    on($('tools-close'), 'click', () => {
-        $('tools').hidden = true
-        $('files').setAttribute('aria-expanded', 'false')
-        $('clipboard').setAttribute('aria-expanded', 'false')
-        onCloseDrawer?.()
-        $('screen').focus({preventScroll: true})
+    on($('inbox-toggle'), 'click', () => {
+        const opening = view.dataset.inbox !== 'open'
+        view.dataset.inbox = opening ? 'open' : 'closed'
+        $('inbox-toggle').setAttribute('aria-expanded', String(opening))
+        $('inbox-toggle').classList.toggle('is-active', opening)
+        if (opening) refresh()
     })
     on($('reload-files'), 'click', refresh)
     on($('upload'), 'change', event => {
         const files = [...event.target.files]
         event.target.value = ''
+        if (!files.length) return
         protocol.uploadFiles(files)
     })
 
@@ -214,7 +265,6 @@ export function transfers(dc, on, notice, input, session, onCloseDrawer) {
         delete $('stage').dataset.drop
         const files = [...e.dataTransfer.files]
         if (!files.length) return
-        panel(true)
         protocol.uploadFiles(files)
     })
 }

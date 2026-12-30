@@ -6,7 +6,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, pixel
+from browser import enroll, open_session_inbox, pixel
 from harness import host, network, process, server
 
 NAME = "大文件.dat"
@@ -27,7 +27,7 @@ def exercise(page, work):
         digest.update(b"tail")
         f.write(b"tail")
 
-    page.get_by_role("button", name="文件", exact=True).click()
+    open_session_inbox(page)
     page.get_by_label("发送文件", exact=True).set_input_files(source)
     status = page.locator("#file-status")
     expect(status).to_have_text("已发送 " + NAME, timeout=60000)
@@ -64,13 +64,14 @@ def exercise(page, work):
         const s = document.querySelector('#file-status').textContent
         return s && !s.startsWith('已发送') && !s.startsWith('正在接收')
     }""", timeout=60000)
-    assert status.inner_text() == "已接收 " + NAME, status.inner_text()
+    assert status.text_content() == "已接收 " + NAME, status.text_content()
     result = page.evaluate("""async () => {
         const data = await window.file.getFile()
         const sha = await crypto.subtle.digest('SHA-256', await data.arrayBuffer())
         return [data.name,data.size,[...new Uint8Array(sha)]]
     }""")
     assert result == [NAME,source.stat().st_size,list(digest.digest())]
+    open_session_inbox(page)
     page.evaluate("window.fullDisk = true")
     download.click()
     expect(status).to_have_text("disk full", timeout=6000)

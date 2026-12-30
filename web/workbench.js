@@ -2,28 +2,53 @@ export function deviceStatus(device) {
     if (!device.online) {
         return {
             key: 'offline',
+            state: 'offline',
             label: '离线',
-            proto: '待机离线',
             dot: 'dot-offline',
-            badge: 'badge-offline',
+            badge: 'stage-badge-offline',
         }
     }
     if (device.busy) {
         return {
             key: 'busy',
-            label: '控制会话占用中',
-            proto: '控制会话锁定',
-            dot: 'dot-warning',
-            badge: 'badge-warning',
+            state: 'busy',
+            label: '占用中',
+            dot: 'dot-warn',
+            badge: 'stage-badge-busy',
         }
     }
     return {
         key: 'online',
-        label: '在线 · 空闲',
-        proto: 'WebRTC · P2P',
+        state: 'idle',
+        label: '空闲',
         dot: 'dot-online',
-        badge: 'badge-online',
+        badge: 'stage-badge-idle',
     }
+}
+
+export function deviceMonogram(name) {
+    const clean = String(name || '').trim()
+    if (!clean) return 'RD'
+    const asciiParts = clean.match(/[A-Za-z0-9]+/g)
+    if (asciiParts && asciiParts.length >= 2) {
+        const first = asciiParts[0][0]
+        const last = asciiParts[asciiParts.length - 1]
+        if (/^\d+$/.test(last)) {
+            return (first + last.slice(-1)).toUpperCase()
+        }
+        return (first + asciiParts[1][0]).toUpperCase()
+    }
+    if (asciiParts && asciiParts.length === 1 && asciiParts[0].length >= 2) {
+        return asciiParts[0].slice(0, 2).toUpperCase()
+    }
+    return [...clean].slice(0, 2).join('').toUpperCase()
+}
+
+export function deviceArtKey(device) {
+    if (device.online && device.busy) return 'build'
+    const id = Math.abs(Number(device.id) || 0)
+    if (!device.online) return id % 2 === 0 ? 'shader' : 'archive'
+    return ['workstation', 'render', 'creative'][id % 3]
 }
 
 export function fuzzyMatch(query, ...fields) {
@@ -36,6 +61,16 @@ export function fuzzyMatch(query, ...fields) {
         if (hay[i] === needle[qi]) qi++
     }
     return qi === needle.length
+}
+
+function deviceRank(device) {
+    if (device.online && !device.busy) return 0
+    if (device.online && device.busy) return 1
+    return 2
+}
+
+function sortedDevices(devices) {
+    return [...devices].sort((a, b) => deviceRank(a) - deviceRank(b) || a.id - b.id)
 }
 
 function normalizeStatusFilter(filter) {
@@ -65,14 +100,22 @@ export function createWorkbench({request} = {}) {
 
     function evaluateDevices(org) {
         if (!org) return {all: [], visible: []}
-        const all = org.devices.map(device => {
+        const all = sortedDevices(org.devices).map(device => {
             const status = deviceStatus(device)
             const searchText = `${device.name} #${device.id} ${status.label}`.toLowerCase()
             const statusOk = statusFilter === 'all' || status.key === statusFilter
             const queryOk = !filterQuery || searchText.includes(filterQuery)
             const visible = statusOk && queryOk
             const connectable = Boolean(device.online && !device.busy)
-            return {device, status, searchText, visible, connectable}
+            return {
+                device,
+                status,
+                monogram: deviceMonogram(device.name),
+                art: deviceArtKey(device),
+                searchText,
+                visible,
+                connectable,
+            }
         })
         return {all, visible: all.filter(entry => entry.visible)}
     }
@@ -96,7 +139,7 @@ export function createWorkbench({request} = {}) {
         selectedDeviceId = firstIdle.id
     }
 
-    function buildPalette({theme = 'light'} = {}) {
+    function buildPalette({theme = 'dark'} = {}) {
         if (!profile) {
             return {
                 open: false,
@@ -114,7 +157,7 @@ export function createWorkbench({request} = {}) {
         const deviceItems = []
 
         for (const itemOrg of profile.orgs) {
-            for (const device of itemOrg.devices) {
+            for (const device of sortedDevices(itemOrg.devices)) {
                 const status = deviceStatus(device)
                 if (!fuzzyMatch(paletteQuery, device.name, '#' + device.id, itemOrg.name, status.label)) {
                     continue
@@ -145,33 +188,66 @@ export function createWorkbench({request} = {}) {
                     orgName: targetOrg.name,
                     title: `切换组织 ${targetOrg.name}`,
                     keywords: `切换组织 ${targetOrg.name} org`,
-                    iconName: 'org',
+                    iconName: 'building',
+                    meta: '组织',
                 })
             }
         }
         if (org?.role === 'owner') {
             rawCommands.push(
-                {action: 'pair-device', title: '添加设备', keywords: '添加设备 配对码', iconName: 'plus'},
-                {action: 'invite-member', title: '邀请成员', keywords: '邀请成员 邀请码', iconName: 'users'}
+                {
+                    action: 'pair-device',
+                    title: '添加设备（签发配对码）',
+                    keywords: '添加设备 配对码 pair',
+                    iconName: 'plus',
+                    meta: '所有者',
+                },
+                {
+                    action: 'invite-member',
+                    title: '邀请成员（签发邀请码）',
+                    keywords: '邀请成员 邀请码 invite',
+                    iconName: 'users',
+                    meta: '所有者',
+                }
             )
         }
         const inTeam = activeView === 'team'
         rawCommands.push(
             {
                 action: 'toggle-theme',
-                title: '切换浅色 / 深色主题',
-                keywords: '切换浅色 / 深色主题 theme',
+                title: '切换外观主题（深色 / 浅色）',
+                keywords: '切换浅色 / 深色主题 主题 theme dark light',
                 iconName: theme === 'dark' ? 'sun' : 'moon',
+                meta: '主题',
             },
-            {action: 'create-org', title: '创建组织', keywords: '创建组织', iconName: 'org'},
-            {action: 'join-org', title: '加入组织', keywords: '加入组织', iconName: 'plus'},
+            {
+                action: 'create-org',
+                title: '创建组织',
+                keywords: '创建组织 org',
+                iconName: 'building',
+                meta: '工作空间',
+            },
+            {
+                action: 'join-org',
+                title: '加入组织',
+                keywords: '加入组织 邀请码 join',
+                iconName: 'plus',
+                meta: '工作空间',
+            },
             {
                 action: 'toggle-view',
-                title: inTeam ? '我的设备' : '组织管理',
+                title: inTeam ? '切换到我的设备' : '切换到组织管理',
                 keywords: inTeam ? '我的设备' : '组织管理',
                 iconName: inTeam ? 'monitor' : 'users',
+                meta: '导航',
             },
-            {action: 'change-password', title: '修改密码', keywords: '修改密码', iconName: 'key'}
+            {
+                action: 'change-password',
+                title: '修改密码',
+                keywords: '修改密码 password',
+                iconName: 'key',
+                meta: '账号',
+            }
         )
 
         const commandItems = []
@@ -205,7 +281,7 @@ export function createWorkbench({request} = {}) {
         }
     }
 
-    function snapshot({theme = 'light'} = {}) {
+    function snapshot({theme = 'dark'} = {}) {
         if (!profile) {
             return {
                 authenticated: false,
@@ -223,8 +299,6 @@ export function createWorkbench({request} = {}) {
                 showEmptyFleet: false,
                 showFilterEmpty: false,
                 showListHeader: false,
-                showEnrollTile: false,
-                inspector: {mode: 'none'},
                 palette: buildPalette({theme}),
             }
         }
@@ -265,8 +339,6 @@ export function createWorkbench({request} = {}) {
                 showEmptyFleet: true,
                 showFilterEmpty: false,
                 showListHeader: false,
-                showEnrollTile: false,
-                inspector: {mode: 'none'},
                 palette: buildPalette({theme}),
             }
         }
@@ -280,45 +352,12 @@ export function createWorkbench({request} = {}) {
             offline: org.devices.filter(d => !d.online).length,
         }
 
-        const {all, visible} = evaluateDevices(org)
+        const {all} = evaluateDevices(org)
         const devices = all.map(entry => ({
             ...entry,
             selected: entry.visible && entry.device.id === selectedDeviceId,
         }))
         const visibleDevices = devices.filter(entry => entry.visible)
-        const selectedEntry = visibleDevices.find(entry => entry.device.id === selectedDeviceId) || null
-
-        let inspector
-        if (activeView === 'team') {
-            inspector = {
-                mode: 'org',
-                heading: '组织检查器',
-                chip: roleLabel,
-                orgName: org.name,
-                roleLabel,
-                membersLabel: isOwner ? `${org.members.length} 人` : '已加入',
-                devicesLabel: `${stats.all} 台`,
-                onlineLabel: `${stats.online} 台`,
-            }
-        } else if (selectedEntry) {
-            inspector = {
-                mode: 'device',
-                heading: '设备检查器',
-                chip: '#' + selectedEntry.device.id,
-                device: selectedEntry.device,
-                status: selectedEntry.status,
-                orgName: org.name,
-                connectable: selectedEntry.connectable,
-            }
-        } else {
-            inspector = {
-                mode: 'empty',
-                heading: stats.all === 0 ? '接入向导' : '设备检查器',
-                chip: '0 台',
-                orgName: org.name,
-                roleLabel,
-            }
-        }
 
         return {
             authenticated: true,
@@ -336,6 +375,11 @@ export function createWorkbench({request} = {}) {
                 roleLabel,
                 members: org.members,
                 devices: org.devices,
+                summary: {
+                    memberCount: isOwner ? org.members.length : null,
+                    deviceCount: stats.all,
+                    onlineCount: stats.online,
+                },
             },
             activeView,
             viewMode,
@@ -348,13 +392,6 @@ export function createWorkbench({request} = {}) {
             showEmptyFleet: stats.all === 0,
             showFilterEmpty: stats.all > 0 && visibleDevices.length === 0,
             showListHeader: viewMode === 'list' && visibleDevices.length > 0,
-            showEnrollTile:
-                viewMode === 'grid' &&
-                isOwner &&
-                stats.all > 0 &&
-                statusFilter === 'all' &&
-                !filterQuery,
-            inspector,
             palette: buildPalette({theme}),
         }
     }
@@ -539,6 +576,9 @@ export function createWorkbench({request} = {}) {
                 orgName: org.name,
                 label,
                 title: pair ? '添加设备' : '邀请成员',
+                description: pair
+                    ? '在被控机「本机共享 → 登记本机」输入此一次性配对码。'
+                    : '对方在「加入组织」输入此一次性邀请码即可接入本组织。',
             }
         },
     }

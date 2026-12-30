@@ -1,6 +1,21 @@
-import {createWorkbench, deviceStatus, fuzzyMatch} from '../web/workbench.js'
+import {
+    createWorkbench,
+    deviceArtKey,
+    deviceMonogram,
+    deviceStatus,
+    fuzzyMatch,
+} from '../web/workbench.js'
 import {createInputChannel, mapViewportPoint} from '../web/input_channel.js'
 import {createTransferProtocol, prettyBytes} from '../web/transfer_protocol.js'
+import {
+    DOCKS,
+    decodeHealth,
+    nearestDock,
+    nextDock,
+    parseCodecName,
+    rttHealth,
+    summarizeTelemetry,
+} from '../web/session.js'
 
 function isEqual(a, b) {
     if (Object.is(a, b)) return true
@@ -125,17 +140,22 @@ function sampleProfile() {
     }
 }
 
-test('workbench converges selection, inspector, arrow navigation, and quick connect onto visible filtered devices', () => {
+test('workbench converges selection, arrow navigation, quick connect, and concise status labels without ERP inspector', () => {
     const wb = createWorkbench()
     wb.setProfile(sampleProfile(), 20)
 
     let snap = wb.snapshot()
     assert.equal(snap.activeOrg.id, 20)
     assert.deepEqual(snap.stats, {all: 4, online: 2, busy: 1, offline: 1})
+    assert.deepEqual(
+        snap.devices.map(d => d.device.id),
+        [101, 103, 104, 102],
+        'Expected idle machines sorted before busy and offline machines'
+    )
+    assert.deepEqual(snap.activeOrg.summary, {memberCount: 2, deviceCount: 4, onlineCount: 2})
     assert.equal(snap.selectedDeviceId, 101)
-    assert.equal(snap.inspector.mode, 'device')
-    assert.equal(snap.inspector.device.name, 'Studio-Node')
-    assert.equal(snap.inspector.connectable, true)
+    assert.equal('inspector' in snap, false)
+    assert.equal('showEnrollTile' in snap, false)
 
     // Filtering by search query hides Studio-Node (101) and converges onto Build-Server-03 (103).
     wb.setFilterQuery('Build-Server')
@@ -145,8 +165,6 @@ test('workbench converges selection, inspector, arrow navigation, and quick conn
         [103]
     )
     assert.equal(snap.selectedDeviceId, 103)
-    assert.equal(snap.inspector.mode, 'device')
-    assert.equal(snap.inspector.device.name, 'Build-Server-03')
     assert.equal(wb.quickConnectTarget()?.id, 103)
 
     // Filtering to offline devices only converges onto Render-Node-02 (102); Enter must never hit hidden online machines.
@@ -158,11 +176,9 @@ test('workbench converges selection, inspector, arrow navigation, and quick conn
         [102]
     )
     assert.equal(snap.selectedDeviceId, 102)
-    assert.equal(snap.inspector.device.name, 'Render-Node-02')
-    assert.equal(snap.inspector.connectable, false)
     assert.equal(wb.quickConnectTarget(), null)
 
-    // Arrow navigation wraps exclusively within visible filtered devices (never visiting hidden offline/busy machines).
+    // Arrow navigation wraps exclusively within visible filtered devices.
     wb.setStatusFilter('idle')
     snap = wb.snapshot()
     assert.equal(snap.statusFilter, 'online')
@@ -172,18 +188,16 @@ test('workbench converges selection, inspector, arrow navigation, and quick conn
     )
     assert.equal(snap.selectedDeviceId, 101)
     assert.equal(wb.moveSelection(1), 103)
-    assert.equal(wb.snapshot().inspector.device.name, 'Build-Server-03')
     assert.equal(wb.quickConnectTarget()?.id, 103)
     assert.equal(wb.moveSelection(1), 101)
     assert.equal(wb.moveSelection(-1), 103)
 
-    // Zero-match filter clears selectedDeviceId and hides device inspector so stale hidden machine never lingers.
+    // Zero-match filter clears selectedDeviceId cleanly.
     wb.setFilterQuery('no-such-host')
     snap = wb.snapshot()
     assert.equal(snap.visibleDevices.length, 0)
     assert.equal(snap.selectedDeviceId, null)
     assert.equal(snap.showFilterEmpty, true)
-    assert.equal(snap.inspector.mode, 'empty')
     assert.equal(wb.moveSelection(1), null)
     assert.equal(wb.quickConnectTarget(), null)
 })
@@ -223,18 +237,18 @@ test('workbench preserves manual selection across refreshes and resets filters o
     assert.equal(emptyOrgSnap.filterQuery, '')
     assert.equal(emptyOrgSnap.selectedDeviceId, null)
     assert.equal(emptyOrgSnap.showEmptyFleet, true)
-    assert.equal(emptyOrgSnap.inspector.mode, 'empty')
-    assert.equal(emptyOrgSnap.inspector.heading, '接入向导')
 })
 
-test('workbench command palette includes cross-organization switch commands and resets cursor on query change', () => {
+test('workbench formats unified device status, monograms, art keys, and cross-org command palette', () => {
     const wb = createWorkbench()
     wb.setProfile(sampleProfile(), 10)
     wb.openPalette()
 
-    let pal = wb.snapshot({theme: 'light'}).palette
+    let pal = wb.snapshot().palette
     assert.equal(pal.open, true)
     assert.equal(pal.deviceItems.length, 4)
+    const themeCmd = pal.commandItems.find(cmd => cmd.action === 'toggle-theme')
+    assert.equal(themeCmd.iconName, 'sun', 'Dark-first default theme command should show sun icon')
     assert.ok(
         pal.commandItems.some(cmd => cmd.action === 'switch-org' && cmd.orgId === 20 && cmd.title.includes('渲染集群')),
         'Expected cross-organization switch command for inactive organization'
@@ -244,7 +258,6 @@ test('workbench command palette includes cross-organization switch commands and 
         'Active organization should not appear as a switch target'
     )
 
-    // Move palette cursor down, then filter query -> cursor resets to 0 without drifting out of range.
     wb.movePalette(3)
     assert.equal(wb.snapshot().palette.activeActionIndex, 3)
 
@@ -256,16 +269,21 @@ test('workbench command palette includes cross-organization switch commands and 
     assert.equal(active.device.name, 'Studio-Node')
     assert.equal(active.orgId, 20)
 
-    // Filter to cross-organization switch command and verify it is selectable via Enter.
     wb.setPaletteQuery('切换组织 渲染集群')
     const switchCmd = wb.activePaletteItem()
     assert.equal(switchCmd.kind, 'command')
     assert.equal(switchCmd.action, 'switch-org')
     assert.equal(switchCmd.orgId, 20)
 
-    assert.equal(deviceStatus({online: false, busy: false}).key, 'offline')
-    assert.equal(deviceStatus({online: true, busy: true}).key, 'busy')
-    assert.equal(deviceStatus({online: true, busy: false}).key, 'online')
+    assert.equal(deviceStatus({online: false, busy: false}).label, '离线')
+    assert.equal(deviceStatus({online: true, busy: true}).label, '占用中')
+    assert.equal(deviceStatus({online: true, busy: false}).label, '空闲')
+    assert.equal(deviceMonogram('Studio Linux 工作站'), 'SL')
+    assert.equal(deviceMonogram('Render-Node-02'), 'R2')
+    assert.equal(deviceMonogram('测试工作站'), '测试')
+    assert.equal(deviceArtKey({id: 2, online: true, busy: true}), 'build')
+    assert.ok(['archive', 'shader'].includes(deviceArtKey({id: 9, online: false, busy: false})))
+    assert.ok(['workstation', 'render', 'creative'].includes(deviceArtKey({id: 4, online: true, busy: false})))
     assert.equal(fuzzyMatch('sn', 'Studio-Node'), true)
     assert.equal(fuzzyMatch('zzz', 'Studio-Node'), false)
 })
@@ -303,8 +321,7 @@ test('workbench ignores stale concurrent refreshes and projects member-role perm
     assert.equal(wb.snapshot().account.name, 'bobby')
 
     wb.setView('team')
-    assert.equal(wb.snapshot().inspector.mode, 'org')
-    assert.equal(wb.snapshot().inspector.membersLabel, '已加入')
+    assert.equal(wb.snapshot().activeOrg.summary.memberCount, null)
 
     await assert.rejects(
         () => wb.changePassword({currentPassword: 'old', newPassword: 'a', confirmPassword: 'b'}),
@@ -313,6 +330,127 @@ test('workbench ignores stale concurrent refreshes and projects member-role perm
     await wb.changePassword({currentPassword: 'old', newPassword: 'same', confirmPassword: 'same'})
     assert.equal((await wb.createOrg('  新团队 ')).id, 99)
     assert.equal(sent.at(-1).data.name, '新团队')
+})
+
+test('session docking snaps across 6 magnetic anchors and summarizes real WebRTC telemetry honestly', () => {
+    assert.deepEqual(DOCKS, [
+        'top-left',
+        'top-center',
+        'top-right',
+        'bottom-left',
+        'bottom-center',
+        'bottom-right',
+    ])
+    assert.equal(nearestDock(20, 20, 1280, 800), 'top-left')
+    assert.equal(nearestDock(640, 20, 1280, 800), 'top-center')
+    assert.equal(nearestDock(1250, 20, 1280, 800), 'top-right')
+    assert.equal(nearestDock(20, 780, 1280, 800), 'bottom-left')
+    assert.equal(nearestDock(640, 780, 1280, 800), 'bottom-center')
+    assert.equal(nearestDock(1250, 780, 1280, 800), 'bottom-right')
+    assert.equal(nextDock('top-left'), 'top-center')
+    assert.equal(nextDock('bottom-right'), 'top-left')
+
+    assert.equal(parseCodecName('video/H264'), 'H.264')
+    assert.equal(parseCodecName('video/VP8'), 'VP8')
+    assert.equal(parseCodecName('video/AV1'), 'AV1')
+    assert.equal(parseCodecName(''), null)
+
+    assert.equal(decodeHealth(null), 'neutral')
+    assert.equal(decodeHealth(1.4), 'good')
+    assert.equal(decodeHealth(10.0), 'warn')
+    assert.equal(decodeHealth(18.5), 'bad')
+    assert.equal(rttHealth(null), 'neutral')
+    assert.equal(rttHealth(6), 'good')
+    assert.equal(rttHealth(40), 'warn')
+    assert.equal(rttHealth(85), 'bad')
+
+    const prevInbound = {
+        timestamp: 1000,
+        framesDecoded: 100,
+        totalDecodeTime: 0.2,
+        bytesReceived: 1_000_000,
+    }
+    const directStats = new Map([
+        ['t1', {type: 'transport', selectedCandidatePairId: 'cp1'}],
+        [
+            'cp1',
+            {
+                type: 'candidate-pair',
+                selected: true,
+                localCandidateId: 'lc1',
+                remoteCandidateId: 'rc1',
+                currentRoundTripTime: 0.006,
+            },
+        ],
+        ['lc1', {type: 'local-candidate', candidateType: 'host'}],
+        ['rc1', {type: 'remote-candidate', candidateType: 'srflx'}],
+        ['codec1', {type: 'codec', mimeType: 'video/H264'}],
+        [
+            'in1',
+            {
+                type: 'inbound-rtp',
+                kind: 'video',
+                codecId: 'codec1',
+                decoderImplementation: 'FFmpeg',
+                timestamp: 2000,
+                framesDecoded: 160,
+                totalDecodeTime: 0.284,
+                framesPerSecond: 60,
+                bytesReceived: 2_775_000,
+            },
+        ],
+    ])
+    const direct = summarizeTelemetry(directStats, prevInbound, 1920, 1080)
+    assert.equal(direct.routeKind, 'direct')
+    assert.equal(direct.routeLabel, 'ICE 直连')
+    assert.equal(direct.routeHealth, 'good')
+    assert.equal(direct.codecLabel, 'H.264 · FFmpeg')
+    assert.equal(direct.decodeText, '1.4ms')
+    assert.equal(direct.decodeHealth, 'good')
+    assert.equal(direct.rttText, '6ms')
+    assert.equal(direct.rttHealth, 'good')
+    assert.equal(direct.resText, '1920×1080')
+    assert.equal(direct.fpsText, '60 FPS')
+    assert.equal(direct.bitrateText, '14.2 Mbps')
+    assert.equal(direct.menuSummary, 'H.264 · FFmpeg · 1080p60 · 1.4ms')
+
+    // When decoderImplementation is absent and relay is active, never fabricate decoder string.
+    const relayStats = new Map([
+        [
+            'cp2',
+            {
+                type: 'candidate-pair',
+                selected: true,
+                localCandidateId: 'lc2',
+                remoteCandidateId: 'rc2',
+                currentRoundTripTime: 0.042,
+            },
+        ],
+        ['lc2', {type: 'local-candidate', candidateType: 'relay'}],
+        ['rc2', {type: 'remote-candidate', candidateType: 'host'}],
+        ['codec2', {type: 'codec', mimeType: 'video/VP8'}],
+        [
+            'in2',
+            {
+                type: 'inbound-rtp',
+                kind: 'video',
+                codecId: 'codec2',
+                timestamp: 2000,
+                framesDecoded: 100,
+                totalDecodeTime: 0.2,
+                bytesReceived: 1_062_500,
+            },
+        ],
+    ])
+    const relay = summarizeTelemetry(relayStats, prevInbound, 1280, 800)
+    assert.equal(relay.routeKind, 'relay')
+    assert.equal(relay.routeLabel, 'TURN 中继')
+    assert.equal(relay.routeHealth, 'warn')
+    assert.equal(relay.codecLabel, 'VP8')
+    assert.equal(relay.rttText, '42ms')
+    assert.equal(relay.rttHealth, 'warn')
+    assert.equal(relay.fpsText, '静止')
+    assert.equal(relay.bitrateText, '500 kbps')
 })
 
 test('input channel maps letterbox coordinates, clamps active drags, and tracks chorded buttons', () => {

@@ -7,7 +7,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const THEME_KEY = 'raydesk-theme'
 
 function currentTheme() {
-    return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
 }
 
 function readSavedTheme() {
@@ -15,7 +15,7 @@ function readSavedTheme() {
         const saved = localStorage.getItem(THEME_KEY)
         if (saved === 'dark' || saved === 'light') return saved
     } catch {}
-    return 'light'
+    return 'dark'
 }
 
 function applyTheme(theme, persist = false) {
@@ -51,24 +51,251 @@ export function notice(message) {
     }, 4000)
 }
 
+function svgEl(tag, attrs = {}, children = []) {
+    const node = document.createElementNS(SVG_NS, tag)
+    for (const [k, v] of Object.entries(attrs)) {
+        node.setAttribute(k, String(v))
+    }
+    if (children.length) node.append(...children)
+    return node
+}
+
 function icon(name, sizeClass = '') {
-    const svg = document.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('class', ('icon ' + sizeClass).trim())
-    svg.setAttribute('aria-hidden', 'true')
-    const use = document.createElementNS(SVG_NS, 'use')
-    use.setAttribute('href', '#i-' + name)
-    svg.append(use)
+    const svg = svgEl('svg', {class: ('icon ' + sizeClass).trim(), 'aria-hidden': 'true'})
+    svg.append(svgEl('use', {href: '#i-' + name}))
     return svg
 }
 
-function screenScene() {
-    const svg = document.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('class', 'screen-scene-svg')
-    svg.setAttribute('aria-hidden', 'true')
-    const use = document.createElementNS(SVG_NS, 'use')
-    use.setAttribute('href', '#i-screen-scene')
-    svg.append(use)
-    return svg
+function buildStageArt(artKey, uid) {
+    const gId = 'stage-grad-' + uid
+    const stops = {
+        workstation: [
+            ['0%', '#172744'],
+            ['55%', '#0f182c'],
+            ['100%', '#09121f'],
+        ],
+        render: [
+            ['0%', '#192144'],
+            ['60%', '#0e1427'],
+            ['100%', '#0a0e1a'],
+        ],
+        creative: [
+            ['0%', '#12273c'],
+            ['55%', '#0d1727'],
+            ['100%', '#09101c'],
+        ],
+        build: [
+            ['0%', '#291e12'],
+            ['58%', '#15141c'],
+            ['100%', '#0d1018'],
+        ],
+        shader: [
+            ['0%', '#191c2a'],
+            ['100%', '#0c0f18'],
+        ],
+        archive: [
+            ['0%', '#171d29'],
+            ['100%', '#0c1018'],
+        ],
+    }[artKey] || [
+        ['0%', '#171d29'],
+        ['100%', '#0c1018'],
+    ]
+
+    const grad = svgEl(
+        'linearGradient',
+        {id: gId, x1: 0, y1: 0, x2: 1, y2: 1},
+        stops.map(([offset, color]) => svgEl('stop', {offset, 'stop-color': color}))
+    )
+    const root = svgEl(
+        'svg',
+        {
+            class: 'stage-art',
+            viewBox: '0 0 360 206',
+            preserveAspectRatio: 'xMidYMid slice',
+            'aria-hidden': 'true',
+        },
+        [svgEl('defs', {}, [grad]), svgEl('rect', {width: 360, height: 206, fill: `url(#${gId})`})]
+    )
+
+    if (artKey === 'workstation') {
+        root.append(
+            svgEl('circle', {cx: 290, cy: 40, r: 88, fill: '#4361ee', opacity: 0.14}),
+            svgEl('circle', {cx: 62, cy: 172, r: 76, fill: '#34d399', opacity: 0.1}),
+            svgEl('rect', {
+                x: 26,
+                y: 42,
+                width: 194,
+                height: 132,
+                rx: 8,
+                fill: '#0b101b',
+                opacity: 0.72,
+                stroke: '#ffffff',
+                'stroke-opacity': 0.1,
+            }),
+            svgEl('rect', {x: 26, y: 42, width: 44, height: 132, rx: 8, fill: '#0f1626', opacity: 0.78}),
+            svgEl('g', {fill: '#64748b', opacity: 0.45}, [
+                svgEl('rect', {x: 36, y: 60, width: 24, height: 4, rx: 2}),
+                svgEl('rect', {x: 36, y: 72, width: 18, height: 4, rx: 2}),
+                svgEl('rect', {x: 36, y: 84, width: 22, height: 4, rx: 2, fill: '#8fa8ff', opacity: 0.78}),
+                svgEl('rect', {x: 36, y: 96, width: 16, height: 4, rx: 2}),
+            ]),
+            svgEl('g', {opacity: 0.72}, [
+                svgEl('rect', {x: 84, y: 60, width: 68, height: 4.5, rx: 2, fill: '#8fa8ff'}),
+                svgEl('rect', {x: 84, y: 73, width: 96, height: 4.5, rx: 2, fill: '#34d399', opacity: 0.7}),
+                svgEl('rect', {x: 96, y: 86, width: 76, height: 4.5, rx: 2, fill: '#94a3b8', opacity: 0.55}),
+                svgEl('rect', {x: 96, y: 99, width: 54, height: 4.5, rx: 2, fill: '#67e8f9', opacity: 0.6}),
+                svgEl('rect', {x: 84, y: 112, width: 84, height: 4.5, rx: 2, fill: '#94a3b8', opacity: 0.45}),
+                svgEl('rect', {x: 84, y: 125, width: 62, height: 4.5, rx: 2, fill: '#8fa8ff', opacity: 0.62}),
+            ]),
+            svgEl('rect', {
+                x: 232,
+                y: 66,
+                width: 104,
+                height: 92,
+                rx: 8,
+                fill: '#0b101b',
+                opacity: 0.68,
+                stroke: '#ffffff',
+                'stroke-opacity': 0.09,
+            }),
+            svgEl('polyline', {
+                points: '244,136 262,126 280,130 298,112 316,116 326,102',
+                fill: 'none',
+                stroke: '#34d399',
+                'stroke-width': 2,
+                opacity: 0.75,
+            }),
+            svgEl('rect', {x: 244, y: 82, width: 52, height: 4, rx: 2, fill: '#94a3b8', opacity: 0.45}),
+            svgEl('rect', {x: 244, y: 92, width: 38, height: 4, rx: 2, fill: '#8fa8ff', opacity: 0.55})
+        )
+    } else if (artKey === 'render') {
+        root.append(
+            svgEl('circle', {cx: 180, cy: 108, r: 78, fill: '#5975ff', opacity: 0.14}),
+            svgEl('g', {stroke: '#8fa8ff', 'stroke-opacity': 0.22, fill: 'none'}, [
+                svgEl('ellipse', {cx: 180, cy: 108, rx: 74, ry: 24}),
+                svgEl('ellipse', {cx: 180, cy: 108, rx: 46, ry: 54}),
+                svgEl('circle', {cx: 180, cy: 108, r: 54}),
+                svgEl('line', {x1: 76, y1: 156, x2: 284, y2: 156, 'stroke-opacity': 0.18}),
+                svgEl('line', {x1: 106, y1: 170, x2: 254, y2: 170, 'stroke-opacity': 0.12}),
+            ]),
+            svgEl('rect', {
+                x: 26,
+                y: 148,
+                width: 84,
+                height: 28,
+                rx: 6,
+                fill: '#0b101b',
+                opacity: 0.65,
+                stroke: '#ffffff',
+                'stroke-opacity': 0.08,
+            }),
+            svgEl('rect', {x: 36, y: 160, width: 52, height: 5, rx: 2.5, fill: '#4361ee', opacity: 0.72})
+        )
+    } else if (artKey === 'creative') {
+        root.append(
+            svgEl('circle', {cx: 96, cy: 54, r: 82, fill: '#38bdf8', opacity: 0.13}),
+            svgEl('rect', {
+                x: 28,
+                y: 46,
+                width: 304,
+                height: 82,
+                rx: 8,
+                fill: '#0a101b',
+                opacity: 0.62,
+                stroke: '#ffffff',
+                'stroke-opacity': 0.09,
+            }),
+            svgEl('path', {
+                d: 'M44,102 Q88,62 132,90 T220,82 T316,96',
+                fill: 'none',
+                stroke: '#38bdf8',
+                'stroke-width': 2,
+                opacity: 0.68,
+            }),
+            svgEl('path', {
+                d: 'M44,112 Q96,86 148,104 T252,96 T316,108',
+                fill: 'none',
+                stroke: '#8fa8ff',
+                'stroke-width': 1.6,
+                opacity: 0.55,
+            }),
+            svgEl('rect', {
+                x: 28,
+                y: 138,
+                width: 304,
+                height: 40,
+                rx: 7,
+                fill: '#0a101b',
+                opacity: 0.74,
+                stroke: '#ffffff',
+                'stroke-opacity': 0.08,
+            }),
+            svgEl('rect', {x: 40, y: 148, width: 96, height: 7, rx: 3.5, fill: '#4361ee', opacity: 0.75}),
+            svgEl('rect', {x: 142, y: 148, width: 76, height: 7, rx: 3.5, fill: '#34d399', opacity: 0.68}),
+            svgEl('rect', {x: 224, y: 148, width: 64, height: 7, rx: 3.5, fill: '#38bdf8', opacity: 0.62}),
+            svgEl('rect', {x: 40, y: 161, width: 144, height: 6, rx: 3, fill: '#64748b', opacity: 0.42}),
+            svgEl('rect', {x: 190, y: 161, width: 110, height: 6, rx: 3, fill: '#8fa8ff', opacity: 0.42})
+        )
+    } else if (artKey === 'build') {
+        root.append(
+            svgEl('circle', {cx: 272, cy: 54, r: 88, fill: '#fbbf24', opacity: 0.14}),
+            svgEl('g', {fill: '#fbbf24', opacity: 0.34}, [
+                svgEl('rect', {x: 38, y: 122, width: 18, height: 46, rx: 4}),
+                svgEl('rect', {x: 66, y: 102, width: 18, height: 66, rx: 4, opacity: 0.48}),
+                svgEl('rect', {x: 94, y: 84, width: 18, height: 84, rx: 4, opacity: 0.62}),
+                svgEl('rect', {x: 122, y: 110, width: 18, height: 58, rx: 4}),
+                svgEl('rect', {x: 150, y: 92, width: 18, height: 76, rx: 4, opacity: 0.54}),
+            ]),
+            svgEl('rect', {
+                x: 194,
+                y: 54,
+                width: 134,
+                height: 114,
+                rx: 8,
+                fill: '#0f121b',
+                opacity: 0.72,
+                stroke: '#fbbf24',
+                'stroke-opacity': 0.22,
+            }),
+            svgEl('rect', {x: 208, y: 72, width: 84, height: 5, rx: 2.5, fill: '#fbbf24', opacity: 0.72}),
+            svgEl('rect', {x: 208, y: 86, width: 102, height: 4.5, rx: 2, fill: '#94a3b8', opacity: 0.42}),
+            svgEl('rect', {x: 208, y: 99, width: 76, height: 4.5, rx: 2, fill: '#94a3b8', opacity: 0.36}),
+            svgEl('rect', {x: 208, y: 124, width: 104, height: 8, rx: 4, fill: '#291d0b'}),
+            svgEl('rect', {x: 208, y: 124, width: 74, height: 8, rx: 4, fill: '#fbbf24', opacity: 0.75})
+        )
+    } else if (artKey === 'shader') {
+        root.append(
+            svgEl('g', {stroke: '#94a3b8', 'stroke-opacity': 0.22, fill: 'none', 'stroke-width': 1.4}, [
+                svgEl('path', {d: 'M114,76 C142,76 142,108 170,108'}),
+                svgEl('path', {d: 'M114,138 C142,138 142,108 170,108'}),
+                svgEl('path', {d: 'M234,108 L266,108'}),
+            ]),
+            svgEl('g', {stroke: '#94a3b8', 'stroke-opacity': 0.22, fill: '#0f1420', 'fill-opacity': 0.78}, [
+                svgEl('rect', {x: 44, y: 58, width: 70, height: 36, rx: 6}),
+                svgEl('rect', {x: 44, y: 120, width: 70, height: 36, rx: 6}),
+                svgEl('rect', {x: 170, y: 88, width: 64, height: 40, rx: 6}),
+                svgEl('rect', {x: 266, y: 84, width: 52, height: 48, rx: 6}),
+            ])
+        )
+    } else {
+        root.append(
+            svgEl('g', {stroke: '#94a3b8', 'stroke-opacity': 0.18, fill: '#0f1420', 'fill-opacity': 0.7}, [
+                svgEl('rect', {x: 44, y: 54, width: 272, height: 28, rx: 6}),
+                svgEl('rect', {x: 44, y: 92, width: 272, height: 28, rx: 6}),
+                svgEl('rect', {x: 44, y: 130, width: 272, height: 28, rx: 6}),
+            ]),
+            svgEl('g', {fill: '#64748b', opacity: 0.55}, [
+                svgEl('circle', {cx: 62, cy: 68, r: 3.5}),
+                svgEl('circle', {cx: 62, cy: 106, r: 3.5}),
+                svgEl('circle', {cx: 62, cy: 144, r: 3.5}),
+                svgEl('rect', {x: 78, y: 65, width: 96, height: 5, rx: 2.5}),
+                svgEl('rect', {x: 78, y: 103, width: 124, height: 5, rx: 2.5}),
+                svgEl('rect', {x: 78, y: 141, width: 78, height: 5, rx: 2.5}),
+            ])
+        )
+    }
+    return root
 }
 
 function element(tag, text, className) {
@@ -122,7 +349,7 @@ let registration = false
 function authMode(signup) {
     registration = signup
     setAuthError('')
-    $('auth-title').textContent = signup ? '创建账号' : '登录 Raydesk'
+    $('auth-sub').textContent = signup ? '创建新账号' : '登录到工作空间'
     $('signup-label').hidden = !signup
     $('password').autocomplete = signup ? 'new-password' : 'current-password'
     $('password').minLength = signup ? 12 : 1
@@ -162,8 +389,26 @@ action('logout', async () => {
     location.reload()
 })
 
+function setOrgPopoverOpen(open) {
+    $('org-picker').dataset.open = String(open)
+    $('org-trigger').setAttribute('aria-expanded', String(open))
+}
+
+$('org-trigger').addEventListener('click', event => {
+    event.stopPropagation()
+    const next = $('org-picker').dataset.open !== 'true'
+    setOrgPopoverOpen(next)
+})
+
+document.addEventListener('click', event => {
+    if ($('org-picker').dataset.open === 'true' && !event.target.closest('#org-picker')) {
+        setOrgPopoverOpen(false)
+    }
+})
+
 function startSession(device, orgId) {
     if (!device?.online || device.busy) return
+    setOrgPopoverOpen(false)
     if (orgId !== undefined) {
         const switched = workbench.selectOrg(orgId)
         if (switched || workbench.snapshot().activeView === 'team') {
@@ -183,86 +428,18 @@ function startSession(device, orgId) {
     )
 }
 
-function clearDeviceInspector() {
-    $('insp-name').textContent = ''
-    $('insp-sub').textContent = ''
-    $('insp-screen-id').textContent = ''
-    $('insp-status-badge').replaceChildren()
-    $('insp-spec-status').textContent = ''
-    $('insp-spec-org').textContent = ''
-    $('insp-spec-id').textContent = ''
-    $('insp-connect').disabled = true
-    $('insp-connect').onclick = null
-}
-
-function renderInspector(inspector) {
-    if (inspector.mode === 'org') {
-        clearDeviceInspector()
-        $('inspector-heading').textContent = inspector.heading
-        $('inspector-chip').textContent = inspector.chip
-        $('inspector-device').hidden = true
-        $('inspector-empty').hidden = true
-        $('inspector-org').hidden = false
-        $('insp-org-name').textContent = inspector.orgName
-        $('insp-org-role').textContent = inspector.roleLabel
-        $('insp-org-members').textContent = inspector.membersLabel
-        $('insp-org-devices').textContent = inspector.devicesLabel
-        $('insp-org-online').textContent = inspector.onlineLabel
-        return
-    }
-
-    $('inspector-org').hidden = true
-    if (inspector.mode !== 'device') {
-        clearDeviceInspector()
-        if (inspector.mode === 'empty') {
-            $('inspector-heading').textContent = inspector.heading
-            $('inspector-chip').textContent = inspector.chip
-            $('inspector-device').hidden = true
-            $('inspector-empty').hidden = false
-            $('insp-empty-org').textContent = inspector.orgName
-            $('insp-empty-role').textContent = inspector.roleLabel
-        }
-        return
-    }
-
-    const {device, status} = inspector
-    $('inspector-heading').textContent = inspector.heading
-    $('inspector-chip').textContent = inspector.chip
-    $('inspector-empty').hidden = true
-    $('inspector-device').hidden = false
-
-    $('insp-screen').dataset.status = status.key
-    $('insp-screen-id').textContent = '#' + device.id
-    const badge = $('insp-status-badge')
-    badge.className = 'badge ' + status.badge
-    badge.replaceChildren(
-        element('span', '', 'dot ' + status.dot),
-        document.createTextNode(status.label)
-    )
-
-    $('insp-name').textContent = device.name
-    $('insp-sub').textContent = '#' + device.id
-    $('insp-spec-status').textContent = status.label
-    $('insp-spec-org').textContent = inspector.orgName
-    $('insp-spec-id').textContent = '#' + device.id
-
-    const connectBtn = $('insp-connect')
-    connectBtn.disabled = !inspector.connectable
-    connectBtn.onclick = () => startSession(device)
-}
-
 function syncToolbarControls(snap) {
-    for (const tab of document.querySelectorAll('.filter-tab')) {
-        const active = tab.dataset.filter === snap.statusFilter
-        tab.classList.toggle('active', active)
-        tab.setAttribute('aria-pressed', String(active))
+    for (const chip of document.querySelectorAll('.filter-chip')) {
+        const active = chip.dataset.filter === snap.statusFilter
+        chip.classList.toggle('is-active', active)
+        chip.setAttribute('aria-pressed', String(active))
     }
     $('devices').dataset.view = snap.viewMode
     for (const [id, active] of [
         ['view-grid', snap.viewMode === 'grid'],
         ['view-list', snap.viewMode === 'list'],
     ]) {
-        $(id).classList.toggle('active', active)
+        $(id).classList.toggle('is-active', active)
         $(id).setAttribute('aria-pressed', String(active))
     }
 }
@@ -278,48 +455,54 @@ function syncDevicePresentation() {
         card.hidden = !entry.visible
         card.dataset.selected = String(entry.selected)
     }
-    $('list-head').hidden = !snap.showListHeader
     $('filter-empty').hidden = !snap.showFilterEmpty
-    const enrollTile = $('devices').querySelector('.enroll-tile')
-    if (enrollTile) enrollTile.hidden = !snap.showEnrollTile
-    renderInspector(snap.inspector)
 }
 
-function renderOrgSidebarList(orgs) {
-    const list = $('org-list')
-    list.replaceChildren(
-        ...orgs.map(org => {
-            const row = element('button', '', 'org-nav-row')
-            row.type = 'button'
-            row.setAttribute('aria-label', '切换组织 ' + org.name)
-            row.setAttribute('aria-pressed', String(org.active))
-            row.dataset.active = String(org.active)
+function renderOrgPopover(snap) {
+    const active = snap.activeOrg
+    $('org-current-name').textContent = active.name
+    $('org-current-ratio').textContent = `${snap.stats.online}/${snap.stats.all}`
+    $('org-current-ratio').hidden = snap.activeView === 'team'
 
-            const main = element('span', '', 'org-nav-row-main')
-            const dotClass = org.idleCount > 0 ? 'dot-online' : 'dot-offline'
-            main.append(
-                element('span', '', 'dot ' + dotClass),
-                element('span', org.name, 'org-nav-row-name')
+    $('org-options').replaceChildren(
+        ...snap.orgs.map(org => {
+            const btn = element('button', '', 'org-option' + (org.active ? ' is-selected' : ''))
+            btn.type = 'button'
+            btn.setAttribute('role', 'menuitemradio')
+            btn.setAttribute('aria-checked', String(org.active))
+            btn.setAttribute('aria-label', '切换组织 ' + org.name)
+
+            const main = element('span', '', 'org-option-main')
+            main.append(icon(org.active ? 'check' : 'building', 'icon-xs'), element('span', org.name))
+            const meta = element(
+                'span',
+                `${org.idleCount}/${org.totalCount} · ${org.roleLabel}`,
+                'org-option-meta mono'
             )
-            const pill = element('span', `${org.idleCount}/${org.totalCount}`, 'org-nav-pill mono')
-            row.append(main, pill)
-            row.onclick = () => {
+            btn.append(main, meta)
+            btn.onclick = () => {
+                setOrgPopoverOpen(false)
                 if (workbench.selectOrg(org.id)) {
                     $('device-filter').value = ''
                     renderWorkbench()
                 }
             }
-            return row
+            return btn
         })
     )
 }
 
-function management(text, label, handler, className = 'btn btn-ghost btn-row-action') {
-    const button = element('button', text, className)
-    button.type = 'button'
-    button.setAttribute('aria-label', label)
-    button.onclick = handler
-    return button
+function microAction(iconName, label, title, handler, danger = false) {
+    const btn = element('button', '', 'micro-action' + (danger ? ' micro-action-danger' : ''))
+    btn.type = 'button'
+    btn.setAttribute('aria-label', label)
+    btn.title = title
+    btn.append(icon(iconName, 'icon-xs'))
+    btn.onclick = event => {
+        event.stopPropagation()
+        handler()
+    }
+    return btn
 }
 
 function renderDevices(snap) {
@@ -337,55 +520,46 @@ function renderDevices(snap) {
     $('empty-title').textContent = '暂无已登记被控机'
 
     const nodes = snap.devices.map(entry => {
-        const {device, status: st, visible, selected, connectable, searchText} = entry
-        const item = element('article', '', 'machine' + (device.online ? ' online' : ''))
+        const {device, status: st, monogram, art, visible, selected, connectable} = entry
+        const item = element('article', '', 'machine machine-card')
         item.setAttribute('role', 'listitem')
         item.hidden = !visible
+        item.dataset.state = st.state
         item.dataset.status = st.key
         item.dataset.deviceId = String(device.id)
         item.dataset.selected = String(selected)
-        item.dataset.searchText = searchText
         item.onclick = event => {
             if (event.target.closest('button')) return
-            if (workbench.selectDevice(device.id)) syncDevicePresentation()
+            if (connectable) {
+                startSession(device)
+            } else if (workbench.selectDevice(device.id)) {
+                syncDevicePresentation()
+            }
         }
-        item.ondblclick = event => {
-            if (event.target.closest('button')) return
-            if (connectable) startSession(device)
-        }
 
-        // Top 96px Miniature 16:10 Screen Viewport Preview (grid mode)
-        const screen = element('div', '', 'machine-screen')
-        const overlayTop = element('div', '', 'screen-overlay-top')
-        const idChip = element('span', '#' + device.id, 'device-id screen-id-chip mono')
-        const statusBadge = element('p', '', 'badge ' + st.badge)
-        statusBadge.append(
-            element('span', '', 'dot ' + st.dot),
-            document.createTextNode(st.label)
-        )
-        overlayTop.append(idChip, statusBadge)
-        const protoTag = element('span', st.proto, 'screen-proto-tag mono')
-        screen.append(overlayTop, screenScene(), protoTag)
+        const stage = element('div', '', 'card-stage')
+        stage.append(buildStageArt(art, device.id))
 
-        // Bottom 38px Compact Control Bar (grid mode) / 40px Data Row (list mode)
-        const bar = element('div', '', 'machine-bar')
-        const identity = element('div', '', 'device-identity')
-        const listGlyph = element('span', '', 'list-only-glyph')
-        listGlyph.append(icon('monitor'))
-        identity.append(listGlyph, element('h2', device.name))
+        const stageTop = element('div', '', 'stage-top')
+        const badge = element('span', '', 'stage-badge ' + st.badge)
+        badge.append(element('span', '', 'status-dot ' + st.dot), element('span', st.label))
+        const idChip = element('span', '#' + device.id, 'stage-id mono')
+        stageTop.append(badge, idChip)
 
-        const listId = element('span', '#' + device.id, 'list-only-id mono')
-        const listStatus = element('span', '', 'list-only-status badge ' + st.badge)
-        listStatus.append(
-            element('span', '', 'dot ' + st.dot),
-            document.createTextNode(st.label)
-        )
-        const listChannel = element('span', st.proto, 'list-only-channel mono')
+        const monoBadge = element('div', monogram, 'stage-monogram mono')
+        monoBadge.setAttribute('aria-hidden', 'true')
+        stage.append(stageTop, monoBadge)
 
-        const controls = element('div', '', 'device-controls')
+        const footer = element('div', '', 'card-footer')
+        const meta = element('div', '', 'card-meta')
+        const heading = element('h2', device.name, 'card-name')
+        heading.title = device.name
+        meta.append(heading)
+
+        const actions = element('div', '', 'card-actions')
         if (owner) {
-            controls.append(
-                management('重命名', '重命名 ' + device.name, () =>
+            actions.append(
+                microAction('edit', '重命名 ' + device.name, '重命名', () =>
                     edit({
                         title: '重命名设备',
                         label: '设备名称',
@@ -394,132 +568,123 @@ function renderDevices(snap) {
                         apply: name => workbench.renameDevice(device.id, name),
                     })
                 ),
-                management(
-                    '忘记',
+                microAction(
+                    'trash',
                     '忘记 ' + device.name,
+                    '忘记被控机',
                     () =>
                         edit({
                             title: '忘记设备',
                             submit: '忘记设备',
                             danger: true,
-                            note: device.name,
+                            note: `确定从当前组织移除被控机「${device.name}」？后续需重新签发配对码登记。`,
                             apply: () => workbench.forgetDevice(device.id),
                         }),
-                    'btn btn-ghost btn-row-action btn-forget'
+                    true
                 )
             )
         }
 
-        const connectBtn = element('button', '连接', 'btn btn-primary btn-connect')
-        connectBtn.type = 'button'
-        connectBtn.disabled = !connectable
-        connectBtn.onclick = () => startSession(device)
-        controls.append(connectBtn)
-
-        bar.append(identity, listId, listStatus, listChannel, controls)
-        item.append(screen, bar)
+        let cta
+        if (connectable) {
+            cta = element('button', '连接', 'btn btn-primary connect-cta')
+            cta.type = 'button'
+            cta.onclick = event => {
+                event.stopPropagation()
+                startSession(device)
+            }
+        } else {
+            cta = element('button', st.label, 'btn btn-disabled connect-cta')
+            cta.type = 'button'
+            cta.disabled = true
+        }
+        actions.append(cta)
+        footer.append(meta, actions)
+        item.append(stage, footer)
         return item
     })
 
-    if (owner && snap.stats.all > 0) {
-        const enrollTile = element('div', '', 'enroll-tile')
-        enrollTile.setAttribute('role', 'listitem')
-        enrollTile.hidden = !snap.showEnrollTile
-        const title = element('span', '登记新被控机', 'enroll-tile-title')
-        const enrollBtn = element('button', '', 'btn btn-secondary btn-xs')
-        enrollBtn.type = 'button'
-        enrollBtn.setAttribute('aria-label', '签发配对码')
-        enrollBtn.append(icon('plus', 'icon-sm'), element('span', '签发配对码'))
-        enrollBtn.onclick = async () => {
-            enrollBtn.disabled = true
-            try {
-                await issue(true)
-            } catch (e) {
-                notice(e.message)
-            } finally {
-                enrollBtn.disabled = false
-            }
-        }
-        enrollTile.append(title, enrollBtn)
-        nodes.push(enrollTile)
-    }
-
     syncToolbarControls(snap)
-    $('list-head').hidden = !snap.showListHeader
     $('filter-empty').hidden = !snap.showFilterEmpty
     $('devices').replaceChildren(...nodes)
+}
+
+function setMetricValue(el, count, unit) {
+    el.replaceChildren(
+        document.createTextNode(String(count) + ' '),
+        element('span', unit, 'metric-unit')
+    )
 }
 
 function renderMembers(snap) {
     const org = snap.activeOrg
     const owner = org.isOwner
-    $('team-title').textContent = org.name
-    $('team-role-badge').textContent = org.roleLabel
+    const roleBadge = $('team-role-badge')
+    roleBadge.textContent = org.roleLabel
+    roleBadge.className = 'role-pill ' + (owner ? 'role-owner' : 'role-member')
     $('invite').hidden = !owner
     $('members-card').hidden = !owner
+    $('org-hint-bar').hidden = !owner
     $('membership-card').hidden = owner
 
+    if (org.summary.memberCount !== null) {
+        setMetricValue($('org-metric-members'), org.summary.memberCount, '人')
+    } else {
+        $('org-metric-members').textContent = '已加入'
+    }
+    setMetricValue($('org-metric-devices'), org.summary.deviceCount, '台')
+    setMetricValue($('org-metric-online'), org.summary.onlineCount, '台')
+    $('org-metric-online').classList.toggle('metric-value-online', org.summary.onlineCount > 0)
+
     if (owner) {
-        $('member-title').textContent = `组织成员 · ${org.members.length}`
+        $('member-title').textContent = '成员与权限'
         $('membership').textContent = ''
         $('people').replaceChildren(
             ...org.members.map(person => {
-                const item = element('li')
-                const userBox = element('div', '', 'member-user')
-                userBox.append(
-                    element('span', person.name.slice(0, 1).toUpperCase(), 'avatar'),
-                    element('b', person.name)
+                const row = element('li', '', 'member-row')
+                const info = element('div', '', 'member-info')
+                const av = element(
+                    'div',
+                    person.name.slice(0, 1).toUpperCase(),
+                    'avatar avatar-md' + (person.role === 'owner' ? '' : ' avatar-muted')
                 )
+                av.setAttribute('aria-hidden', 'true')
+                const nameWrap = element('div')
+                nameWrap.append(element('span', person.name, 'member-name'))
                 if (person.id === snap.account.id) {
-                    userBox.append(element('span', '当前账号', 'badge badge-accent'))
+                    nameWrap.append(element('span', '当前账号', 'member-self'))
                 }
+                info.append(av, nameWrap)
 
-                const perms = element('div', '', 'member-perms')
-                if (person.role === 'owner') {
-                    perms.append(
-                        element('span', '管理成员', 'badge badge-offline'),
-                        element('span', '签发配对码', 'badge badge-offline'),
-                        element('span', '控制会话', 'badge badge-online')
-                    )
-                } else {
-                    perms.append(
-                        element('span', '控制会话', 'badge badge-online'),
-                        element('span', '文件收件箱', 'badge badge-offline')
-                    )
-                }
-
-                const right = element('div', '', 'member-actions')
+                const right = element('div', '', 'member-right')
                 right.append(
                     element(
                         'span',
                         person.role === 'owner' ? '所有者' : '成员',
-                        'badge ' + (person.role === 'owner' ? 'badge-accent' : 'badge-offline')
+                        'role-pill ' + (person.role === 'owner' ? 'role-owner' : 'role-member')
                     )
                 )
                 if (person.role === 'member') {
-                    right.append(
-                        management(
-                            '移除',
-                            '移除 ' + person.name,
-                            () =>
-                                edit({
-                                    title: '移除成员',
-                                    submit: '移除成员',
-                                    danger: true,
-                                    note: person.name,
-                                    apply: () => workbench.removeMember(org.id, person.id),
-                                }),
-                            'btn btn-danger-soft btn-xs'
-                        )
-                    )
+                    const rm = element('button', '移除', 'member-remove')
+                    rm.type = 'button'
+                    rm.setAttribute('aria-label', '移除 ' + person.name)
+                    rm.onclick = () =>
+                        edit({
+                            title: '移除成员',
+                            submit: '移除成员',
+                            danger: true,
+                            note: `确定将成员「${person.name}」移出「${org.name}」？其当前控制会话也将立即终止。`,
+                            apply: () => workbench.removeMember(org.id, person.id),
+                        })
+                    right.append(rm)
                 }
-                item.append(userBox, perms, right)
-                return item
+                row.append(info, right)
+                return row
             })
         )
     } else {
         $('people').replaceChildren()
-        $('membership').textContent = `${org.name} · 普通成员 · 可连接本组织在线被控机`
+        $('membership').textContent = `当前为「${org.name}」普通成员，可向本组织在线被控机发起控制会话与收件箱传输。`
     }
 }
 
@@ -528,27 +693,24 @@ function renderWorkbench() {
     $('entry').hidden = snap.authenticated
     $('desk').hidden = !snap.authenticated
     if (!snap.authenticated) {
+        setOrgPopoverOpen(false)
         document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close())
         $('devices').replaceChildren()
-        $('org-list').replaceChildren()
+        $('org-options').replaceChildren()
         $('people').replaceChildren()
         $('palette-list').replaceChildren()
-        clearDeviceInspector()
         return
     }
 
     $('account').textContent = snap.account.name
     $('avatar').textContent = snap.account.initial
-    $('org').replaceChildren(...snap.orgs.map(org => new Option(org.name, org.id)))
-    if (snap.activeOrg) $('org').value = String(snap.activeOrg.id)
 
     const inTeam = snap.activeView === 'team'
     $('fleet').hidden = inTeam
     $('team').hidden = !inTeam
     $('fleet-title').hidden = inTeam
     $('team-title').hidden = !inTeam
-    $('fleet-stats').hidden = inTeam
-    $('fleet-search-wrap').hidden = inTeam
+    $('fleet-controls').hidden = inTeam
     $('team-role-badge').hidden = !inTeam
     $('fleet-actions').hidden = inTeam
     $('team-actions').hidden = !inTeam
@@ -556,22 +718,17 @@ function renderWorkbench() {
         ['devices-tab', !inTeam],
         ['org-tab', inTeam],
     ]) {
-        $(id).classList.toggle('selected', selected)
+        $(id).classList.toggle('is-active', selected)
         $(id).setAttribute('aria-pressed', String(selected))
     }
 
-    renderOrgSidebarList(snap.orgs)
     if (!snap.activeOrg) return
-
     $('account-role').textContent = snap.activeOrg.roleLabel
     $('avatar-badge').title = `${snap.account.name} · ${snap.activeOrg.roleLabel}`
-    $('status-org-name').textContent = snap.activeOrg.name
-    $('status-fleet-summary').textContent = `${snap.stats.online} 空闲 / 共 ${snap.stats.all} 台`
-    $('nav-device-count').textContent = String(snap.stats.all)
 
+    renderOrgPopover(snap)
     if (inTeam) renderMembers(snap)
     else renderDevices(snap)
-    renderInspector(snap.inspector)
 }
 
 async function refresh(select) {
@@ -582,9 +739,9 @@ async function refresh(select) {
     renderWorkbench()
 }
 
-for (const tab of document.querySelectorAll('.filter-tab')) {
-    tab.addEventListener('click', () => {
-        workbench.setStatusFilter(tab.dataset.filter || 'all')
+for (const chip of document.querySelectorAll('.filter-chip')) {
+    chip.addEventListener('click', () => {
+        workbench.setStatusFilter(chip.dataset.filter || 'all')
         syncDevicePresentation()
     })
 }
@@ -609,22 +766,19 @@ $('view-list').addEventListener('click', () => {
     syncDevicePresentation()
 })
 
-$('org').onchange = () => {
-    if (workbench.selectOrg($('org').value)) {
-        $('device-filter').value = ''
-        renderWorkbench()
-    }
-}
 $('devices-tab').onclick = () => {
+    setOrgPopoverOpen(false)
     workbench.setView('devices')
     renderWorkbench()
 }
 $('org-tab').onclick = () => {
+    setOrgPopoverOpen(false)
     workbench.setView('team')
     renderWorkbench()
 }
 
 function edit({title, label, submit, value, note, apply, danger, password}) {
+    setOrgPopoverOpen(false)
     const dialog = $('edit')
     const input = $('edit-value')
     const accountName = workbench.snapshot().account?.name || ''
@@ -639,7 +793,7 @@ function edit({title, label, submit, value, note, apply, danger, password}) {
     input.required = !!label
     input.value = value || ''
     $('edit-go').textContent = submit
-    $('edit-go').classList.toggle('danger', !!danger)
+    $('edit-go').className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary')
     $('edit-form').onsubmit = async event => {
         event.preventDefault()
         if ($('edit-go').disabled) return
@@ -714,32 +868,49 @@ function openJoinOrgModal() {
 $('change-password').onclick = openPasswordModal
 $('create-org').onclick = openCreateOrgModal
 $('join-org').onclick = openJoinOrgModal
+$('org-pop-create').onclick = openCreateOrgModal
+$('org-pop-join').onclick = openJoinOrgModal
 
+let copyResetTimer
 async function issue(pair) {
+    setOrgPopoverOpen(false)
     const issued = await workbench.issueCode(pair)
     if (!issued) return
+    clearTimeout(copyResetTimer)
+    $('copy-code').classList.remove('btn-copied')
     $('code-title').textContent = issued.title
     $('code-org').textContent = issued.orgName
+    $('code-desc').textContent = issued.description
     $('pair-code').value = issued.code
     $('code-label').textContent = issued.label
-    $('copy-code').textContent = '复制' + issued.label
+    $('copy-code-label').textContent = '复制' + issued.label
     $('pairing').showModal()
 }
 
 action('pair', () => issue(true))
 action('empty-issue-code', () => issue(true))
+action('org-pair-btn', () => issue(true))
 action('invite', () => issue(false))
 $('pairing').onclose = () => {
+    clearTimeout(copyResetTimer)
+    $('copy-code').classList.remove('btn-copied')
     $('pair-code').value = ''
     $('code-label').textContent = ''
 }
 action('copy-code', async () => {
     $('pair-code').select()
+    const defaultText = '复制' + ($('code-label').textContent || '代码')
     try {
         await navigator.clipboard.writeText($('pair-code').value)
-        $('copy-code').textContent = '已复制'
+        $('copy-code').classList.add('btn-copied')
+        $('copy-code-label').textContent = '已复制至剪贴板'
+        clearTimeout(copyResetTimer)
+        copyResetTimer = setTimeout(() => {
+            $('copy-code').classList.remove('btn-copied')
+            $('copy-code-label').textContent = defaultText
+        }, 1800)
     } catch {
-        $('copy-code').textContent = '请按 Ctrl+C 复制'
+        $('copy-code-label').textContent = '请按 Ctrl+C 复制'
     }
 })
 
@@ -788,6 +959,7 @@ function syncPaletteHighlight() {
     const activeIdx = workbench.snapshot({theme: currentTheme()}).palette.activeActionIndex
     paletteButtons.forEach((btn, idx) => {
         const active = idx === activeIdx
+        btn.classList.toggle('is-active', active)
         btn.dataset.active = String(active)
         btn.setAttribute('aria-selected', String(active))
         if (active) btn.scrollIntoView({block: 'nearest'})
@@ -801,22 +973,23 @@ function renderPalette() {
     paletteButtons = []
 
     if (palette.deviceItems.length) {
-        list.append(element('div', '被控机', 'palette-group-title'))
+        list.append(element('div', '被控机', 'palette-group'))
         for (const entry of palette.deviceItems) {
-            const btn = element('button', '', 'palette-item')
+            const btn = element('button', '', 'palette-row')
             btn.type = 'button'
             btn.disabled = !entry.actionable
-            const left = element('div', '', 'palette-item-left')
-            left.append(element('span', '', 'dot ' + entry.status.dot))
-            const inline = element('div', '', 'palette-item-inline')
-            inline.append(
-                element('span', entry.device.name, 'palette-item-title'),
-                element('span', entry.subtitle, 'palette-item-sub mono')
+            const left = element('span', '', 'palette-row-left')
+            left.append(
+                element('span', '', 'status-dot ' + entry.status.dot),
+                element('span', entry.device.name),
+                element('span', entry.subtitle, 'palette-hint-muted mono')
             )
-            left.append(inline)
-            const right = entry.actionable
-                ? element('span', '直连', 'badge badge-online mono')
-                : element('span', entry.status.label, 'badge ' + entry.status.badge)
+            const right = element('span', '', 'palette-row-right')
+            right.append(
+                entry.actionable
+                    ? element('span', '直连 ↵', 'palette-hint-primary mono')
+                    : element('span', entry.status.label, 'palette-hint-muted')
+            )
             btn.append(left, right)
             if (entry.actionable) {
                 btn.onclick = () => executePaletteEntry(entry)
@@ -827,13 +1000,15 @@ function renderPalette() {
     }
 
     if (palette.commandItems.length) {
-        list.append(element('div', '命令', 'palette-group-title'))
+        list.append(element('div', '工作空间命令', 'palette-group'))
         for (const cmd of palette.commandItems) {
-            const btn = element('button', '', 'palette-item')
+            const btn = element('button', '', 'palette-row')
             btn.type = 'button'
-            const left = element('div', '', 'palette-item-left')
-            left.append(icon(cmd.iconName), element('span', cmd.title, 'palette-item-title'))
-            btn.append(left)
+            const left = element('span', '', 'palette-row-left')
+            left.append(icon(cmd.iconName, 'icon-sm'), element('span', cmd.title))
+            const right = element('span', '', 'palette-row-right')
+            if (cmd.meta) right.append(element('span', cmd.meta, 'palette-hint-muted'))
+            btn.append(left, right)
             btn.onclick = () => executePaletteEntry(cmd)
             paletteButtons.push(btn)
             list.append(btn)
@@ -849,6 +1024,7 @@ function renderPalette() {
 
 function openPalette() {
     if (!$('session').hidden) return
+    setOrgPopoverOpen(false)
     const dialog = $('palette')
     if (dialog.open) {
         dialog.close()
@@ -898,6 +1074,10 @@ $('palette').addEventListener('keydown', event => {
 })
 
 document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('org-picker').dataset.open === 'true') {
+        setOrgPopoverOpen(false)
+        return
+    }
     const snap = workbench.snapshot()
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         if (snap.authenticated && $('session').hidden) {

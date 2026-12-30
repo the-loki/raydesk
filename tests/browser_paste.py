@@ -9,7 +9,7 @@ import tempfile
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, pixel
+from browser import close_session_menu, enroll, open_session_menu, pixel
 from harness import host, network, process, server, wait_for, x11_display
 
 
@@ -57,12 +57,13 @@ def exercise(page, work, viewer):
     assert pasted.read_bytes() == b"remote selection"
     assert read("UTF8_STRING", viewer) == text
 
-    page.get_by_role("button", name="剪贴板", exact=True).click()
+    open_session_menu(page)
+    page.locator("#toggle-manual-clip").click()
     local = page.locator("#clip-text")
     local.focus()
     paste("UTF8_STRING", b"local draft", remote=False)
     expect(local).to_have_value("local draft")
-    page.get_by_role("button", name="关闭工具面板").click()
+    close_session_menu(page)
     assert read("UTF8_STRING") == b"remote selection" and not pasted.exists()
 
     png = BytesIO()
@@ -91,7 +92,7 @@ def exercise(page, work, viewer):
     expect(page.locator("#toast")).to_have_text(f"已发送 {len(copies)} 个文件到远端剪贴板", timeout=1500)
     print("Files exposed by the system paste event", len(copies))
 
-    page.get_by_role("button", name="文件", exact=True).click()
+    open_session_menu(page)
     page.get_by_label("发送文件", exact=True).set_input_files([
         {"name": "batch-" + p.name, "mimeType": "application/octet-stream", "buffer": p.read_bytes()}
         for p in files])
@@ -99,7 +100,6 @@ def exercise(page, work, viewer):
         target = work / "inbox" / ("batch-" + p.name)
         wait_for(target.exists)
         assert target.read_bytes() == p.read_bytes()
-    page.get_by_role("button", name="关闭工具面板").click()
     page.get_by_role("button", name="断开", exact=True).click()
     expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
     print("Independent X11 text, remote copy, PNG, file paste and multi-file upload passed.")
