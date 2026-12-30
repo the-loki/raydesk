@@ -31,6 +31,7 @@ mod tests {
         wire::{Frame, InputFrame},
     };
     use crate::{
+        input_wire::Message,
         platform::Input,
         signal::{Signal, StartNative},
         transfer::{
@@ -60,7 +61,7 @@ mod tests {
     struct HostEnd {
         ready: oneshot::Receiver<()>,
         encoded: mpsc::Sender<EncodedFrame>,
-        inputs: mpsc::Receiver<Input>,
+        inputs: mpsc::Receiver<Message>,
         stream: NativeStream,
         _task: AbortOnDropHandle<Result<()>>,
     }
@@ -171,8 +172,11 @@ mod tests {
         }
     }
 
-    fn is_key(input: &Input, expected: &str) -> bool {
-        matches!(input, Input::Key { code, down: true } if code == expected)
+    async fn next_key(inputs: &mut mpsc::Receiver<Message>) -> String {
+        match timeout(WAIT, inputs.recv()).await.unwrap().unwrap() {
+            Message::Ordered(Input::Key { code, down: true }) => code,
+            _ => panic!("expected a pressed key"),
+        }
     }
 
     async fn show(host: &HostEnd, viewer: &mut ViewerEnd, idr: Vec<u8>) {
@@ -217,8 +221,7 @@ mod tests {
         commands.send(Transfer::Upload(source)).await.unwrap();
         let pressed = Instant::now();
         viewer.input.send(key("KeyZ")).await.unwrap();
-        let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
-        assert!(is_key(&input, "KeyZ"));
+        assert_eq!(next_key(&mut host.inputs).await, "KeyZ");
         let waited = pressed.elapsed();
         assert!(
             waited < Duration::from_millis(250),
@@ -286,8 +289,7 @@ mod tests {
 
         show(&host, &mut viewer, vec![0, 0, 0, 1, 0x65, 1, 2, 3, 4, 5]).await;
         viewer.input.send(key("KeyT")).await.unwrap();
-        let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
-        assert!(is_key(&input, "KeyT"));
+        assert_eq!(next_key(&mut host.inputs).await, "KeyT");
     }
 
     #[tokio::test]
@@ -303,8 +305,7 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         for code in codes {
-            let input = timeout(WAIT, host.inputs.recv()).await.unwrap().unwrap();
-            assert!(is_key(&input, code), "expected {code}, got {input:?}");
+            assert_eq!(next_key(&mut host.inputs).await, code);
         }
     }
 

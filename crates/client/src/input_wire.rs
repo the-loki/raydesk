@@ -13,7 +13,7 @@ pub struct Copy {
 }
 
 pub enum Message {
-    /// An event on a reliable channel, which defines the order by itself.
+    /// An event from a reliable channel or queue, which defines the order by itself.
     Ordered(Input),
     /// A copy that carries its place in the order.
     Numbered(Copy),

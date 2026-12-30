@@ -330,7 +330,7 @@ impl Rate {
     pub fn new(now: Instant, limit: u32) -> Self {
         Self {
             limit,
-            current: limit.min(4_000_000),
+            current: Self::initial(limit),
             baseline: u32::MAX,
             recent_min: u32::MAX,
             window: now,
@@ -342,8 +342,9 @@ impl Rate {
         }
     }
 
-    pub fn initial(&self) -> u32 {
-        self.current
+    /// The bitrate to start with before there is any feedback.
+    pub fn initial(limit: u32) -> u32 {
+        limit.min(4_000_000)
     }
 
     pub fn feedback(&mut self, now: Instant, report: &ReceptionReport) -> u32 {

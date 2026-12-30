@@ -4,7 +4,8 @@ use crate::{
     input_wire::{self, InboundFrame, Message, Sequence},
     native::{self, BURST_GAP, BURST_PACKETS, EncodedFrame, HostControls, HostNativeHooks},
     peer::{self, Peer, RemoteOffer},
-    platform::{self, Capture, Input},
+    platform::{self, Capture, Controls},
+    rate::{CapturePlan, CaptureScheduler, EncodeOutcome, Rate},
     signal::{Signal, StartNative, StartSession, StartWebRtc},
     transfer::wire::Wire,
 };
@@ -18,7 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use webrtc::{
+    data_channel::RTCDataChannel,
     rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
     rtcp::receiver_report::ReceiverReport,
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
@@ -46,6 +49,12 @@ impl Default for HostOptions {
             cpu: false,
             inbox: default_inbox_dir(),
         }
+    }
+}
+
+impl HostOptions {
+    fn max_bitrate(&self) -> u32 {
+        self.mbps.clamp(1, 100) * 1_000_000
     }
 }
 
@@ -97,253 +106,225 @@ pub async fn serve_once(
         };
         start
     };
+    let host = Host {
+        machine,
+        options,
+        events,
+        user,
+    };
     match start {
-        StartSession::Native(native_start) => {
-            serve_native(machine, options, events, link, user, native_start).await
-        }
-        StartSession::WebRtc(webrtc_start) => {
-            serve_webrtc(machine, options, events, link, user, webrtc_start).await
-        }
+        StartSession::Native(start) => host.serve_native(link, start).await,
+        StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
     }
 }
 
-async fn serve_native(
-    machine: &Machine,
+/// An accepted session on this machine.
+struct Host<'a> {
+    machine: &'a Machine,
     options: HostOptions,
     events: mpsc::UnboundedSender<HostEvent>,
-    link: Signal,
     user: String,
-    start: StartNative,
-) -> Result<()> {
-    let (stream_channel, stream_engine) = native::stream_pair();
-    let wire = Wire::from_channel(stream_channel);
-    let (ready_tx, ready_rx) = oneshot::channel();
-    let (encoded_tx, encoded_rx) = mpsc::channel(1);
-    let (input_tx, mut input_rx) = mpsc::channel::<Input>(256);
-
-    let limit = options.mbps.clamp(1, 100) * 1_000_000;
-    let initial_bitrate = crate::rate::Rate::new(Instant::now(), limit).initial();
-    let force_keyframe = Arc::new(AtomicBool::new(true));
-    let target_bitrate = Arc::new(AtomicU32::new(initial_bitrate));
-
-    let hooks = HostNativeHooks {
-        ready_tx,
-        encoded_rx,
-        controls: HostControls {
-            input_tx,
-            force_keyframe: force_keyframe.clone(),
-            target_bitrate: target_bitrate.clone(),
-            max_bitrate: limit,
-        },
-    };
-
-    let run = async {
-        ready_rx.await?;
-        let remember = options
-            .unattended
-            .then_some(machine.enrollment.token.as_str());
-        let desktop = platform::start(remember, options.fps).await?;
-        events
-            .send(HostEvent::Active(user))
-            .ok()
-            .context("本地窗口已关闭")?;
-
-        let mut controls = desktop.input;
-        let stop = tokio_util::sync::CancellationToken::new();
-        let _release = stop.clone().drop_guard();
-        let (redraw, wake) = std::sync::mpsc::sync_channel(1);
-        let mut inputs = tokio::task::spawn_blocking(move || {
-            let runtime = tokio::runtime::Handle::current();
-            while let Some(event) = runtime.block_on(async {
-                tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => None,
-                    ev = input_rx.recv() => ev,
-                }
-            }) {
-                if controls.apply(event)? {
-                    let _ = redraw.try_send(Instant::now());
-                }
-            }
-            Ok::<(), anyhow::Error>(())
-        });
-
-        let inbox = options.inbox.clone();
-        let host_events = events.clone();
-        let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
-            wire.serve(inbox, desktop.clipboard, move |received| {
-                let _ = host_events.send(HostEvent::FileReceived {
-                    name: received.name,
-                    bytes: received.bytes,
-                    path: received.path,
-                });
-            })
-            .await
-        }));
-
-        let capture = desktop.capture;
-        let mut producer = tokio::task::spawn_blocking(move || {
-            produce(
-                capture,
-                options,
-                encoded_tx,
-                force_keyframe,
-                wake,
-                target_bitrate,
-                VideoFormat::H264,
-            )
-        });
-
-        tokio::select! {
-            result = &mut inputs => result?,
-            result = &mut producer => result?,
-            result = files => result?,
-        }
-    };
-
-    tokio::select! {
-        result = native::run_host(link, start, stream_engine, hooks) => result,
-        result = run => result,
-        _ = events.closed() => Ok(()),
-    }
 }
 
-async fn serve_webrtc(
-    machine: &Machine,
-    options: HostOptions,
-    events: mpsc::UnboundedSender<HostEvent>,
-    mut link: Signal,
-    user: String,
-    start: StartWebRtc,
-) -> Result<()> {
-    let offer =
-        tokio::time::timeout(Duration::from_secs(30), RemoteOffer::receive(&mut link)).await??;
-    let format = offer.video()?;
-    let mut peer = Peer::new(start, &link, format).await?;
-    let track = Arc::new(TrackLocalStaticRTP::new(
-        peer::video_codec(format),
-        "screen".into(),
-        "raydesk".into(),
-    ));
-    let sender = peer.pc.add_track(track.clone()).await?;
-    let (tx, mut input) = mpsc::channel::<Message>(256);
-    let (file_tx, mut file_rx) = mpsc::channel(1);
-    let (refresh_tx, refresh_rx) = mpsc::channel(1);
-    peer.pc.on_data_channel(Box::new(move |dc| {
-        let refresh_tx = refresh_tx.clone();
-        let tx = tx.clone();
-        let file_tx = file_tx.clone();
-        Box::pin(async move {
-            if dc.label() == "files" {
-                let _ = file_tx.try_send(Wire::open(dc).await);
-                return;
-            }
-            let pointer = dc.label() == "pointer";
-            if !pointer && dc.label() != "control" {
-                return;
-            }
-            let reply = Arc::downgrade(&dc);
-            dc.on_message(Box::new(move |msg| {
-                let Some(decoded) = input_wire::decode_frame(pointer, msg.is_string, &msg.data)
-                else {
-                    return Box::pin(async {});
-                };
-                match decoded {
-                    InboundFrame::RefreshVideo => {
-                        let _ = refresh_tx.try_send(());
-                        Box::pin(async {})
-                    }
-                    InboundFrame::Event { message, ack } => {
-                        let tx = tx.clone();
-                        let reply = reply.clone();
-                        Box::pin(async move {
-                            if pointer {
-                                if tx.try_send(message).is_ok()
-                                    && let Some(ack) = ack
-                                    && let Some(reply) = reply.upgrade()
-                                    && reply.buffered_amount().await
-                                        <= input_wire::POINTER_BUFFER_LIMIT
-                                {
-                                    let _ = reply.send_text(ack).await;
-                                }
-                            } else {
-                                let _ = tx.send(message).await;
-                            }
-                        })
-                    }
-                }
+impl Host<'_> {
+    /// Open the desktop once the transport is ready, then apply input, exchange files and
+    /// deliver video until any part ends. Nothing here depends on the kind of transport.
+    async fn share<V: Future<Output = Result<()>>>(
+        &self,
+        transport: impl Future<Output = Result<()>>,
+        ready: oneshot::Receiver<()>,
+        input: mpsc::Receiver<Message>,
+        wire: impl Future<Output = Result<Wire>> + Send + 'static,
+        video: impl FnOnce(Box<dyn Capture>, std::sync::mpsc::Receiver<Instant>) -> V,
+    ) -> Result<()> {
+        let run = async {
+            ready.await?;
+            let remember = self
+                .options
+                .unattended
+                .then_some(self.machine.enrollment.token.as_str());
+            let desktop = platform::start(remember, self.options.fps).await?;
+            self.events
+                .send(HostEvent::Active(self.user.clone()))
+                .ok()
+                .context("本地窗口已关闭")?;
+
+            let stop = CancellationToken::new();
+            let _release = stop.clone().drop_guard();
+            let (redraw, wake) = std::sync::mpsc::sync_channel(1);
+            let controls = desktop.input;
+            let mut inputs =
+                tokio::task::spawn_blocking(move || apply_input(controls, input, stop, redraw));
+
+            let inbox = self.options.inbox.clone();
+            let events = self.events.clone();
+            let files = AbortOnDropHandle::new(tokio::spawn(async move {
+                wire.await?
+                    .serve(inbox, desktop.clipboard, move |received| {
+                        let _ = events.send(HostEvent::FileReceived {
+                            name: received.name,
+                            bytes: received.bytes,
+                            path: received.path,
+                        });
+                    })
+                    .await
             }));
+
+            tokio::select! {
+                result = &mut inputs => result?,
+                result = video(desktop.capture, wake) => result,
+                result = files => result?,
+            }
+        };
+        tokio::select! {
+            result = transport => result,
+            result = run => result,
+            _ = self.events.closed() => Ok(()),
+        }
+    }
+
+    async fn serve_native(self, link: Signal, start: StartNative) -> Result<()> {
+        let (channel, stream) = native::stream_pair();
+        let (ready_tx, ready) = oneshot::channel();
+        let (encoded_tx, encoded_rx) = mpsc::channel(1);
+        let (input_tx, input) = mpsc::channel(256);
+        let max_bitrate = self.options.max_bitrate();
+        let force_keyframe = Arc::new(AtomicBool::new(true));
+        let target_bitrate = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
+        let hooks = HostNativeHooks {
+            ready_tx,
+            encoded_rx,
+            controls: HostControls {
+                input_tx,
+                force_keyframe: force_keyframe.clone(),
+                target_bitrate: target_bitrate.clone(),
+                max_bitrate,
+            },
+        };
+        let options = self.options.clone();
+        self.share(
+            native::run_host(link, start, stream, hooks),
+            ready,
+            input,
+            std::future::ready(Ok(Wire::from_channel(channel))),
+            |capture, wake| async move {
+                tokio::task::spawn_blocking(move || {
+                    produce(
+                        capture,
+                        options,
+                        encoded_tx,
+                        force_keyframe,
+                        wake,
+                        target_bitrate,
+                        VideoFormat::H264,
+                    )
+                })
+                .await?
+            },
+        )
+        .await
+    }
+
+    async fn serve_webrtc(self, mut link: Signal, start: StartWebRtc) -> Result<()> {
+        let offer = tokio::time::timeout(Duration::from_secs(30), RemoteOffer::receive(&mut link))
+            .await??;
+        let format = offer.video()?;
+        let mut peer = Peer::new(start, &link, format).await?;
+        let track = Arc::new(TrackLocalStaticRTP::new(
+            peer::video_codec(format),
+            "screen".into(),
+            "raydesk".into(),
+        ));
+        let sender = peer.pc.add_track(track.clone()).await?;
+        let (input_tx, input) = mpsc::channel(256);
+        let (file_tx, mut file_rx) = mpsc::channel(1);
+        let (refresh_tx, refresh_rx) = mpsc::channel(1);
+        peer.pc.on_data_channel(Box::new(move |dc| {
+            let input_tx = input_tx.clone();
+            let file_tx = file_tx.clone();
+            let refresh_tx = refresh_tx.clone();
+            Box::pin(async move {
+                match dc.label() {
+                    "files" => {
+                        let _ = file_tx.try_send(Wire::open(dc).await);
+                    }
+                    "pointer" => receive_input(dc, true, input_tx, refresh_tx),
+                    "control" => receive_input(dc, false, input_tx, refresh_tx),
+                    _ => {}
+                }
+            })
+        }));
+        tokio::time::timeout(Duration::from_secs(30), peer.answer(&mut link, offer)).await??;
+        let (connected, ready) = oneshot::channel();
+        let options = self.options.clone();
+        self.share(
+            peer.monitor(&mut link, connected),
+            ready,
+            input,
+            async move { file_rx.recv().await.context("文件通道已关闭") },
+            |capture, wake| {
+                stream_webrtc(capture, options, track, sender, wake, refresh_rx, format)
+            },
+        )
+        .await
+    }
+}
+
+fn apply_input(
+    mut controls: Controls,
+    mut input: mpsc::Receiver<Message>,
+    stop: CancellationToken,
+    redraw: std::sync::mpsc::SyncSender<Instant>,
+) -> Result<()> {
+    let runtime = tokio::runtime::Handle::current();
+    let mut sequence = Sequence::default();
+    while let Some(message) = runtime.block_on(async {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => None,
+            message = input.recv() => message,
+        }
+    }) {
+        sequence.accept(message);
+        while let Some(event) = sequence.pop() {
+            if controls.apply(event)? {
+                let _ = redraw.try_send(Instant::now());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn receive_input(
+    dc: Arc<RTCDataChannel>,
+    pointer: bool,
+    input: mpsc::Sender<Message>,
+    refresh: mpsc::Sender<()>,
+) {
+    let reply = Arc::downgrade(&dc);
+    dc.on_message(Box::new(move |msg| {
+        let (message, ack) = match input_wire::decode_frame(pointer, msg.is_string, &msg.data) {
+            Some(InboundFrame::Event { message, ack }) => (message, ack),
+            Some(InboundFrame::RefreshVideo) => {
+                let _ = refresh.try_send(());
+                return Box::pin(async {});
+            }
+            None => return Box::pin(async {}),
+        };
+        let input = input.clone();
+        let reply = reply.clone();
+        Box::pin(async move {
+            if !pointer {
+                let _ = input.send(message).await;
+            } else if input.try_send(message).is_ok()
+                && let Some(ack) = ack
+                && let Some(reply) = reply.upgrade()
+                && reply.buffered_amount().await <= input_wire::POINTER_BUFFER_LIMIT
+            {
+                let _ = reply.send_text(ack).await;
+            }
         })
     }));
-    tokio::time::timeout(Duration::from_secs(30), peer.answer(&mut link, offer)).await??;
-    let (connected, ready) = oneshot::channel();
-    let run = async {
-        ready.await?;
-        let remember = options
-            .unattended
-            .then_some(machine.enrollment.token.as_str());
-        let desktop = platform::start(remember, options.fps).await?;
-        events
-            .send(HostEvent::Active(user))
-            .ok()
-            .context("本地窗口已关闭")?;
-
-        let mut controls = desktop.input;
-        let stop = tokio_util::sync::CancellationToken::new();
-        let _release = stop.clone().drop_guard();
-        let (redraw, wake) = std::sync::mpsc::sync_channel(1);
-        let mut inputs = tokio::task::spawn_blocking(move || {
-            let runtime = tokio::runtime::Handle::current();
-            let mut sequence = Sequence::default();
-            while let Some(message) = runtime.block_on(async {
-                tokio::select! {
-                    biased;
-                    _=stop.cancelled()=>None,
-                    event=input.recv()=>event,
-                }
-            }) {
-                sequence.accept(message);
-                while let Some(event) = sequence.pop() {
-                    if controls.apply(event)? {
-                        let _ = redraw.try_send(Instant::now());
-                    }
-                }
-            }
-            Ok::<(), anyhow::Error>(())
-        });
-        let inbox = options.inbox.clone();
-        let host_events = events.clone();
-        let files = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
-            let wire = file_rx.recv().await.context("文件通道已关闭")?;
-            wire.serve(inbox, desktop.clipboard, move |received| {
-                let _ = host_events.send(HostEvent::FileReceived {
-                    name: received.name,
-                    bytes: received.bytes,
-                    path: received.path,
-                });
-            })
-            .await
-        }));
-        let stream = stream_webrtc(
-            desktop.capture,
-            options,
-            track,
-            sender,
-            wake,
-            refresh_rx,
-            format,
-        );
-        tokio::select! {
-            result=&mut inputs=>result?,
-            result=stream=>result,
-            result=files=>result?,
-        }
-    };
-    tokio::select! {
-        result=peer.monitor(&mut link,connected)=>result,
-        result=run=>result,
-        _=events.closed()=>Ok(()),
-    }
 }
 
 async fn stream_webrtc(
@@ -368,9 +349,9 @@ async fn stream_webrtc(
     let keyframe = Arc::new(AtomicBool::new(true));
     let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
-    let limit = options.mbps.clamp(1, 100) * 1_000_000;
-    let mut rate = crate::rate::Rate::new(Instant::now(), limit);
-    let target = Arc::new(AtomicU32::new(rate.initial()));
+    let max_bitrate = options.max_bitrate();
+    let mut rate = Rate::new(Instant::now(), max_bitrate);
+    let target = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
     let bitrate = target.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
         produce(capture, options, tx, force, wake, bitrate, format)
@@ -440,7 +421,7 @@ fn produce(
     format: VideoFormat,
 ) -> Result<()> {
     let mut start = Instant::now();
-    let mut scheduler = crate::rate::CaptureScheduler::new(
+    let mut scheduler = CaptureScheduler::new(
         start,
         options.fps,
         options.mbps,
@@ -475,16 +456,16 @@ fn produce(
         let desired = target.load(Ordering::Relaxed);
         let forced = force.swap(false, Ordering::Relaxed);
         let (data, keyframe, ticket) = match scheduler.plan(now, raw, desired, forced) {
-            crate::rate::CapturePlan::WaitInitialPicture | crate::rate::CapturePlan::Idle => {
+            CapturePlan::WaitInitialPicture | CapturePlan::Idle => {
                 continue;
             }
-            crate::rate::CapturePlan::Refresh { keyframe, ticket } => {
+            CapturePlan::Refresh { keyframe, ticket } => {
                 let Some(enc) = encoder.as_mut() else {
                     continue;
                 };
                 (enc.refresh(keyframe)?, keyframe, ticket)
             }
-            crate::rate::CapturePlan::Encode {
+            CapturePlan::Encode {
                 picture,
                 bitrate,
                 bitrate_changed,
@@ -530,13 +511,13 @@ fn produce(
             }
         };
         match scheduler.complete_encode(now, ticket, keyframe, data.len()) {
-            crate::rate::EncodeOutcome::Skipped { retry_keyframe } => {
+            EncodeOutcome::Skipped { retry_keyframe } => {
                 if retry_keyframe {
                     force.store(true, Ordering::Relaxed);
                 }
                 continue;
             }
-            crate::rate::EncodeOutcome::Ready { duration } => {
+            EncodeOutcome::Ready { duration } => {
                 encoded += data.len() as u64;
                 slot.send(EncodedFrame { data, duration });
             }

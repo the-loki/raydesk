@@ -7,7 +7,7 @@ use super::{
     wire::{Frame, MAX_FEC_GROUP, VideoFrag},
 };
 use crate::{
-    platform::Input,
+    input_wire::Message,
     rate::Rate,
     signal::{Signal, StartNative},
 };
@@ -44,7 +44,7 @@ pub(crate) struct HostNativeHooks {
 
 /// What the viewer controls on the host.
 pub(crate) struct HostControls {
-    pub input_tx: mpsc::Sender<Input>,
+    pub input_tx: mpsc::Sender<Message>,
     pub force_keyframe: Arc<AtomicBool>,
     pub target_bitrate: Arc<AtomicU32>,
     pub max_bitrate: u32,
@@ -143,7 +143,7 @@ impl HostSession {
         while let Ok(slot) = self.controls.input_tx.try_reserve()
             && let Some(event) = self.inputs.pop(now)
         {
-            slot.send(event);
+            slot.send(Message::Ordered(event));
         }
     }
 
@@ -192,7 +192,7 @@ impl HostSession {
     }
 }
 
-async fn has_room(queue: &mpsc::Sender<Input>) -> bool {
+async fn has_room(queue: &mpsc::Sender<Message>) -> bool {
     queue.reserve().await.is_ok()
 }
 
