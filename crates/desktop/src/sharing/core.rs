@@ -80,6 +80,12 @@ pub(crate) struct EnrolledView {
     pub phase: EnrolledPhase,
 }
 
+impl EnrolledView {
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(self.phase, EnrolledPhase::Live { .. })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EnrolledPhase {
     Standby,

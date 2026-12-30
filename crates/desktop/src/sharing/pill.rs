@@ -1,5 +1,5 @@
 use super::{
-    core::{PillTone, PillView},
+    core::{FileToastView, PillTone, PillView},
     floating::drag_grip,
 };
 use crate::{desk::Desk, theme::*, ui::*};
@@ -18,6 +18,122 @@ impl SharingPillWindow {
             desk,
             focus: cx.focus_handle(),
         }
+    }
+
+    fn actions(&self) -> Div {
+        let pal = palette();
+        let desk_for_open = self.desk.clone();
+        let desk_for_stop = self.desk.clone();
+        let main_hover = pal.bg_surface_2_hover;
+        let stop_hover = danger_hover_gradient();
+        row()
+            .flex_none()
+            .gap(px(5.))
+            .child(
+                div()
+                    .id("pill-main")
+                    .role(Role::Button)
+                    .aria_label("主窗口")
+                    .w(px(40.))
+                    .h(px(22.))
+                    .rounded(px(6.))
+                    .bg(rgb(pal.bg_surface_2))
+                    .border_1()
+                    .border_color(rgba(pal.border_strong))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(pal.text_primary))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(main_hover)))
+                    .child("主窗")
+                    .on_click(move |_, _, cx| {
+                        desk_for_open.update(cx, |d, cx| {
+                            d.view_sharing = true;
+                            d.activate_main_window(cx);
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                div()
+                    .id("pill-stop")
+                    .role(Role::Button)
+                    .aria_label("停止共享")
+                    .w(px(46.))
+                    .h(px(22.))
+                    .rounded(px(6.))
+                    .bg(danger_gradient())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(pal.text_on_accent))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(stop_hover))
+                    .child("停止")
+                    .on_click(move |_, _, cx| {
+                        desk_for_stop.update(cx, |d, cx| {
+                            d.stop_sharing_any(cx);
+                        });
+                    }),
+            )
+    }
+
+    fn received_file(toast: FileToastView) -> Div {
+        let pal = palette();
+        let fpath = toast.path;
+        let open_hover = pal.accent_hover;
+        row()
+            .h(px(23.))
+            .px(px(7.))
+            .rounded(px(6.))
+            .bg(rgb(pal.status_online_bg))
+            .border_1()
+            .border_color(rgb(pal.status_online_border))
+            .justify_between()
+            .gap(px(6.))
+            .child(
+                row()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(5.))
+                    .child(icon("icon/folder.svg", 11., pal.status_online_fg))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(rgb(pal.status_online_fg))
+                            .truncate()
+                            .child(format!("{} {}", toast.name, toast.formatted_size)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("pill-reveal")
+                    .role(Role::Button)
+                    .aria_label("打开收件箱")
+                    .h(px(18.))
+                    .px(px(7.))
+                    .rounded(px(4.))
+                    .bg(rgb(pal.accent_primary))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(pal.text_on_accent))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(open_hover)))
+                    .child("打开")
+                    .on_click(move |_, _, cx| {
+                        cx.reveal_path(&fpath);
+                    }),
+            )
     }
 }
 
@@ -52,11 +168,7 @@ impl Render for SharingPillWindow {
             PillTone::ManualStandby => pal.status_online_fg,
         };
 
-        let desk_for_open = self.desk.clone();
-        let desk_for_stop = self.desk.clone();
         let desk_for_key = self.desk.clone();
-        let main_hover = pal.bg_surface_2_hover;
-        let stop_hover = danger_hover_gradient();
 
         let top_row = row()
             .w_full()
@@ -71,7 +183,7 @@ impl Render for SharingPillWindow {
                         .flex_1()
                         .gap(px(6.))
                         .child(icon("icon/grip.svg", 11., pal.text_muted))
-                        .child(div().size(px(6.5)).rounded_full().bg(rgb(dot_color)))
+                        .child(dot(6.5, dot_color))
                         .child(
                             div()
                                 .min_w_0()
@@ -86,63 +198,7 @@ impl Render for SharingPillWindow {
                 .min_w_0()
                 .flex_1(),
             )
-            .child(
-                row()
-                    .flex_none()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .id("pill-main")
-                            .role(Role::Button)
-                            .aria_label("主窗口")
-                            .w(px(40.))
-                            .h(px(22.))
-                            .rounded(px(6.))
-                            .bg(rgb(pal.bg_surface_2))
-                            .border_1()
-                            .border_color(rgba(pal.border_strong))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.text_primary))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(main_hover)))
-                            .child("主窗")
-                            .on_click(move |_, _, cx| {
-                                desk_for_open.update(cx, |d, cx| {
-                                    d.view_sharing = true;
-                                    d.activate_main_window(cx);
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("pill-stop")
-                            .role(Role::Button)
-                            .aria_label("停止共享")
-                            .w(px(46.))
-                            .h(px(22.))
-                            .rounded(px(6.))
-                            .bg(danger_gradient())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(pal.text_on_accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(stop_hover))
-                            .child("停止")
-                            .on_click(move |_, _, cx| {
-                                desk_for_stop.update(cx, |d, cx| {
-                                    d.stop_sharing_any(cx);
-                                });
-                            }),
-                    ),
-            );
+            .child(self.actions());
 
         let expanded = pill.file_toast.is_some();
         col()
@@ -173,57 +229,7 @@ impl Render for SharingPillWindow {
             })
             .child(top_row)
             .when_some(pill.file_toast, |el, toast| {
-                let fpath = toast.path;
-                let open_hover = pal.accent_hover;
-                el.child(
-                    row()
-                        .h(px(23.))
-                        .px(px(7.))
-                        .rounded(px(6.))
-                        .bg(rgb(pal.status_online_bg))
-                        .border_1()
-                        .border_color(rgb(pal.status_online_border))
-                        .justify_between()
-                        .gap(px(6.))
-                        .child(
-                            row()
-                                .min_w_0()
-                                .flex_1()
-                                .gap(px(5.))
-                                .child(icon("icon/folder.svg", 11., pal.status_online_fg))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(pal.status_online_fg))
-                                        .truncate()
-                                        .child(format!("{} {}", toast.name, toast.formatted_size)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("pill-reveal")
-                                .role(Role::Button)
-                                .aria_label("打开收件箱")
-                                .h(px(18.))
-                                .px(px(7.))
-                                .rounded(px(4.))
-                                .bg(rgb(pal.accent_primary))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(pal.text_on_accent))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(open_hover)))
-                                .child("打开")
-                                .on_click(move |_, _, cx| {
-                                    cx.reveal_path(&fpath);
-                                }),
-                        ),
-                )
+                el.child(Self::received_file(toast))
             })
     }
 }
