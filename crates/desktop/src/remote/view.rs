@@ -1,5 +1,10 @@
 use super::{Remote, core::Viewport, queue_uploads};
-use crate::{desk::Desk, surface::NativeSurface, theme::*, ui::*};
+use crate::{
+    desk::Desk,
+    surface::{CanvasArea, NativeSurface},
+    theme::*,
+    ui::*,
+};
 use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Instant};
 
@@ -30,7 +35,6 @@ impl Remote {
             }
         }
 
-        let area = self.core.canvas_area(viewport);
         let canvas_el = div()
             .size_full()
             .flex()
@@ -38,127 +42,9 @@ impl Remote {
             .justify_center()
             .bg(rgb(pal.bg_canvas))
             .when(picture, |el| {
-                el.child(
-                    div()
-                        .w(px(area.width))
-                        .h(px(area.height))
-                        .when_some(self.image.clone(), |el, pic| {
-                            el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
-                        })
-                        .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
-                            if let Some(r) = &mut s.remote {
-                                r.handle_pointer_button(e.position, e.button, true, w, cx);
-                            }
-                        }))
-                        .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                            if let Some(r) = &mut s.remote {
-                                r.handle_pointer_button(e.position, e.button, false, w, cx);
-                            }
-                        }))
-                        .map(|mut el| {
-                            for button in
-                                [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
-                            {
-                                el = el.on_mouse_up_out(
-                                    button,
-                                    cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                                        if let Some(r) = &mut s.remote {
-                                            r.handle_pointer_button(
-                                                e.position, e.button, false, w, cx,
-                                            );
-                                        }
-                                    }),
-                                );
-                            }
-                            el
-                        })
-                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                            if cx.has_active_drag() {
-                                if let Some(r) = &mut s.remote
-                                    && r.core.on_file_drag_hover()
-                                {
-                                    cx.notify();
-                                }
-                                return;
-                            }
-                            if let Some(r) = &mut s.remote {
-                                if r.core.is_fab_pressed() {
-                                    return;
-                                }
-                                if r.core.on_file_drag_leave() {
-                                    cx.notify();
-                                }
-                                if let Some(ev) = r.core.pointer_move(
-                                    (f32::from(e.position.x), f32::from(e.position.y)),
-                                    Viewport::from_window(w),
-                                ) {
-                                    r.send(ev);
-                                }
-                            }
-                        }))
-                        .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {
-                            let Some(r) = &mut s.remote else { return };
-                            // GPUI reports three lines per wheel detent on Linux.
-                            let delta = match e.delta {
-                                ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
-                                ScrollDelta::Pixels(p) => {
-                                    (f32::from(p.x) / 60.0, f32::from(p.y) / 60.0)
-                                }
-                            };
-                            if let Some(ev) = r.core.pointer_wheel(
-                                (f32::from(e.position.x), f32::from(e.position.y)),
-                                delta,
-                                Viewport::from_window(w),
-                            ) {
-                                r.send(ev);
-                            }
-                        })),
-                )
+                el.child(self.render_picture(self.core.canvas_area(viewport), cx))
             })
-            .when(!picture, |el| {
-                el.child(
-                    col()
-                        .w(px(268.))
-                        .p(px(20.))
-                        .rounded(px(14.))
-                        .bg(rgb(pal.bg_hud_solid))
-                        .border_1()
-                        .border_color(rgba(pal.border_strong))
-                        .shadow(hud_shadow())
-                        .items_center()
-                        .gap(px(10.))
-                        .child(brand_emblem(40., 10.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(pal.text_primary))
-                                .child(if self.core.is_ready() {
-                                    "等待远端首帧…"
-                                } else {
-                                    "等待被控机授权…"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(rgb(pal.text_secondary))
-                                .child(self.core.name().to_owned()),
-                        )
-                        .child(
-                            studio_button(
-                                "cancel-session",
-                                "取消连接",
-                                None,
-                                BtnKind::Secondary,
-                                cx,
-                                Desk::disconnect,
-                            )
-                            .mt(px(4.))
-                            .h(px(30.)),
-                        ),
-                )
-            })
+            .when(!picture, |el| el.child(self.render_waiting_card(pal, cx)))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if let Some(r) = &mut s.remote {
                     let now = Instant::now();
@@ -228,41 +114,7 @@ impl Remote {
             .child(canvas_el);
 
         if self.core.is_drag_active() {
-            view = view.child(
-                deferred(
-                    div()
-                        .id("drop-overlay")
-                        .absolute()
-                        .inset(px(10.))
-                        .rounded(px(12.))
-                        .border_2()
-                        .border_color(rgb(pal.ring_focus))
-                        .bg(rgba(0x1e24338f))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            row()
-                                .h(px(36.))
-                                .px(px(14.))
-                                .gap(px(8.))
-                                .rounded_full()
-                                .bg(rgba(pal.bg_hud_glass))
-                                .border_1()
-                                .border_color(rgba(pal.accent_border))
-                                .shadow(hud_shadow())
-                                .child(icon("icon/upload.svg", 14., pal.accent_text))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(pal.text_primary))
-                                        .child("松开以发送至远端收件箱"),
-                                ),
-                        ),
-                )
-                .with_priority(75),
-            );
+            view = view.child(deferred(render_drop_overlay(pal)).with_priority(75));
         }
 
         if self.core.is_perf_bar_visible() {
@@ -293,4 +145,152 @@ impl Remote {
 
         view
     }
+
+    /// The remote picture and the mouse input it takes.
+    fn render_picture(&self, area: CanvasArea, cx: &Context<Desk>) -> Div {
+        div()
+            .w(px(area.width))
+            .h(px(area.height))
+            .when_some(self.image.clone(), |el, pic| {
+                el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
+            })
+            .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                if let Some(r) = &mut s.remote {
+                    r.handle_pointer_button(e.position, e.button, true, w, cx);
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, cx| {
+                if let Some(r) = &mut s.remote {
+                    r.handle_pointer_button(e.position, e.button, false, w, cx);
+                }
+            }))
+            .map(|mut el| {
+                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+                    el = el.on_mouse_up_out(
+                        button,
+                        cx.listener(|s, e: &MouseUpEvent, w, cx| {
+                            if let Some(r) = &mut s.remote {
+                                r.handle_pointer_button(e.position, e.button, false, w, cx);
+                            }
+                        }),
+                    );
+                }
+                el
+            })
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if cx.has_active_drag() {
+                    if let Some(r) = &mut s.remote
+                        && r.core.on_file_drag_hover()
+                    {
+                        cx.notify();
+                    }
+                    return;
+                }
+                if let Some(r) = &mut s.remote {
+                    if r.core.is_fab_pressed() {
+                        return;
+                    }
+                    if r.core.on_file_drag_leave() {
+                        cx.notify();
+                    }
+                    if let Some(ev) = r.core.pointer_move(
+                        (f32::from(e.position.x), f32::from(e.position.y)),
+                        Viewport::from_window(w),
+                    ) {
+                        r.send(ev);
+                    }
+                }
+            }))
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {
+                let Some(r) = &mut s.remote else { return };
+                // GPUI reports three lines per wheel detent on Linux.
+                let delta = match e.delta {
+                    ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
+                    ScrollDelta::Pixels(p) => (f32::from(p.x) / 60.0, f32::from(p.y) / 60.0),
+                };
+                if let Some(ev) = r.core.pointer_wheel(
+                    (f32::from(e.position.x), f32::from(e.position.y)),
+                    delta,
+                    Viewport::from_window(w),
+                ) {
+                    r.send(ev);
+                }
+            }))
+    }
+
+    fn render_waiting_card(&self, pal: &Palette, cx: &Context<Desk>) -> Div {
+        col()
+            .w(px(268.))
+            .p(px(20.))
+            .rounded(px(14.))
+            .bg(rgb(pal.bg_hud_solid))
+            .border_1()
+            .border_color(rgba(pal.border_strong))
+            .shadow(hud_shadow())
+            .items_center()
+            .gap(px(10.))
+            .child(brand_emblem(40., 10.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(pal.text_primary))
+                    .child(if self.core.is_ready() {
+                        "等待远端首帧…"
+                    } else {
+                        "等待被控机授权…"
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(pal.text_secondary))
+                    .child(self.core.name().to_owned()),
+            )
+            .child(
+                studio_button(
+                    "cancel-session",
+                    "取消连接",
+                    None,
+                    BtnKind::Secondary,
+                    cx,
+                    Desk::disconnect,
+                )
+                .mt(px(4.))
+                .h(px(30.)),
+            )
+    }
+}
+
+fn render_drop_overlay(pal: &Palette) -> Stateful<Div> {
+    div()
+        .id("drop-overlay")
+        .absolute()
+        .inset(px(10.))
+        .rounded(px(12.))
+        .border_2()
+        .border_color(rgb(pal.ring_focus))
+        .bg(rgba(0x1e24338f))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            row()
+                .h(px(36.))
+                .px(px(14.))
+                .gap(px(8.))
+                .rounded_full()
+                .bg(rgba(pal.bg_hud_glass))
+                .border_1()
+                .border_color(rgba(pal.accent_border))
+                .shadow(hud_shadow())
+                .child(icon("icon/upload.svg", 14., pal.accent_text))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(pal.text_primary))
+                        .child("松开以发送至远端收件箱"),
+                ),
+        )
 }

@@ -105,17 +105,14 @@ impl Remote {
                     .border_color(rgba(pal.border_strong))
                     .shadow(hud_shadow())
                     .child(
-                        row()
-                            .gap(px(5.))
-                            .child(div().size(px(5.5)).rounded_full().bg(rgb(route_col)))
-                            .child(
-                                div()
-                                    .font_family(FONT_MONO)
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(route_col))
-                                    .child(route_label),
-                            ),
+                        row().gap(px(5.)).child(dot(5.5, route_col)).child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(route_col))
+                                .child(route_label),
+                        ),
                     )
                     .child(sep())
                     .child(seg("", codec_label, pal.text_primary))
@@ -334,11 +331,14 @@ impl Remote {
                 rgba(pal.border_strong)
             })
             .shadow(hud_shadow())
-            .child(div().size(px(6.)).rounded_full().bg(rgb(if is_error {
-                pal.danger_solid
-            } else {
-                pal.status_online_fg
-            })))
+            .child(dot(
+                6.,
+                if is_error {
+                    pal.danger_solid
+                } else {
+                    pal.status_online_fg
+                },
+            ))
             .child(
                 div()
                     .text_size(px(11.5))
