@@ -323,12 +323,13 @@ def fullscreen(work, url):
     screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
     with window_manager(), launch_gpui(work, url) as drv:
         wait_for(lambda: drv.canvas_has_channel(2), 15)
+
+        def wait_window_size(size):
+            wait_for(lambda: "%dx%d" % size in drv.xdo("getwindowgeometry", drv.wid), 4)
+
         drv.toggle_fullscreen()
         try:
-            wait_for(
-                lambda: f"{screen_w}x{screen_h}" in drv.xdo("getwindowgeometry", drv.wid),
-                4,
-            )
+            wait_window_size(FULLSCREEN_MONITOR_SIZE)
             drv.size = FULLSCREEN_MONITOR_SIZE
             wait_for(drv.fullscreen_top_is_video, 5)
             drv.click_canvas(fullscreen=True)
@@ -341,12 +342,13 @@ def fullscreen(work, url):
             wait_for(lambda: drv.menu_overlay_is_visible(fullscreen=True), 5)
             drv.save_native_screenshot("overlay")
             drv.click_session_menu("fullscreen", fullscreen=True)
-            wait_for(
-                lambda: f"{LAUNCHER_SIZE[0]}x{LAUNCHER_SIZE[1]}"
-                in drv.xdo("getwindowgeometry", drv.wid),
-                4,
-            )
+            wait_window_size(LAUNCHER_SIZE)
+            drv.size = LAUNCHER_SIZE
+            time.sleep(0.4)
+            drv.toggle_fullscreen()
+            wait_window_size(FULLSCREEN_MONITOR_SIZE)
             drv.disconnect_shortcut()
+            wait_window_size(LAUNCHER_SIZE)
         except Exception:
             drv.save_native_screenshot("fullscreen-error")
             raise

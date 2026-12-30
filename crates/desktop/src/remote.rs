@@ -1019,6 +1019,9 @@ impl Desk {
             if let Some(old) = r.image.take() {
                 cx.drop_image(old, Some(w))
             }
+            if w.is_fullscreen() {
+                w.toggle_fullscreen();
+            }
             self.hub.clear_status();
             self.focus.focus(w, cx);
             cx.notify();
