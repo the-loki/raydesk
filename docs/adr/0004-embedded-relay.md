@@ -32,7 +32,7 @@
 - **按会话与角色隔离的动态凭证**：仅当被控机接受连接且授权复查通过后，才向 `RelayHub` 申请当前会话的临时凭证（WebRTC 为主控与被控分别生成独立随机 `username`/`password`；`native-v1` 生成独立 32 字节 `relayToken`）。凭证仅在建连后的 **30 秒握手窗口**内可用于首次 `Allocate` 或 `Register`；已建分配可在会话存活期间从原五元组 `Refresh`。
 - **严格同会话对端校验与防劫持**：
   - TURN `CreatePermission` 与 `ChannelBind` 逐项校验目标 `XOR-PEER-ADDRESS`，任何非同一会话另一角色已分配虚拟地址的请求一律返回 `403 Forbidden`；`Send` 与 `ChannelData` 仅在双方权限与同会话配对有效时内存直转，否则静默丢弃。
-  - 每个 `(session_id, role)` 最多持有 1 个 UDP 与 1 个 TCP TURN 分配（全局上限 256 个分配、256 条 TCP 连接，未认证 TCP 空闲 10 秒关闭，出站队列有界且非阻塞防慢连接拖垮主循环）。
+  - 每个 `(session_id, role)` 最多持有 1 个 UDP 与 1 个 TCP TURN 分配（全局上限 256 个分配、256 条 TCP 连接）。TCP 连接从接入起必须在 10 秒内完成 `Allocate` 或 `Register`，期间收发数据不延长期限。出站队列有界且非阻塞，队列满时丢弃该包，不关闭连接，也不删除已有分配。
   - `native-v1` 的 `Register` 采用常量时间比对令牌；一经绑定源端点，后续不同 IP:port 的冒充注册或转发均被拒绝或丢弃。
 - **RAII 毫秒级撤权**：会话句柄 `RelaySessionGuard` 绑定在信令连接栈帧中。无论主控断开、被控断开、退出登录、修改密码、移除成员、忘记设备、解除配对还是心跳超时，信令协程退出触发 `Drop` 即刻清除所有凭证、虚拟端口与端点索引，并通过 `watch` 通道立即关闭关联的 TCP 中继套接字。
 
