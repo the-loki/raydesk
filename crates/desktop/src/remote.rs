@@ -1,5 +1,6 @@
-use super::*;
 use crate::surface::{CanvasArea, FabOverlay, NativeSurface, SurfacePlacement};
+use crate::{desk::Desk, theme::*, ui::*};
+use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
     platform::Input,
@@ -133,22 +134,6 @@ pub(crate) struct TransferProgress {
     pub transferred: u64,
     pub total: u64,
     pub upload: bool,
-}
-
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-    let b = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if b < MIB {
-        format!("{:.1} KiB", b / KIB)
-    } else if b < GIB {
-        format!("{:.1} MiB", b / MIB)
-    } else {
-        format!("{:.2} GiB", b / GIB)
-    }
 }
 
 /// One second of picture statistics as shown in the performance bar.
@@ -2664,8 +2649,7 @@ mod tests {
     use super::{
         EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_EST_HEIGHT,
         MENU_WIDTH, PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport,
-        decode_health_color, format_bytes, format_mbps, key_code, queue_uploads, rtt_health_color,
-        wheel_steps,
+        decode_health_color, format_mbps, key_code, queue_uploads, rtt_health_color, wheel_steps,
     };
     use crate::{surface::CanvasArea, theme::PALETTE};
     use gpui::point;
@@ -3137,11 +3121,7 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_health_thresholds_and_byte_formatting_render_tabular_units() {
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(1536), "1.5 KiB");
-        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
-        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GiB");
+    fn telemetry_colors_follow_health_thresholds_and_bitrate_reads_in_megabits() {
         assert_eq!(format_mbps(14_800), "14.8 Mbps");
         assert_eq!(decode_health_color(2.5), PALETTE.status_online_fg);
         assert_eq!(decode_health_color(12.0), PALETTE.status_warn_fg);

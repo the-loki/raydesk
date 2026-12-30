@@ -1,6 +1,7 @@
-use super::*;
+use crate::{desk::Desk, field::Field, theme::*, ui::*};
+use gpui::{prelude::*, *};
 use raydesk_client::{
-    api::{Machine, machine_path},
+    api::{Machine, Server, machine_path},
     host::{HostEvent, HostOptions, serve_once},
 };
 use std::{
