@@ -7,7 +7,7 @@ import time
 from PIL import ImageGrab
 from playwright.sync_api import expect, sync_playwright
 
-from browser import close_session_menu, enroll, open_session_menu
+from browser import close_session_menu, enroll, open_session_menu, open_session_popover
 from gpui_driver import is_dominant_channel, launch_gpui, xdo
 from harness import (
     ART,
@@ -90,7 +90,7 @@ def control(page, wid, note):
         assert page.evaluate("navigator.clipboard.readText()") == "local only"
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
-    open_session_menu(page)
+    open_session_popover(page, "clipboard")
     page.get_by_role("button",name="取回剪贴板",exact=True).click()
     expect(page.locator("#file-status")).to_have_text("已复制到本机")
     assert page.evaluate("navigator.clipboard.readText()")==text

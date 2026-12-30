@@ -13,6 +13,7 @@ from browser import (
     exchange_clipboard,
     exchange_files,
     open_session_menu,
+    open_session_popover,
     pixel,
 )
 from harness import ART, DEFAULT_PASSWORD, host, process, register_host_code, server, wait_for
@@ -70,7 +71,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 video.click()
                 pixel(page, 1)
                 print(desktop, "session restored with no second prompt.")
-                open_session_menu(page)
+                open_session_popover(page, "clipboard")
                 page.get_by_role("button", name="取回剪贴板", exact=True).click()
                 expect(page.locator("#file-status")).to_have_text("已复制到本机")
                 assert page.evaluate("navigator.clipboard.readText()") == "file:///tmp/plain-text-only"
