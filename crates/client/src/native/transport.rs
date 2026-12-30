@@ -1,13 +1,13 @@
 use super::{
     crypto::{CryptoSession, EphemeralKey, MAGIC_DIRECT, Role},
-    path::{
-        ActivePath, PathAction, PathState, RelayMode, TcpRelayHandle, UDP_RELAY_FALLBACK_TIMEOUT,
-        bind_udp_socket, connect_tcp_relay, discover_local_candidates, resolve_relay_addr,
+    path::{ActivePath, PathAction, PathState, RelayMode, UDP_RELAY_FALLBACK_TIMEOUT},
+    relay::{
+        RELAY_MAGIC, RelayFrame, TcpRelayHandle, connect_tcp_relay, decode_relay_frame,
+        decode_stun_binding_response, encode_relay_forward, encode_relay_register,
+        encode_stun_binding_request, resolve_relay_addr,
     },
-    wire::{
-        Frame, RELAY_MAGIC, RelayFrame, decode_relay_frame, decode_stun_binding_response,
-        encode_relay_forward, encode_relay_register, encode_stun_binding_request,
-    },
+    socket::{bind_udp_socket, discover_local_candidates},
+    wire::Frame,
 };
 use crate::signal::{Signal, StartNative};
 use anyhow::{Context, Result, bail, ensure};

@@ -2,6 +2,8 @@ mod crypto;
 mod host;
 mod input;
 mod path;
+mod relay;
+mod socket;
 mod stream;
 mod transport;
 mod video;
