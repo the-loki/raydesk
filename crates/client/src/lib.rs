@@ -3,6 +3,7 @@ extern crate rust_i18n;
 
 i18n!("../../locales", fallback = "en");
 
+pub mod access;
 pub mod api;
 mod capture_schedule;
 pub mod codec;

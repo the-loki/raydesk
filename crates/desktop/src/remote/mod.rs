@@ -7,7 +7,7 @@ mod popovers;
 mod view;
 
 use self::core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport};
-use crate::desk::Desk;
+use crate::{desk::Desk, hub::Action};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
@@ -30,7 +30,22 @@ pub(crate) struct Remote {
 }
 
 impl Desk {
+    /// Opens the user's own machine at once and asks for a secret before any other.
     pub fn connect(&mut self, device: Device, w: &mut Window, cx: &mut Context<Self>) {
+        if device.own {
+            self.open_session(device, None, w, cx);
+        } else {
+            self.edit(Action::Unlock(device), w, cx);
+        }
+    }
+
+    pub(crate) fn open_session(
+        &mut self,
+        device: Device,
+        secret: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(user) = self.hub.client().cloned() else {
             return;
         };
@@ -39,7 +54,7 @@ impl Desk {
         }
         self.close_overlay();
         self.surface.ensure_attached(w);
-        let mut view = viewer::connect(user, device.id, default_inbox_dir());
+        let mut view = viewer::connect(user, device.id, secret, default_inbox_dir());
         Remote::size_video(&view, w);
         let input = view.input.clone();
         let files = view.files.clone();

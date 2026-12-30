@@ -183,7 +183,19 @@ impl Server {
         })
     }
 
+    /// Enrolls this machine for the owner of the organization, who issued the code.
     pub async fn pair(&self, name: &str, code: &str, path: &Path) -> Result<Machine> {
+        self.enroll(self.request(Method::POST, "/api/pair"), name, code, path)
+            .await
+    }
+
+    async fn enroll(
+        &self,
+        request: RequestBuilder,
+        name: &str,
+        code: &str,
+        path: &Path,
+    ) -> Result<Machine> {
         ensure!(!path.try_exists()?, t!("error.config.already_paired"));
         let parent = path
             .parent()
@@ -195,13 +207,7 @@ impl Server {
             name: name.to_owned(),
             code: code.trim().to_owned(),
         };
-        let response = checked(
-            self.request(Method::POST, "/api/pair")
-                .json(&payload)
-                .send()
-                .await?,
-        )
-        .await?;
+        let response = checked(request.json(&payload).send().await?).await?;
         let m = Machine {
             server: self.origin.clone(),
             enrollment: response.json().await?,
@@ -217,6 +223,15 @@ impl User {
     /// The server that this account signed in to.
     pub fn server(&self) -> &Server {
         &self.server
+    }
+
+    /// Enrolls this machine for this account.
+    pub async fn pair(&self, name: &str, code: &str, path: &Path) -> Result<Machine> {
+        let request = self
+            .server
+            .request(Method::POST, "/api/pair")
+            .header(header::COOKIE, &self.cookie);
+        self.server.enroll(request, name, code, path).await
     }
 
     pub async fn profile(&self) -> Result<Profile> {

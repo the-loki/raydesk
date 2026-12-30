@@ -68,7 +68,7 @@ async fn paired_device_is_remembered_without_disclosing_its_token() {
     let profile = s.me(&alice).await;
     assert_eq!(
         profile["orgs"][0]["devices"][0],
-        json!({"id":device["id"],"name":"Workstation","online":false,"busy":false})
+        json!({"id":device["id"],"name":"Workstation","online":false,"busy":false,"own":true})
     );
     assert_eq!(profile["orgs"][0]["members"][0]["name"], "alice");
     assert!(!profile.to_string().contains(secret));
@@ -212,4 +212,78 @@ async fn pairing_and_invite_codes_expire_after_ten_minutes() {
         .status(),
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn a_machine_belongs_to_the_account_that_enrolled_it() {
+    let s = Server::start(Path::new(":memory:")).await;
+    let alice = s.register("alice").await;
+    let bob = s.register("bob").await;
+    s.join(&alice, 1, &bob).await;
+    let enroll = async |cookie: &str| {
+        let code = s
+            .post("/api/orgs/1/pairings", &alice, json!({}))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["code"]
+            .clone();
+        s.post("/api/pair", cookie, json!({"code":code,"name":"Desk"}))
+            .await
+    };
+    let own = async |cookie: &str| -> Vec<bool> {
+        let profile = s.me(cookie).await;
+        let orgs = profile["orgs"].as_array().unwrap();
+        let shared = orgs.iter().find(|org| org["id"] == 1).unwrap();
+        let devices = shared["devices"].as_array().unwrap();
+        devices
+            .iter()
+            .map(|d| d["own"].as_bool().unwrap())
+            .collect()
+    };
+
+    // Without a login the code speaks for the owner who issued it.
+    let first = enroll("").await.json::<Value>().await.unwrap();
+    assert_eq!(first["account"], "alice");
+    let second = enroll(&bob).await.json::<Value>().await.unwrap();
+    assert_eq!(second["account"], "bob");
+    assert_eq!(own(&alice).await, [true, false]);
+    assert_eq!(own(&bob).await, [false, true]);
+
+    // A login that ended must not hand the machine to someone else.
+    s.post("/api/logout", &bob, json!({})).await;
+    assert_eq!(enroll(&bob).await.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_older_database_gives_direct_access_only_where_one_person_can_have_enrolled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    {
+        let s = Server::start(&path).await;
+        let alice = s.register("alice").await;
+        let bob = s.register("bob").await;
+        s.pair(&alice, 1).await;
+        s.pair(&bob, 2).await;
+        s.join(&alice, 1, &bob).await;
+    }
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch("ALTER TABLE devices DROP COLUMN account")
+        .unwrap();
+    drop(old);
+
+    for _ in 0..2 {
+        let s = Server::start(&path).await;
+        let login = s
+            .post(
+                "/api/login",
+                "",
+                json!({"name":"bob","password":"test-passphrase-long"}),
+            )
+            .await;
+        let bob = login.headers()[header::SET_COOKIE].to_str().unwrap();
+        let profile = s.me(bob.split(';').next().unwrap()).await;
+        assert_eq!(profile["orgs"][0]["devices"][0]["own"], false);
+        assert_eq!(profile["orgs"][1]["devices"][0]["own"], true);
+    }
 }

@@ -86,7 +86,7 @@ struct Session {
     frame: Arc<Mutex<Picture>>,
 }
 
-pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
+pub fn connect(user: User, device: i64, secret: Option<String>, inbox: PathBuf) -> Viewer {
     let (input, keys) = mpsc::channel(256);
     let (files, commands) = mpsc::channel(32);
     let (tx, events) = mpsc::unbounded_channel();
@@ -100,7 +100,7 @@ pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
     tokio::spawn(async move {
         let outcome = tokio::select! {
             _ = tx.closed() => return,
-            result = session.run(user, device, inbox) => result,
+            result = session.run(user, device, secret, inbox) => result,
         };
         let message = match outcome {
             Ok(()) => t!("status.session.ended").into(),
@@ -117,14 +117,17 @@ pub fn connect(user: User, device: i64, inbox: PathBuf) -> Viewer {
 }
 
 impl Session {
-    async fn run(self, user: User, device: i64, inbox: PathBuf) -> Result<()> {
-        let mut signal = Signal::connect_viewer(&user, device)
+    async fn run(
+        self,
+        user: User,
+        device: i64,
+        secret: Option<String>,
+        inbox: PathBuf,
+    ) -> Result<()> {
+        let mut signal = Signal::connect_viewer(&user, device, secret)
             .await
             .context(t!("error.session.unavailable"))?;
-        let start = signal
-            .wait_viewer_start()
-            .await
-            .context(t!("error.session.not_accepted"))?;
+        let start = signal.wait_viewer_start().await?;
 
         let (stream_channel, stream_engine) = native::stream_pair();
         let wire = Wire::from_channel(stream_channel);

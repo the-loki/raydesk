@@ -153,7 +153,7 @@ impl Render for SharingPillWindow {
                 title: t!("sharing.window").into(),
                 width: PILL_WIDTH,
                 height: PILL_HEIGHT,
-                tone: PillTone::ManualStandby,
+                tone: PillTone::Standby,
                 label: String::new(),
                 file_toast: None,
             });
@@ -161,12 +161,6 @@ impl Render for SharingPillWindow {
         if (f32::from(w.viewport_size().height) - pill.height).abs() > 1.5 {
             w.resize(size(px(pill.width), px(pill.height)));
         }
-
-        let dot_color = match pill.tone {
-            PillTone::ActiveController => pal.status_online_fg,
-            PillTone::UnattendedStandby => pal.status_warn_fg,
-            PillTone::ManualStandby => pal.status_online_fg,
-        };
 
         let desk_for_key = self.desk.clone();
 
@@ -183,7 +177,7 @@ impl Render for SharingPillWindow {
                         .flex_1()
                         .gap(px(6.))
                         .child(icon("icon/grip.svg", 11., pal.text_muted))
-                        .child(dot(6.5, dot_color))
+                        .child(dot(6.5, pal.status_online_fg))
                         .child(
                             div()
                                 .min_w_0()
@@ -219,11 +213,7 @@ impl Render for SharingPillWindow {
             .on_key_down(move |e: &KeyDownEvent, _, cx| {
                 if !e.is_held && e.keystroke.key == "escape" {
                     desk_for_key.update(cx, |d, cx| {
-                        if d.sharing.core.has_pending_consent() {
-                            d.decide_consent_key("escape", cx);
-                        } else {
-                            d.stop_sharing_any(cx);
-                        }
+                        d.stop_sharing_any(cx);
                     });
                 }
             })

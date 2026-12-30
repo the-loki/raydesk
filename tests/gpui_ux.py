@@ -1,4 +1,4 @@
-"""Verify Raydesk's desktop windows in a live Wayland session: sign-in, hub, session menu, sharing and consent."""
+"""Verify Raydesk's desktop windows in a live Wayland session: sign-in, hub, session menu and sharing."""
 from contextlib import contextmanager
 from pathlib import Path
 import os
@@ -7,13 +7,13 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_page import connect, sign_in
 from gpui_driver import GpuiDriver
 from gpui_geometry import (
     LAUNCHER_SIZE,
     auth_surface_probe_point,
     centered_origin,
     compute_overlay_layout,
-    consent_surface_probe_point,
     hub_surface_probe_point,
 )
 from gpui_probes import is_twilight_slate
@@ -27,6 +27,7 @@ from harness import (
     AccountClient,
     BIN,
     DEFAULT_PASSWORD,
+    connection_code,
     host,
     network,
     process,
@@ -51,15 +52,6 @@ def web_upload_file(page, file_payload):
         if files_btn.count() and files_btn.first.is_visible():
             files_btn.first.click()
     page.get_by_label("发送文件", exact=True).set_input_files(file_payload)
-
-
-def web_sign_in(browser, url, user):
-    page = browser.new_page()
-    page.goto(url)
-    page.get_by_label("用户名", exact=True).fill(user)
-    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
-    page.get_by_role("button", name="登录", exact=True).click()
-    return page
 
 
 def shared_video_buffers(pid):
@@ -89,8 +81,9 @@ def desktop_session(work, backdrop):
 def host_on(display, work, url, code):
     """A shared machine that captures the given X11 display."""
     work.mkdir(exist_ok=True)
-    with host(work, url, code, env={"DISPLAY": display}) as service:
-        yield service
+    log = work / "host.log"
+    with log.open("w") as out, host(work, url, code, log=out, env={"DISPLAY": display}):
+        yield log
 
 
 def check_controller(work, url):
@@ -183,7 +176,7 @@ def check_controller(work, url):
 
 
 def check_host_sharing(work, url, browser):
-    """Enroll this machine, share it, answer the consent card and stop from the pill."""
+    """Enroll this machine, share it, take a file and stop from the pill."""
     screen_w, screen_h = SCREEN_SIZE
     host_home = work / "gpui_host_home"
     host_home.mkdir()
@@ -204,50 +197,17 @@ def check_host_sharing(work, url, browser):
             time.sleep(0.5)
 
             hdrv.select_sharing_fps(120, pause=0.3)
-            hdrv.toggle_unattended(pause=0.35)
             hdrv.capture(LIVE_DIR / "04-gpui-sharing-standby.png")
-
-            hdrv.toggle_unattended(pause=0.25)
             hdrv.start_host_sharing(via_click=True, pause=0.6)
 
-            alice_page = web_sign_in(browser, url, "alice")
-            target_card = alice_page.locator(
-                "article.machine", has_text="Wayland Studio"
-            )
-            target_connect = target_card.get_by_role(
-                "button", name="连接", exact=True
-            )
-            expect(target_connect).to_be_enabled(timeout=10000)
-            target_connect.click()
-            time.sleep(0.35)
-
-            # Verify initial anti-focus-steal Enter cooldown.
-            hdrv.xdo("key", "Return")
-            time.sleep(0.2)
-            assert (
-                alice_page.locator("video").evaluate("v => v.videoWidth") == 0
-            ), "Enter during initial cooldown must be ignored"
-
-            # Capture main live console + top-right pill + bottom-right consent card together.
-            shot_live = hdrv.capture(
-                LIVE_DIR / "05-gpui-live-pill-consent.png"
-            )
-            consent_probe = consent_surface_probe_point(
-                screen_width=screen_w, screen_height=screen_h
-            )
-            c_px = shot_live.getpixel(consent_probe)[:3]
-            assert is_twilight_slate(
-                c_px
-            ), f"Expected Twilight Slate consent card, got {c_px}"
-
-            hdrv.approve_consent(
-                screen_width=screen_w, screen_height=screen_h
-            )
+            alice_page = sign_in(browser, url)
+            connect(alice_page, name="Wayland Studio")
             alice_page.wait_for_function(
                 f"() => document.querySelector('video').videoWidth === {screen_w}",
                 timeout=10000,
             )
 
+            hdrv.capture(LIVE_DIR / "05-gpui-live-pill.png")
             web_upload_file(
                 alice_page,
                 {
@@ -289,17 +249,14 @@ def main():
             with remote_x11_workstation(":91", 780, 520), remote_x11_workstation(":93", 800, 600):
                 with host_on(":91", work, url, code_idle), host_on(
                     ":93", work / "busy_host", url, code_busy
-                ):
+                ) as busy_log:
                     devs = alice.orgs()[0]["devices"]
                     alice.rename_device(devs[1]["id"], "Studio Linux 工作站")
                     alice.rename_device(devs[2]["id"], "RTX 渲染节点")
 
                     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
-                    bobby_page = web_sign_in(browser, url, "bobby")
-                    rtx_card = bobby_page.locator("article.machine", has_text="RTX 渲染节点")
-                    rtx_btn = rtx_card.get_by_role("button", name="连接", exact=True)
-                    expect(rtx_btn).to_be_enabled(timeout=10000)
-                    rtx_btn.click()
+                    bobby_page = sign_in(browser, url, "bobby")
+                    connect(bobby_page, connection_code(busy_log), name="RTX 渲染节点")
                     bobby_page.wait_for_function(
                         "() => document.querySelector('video').videoWidth === 800", timeout=10000
                     )

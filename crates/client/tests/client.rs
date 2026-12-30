@@ -166,70 +166,91 @@ async fn typed_user_client_manages_organizations_members_devices_and_passwords()
     assert_eq!(relogged.profile().await.unwrap().name, "alice");
 }
 
-use futures_util::StreamExt;
-use raydesk_client::host::{HostEvent, HostOptions, serve_once};
+use futures_util::{SinkExt, StreamExt};
+use raydesk_client::{
+    access::{Access, hash_password},
+    host::{HostEvent, HostOptions, serve_once},
+};
+use serde_json::Value;
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{Message, client::IntoClientRequest},
 };
+use tokio_util::task::AbortOnDropHandle;
 
-#[tokio::test]
-async fn attended_host_identifies_the_caller_and_can_decline_before_opening_a_display() {
+/// What a caller hears first from a machine of alice that waits with this access.
+async fn call(access: &Access, caller: &str, secret: Option<&str>) -> Value {
     let s = server().await;
-    let user = s
+    let alice = s
         .register("alice", "test-passphrase-long", "")
         .await
         .unwrap();
-    let invite = user.issue_pairing(1).await.unwrap();
+    let bob = s.register("bob", "test-passphrase-long", "").await.unwrap();
+    bob.join_org(&alice.issue_invite(1).await.unwrap().code)
+        .await
+        .unwrap();
+    let invite = alice.issue_pairing(1).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let machine = s
+    let machine = alice
         .pair("Studio", &invite.code, &dir.path().join("machine.json"))
         .await
         .unwrap();
+    assert_eq!(machine.enrollment.account, "alice");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let url = machine.server.clone();
-    let host = tokio::spawn(async move { serve_once(&machine, HostOptions::default(), tx).await });
+    let options = HostOptions {
+        access: access.clone(),
+        ..Default::default()
+    };
+    let _host = AbortOnDropHandle::new(tokio::spawn(async move {
+        serve_once(&machine, options, tx).await
+    }));
     assert!(matches!(rx.recv().await, Some(HostEvent::Ready)));
     let resp = reqwest::Client::new()
         .post(format!("{url}/api/login"))
-        .json(&json!({"name":"alice","password":"test-passphrase-long"}))
+        .json(&json!({"name":caller,"password":"test-passphrase-long"}))
         .send()
         .await
         .unwrap();
-    let cookie = resp.headers()["set-cookie"]
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap();
+    let cookie = resp.headers()["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap();
     let mut req = format!("{}/api/control/1", url.replace("http", "ws"))
         .into_client_request()
         .unwrap();
     req.headers_mut().insert("cookie", cookie.parse().unwrap());
     let (mut viewer, _) = connect_async(req).await.unwrap();
-    let Some(HostEvent::Request { user, reply }) = rx.recv().await else {
-        panic!("missing consent request")
-    };
-    assert_eq!(user, "alice");
-    reply.send(false).unwrap();
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_secs(4), host)
+    if let Some(secret) = secret {
+        let unlock = json!({"type":"unlock","secret":secret});
+        viewer
+            .send(Message::text(unlock.to_string()))
             .await
-            .unwrap()
-            .unwrap()
-            .is_ok()
-    );
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while let Some(msg) = viewer.next().await {
-            match msg.unwrap() {
-                Message::Close(_) => break,
-                Message::Ping(_) | Message::Pong(_) => continue,
-                other => panic!("unexpected signaling after decline: {other:?}"),
+            .unwrap();
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            match viewer.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    return serde_json::from_str::<Value>(&text).unwrap()["type"].clone();
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => return Value::Null,
             }
         }
     })
     .await
-    .unwrap();
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_machine_opens_to_its_own_account_and_to_others_only_with_a_code_or_the_password() {
+    let access = Access::new(Some(hash_password("correct horse").unwrap()));
+    let code = access.code();
+    assert_eq!(call(&access, "alice", None).await, "start");
+    assert_eq!(access.code(), code, "the own account used up the code");
+    assert_eq!(call(&access, "bob", Some("wrong")).await, "refused");
+    assert_eq!(call(&access, "bob", Some(&code)).await, "start");
+    assert_eq!(call(&access, "bob", Some(&code)).await, "refused");
+    assert_eq!(call(&access, "bob", Some("correct horse")).await, "start");
 }
 
 #[cfg(target_os = "linux")]
@@ -262,7 +283,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
             .unwrap();
         let invite = user.issue_pairing(1).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let machine = s
+        let machine = user
             .pair("Studio", &invite.code, &dir.path().join("machine.json"))
             .await
             .unwrap();
@@ -274,11 +295,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
         };
         let host = tokio::spawn(async move { serve_once(&machine, options, tx).await });
         assert!(matches!(rx.recv().await, Some(HostEvent::Ready)));
-        let mut view = viewer::connect(user.clone(), 1, dir.path().join("viewer"));
-        let Some(HostEvent::Request { reply, .. }) = rx.recv().await else {
-            panic!("consent")
-        };
-        reply.send(true).unwrap();
+        let mut view = viewer::connect(user.clone(), 1, None, dir.path().join("viewer"));
         let mut connected = false;
         let mut frame_count = 0;
         let mut first_picture = None;
@@ -386,13 +403,13 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("raydesk").join("settings.json");
     assert_eq!(Settings::load(&path).unwrap(), Settings::default());
-    assert!(!Settings::default().share && !Settings::default().unattended);
+    assert!(!Settings::default().share && Settings::default().password.is_none());
     let saved = Settings {
         server: "https://desk.example".into(),
         key: "test-server-key".into(),
         language: Some("en".into()),
         share: true,
-        unattended: true,
+        password: Some("hash".into()),
         fps: 120,
         mbps: 30,
     };
@@ -410,7 +427,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
 
     std::fs::write(&path, r#"{"share":true,"fps":100000,"mbps":0,"later":1}"#).unwrap();
     let edited = Settings::load(&path).unwrap();
-    assert!(edited.share && !edited.unattended);
+    assert!(edited.share && edited.password.is_none());
     assert_eq!((edited.fps, edited.mbps), (120, 1));
     std::fs::write(&path, "{").unwrap();
     assert!(Settings::load(&path).is_err());

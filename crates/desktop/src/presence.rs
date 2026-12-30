@@ -126,7 +126,6 @@ impl Desk {
         if matches!(self.main_window, MainWindow::Open(w) if w.window_id() == closed) {
             self.main_window_gone(cx);
         }
-        self.sharing_window_closed(closed, cx);
     }
 
     /// Keeps the program running where the tray can bring its window back.

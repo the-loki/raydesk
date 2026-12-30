@@ -125,13 +125,18 @@ def pair_host(work, url, code, name="Studio Linux"):
     return app
 
 
+def connection_code(log):
+    """The newest code in the output of a machine shared from a terminal."""
+    codes = wait_for(lambda: re.findall(r"连接码 (\d{8})", Path(log).read_text()))
+    return codes[-1]
+
+
 @contextmanager
 def host(work, url, code, extra=(), log=None, env=None, name="Studio Linux"):
     app = pair_host(work, url, code, name=name)
     with process(
         *app,
         "run",
-        "--unattended",
         "--inbox",
         Path(work) / "inbox",
         *extra,

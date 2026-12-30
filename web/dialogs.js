@@ -3,7 +3,7 @@ import {t} from './i18n.js'
 import {setOrgPopoverOpen} from './org_view.js'
 
 export function mountDialogs({workbench, refresh}) {
-    function edit({title, label, submit, value, note, apply, danger, password}) {
+    function edit({title, label, submit, value, note, apply, danger, password, secret}) {
         setOrgPopoverOpen(false)
         const dialog = $('edit')
         const input = $('edit-value')
@@ -16,6 +16,7 @@ export function mountDialogs({workbench, refresh}) {
         $('password-fields').hidden = $('password-fields').disabled = !password
         if (password) $('edit-user').value = accountName
         $('edit-label').textContent = label || ''
+        input.type = secret ? 'password' : 'text'
         input.required = !!label
         input.value = value || ''
         $('edit-go').textContent = submit

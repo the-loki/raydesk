@@ -67,7 +67,16 @@ pub enum SignalMessage {
     Ready,
     Request {
         user: String,
+        /// The caller's account enrolled this machine.
+        #[serde(default)]
+        own: bool,
     },
+    /// What a caller from another account offers before the machine accepts.
+    Unlock {
+        secret: String,
+    },
+    /// The machine did not take what the caller offered.
+    Refused,
     Accept,
     Start {
         #[serde(rename = "iceServers")]

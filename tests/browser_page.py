@@ -26,6 +26,27 @@ def enroll(page, url):
     return code
 
 
+def sign_in(browser, url, user="alice"):
+    page = browser.new_page()
+    page.goto(url)
+    page.get_by_label("用户名", exact=True).fill(user)
+    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
+    page.get_by_role("button", name="登录", exact=True).click()
+    return page
+
+
+def connect(page, secret=None, name=None):
+    """Connects to a machine. Machines of other accounts ask for a secret first."""
+    card = page.locator("article.machine", has_text=name)
+    start = card.get_by_role("button", name="连接", exact=True).first
+    expect(start).to_be_enabled(timeout=12000)
+    start.click()
+    if secret is not None:
+        form = page.get_by_role("dialog")
+        form.get_by_label("连接密码或连接码", exact=True).fill(secret)
+        form.get_by_role("button", name="连接", exact=True).click()
+
+
 def pixel(page, channel):
     page.wait_for_function("""channel=>{
         const v = document.querySelector("video")

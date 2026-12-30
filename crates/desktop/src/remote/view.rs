@@ -238,7 +238,7 @@ impl Remote {
                     .child(if self.core.is_ready() {
                         t!("session.waiting_picture")
                     } else {
-                        t!("session.waiting_approval")
+                        t!("session.waiting_host")
                     }),
             )
             .child(

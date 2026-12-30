@@ -64,7 +64,7 @@ fn wayland() -> bool {
 #[cfg(target_os = "linux")]
 pub(crate) use portal::forget_grant;
 
-pub(crate) async fn start(_remember: Option<&str>, _fps: u32) -> Result<Desktop> {
+pub(crate) async fn start(_grant: &str, _fps: u32) -> Result<Desktop> {
     #[cfg(target_os = "linux")]
     if wayland() {
         use wayland_client::globals::BindError;
@@ -74,7 +74,7 @@ pub(crate) async fn start(_remember: Option<&str>, _fps: u32) -> Result<Desktop>
                 result => return result,
             }
         }
-        return portal::open(_remember, _fps).await;
+        return portal::open(_grant, _fps).await;
     }
     tokio::task::spawn_blocking(open).await?
 }

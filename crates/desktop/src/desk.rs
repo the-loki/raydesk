@@ -253,7 +253,7 @@ impl Desk {
         if self.remote.is_some() {
             return self.session_key(e, w, cx);
         }
-        if self.view_sharing {
+        if self.view_sharing && !matches!(self.hub.overlay(), Overlay::Dialog(_)) {
             if !e.is_held {
                 if (k.modifiers.control || k.modifiers.platform) && k.key == "k" {
                     self.view_sharing = false;
@@ -342,7 +342,7 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette();
-        let in_hub = self.remote.is_none() && !self.view_sharing && self.hub.is_authenticated();
+        let signed_in = self.remote.is_none() && self.hub.is_authenticated();
         let body = if let Some(remote) = &mut self.remote {
             remote.render(w, cx, &mut self.surface)
         } else if let Some(p) = self.hub.profile().cloned() {
@@ -363,7 +363,7 @@ impl Render for Desk {
         }
         .into_any_element();
 
-        let overlay_el = if in_hub {
+        let overlay_el = if signed_in {
             match self.hub.overlay().clone() {
                 Overlay::None => None,
                 Overlay::OrgMenu => Some(deferred(self.render_org_menu(cx)).with_priority(95)),

@@ -27,6 +27,7 @@ fn role_and_profile_serialize_wire_compatible_lowercase_roles() {
                 name: "Workstation".into(),
                 online: true,
                 busy: false,
+                own: true,
             }],
             members: vec![Member {
                 id: 2,
@@ -136,9 +137,17 @@ fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
         (
             SignalMessage::Request {
                 user: "alice".into(),
+                own: true,
             },
-            json!({"type": "request", "user": "alice"}),
+            json!({"type": "request", "user": "alice", "own": true}),
         ),
+        (
+            SignalMessage::Unlock {
+                secret: "12345678".into(),
+            },
+            json!({"type": "unlock", "secret": "12345678"}),
+        ),
+        (SignalMessage::Refused, json!({"type": "refused"})),
         (SignalMessage::Accept, json!({"type": "accept"})),
     ] {
         let raw = serde_json::to_value(&msg).unwrap();

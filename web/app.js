@@ -64,9 +64,26 @@ function startSession(device, orgId) {
         switchOrg(orgId)
         if (workbench.snapshot().activeView === 'team') showView('devices')
     }
+    if (device.own) return openSession(device)
+    dialogs.edit({
+        title: t('devices.connect_named', {name: device.name}),
+        note: t('access.secret_help'),
+        label: t('access.secret'),
+        secret: true,
+        submit: t('devices.connect'),
+        apply(secret) {
+            // Closing moves the focus, so it comes before the session takes it.
+            $('edit').close()
+            openSession(device, secret)
+        },
+    })
+}
+
+function openSession(device, secret) {
     $('desk').hidden = true
     connect(
         device,
+        secret,
         () => {
             $('desk').hidden = false
             renderPending()

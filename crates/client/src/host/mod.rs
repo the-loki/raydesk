@@ -2,6 +2,7 @@ mod browser;
 mod encode;
 
 use crate::{
+    access::Access,
     api::{Machine, Server, default_inbox_dir},
     codec::VideoFormat,
     input_wire::{Message, Sequence},
@@ -26,7 +27,7 @@ use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 #[derive(Clone)]
 pub struct HostOptions {
-    pub unattended: bool,
+    pub access: Access,
     pub fps: u32,
     pub mbps: u32,
     pub cpu: bool,
@@ -36,7 +37,7 @@ pub struct HostOptions {
 impl Default for HostOptions {
     fn default() -> Self {
         Self {
-            unattended: false,
+            access: Access::new(None),
             fps: 60,
             mbps: 15,
             cpu: false,
@@ -54,10 +55,6 @@ impl HostOptions {
 #[derive(Debug)]
 pub enum HostEvent {
     Ready,
-    Request {
-        user: String,
-        reply: oneshot::Sender<bool>,
-    },
     Active(String),
     FileReceived {
         name: String,
@@ -82,23 +79,11 @@ pub async fn serve_once(
         .send(HostEvent::Ready)
         .ok()
         .context(t!("error.session.window_closed"))?;
-    let user = link.wait_host_request().await?;
-    let start = if options.unattended {
-        link.accept_unattended().await?
-    } else {
-        let (reply, rx) = oneshot::channel();
-        events
-            .send(HostEvent::Request {
-                user: user.clone(),
-                reply,
-            })
-            .ok()
-            .context(t!("error.session.window_closed"))?;
-        let Some(start) = link.resolve_host_consent(rx).await? else {
-            return Ok(());
-        };
-        start
-    };
+    let (user, own) = link.wait_host_request().await?;
+    if !own && !may_enter(&mut link, &options.access).await? {
+        return link.refuse().await;
+    }
+    let start = link.accept().await?;
     let host = Host {
         machine,
         options,
@@ -109,6 +94,19 @@ pub async fn serve_once(
         StartSession::Native(start) => host.serve_native(link, start).await,
         StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
     }
+}
+
+async fn may_enter(link: &mut Signal, access: &Access) -> Result<bool> {
+    let Some(secret) = link.wait_secret().await else {
+        return Ok(false);
+    };
+    let access = access.clone();
+    Ok(tokio::task::spawn_blocking(move || {
+        let admitted = access.admit(&secret, Instant::now());
+        raydesk_shared::release_idle_memory();
+        admitted
+    })
+    .await?)
 }
 
 /// An accepted session on this machine.
@@ -132,11 +130,7 @@ impl Host<'_> {
     ) -> Result<()> {
         let run = async {
             ready.await?;
-            let remember = self
-                .options
-                .unattended
-                .then_some(self.machine.enrollment.token.as_str());
-            let desktop = platform::start(remember, self.options.fps).await?;
+            let desktop = platform::start(&self.machine.enrollment.token, self.options.fps).await?;
             self.events
                 .send(HostEvent::Active(self.user.clone()))
                 .ok()
