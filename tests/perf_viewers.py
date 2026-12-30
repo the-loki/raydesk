@@ -11,7 +11,7 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 from gpui_driver import GpuiDriver
-from harness import ART, BIN, DEFAULT_PASSWORD, process, sway_compositor, x11_display
+from harness import ART, BIN, process, sway_compositor, x11_display
 from perf_observe import finish_usage, interrupt_link, observe, start_usage
 from perf_options import (
     COUNT,
@@ -155,7 +155,7 @@ def native(url, work, transfer):
                 )
                 mode = output["current_mode"]
                 assert (mode["width"], mode["height"]) == (WIDTH, HEIGHT)
-            drv.login_keyboard("alice", DEFAULT_PASSWORD, settle=0)
+            drv.login_keyboard()
             # Wait for the actual enabled Connect button, including under delayed signaling.
             try:
                 drv.wait_connect_ready(row=0, timeout=15)

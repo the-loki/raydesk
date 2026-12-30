@@ -214,13 +214,12 @@ class GpuiDriver:
         else:
             self.xdo("mousemove", x, y)
 
-    def login_keyboard(self, user="alice", password="test-passphrase-long", settle=1.0):
+    def login_keyboard(self, user="alice", password=DEFAULT_PASSWORD):
+        """Types the credentials. Keys pressed before the server has answered are lost."""
         self.xdo("type", user)
         self.xdo("key", "Tab")
         self.xdo("type", password)
         self.xdo("key", "Return")
-        if settle > 0:
-            time.sleep(settle)
 
     def connect_first_keyboard(self):
         self.xdo("key", "Return")
@@ -229,10 +228,9 @@ class GpuiDriver:
         from Xlib import X, display as xdisplay
 
         target_display = self.display or os.environ.get("DISPLAY")
+        ox, oy = self.screen_origin()
         x, y = device_action_point("connect", row=row, width=self.size[0])
-        if self.origin is not None:
-            x += self.origin[0]
-            y += self.origin[1]
+        x, y = ox + x, oy + y
         d = xdisplay.Display(target_display)
         try:
             def ready():
@@ -309,12 +307,14 @@ class GpuiDriver:
         self.xdo("key", "Escape")
         return code
 
-    def is_signed_out(self):
+    def is_signed_in(self):
         # Signed-in Hub always paints the 30x30 sapphire-iris brand squircle at (12..42, 12..42).
-        if is_brand_blue(self.window_pixel(18, 16)):
+        return is_brand_blue(self.window_pixel(18, 16))
+
+    def is_signed_out(self):
+        if self.is_signed_in():
             return False
-        geom = self.window_geometry()
-        wx, wy = int(geom["X"]), int(geom["Y"])
+        wx, wy = self.screen_origin()
         cx = wx + self.size[0] // 2
         snap = self.capture()
         for dy in range(280, 440, 4):
@@ -551,11 +551,22 @@ class GpuiDriver:
     def screen_pixel(self, xy=DEFAULT_SCREEN_CANVAS_PROBE):
         return self.capture().getpixel(xy)[:3]
 
-    def window_pixel(self, wx, wy):
+    def screen_origin(self):
         if self.origin is not None:
-            return self.capture().getpixel((self.origin[0] + wx, self.origin[1] + wy))[:3]
-        geom = self.window_geometry()
-        return self.capture().getpixel((int(geom["X"]) + wx, int(geom["Y"]) + wy))[:3]
+            return self.origin
+        if self.wid is None:
+            return (0, 0)
+        from Xlib.display import Display
+
+        # xdotool counts the frame of a window manager twice.
+        with closing(Display(self.display)) as d:
+            window = d.create_resource_object("window", int(self.wid))
+            at = d.screen().root.translate_coords(window, 0, 0)
+            return at.x, at.y
+
+    def window_pixel(self, wx, wy):
+        ox, oy = self.screen_origin()
+        return self.capture().getpixel((ox + wx, oy + wy))[:3]
 
     def canvas_has_channel(self, index, xy=DEFAULT_SCREEN_CANVAS_PROBE):
         return is_dominant_channel(self.screen_pixel(xy), index)
@@ -591,8 +602,6 @@ def launch_gpui(
     password=DEFAULT_PASSWORD,
     display=None,
     env=None,
-    settle=3.0,
-    login_settle=1.0,
 ):
     work_dir = Path(work)
     app_env = {"RAYDESK_SERVER": url, "HOME": str(work_dir), **(env or {})}
@@ -606,10 +615,12 @@ def launch_gpui(
         drv = GpuiDriver(display=display)
         wid = drv.wait_main_window(app_proc, timeout=20)
         print(drv.xdo("getwindowgeometry", wid))
-        if settle > 0:
-            time.sleep(settle)
+        wait_for(drv.is_signed_out, 15)
         drv.save_native_screenshot("login")
-        drv.login_keyboard(user=user, password=password, settle=login_settle)
+        drv.login_keyboard(user=user, password=password)
+        wait_for(drv.is_signed_in, 15)
+        if connect:
+            drv.wait_connect_ready()
         drv.save_native_screenshot("devices")
         if connect:
             drv.connect_first_keyboard()

@@ -111,7 +111,7 @@ def check_controller(work, url):
             },
             stderr=clog,
         ) as app:
-            time.sleep(2.0)
+            wait_for(ctrl.is_signed_out, 15)
             assert app.poll() is None
             ctrl.xdo("type", "alice")
             time.sleep(0.25)
@@ -124,7 +124,7 @@ def check_controller(work, url):
             ctrl.xdo("key", "Tab")
             ctrl.xdo("type", DEFAULT_PASSWORD)
             ctrl.xdo("key", "Return")
-            time.sleep(1.1)
+            wait_for(ctrl.is_signed_in, 15)
 
             ctrl.capture(LIVE_DIR / "02-gpui-hub-twilight.png")
             hub_px = ctrl.window_pixel(*hub_surface_probe_point())
@@ -195,14 +195,13 @@ def check_host_sharing(work, url, alice, browser):
             BIN / "raydesk",
             env={**hdrv.wayland_env, "HOME": str(host_home), "RAYDESK_SERVER": url},
         ) as host_app:
-            time.sleep(2.0)
+            wait_for(hdrv.is_signed_out, 15)
             assert host_app.poll() is None
-            hdrv.login_keyboard("alice", DEFAULT_PASSWORD, settle=1.0)
+            hdrv.login_keyboard()
+            wait_for(hdrv.is_signed_in, 15)
             hdrv.switch_rail_tab("sharing", pause=0.45)
             hdrv.enroll_local_host("Wayland Studio", pair_code, delay_ms=2, pause=0)
-            wait_for(
-                lambda: (host_home / ".config/raydesk/machine.json").exists(), 5
-            )
+            wait_for((host_home / ".config/raydesk/machine.json").exists, 15)
             time.sleep(0.5)
 
             hdrv.select_sharing_fps(120, pause=0.3, has_rail=True)
