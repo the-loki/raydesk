@@ -9,7 +9,7 @@ import tempfile
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from browser import (
+from browser_page import (
     close_session_menu,
     enroll,
     open_session_inbox,

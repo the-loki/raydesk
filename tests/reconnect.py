@@ -10,14 +10,10 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, pixel
-from gpui_driver import (
-    hub_surface_probe_point,
-    is_dominant_channel,
-    is_hub_background,
-    launch_gpui,
-    window_canvas_probe_point,
-)
+from browser_page import enroll, pixel
+from gpui_driver import launch_gpui
+from gpui_geometry import hub_surface_probe_point, window_canvas_probe_point
+from gpui_probes import is_dominant_channel, is_hub_background
 from harness import (
     ART,
     host,
@@ -159,7 +155,7 @@ def desktop_sessions(work, url):
         with process(sys.executable, "tests/surface.py", env=env), launch_gpui(
             work, url, connect=False
         ) as drv:
-            drv.resize_for_canvas(800, 600)
+            drv.resize_window(800, 600)
             probe_x, probe_y = window_canvas_probe_point(*drv.size)
             hub_x, hub_y = hub_surface_probe_point(*drv.size)
             display = Display()

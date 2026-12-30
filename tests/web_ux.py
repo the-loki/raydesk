@@ -4,17 +4,10 @@ import subprocess as sp
 import sys
 import tempfile
 
-from browser import (
-    expect,
-    host,
-    open_session_menu,
-    pixel,
-    process,
-    server,
-    sync_playwright,
-    verify_assets,
-    wait_for,
-)
+from playwright.sync_api import expect, sync_playwright
+
+from browser_page import open_session_menu, pixel
+from harness import host, process, server, verify_assets, wait_for
 from page_checks import (
     assert_logo_image,
     assert_theme,

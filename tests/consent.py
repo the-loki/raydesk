@@ -7,7 +7,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, open_session_menu, pixel
+from browser_page import enroll, open_session_menu, pixel
 from harness import pair_host, process, server, wait_for
 
 

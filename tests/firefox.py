@@ -6,15 +6,8 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import (
-    delayed_drag,
-    delayed_wheel,
-    enroll,
-    exchange_files,
-    letterbox,
-    open_session_popover,
-    pixel,
-)
+from browser_input import delayed_drag, delayed_wheel, letterbox
+from browser_page import enroll, exchange_files, open_session_popover, pixel
 from harness import ART, host, network, process, server
 
 

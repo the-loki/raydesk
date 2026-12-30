@@ -6,13 +6,8 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from gpui_driver import (
-    CONSENT_CARD_SIZE,
-    CONSENT_CARD_TITLE,
-    GpuiDriver,
-    SHARING_PILL_SIZE,
-    SHARING_PILL_TITLE,
-)
+from gpui_driver import CONSENT_CARD_TITLE, GpuiDriver, SHARING_PILL_TITLE
+from gpui_geometry import CONSENT_CARD_SIZE, SHARING_PILL_SIZE
 from harness import (
     ART,
     BIN,
@@ -117,7 +112,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             print("Saved pairing and explicit unattended mode passed.")
 
             time.sleep(0.3)
-            drv.unlink_host(confirm=False)
+            drv.unlink_host()
             drv.save_native_screenshot("unpair")
             drv.confirm_host_unlink()
             wait_for(lambda: not machine.exists(), 4)

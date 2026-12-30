@@ -9,7 +9,8 @@ import sys
 import tempfile
 import time
 
-from gpui_driver import GpuiDriver, LAUNCHER_SIZE
+from gpui_driver import GpuiDriver
+from gpui_geometry import LAUNCHER_SIZE
 from harness import (
     ART,
     BIN,

@@ -1,15 +1,15 @@
 """Interface checks for a running control session."""
 from Xlib import X, display
+from playwright.sync_api import expect
 
-from browser import (
+from browser_page import (
     close_session_menu,
-    expect,
     open_session_inbox,
     open_session_menu,
     open_session_popover,
     pixel,
-    wait_for,
 )
+from harness import wait_for
 from page_checks import (
     TWILIGHT_CANVAS_BG,
     assert_inside_viewport,

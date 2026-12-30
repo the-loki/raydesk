@@ -9,13 +9,8 @@ import sys
 import tempfile
 import time
 
-from gpui_driver import (
-    GpuiDriver,
-    LAUNCHER_SIZE,
-    direct_surface_bounds,
-    launch_gpui,
-    xdo,
-)
+from gpui_driver import GpuiDriver, launch_gpui
+from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
 from harness import (
     check_drag,
     check_wheel,
@@ -160,7 +155,7 @@ def resize_video(drv, work):
                 return child
         return False
 
-    drv.resize_for_canvas(*HOST_SOURCE_SIZE)
+    drv.resize_window(*HOST_SOURCE_SIZE)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
     drv.click_canvas()
@@ -219,7 +214,7 @@ def resize_video(drv, work):
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 4)
     print("Free-form floating logo drag preserved zero-copy X11 cutout with zero click leak.")
-    drv.resize_for_canvas(800, 592)
+    drv.resize_window(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
     drv.click_canvas()
@@ -234,7 +229,7 @@ def resize_video(drv, work):
         wait_for(lambda: "X11 direct decode 789x592" in (work / "viewer.log").read_text(), 4)
     print("Downscaled video with odd pixel width preserved pointer alignment.")
     if os.getenv("EXPECT_XSHM"):
-        drv.resize_for_canvas(1600, 1200)
+        drv.resize_window(1600, 1200)
         wait_for(direct, 4)
         drv.click_canvas()
         wait_for(lambda: drv.canvas_has_channel(1))

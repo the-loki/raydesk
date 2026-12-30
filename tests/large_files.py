@@ -6,7 +6,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, open_session_inbox, pixel
+from browser_page import enroll, open_session_inbox, pixel
 from harness import host, network, process, server
 
 NAME = "大文件.dat"
