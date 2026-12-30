@@ -25,7 +25,7 @@ from harness import (
     wait_for,
     x11_display,
 )
-from usage import Usage, named
+from usage import Usage, desktop, named
 
 
 def sample(pids):
@@ -207,7 +207,7 @@ def desktop_sessions(work, url):
                 wait_for(devices_visible, 1)
                 return first_ms
 
-            (pid,) = named("raydesk")
+            (pid,) = desktop(sharing=False)
             log = work / "endpoint.log"
             with log.open("w") as out, process(
                 *app, "run", "--unattended", "--inbox", work / "inbox", env=env, stderr=out

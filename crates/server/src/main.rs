@@ -8,6 +8,10 @@ fn option(key: &str) -> Option<String> {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
+    ensure!(
+        option("RAYDESK_SIGNUP_KEY").is_none(),
+        "rename RAYDESK_SIGNUP_KEY to RAYDESK_SERVER_KEY, which signing in needs as well"
+    );
     let address: SocketAddr = option("RAYDESK_LISTEN")
         .unwrap_or_else(|| "127.0.0.1:9120".into())
         .parse()?;
@@ -19,7 +23,7 @@ async fn main() -> Result<()> {
         address.ip().is_loopback() || config.origin.is_some(),
         "configure RAYDESK_ORIGIN and a TLS proxy for non-loopback access"
     );
-    config.signup_key = option("RAYDESK_SIGNUP_KEY");
+    config.server_key = option("RAYDESK_SERVER_KEY");
     config.relay_listen = option("RAYDESK_RELAY_LISTEN")
         .map(|raw| raw.parse::<SocketAddr>())
         .transpose()?;

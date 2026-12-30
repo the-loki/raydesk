@@ -3,12 +3,15 @@ name = "raydesk-client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 portable-h264 = ["dep:openh264"]
 
 [dependencies]
 raydesk-shared.workspace = true
+rust-i18n.workspace = true
+sys-locale = "0.3"
 anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
@@ -31,7 +34,6 @@ x25519-dalek = { version = "3.0", default-features = false, features = ["static_
 url = "2"
 dirs = "6"
 tokio-util = { version = "0.7", features = ["rt"] }
-clap = { version = "4", features = ["derive"] }
 tempfile = "3"
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -65,6 +65,7 @@ pe icuuc.dll text segmentation
 pe imm32.dll input methods
 pe iphlpapi.dll network adapters
 pe kernel32.dll C runtime
+pe msimg32.dll transparent menu icons
 pe msvcrt.dll C runtime
 pe ntdll.dll C runtime
 pe ole32.dll COM runtime
@@ -77,6 +78,5 @@ pe winmm.dll timers
 pe ws2_32.dll sockets
 
 program raydesk released program
-program raydesk-host released program
 program raydesk-server released program
 program timeout stops the observed program

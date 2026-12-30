@@ -124,7 +124,7 @@ def reviewed(kind):
 
 
 def addresses(root):
-    for folder in ("crates", "web", "deploy", "tests", ".github"):
+    for folder in ("crates", "web", "locales", "deploy", "tests", ".github"):
         hosts = reviewed("web" if folder == "web" else "source")
         for file in sorted((root/folder).rglob("*")):
             if not file.is_file() or "__pycache__" in file.parts or file.name == "allowed.txt":
@@ -145,10 +145,10 @@ def addresses(root):
 
 # Packages
 
-EXECUTABLES = re.compile(r"(usr/bin|raydesk-[^/]+(/bin)?)/raydesk(-host|-server)?(\.exe)?")
-DATA = re.compile(r"""usr/share/(doc|licenses)/raydesk(-host|-server)?/(copyright|README\.md|THIRD-PARTY\.txt)
+EXECUTABLES = re.compile(r"(usr/bin|raydesk-[^/]+(/bin)?)/raydesk(-server)?(\.exe)?")
+DATA = re.compile(r"""usr/share/(doc|licenses)/raydesk(-server)?/(copyright|LICENSE|README\.md|THIRD-PARTY\.txt)
     |usr/share/applications/raydesk\.desktop|usr/share/icons/hicolor/scalable/apps/raydesk\.svg
-    |usr/lib/systemd/user/raydesk-host\.service|raydesk-[^/]+/(README\.md|THIRD-PARTY\.txt)
+    |usr/lib/systemd/user/raydesk\.service|raydesk-[^/]+/(LICENSE|README\.md|THIRD-PARTY\.txt)
     |DEBIAN/(control|md5sums)|\.(PKGINFO|BUILDINFO|MTREE)""", re.X)
 
 
@@ -234,7 +234,7 @@ TARGET = re.compile(r"""sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(A
 SERVER = "192.0.2.10:443"
 OBSERVED = {"server": (None, False), "server-configured": (None, False), "host": (None, False), "host-configured": (SERVER, True),
             "desktop": (None, False), "desktop-configured": (SERVER, False)}
-STATE = re.compile(r"\./(\.cache/.*|\.config/raydesk/machine\.json|(raydesk|configured)\.db(-shm|-wal)?|run/.*)")
+STATE = re.compile(r"\./(\.cache/.*|\.config/raydesk/machine\.json|(\.config|unpaired)/raydesk/raydesk\.lock|(raydesk|configured)\.db(-shm|-wal)?|run/.*)")
 
 
 def trace(log, server, required):

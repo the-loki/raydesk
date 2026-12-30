@@ -90,13 +90,19 @@ impl NativeStream {
     }
 
     fn enqueue(&self, is_string: bool, data: Bytes) -> Result<()> {
-        ensure!(self.shared.open.load(Ordering::Acquire), "文件通道已断开");
-        ensure!(data.len() <= MAX_STREAM_MSG_LEN as usize, "文件分片过大");
+        ensure!(
+            self.shared.open.load(Ordering::Acquire),
+            t!("error.transfer.channel_lost")
+        );
+        ensure!(
+            data.len() <= MAX_STREAM_MSG_LEN as usize,
+            t!("error.transfer.part_too_large")
+        );
         let len = data.len();
         self.shared.buffered.fetch_add(len, Ordering::AcqRel);
         if self.tx.send(WirePacket { is_string, data }).is_err() {
             self.shared.buffered.fetch_sub(len, Ordering::AcqRel);
-            anyhow::bail!("文件通道已断开");
+            anyhow::bail!(t!("error.transfer.channel_lost"));
         }
         Ok(())
     }
@@ -128,7 +134,7 @@ impl WireChannel for NativeStream {
         loop {
             let notified = self.shared.low.notified();
             if !self.is_open() {
-                anyhow::bail!("文件通道已断开");
+                anyhow::bail!(t!("error.transfer.channel_lost"));
             }
             if self.shared.buffered.load(Ordering::Acquire) <= SEND_LIMIT - CHUNK {
                 return Ok(());

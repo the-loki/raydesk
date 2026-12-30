@@ -19,6 +19,16 @@ def named(command):
             pass
 
 
+def desktop(sharing):
+    """The desktop programs that share a machine from the command line, or those with a window."""
+    for pid in named("raydesk"):
+        try:
+            if (b"run" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")) == sharing:
+                yield pid
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+
+
 def ticks(pid):
     fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")",1)[1].split()
     return int(fields[11]) + int(fields[12])

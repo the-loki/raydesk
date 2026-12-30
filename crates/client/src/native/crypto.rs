@@ -40,7 +40,7 @@ impl EphemeralKey {
     ) -> Result<CryptoSession> {
         let peer_pk = PublicKey::from(peer_public);
         let shared = self.secret.diffie_hellman(&peer_pk);
-        ensure!(shared.was_contributory(), "密钥协商无效");
+        ensure!(shared.was_contributory(), t!("error.crypto.key_exchange"));
 
         let prk = hmac_sha256(&session_id, &[shared.as_bytes()]);
         let (viewer_pk, host_pk) = match role {
@@ -164,8 +164,11 @@ pub(crate) struct CryptoSession {
 
 impl CryptoSession {
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Bytes> {
-        ensure!(plaintext.len() <= MAX_PLAINTEXT, "明文分片超出 MTU 限制");
-        ensure!(self.send_seq < u64::MAX, "会话序号已耗尽");
+        ensure!(
+            plaintext.len() <= MAX_PLAINTEXT,
+            t!("error.crypto.too_large")
+        );
+        ensure!(self.send_seq < u64::MAX, t!("error.crypto.sequence"));
         let seq = self.send_seq;
         self.send_seq += 1;
 
@@ -189,22 +192,22 @@ impl CryptoSession {
                 &aad,
                 &mut buf[HEADER_LEN..],
             )
-            .map_err(|_| anyhow::anyhow!("数据包加密失败"))?;
+            .map_err(|_| anyhow::anyhow!(t!("error.crypto.encrypt")))?;
         buf.put_slice(&tag);
         Ok(buf.freeze())
     }
 
     pub fn decrypt(&mut self, datagram: &[u8]) -> Result<Bytes> {
         if datagram.len() < HEADER_LEN + TAG_LEN || datagram.len() > MAX_DATAGRAM {
-            bail!("数据包长度无效");
+            bail!(t!("error.crypto.length"));
         }
         if datagram[0] != MAGIC_DIRECT || datagram[1] != self.recv_dir {
-            bail!("数据包头或方向无效");
+            bail!(t!("error.crypto.header"));
         }
         let seq_bytes: [u8; 8] = datagram[2..10].try_into().unwrap();
         let seq = u64::from_be_bytes(seq_bytes);
         if self.replay.would_reject(seq) {
-            bail!("重放或过期数据包");
+            bail!(t!("error.crypto.replayed"));
         }
 
         let mut nonce_bytes = [0u8; 12];
@@ -221,7 +224,7 @@ impl CryptoSession {
                 &mut plain,
                 tag,
             )
-            .map_err(|_| anyhow::anyhow!("数据包认证失败"))?;
+            .map_err(|_| anyhow::anyhow!(t!("error.crypto.authentic")))?;
         self.replay.accept(seq);
         Ok(plain.freeze())
     }

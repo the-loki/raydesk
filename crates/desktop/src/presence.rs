@@ -1,0 +1,148 @@
+//! The program between its windows. The main window comes and goes, while the account, sharing
+//! and the tray icon stay.
+
+use crate::{
+    desk::Desk,
+    surface,
+    theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH},
+    tray::Request,
+};
+use gpui::{prelude::*, *};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum MainWindow {
+    #[default]
+    Closed,
+    Opening,
+    Open(AnyWindowHandle),
+}
+
+impl Desk {
+    /// Follows what is asked for outside the main window for as long as the program runs.
+    pub(crate) fn serve(
+        &mut self,
+        mut requests: UnboundedReceiver<Request>,
+        cx: &mut Context<Self>,
+    ) {
+        let desk = cx.entity();
+        cx.spawn(async move |_, cx| {
+            while let Some(request) = requests.recv().await {
+                desk.update(cx, |s, cx| s.answer(request, cx));
+            }
+        })
+        .detach();
+        cx.observe_self(|s, _| s.tray.show(s.sharing.tray_state()))
+            .detach();
+        let desk = cx.weak_entity();
+        cx.on_window_closed(move |cx, closed| {
+            let desk = desk.clone();
+            // The desk may be closing this window itself, so it can only be updated afterwards.
+            cx.defer(move |cx| {
+                let _ = desk.update(cx, |s, cx| s.window_closed(closed, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn answer(&mut self, request: Request, cx: &mut Context<Self>) {
+        match request {
+            Request::Open => self.show_main_window(cx),
+            Request::ToggleSharing => self.toggle_sharing(cx),
+            Request::Quit => cx.quit(),
+            Request::TrayShown(shown) => {
+                self.tray_shown = shown;
+                self.refresh_sharing_windows(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn show_main_window(&mut self, cx: &mut Context<Self>) {
+        match self.main_window {
+            MainWindow::Opening => return,
+            MainWindow::Open(_) => return self.activate_main_window(cx),
+            MainWindow::Closed => self.main_window = MainWindow::Opening,
+        }
+        let bounds = Bounds::centered(None, size(px(LAUNCHER_WIDTH), px(LAUNCHER_HEIGHT)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(LAUNCHER_MIN_WIDTH), px(LAUNCHER_MIN_HEIGHT))),
+            app_id: Some("org.raydesk.Raydesk".into()),
+            ..Default::default()
+        };
+        let desk = cx.entity();
+        let window = cx.open_window(options, move |w, cx| {
+            w.set_window_title("Raydesk");
+            desk.update(cx, |s, cx| s.window_opened(w, cx));
+            desk
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = window.await {
+                eprintln!("{}", t!("error.window.open", reason = e : {:#}));
+                let _ = this.update(cx, |s, cx| s.main_window_gone(cx));
+            }
+        })
+        .detach();
+        cx.activate(true);
+    }
+
+    pub(crate) fn activate_main_window(&self, cx: &mut App) {
+        if let MainWindow::Open(window) = self.main_window {
+            let _ = cx.update_window(window, |_, w, _| w.activate_window());
+        }
+    }
+
+    fn window_opened(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.main_window = MainWindow::Open(w.window_handle());
+        (self.surface, self.clipboard) = surface::connect_platform(w, self.platform.clone());
+        if self.hub.is_authenticated() {
+            self.focus.focus(w, cx);
+        } else {
+            self.user.read(cx).focus_handle().focus(w, cx);
+        }
+        cx.observe_window_activation(w, |s, w, cx| {
+            if !w.is_window_active()
+                && let Some(remote) = &mut s.remote
+            {
+                remote.reset()
+            }
+            cx.notify()
+        })
+        .detach();
+        let desk = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            // The video surface belongs to the window and has to go first.
+            let _ = desk.update(cx, |s, cx| {
+                s.disconnect(w, cx);
+                s.surface = Default::default();
+            });
+            true
+        });
+        self.refresh = Some(self.refresh_profile(w, cx));
+    }
+
+    fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
+        if matches!(self.main_window, MainWindow::Open(w) if w.window_id() == closed) {
+            self.main_window_gone(cx);
+        }
+        self.sharing_window_closed(closed, cx);
+    }
+
+    /// Keeps the program running where the tray can bring its window back.
+    fn main_window_gone(&mut self, cx: &mut Context<Self>) {
+        self.main_window = MainWindow::Closed;
+        self.refresh = None;
+        if let Some(mut remote) = self.remote.take() {
+            remote.reset();
+        }
+        self.surface = Default::default();
+        self.clipboard = Default::default();
+        self.close_overlay();
+        // The outcome of a request that was still running has no window to appear in.
+        self.hub.set_busy(false);
+        if !self.tray_shown {
+            cx.quit();
+        }
+    }
+}

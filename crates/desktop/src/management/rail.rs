@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use raydesk_shared::Profile;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RailSection {
@@ -50,7 +51,7 @@ impl Desk {
                     .child(brand_emblem(30., 8.).mb(px(4.)))
                     .child(Self::rail_button(
                         "devices-tab",
-                        "我的设备",
+                        t!("devices.title"),
                         "icon/monitor.svg",
                         active_section == RailSection::Devices,
                         None,
@@ -62,7 +63,7 @@ impl Desk {
                     ))
                     .child(Self::rail_button(
                         "org-tab",
-                        "组织管理",
+                        t!("org.title"),
                         "icon/users.svg",
                         active_section == RailSection::Organization,
                         None,
@@ -74,7 +75,7 @@ impl Desk {
                     ))
                     .child(Self::rail_button(
                         "host-rail",
-                        "本机共享",
+                        t!("sharing.title"),
                         "icon/cast.svg",
                         active_section == RailSection::Sharing,
                         share_dot,
@@ -83,7 +84,7 @@ impl Desk {
                     ))
                     .child(Self::rail_button(
                         "palette-trigger",
-                        "快速命令",
+                        t!("palette.commands"),
                         "icon/search.svg",
                         false,
                         None,
@@ -100,7 +101,7 @@ impl Desk {
                     .gap(px(6.))
                     .child(Self::account_button(
                         "password",
-                        "修改密码",
+                        t!("account.change_password"),
                         "icon/key.svg",
                         false,
                         |s, w, cx| {
@@ -128,7 +129,7 @@ impl Desk {
                     )
                     .child(Self::account_button(
                         "logout",
-                        "退出登录",
+                        t!("auth.sign_out"),
                         "icon/logout.svg",
                         true,
                         Self::logout,
@@ -139,7 +140,7 @@ impl Desk {
 
     fn rail_button(
         id: &'static str,
-        label: &'static str,
+        label: Cow<'static, str>,
         ic: &'static str,
         active: bool,
         light: Option<u32>,
@@ -207,7 +208,7 @@ impl Desk {
 
     fn account_button(
         id: &'static str,
-        label: &'static str,
+        label: Cow<'static, str>,
         ic: &'static str,
         danger: bool,
         action: RailAction,

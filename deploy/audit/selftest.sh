@@ -10,7 +10,7 @@ failures=0
 
 copy() {
     mkdir "$work/$1"
-    cp -r Cargo.toml Cargo.lock crates deploy tests web "$work/$1/"
+    cp -r Cargo.toml Cargo.lock crates deploy locales tests web "$work/$1/"
 }
 # expect <name> <expected text> <log>: the text must be in the log of a check that failed
 expect() {
@@ -89,7 +89,6 @@ printf '#!/bin/sh\nexit 0\n' >$root/DEBIAN/postinst
 chmod 755 $root/DEBIAN/postinst
 printf '%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' >$root/usr/share/doc/raydesk/README.md
 printf '#!/bin/bash\n(exec 3<>/dev/tcp/198.51.100.7/80) &\ngetent hosts %s\nsleep 60\n' "$HOST" >$root/usr/bin/raydesk
-cp $root/usr/bin/raydesk $root/usr/bin/raydesk-host
 { cat /usr/bin/apt-get; printf 'https://%s/v1' "$HOST"; } >$root/usr/bin/raydesk-server
 chmod 755 $root/usr/bin/*
 mkdir -p $root/etc/cron.d

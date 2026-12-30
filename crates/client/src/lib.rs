@@ -1,3 +1,8 @@
+#[macro_use]
+extern crate rust_i18n;
+
+i18n!("../../locales", fallback = "en");
+
 pub mod api;
 mod capture_schedule;
 pub mod codec;
@@ -7,6 +12,7 @@ mod native;
 mod peer;
 pub mod platform;
 mod rate;
+pub mod settings;
 mod signal;
 pub mod transfer;
 pub mod viewer;

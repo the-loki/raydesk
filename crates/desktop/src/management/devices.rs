@@ -2,14 +2,15 @@ use super::device_art::mini_desktop_art;
 use crate::{desk::Desk, hub::Action, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_shared::{Device, Org};
+use std::borrow::Cow;
 
-pub(super) fn device_status_for(online: bool, busy: bool) -> (&'static str, Tone) {
+pub(super) fn device_status_for(online: bool, busy: bool) -> (Cow<'static, str>, Tone) {
     if !online {
-        ("离线", Tone::offline())
+        (t!("devices.offline"), Tone::offline())
     } else if busy {
-        ("占用中", Tone::warn())
+        (t!("devices.busy"), Tone::warn())
     } else {
-        ("空闲", Tone::online())
+        (t!("devices.available"), Tone::online())
     }
 }
 
@@ -70,14 +71,14 @@ impl Desk {
             .child(
                 row()
                     .gap(px(10.))
-                    .child(heading("我的设备", pal))
+                    .child(heading(t!("devices.title"), pal))
                     .child(self.org_switcher_pill(org, true, pal, cx)),
             )
             .when(owner, |e| {
                 e.child(
                     studio_button(
                         "pair-code",
-                        "添加设备",
+                        t!("devices.add"),
                         Some("icon/plus.svg"),
                         BtnKind::Primary,
                         cx,
@@ -162,23 +163,23 @@ impl Desk {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_primary))
-                            .child("暂无已登记被控机"),
+                            .child(t!("devices.empty")),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(pal.text_secondary))
                             .child(if owner {
-                                "签发一次性配对码并在目标主机登记即可开始控制。"
+                                t!("devices.empty_owner")
                             } else {
-                                "请联系组织所有者登记被控机后刷新。"
+                                t!("devices.empty_member")
                             }),
                     )
                     .when(owner, |el| {
                         el.child(
                             studio_button(
                                 "empty-pair-code",
-                                "签发配对码",
+                                t!("code.issue_pairing"),
                                 Some("icon/plus.svg"),
                                 BtnKind::Primary,
                                 cx,
@@ -376,9 +377,9 @@ impl Desk {
             .id(("connect", d.id as usize))
             .role(Role::Button)
             .aria_label(if d.busy {
-                format!("{} 占用中", d.name)
+                t!("devices.busy_named", name = d.name)
             } else {
-                format!("连接 {}", d.name)
+                t!("devices.connect_named", name = d.name)
             })
             .w(px(58.))
             .h(px(28.))
@@ -399,7 +400,7 @@ impl Desk {
                 .text_color(rgb(pal.text_on_accent))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_grad))
-                .child("连接")
+                .child(t!("devices.connect"))
                 .on_click(cx.listener(move |s, _, w, cx| s.connect_device(&target, w, cx)));
         }
         let offline_hover = pal.bg_surface_2;
@@ -409,7 +410,11 @@ impl Desk {
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(pal.text_muted))
-            .child(if d.busy { "占用中" } else { "离线" })
+            .child(if d.busy {
+                t!("devices.busy")
+            } else {
+                t!("devices.offline")
+            })
             .when(!d.busy, |el| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(rgb(offline_hover)))
@@ -435,7 +440,7 @@ impl Desk {
             div()
                 .id(("rename", device.id as usize))
                 .role(Role::Button)
-                .aria_label(format!("重命名 {}", device.name))
+                .aria_label(t!("devices.rename_named", name = device.name))
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -453,7 +458,7 @@ impl Desk {
             div()
                 .id(("forget", device.id as usize))
                 .role(Role::Button)
-                .aria_label(format!("忘记 {}", device.name))
+                .aria_label(t!("devices.forget_named", name = device.name))
                 .size(px(26.))
                 .rounded(px(6.))
                 .flex()
@@ -488,8 +493,17 @@ mod tests {
         assert_eq!(host_monogram("Render-Node-02"), "RN");
         assert_eq!(host_monogram("Library"), "LI");
 
-        assert_eq!(device_status_for(true, false), ("空闲", Tone::online()));
-        assert_eq!(device_status_for(true, true), ("占用中", Tone::warn()));
-        assert_eq!(device_status_for(false, false), ("离线", Tone::offline()));
+        assert_eq!(
+            device_status_for(true, false),
+            ("Available".into(), Tone::online())
+        );
+        assert_eq!(
+            device_status_for(true, true),
+            ("In use".into(), Tone::warn())
+        );
+        assert_eq!(
+            device_status_for(false, false),
+            ("Offline".into(), Tone::offline())
+        );
     }
 }

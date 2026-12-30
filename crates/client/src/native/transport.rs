@@ -29,8 +29,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RTT_US: u32 = 10_000_000;
 
 fn decode_pubkey(encoded: &str) -> Result<[u8; 32]> {
-    let raw = URL_SAFE_NO_PAD.decode(encoded).context("无效的公钥编码")?;
-    raw.try_into().map_err(|_| anyhow::anyhow!("公钥长度无效"))
+    let raw = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .context(t!("error.session.key_encoding"))?;
+    raw.try_into()
+        .map_err(|_| anyhow::anyhow!(t!("error.session.key_length")))
 }
 
 fn parse_candidates(list: &[String]) -> Vec<SocketAddr> {
@@ -59,12 +62,12 @@ async fn handshake(
                 .await?;
             timeout(HANDSHAKE_TIMEOUT, receive_hello(signal, role))
                 .await
-                .context("等待远端协商超时")?
+                .context(t!("error.session.remote_timeout"))?
         }
         Role::Host => {
             let hello = timeout(HANDSHAKE_TIMEOUT, receive_hello(signal, role))
                 .await
-                .context("等待主控端协商超时")??;
+                .context(t!("error.session.controller_timeout"))??;
             signal
                 .send(SignalMessage::NativeAnswer {
                     public_key,
@@ -80,7 +83,13 @@ async fn handshake(
 async fn receive_hello(signal: &mut Signal, role: Role) -> Result<([u8; 32], Vec<SocketAddr>)> {
     let mut early = Vec::new();
     loop {
-        match (role, signal.recv().await.context("信令已断开")?) {
+        match (
+            role,
+            signal
+                .recv()
+                .await
+                .context(t!("error.session.signaling_lost"))?,
+        ) {
             (_, SignalMessage::NativeCandidate { addr }) => {
                 if let Ok(addr) = addr.parse::<SocketAddr>()
                     && early.len() < EARLY_CANDIDATE_LIMIT
@@ -104,11 +113,11 @@ async fn receive_hello(signal: &mut Signal, role: Role) -> Result<([u8; 32], Vec
                     candidates,
                 },
             ) => {
-                ensure!(version == PROTOCOL_VERSION, "不支持的协议版本");
+                ensure!(version == PROTOCOL_VERSION, t!("error.session.version"));
                 early.extend(parse_candidates(&candidates));
                 return Ok((decode_pubkey(&public_key)?, early));
             }
-            _ => bail!("协议协商失败"),
+            _ => bail!(t!("error.session.protocol")),
         }
     }
 }
@@ -310,7 +319,7 @@ impl TransportIo {
                 if self.path.relay_mode() == RelayMode::Tcp {
                     self.path.set_relay_mode(RelayMode::None, now);
                     if matches!(self.path.active(), ActivePath::Relay { .. }) {
-                        bail!("中继连接已断开");
+                        bail!(t!("error.relay.lost"));
                     }
                 }
                 Ok(TransportEvent::Idle)
@@ -333,7 +342,9 @@ impl TransportIo {
                 }
                 Ok(TransportEvent::Idle)
             }
-            Incoming::Signal(Some(_)) => bail!("不支持重新协商"),
+            Incoming::Signal(Some(_)) => {
+                bail!(t!("error.session.renegotiation"))
+            }
             Incoming::Signal(None) => Ok(TransportEvent::Closed),
         }
     }
@@ -391,7 +402,7 @@ impl TransportIo {
                     self.send_envelope(keepalive).await;
                 }
                 PathAction::Ready { relay } => event = self.ready(relay),
-                PathAction::Failed(msg) => bail!("{msg}"),
+                PathAction::Failed(key) => bail!(t!(key)),
             }
         }
         Ok(event)

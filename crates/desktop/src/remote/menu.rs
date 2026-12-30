@@ -5,7 +5,7 @@ use super::{
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_client::viewer::Transfer;
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 impl Remote {
     pub(super) fn render_popup_menu(
@@ -17,15 +17,15 @@ impl Remote {
     ) -> Stateful<Div> {
         let inbox_count = self.core.inbox().len();
         let files_label: SharedString = if inbox_count > 0 {
-            format!("文件与收件箱 ({inbox_count})").into()
+            t!("session.files_count", count = inbox_count).into()
         } else {
-            "文件与收件箱".into()
+            t!("session.files").into()
         };
 
         col()
             .id("session-menu")
             .role(Role::Menu)
-            .aria_label("控制会话菜单")
+            .aria_label(t!("session.control_menu"))
             .occlude()
             .absolute()
             .left(px(layout.menu.x))
@@ -45,7 +45,7 @@ impl Remote {
             .child(self.render_submenu_row(
                 "menu-keys",
                 "icon/keyboard.svg",
-                "组合键".into(),
+                t!("session.shortcuts").into(),
                 SessionPopover::Keys,
                 pal,
                 cx,
@@ -53,7 +53,7 @@ impl Remote {
             .child(self.render_submenu_row(
                 "menu-clipboard",
                 "icon/clipboard.svg",
-                "剪贴板".into(),
+                t!("session.clipboard").into(),
                 SessionPopover::Clipboard,
                 pal,
                 cx,
@@ -71,18 +71,18 @@ impl Remote {
             .child(Self::render_disconnect_row(pal, cx))
     }
 
-    fn route(&self) -> (&'static str, Tone) {
+    fn route(&self) -> (Cow<'static, str>, Tone) {
         let pal = palette();
         if !self.core.is_ready() {
             let connecting = Tone {
                 border: rgb(pal.ring_focus),
                 ..Tone::accent()
             };
-            ("连接中", connecting)
+            (t!("session.connecting"), connecting)
         } else if self.core.is_relayed() {
-            ("TURN 中继", Tone::warn())
+            (t!("session.route_relay"), Tone::warn())
         } else {
-            ("ICE 直连", Tone::online())
+            (t!("session.route_direct"), Tone::online())
         }
     }
 
@@ -124,7 +124,7 @@ impl Remote {
     fn render_perf_switch(&self, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
         let perf_on = self.core.is_perf_bar_visible();
         let row_hover = pal.bg_surface_2_hover;
-        menu_row("perf-toggle", Role::Switch, "性能指标", 30.)
+        menu_row("perf-toggle", Role::Switch, t!("session.performance"), 30.)
             .justify_between()
             .hover(move |s| s.bg(rgb(row_hover)))
             .on_click(cx.listener(|s, _, _, cx| {
@@ -142,7 +142,7 @@ impl Remote {
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(pal.text_primary))
-                            .child("性能指标条"),
+                            .child(t!("session.performance_bar")),
                     ),
             )
             .child(
@@ -228,9 +228,13 @@ impl Remote {
     }
 
     fn render_fullscreen_row(full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let label = if full { "退出全屏" } else { "全屏模式" };
+        let label = if full {
+            t!("session.exit_full_screen")
+        } else {
+            t!("session.full_screen")
+        };
         let row_hover = pal.bg_surface_2_hover;
-        menu_row("full", Role::MenuItem, label, 30.)
+        menu_row("full", Role::MenuItem, label.clone(), 30.)
             .gap(px(7.))
             .hover(move |s| s.bg(rgb(row_hover)))
             .child(icon(
@@ -261,7 +265,7 @@ impl Remote {
     fn render_disconnect_row(pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
         let danger_bg = pal.danger_ghost_bg;
         let danger_hover_fg = pal.danger_ghost_hover_fg;
-        menu_row("close", Role::MenuItem, "断开", 30.)
+        menu_row("close", Role::MenuItem, t!("session.disconnect"), 30.)
             .justify_between()
             .text_color(rgb(pal.danger_ghost_fg))
             .hover(move |s| s.bg(rgb(danger_bg)).text_color(rgb(danger_hover_fg)))
@@ -273,7 +277,7 @@ impl Remote {
                         div()
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child("断开会话"),
+                            .child(t!("session.end")),
                     ),
             )
             .child(

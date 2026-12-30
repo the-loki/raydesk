@@ -182,15 +182,14 @@ def check_controller(work, url):
             time.sleep(0.5)
 
 
-def check_host_sharing(work, url, alice, browser):
-    """Pair this machine, share it, answer the consent card and stop from the pill."""
+def check_host_sharing(work, url, browser):
+    """Enroll this machine, share it, answer the consent card and stop from the pill."""
     screen_w, screen_h = SCREEN_SIZE
     host_home = work / "gpui_host_home"
     host_home.mkdir()
     backdrop = work / "host_backdrop.png"
     make_host_desktop_backdrop(backdrop, *SCREEN_SIZE)
     with desktop_session(work / "sway_host", backdrop) as hdrv:
-        pair_code = alice.issue_pairing(1)
         with process(
             BIN / "raydesk",
             env={**hdrv.wayland_env, "HOME": str(host_home), "RAYDESK_SERVER": url},
@@ -200,16 +199,16 @@ def check_host_sharing(work, url, alice, browser):
             hdrv.login_keyboard()
             wait_for(hdrv.is_signed_in, 15)
             hdrv.switch_rail_tab("sharing", pause=0.45)
-            hdrv.enroll_local_host("Wayland Studio", pair_code, delay_ms=2, pause=0)
+            hdrv.enroll_local_host("Wayland Studio", pause=0)
             wait_for((host_home / ".config/raydesk/machine.json").exists, 15)
             time.sleep(0.5)
 
-            hdrv.select_sharing_fps(120, pause=0.3, has_rail=True)
-            hdrv.toggle_unattended(pause=0.35, has_rail=True)
+            hdrv.select_sharing_fps(120, pause=0.3)
+            hdrv.toggle_unattended(pause=0.35)
             hdrv.capture(LIVE_DIR / "04-gpui-sharing-standby.png")
 
-            hdrv.toggle_unattended(pause=0.25, has_rail=True)
-            hdrv.start_host_sharing(via_click=True, pause=0.6, has_rail=True)
+            hdrv.toggle_unattended(pause=0.25)
+            hdrv.start_host_sharing(via_click=True, pause=0.6)
 
             alice_page = web_sign_in(browser, url, "alice")
             target_card = alice_page.locator(
@@ -307,7 +306,7 @@ def main():
                     wait_for(lambda: any(d["busy"] for d in alice.orgs()[0]["devices"]), 5)
 
                     check_controller(work, url)
-                    check_host_sharing(work, url, alice, browser)
+                    check_host_sharing(work, url, browser)
                     browser.close()
     print("Desktop windows, session menu, host sharing and all 7 live Wayland screenshots passed.")
 

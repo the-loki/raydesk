@@ -3,7 +3,7 @@ use raydesk_shared::{
     CreatedEntity, Credentials, Enrollment, IssuedCode, Named, PairRequest, PasswordChange,
     Profile, RedeemCode,
 };
-use reqwest::{Client, Response, header};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -31,11 +31,15 @@ pub struct Machine {
     pub enrollment: Enrollment,
 }
 
-pub fn machine_path() -> Result<PathBuf> {
+pub(crate) fn config_file(name: &str) -> Result<PathBuf> {
     Ok(dirs::config_dir()
-        .context("未找到配置目录")?
+        .context(t!("error.config.directory"))?
         .join("raydesk")
-        .join("machine.json"))
+        .join(name))
+}
+
+pub fn machine_path() -> Result<PathBuf> {
+    config_file("machine.json")
 }
 
 pub fn default_inbox_dir() -> PathBuf {
@@ -50,8 +54,7 @@ impl Machine {
         let server = Server::new(&self.server)?;
         checked(
             server
-                .client
-                .delete(format!("{}/api/host", server.origin))
+                .request(Method::DELETE, "/api/host")
                 .bearer_auth(&self.enrollment.token)
                 .send()
                 .await?,
@@ -63,7 +66,7 @@ impl Machine {
     pub fn clear_local(&self, path: &Path) -> Result<()> {
         ensure!(
             Machine::load(path)?.enrollment.token == self.enrollment.token,
-            "本机配置已更改，请重新打开本机共享"
+            t!("error.config.pairing_changed")
         );
         fs::remove_file(path)?;
         #[cfg(target_os = "linux")]
@@ -73,18 +76,33 @@ impl Machine {
 
     pub fn load(path: &Path) -> Result<Self> {
         let m: Self = serde_json::from_slice(
-            &fs::read(path).with_context(|| format!("无法读取设备配置 {}", path.display()))?,
+            &fs::read(path).with_context(|| t!("error.config.device", path = path.display()))?,
         )?;
         Server::new(&m.server)?;
         Ok(m)
     }
 }
 
+/// The server only talks to clients that know its key, and this one did not send it.
+#[derive(Debug)]
+pub struct ServerKeyRefused(String);
+
+impl std::fmt::Display for ServerKeyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServerKeyRefused {}
+
 async fn checked(response: Response) -> Result<Response> {
     let status = response.status();
     if !status.is_success() {
         let msg = response.json::<Value>().await.unwrap_or_default();
-        bail!("{}", msg["error"].as_str().unwrap_or("服务请求失败"));
+        match msg["error"].as_str() {
+            Some(text) => bail!("{text}"),
+            None => bail!(t!("error.server.request")),
+        }
     }
     Ok(response)
 }
@@ -101,7 +119,7 @@ impl Server {
                 && url.password().is_none()
                 && url.host().is_some()
                 && (url.scheme() == "https" || local && url.scheme() == "http"),
-            "请输入 HTTPS 服务地址，HTTP 仅限本机"
+            t!("error.server.address")
         );
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -113,35 +131,53 @@ impl Server {
         })
     }
 
-    pub async fn auth(&self, name: &str, password: &str, signup: Option<&str>) -> Result<User> {
-        let action = if signup.is_some() {
-            "register"
-        } else {
-            "login"
-        };
+    /// The server explains refusals in the language of this program.
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.client
+            .request(method, format!("{}{path}", self.origin))
+            .header(header::ACCEPT_LANGUAGE, &*rust_i18n::locale())
+    }
+
+    pub async fn login(&self, name: &str, password: &str, key: &str) -> Result<User> {
+        self.auth("login", name, password, key).await
+    }
+
+    pub async fn register(&self, name: &str, password: &str, key: &str) -> Result<User> {
+        self.auth("register", name, password, key).await
+    }
+
+    async fn auth(&self, action: &str, name: &str, password: &str, key: &str) -> Result<User> {
         let payload = Credentials {
             name: name.to_owned(),
             password: password.to_owned(),
-            signup_key: signup.map(str::to_owned),
+            server_key: Some(key.trim().to_owned()).filter(|k| !k.is_empty()),
         };
-        let resp = checked(
-            self.client
-                .post(format!("{}/api/{action}", self.origin))
-                .json(&payload)
-                .send()
-                .await?,
-        )
-        .await?;
+        let resp = self
+            .request(Method::POST, &format!("/api/{action}"))
+            .json(&payload)
+            .send()
+            .await?;
+        let key_refused = resp.status() == StatusCode::FORBIDDEN;
+        let resp = checked(resp).await.map_err(|e| {
+            if key_refused {
+                ServerKeyRefused(e.to_string()).into()
+            } else {
+                e
+            }
+        })?;
         let cookie = resp
             .headers()
             .get(header::SET_COOKIE)
-            .context("服务未返回登录凭据")?
+            .context(t!("error.server.no_session"))?
             .to_str()?
             .split(';')
             .next()
-            .context("登录凭据无效")?
+            .context(t!("error.server.bad_session"))?
             .to_owned();
-        ensure!(cookie.starts_with("raydesk="), "登录凭据无效");
+        ensure!(
+            cookie.starts_with("raydesk="),
+            t!("error.server.bad_session")
+        );
         Ok(User {
             server: self.clone(),
             cookie,
@@ -149,7 +185,7 @@ impl Server {
     }
 
     pub async fn pair(&self, name: &str, code: &str, path: &Path) -> Result<Machine> {
-        ensure!(!path.try_exists()?, "本机已经配对，请先解除配对");
+        ensure!(!path.try_exists()?, t!("error.config.already_paired"));
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -161,8 +197,7 @@ impl Server {
             code: code.trim().to_owned(),
         };
         let response = checked(
-            self.client
-                .post(format!("{}/api/pair", self.origin))
+            self.request(Method::POST, "/api/pair")
                 .json(&payload)
                 .send()
                 .await?,
@@ -180,15 +215,21 @@ impl Server {
 }
 
 impl User {
+    /// The server that this account signed in to.
+    pub fn server(&self) -> &Server {
+        &self.server
+    }
+
     pub async fn profile(&self) -> Result<Profile> {
-        self.current_profile().await?.context("请重新登录")
+        self.current_profile()
+            .await?
+            .context(t!("error.account.signed_out"))
     }
 
     pub async fn current_profile(&self) -> Result<Option<Profile>> {
         let res = self
             .server
-            .client
-            .get(format!("{}/api/session", self.server.origin))
+            .request(Method::GET, "/api/session")
             .header(header::COOKIE, &self.cookie)
             .send()
             .await?;
@@ -279,8 +320,7 @@ impl User {
     async fn send_post<B: Serialize>(&self, path: &str, body: &B) -> Result<Response> {
         checked(
             self.server
-                .client
-                .post(format!("{}{path}", self.server.origin))
+                .request(Method::POST, path)
                 .header(header::COOKIE, &self.cookie)
                 .json(body)
                 .send()
@@ -292,8 +332,7 @@ impl User {
     async fn delete_empty(&self, path: &str) -> Result<()> {
         checked(
             self.server
-                .client
-                .delete(format!("{}{path}", self.server.origin))
+                .request(Method::DELETE, path)
                 .header(header::COOKIE, &self.cookie)
                 .send()
                 .await?,

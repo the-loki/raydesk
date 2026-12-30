@@ -8,6 +8,8 @@ from playwright.sync_api import expect, sync_playwright
 from browser_page import pixel
 from harness import ART, host, process, server
 
+KEY="studio server key"
+
 
 def button(page, name):
     return page.get_by_role("button",name=name,exact=True)
@@ -20,7 +22,13 @@ def signup(browser, url, user, width):
     button(page,"注册账号").click()
     page.get_by_label("用户名",exact=True).fill(user)
     page.get_by_label("密码",exact=True).fill("test-passphrase-long")
+    key=page.get_by_label("服务器密钥",exact=True)
+    expect(key).to_be_hidden()
     button(page,"创建账号").click()
+    expect(page.get_by_text("服务器密钥不正确")).to_be_visible()
+    expect(key).to_be_focused()
+    page.keyboard.type(KEY)
+    page.keyboard.press("Enter")
     expect(page.get_by_role("heading",name="我的设备")).to_be_visible()
     return page
 
@@ -45,15 +53,13 @@ def change_password(browser, url, active):
     page.set_default_timeout(5000)
     page.goto(url)
 
-    def login(password):
-        page.get_by_label("用户名",exact=True).fill("alice")
-        page.get_by_label("密码",exact=True).fill(password)
-        button(page,"登录").click()
-        expect(button(page,"修改密码")).to_be_visible()
-
     old="test-passphrase-long"
     new="  a new password for alice "
-    login(old)
+    page.get_by_label("用户名",exact=True).fill("alice")
+    page.get_by_label("密码",exact=True).fill(old)
+    page.keyboard.press("Enter")
+    page.get_by_label("服务器密钥",exact=True).fill(KEY)
+    page.keyboard.press("Enter")
     button(page,"修改密码").click()
     form=page.get_by_role("dialog")
     page.screenshot(path=ART/"mobile-account.png")
@@ -77,7 +83,10 @@ def change_password(browser, url, active):
     button(form,"保存并退出").click()
     expect(button(page,"登录")).to_be_visible()
     expect(button(active,"登录")).to_be_visible(timeout=6000)
-    login(new)
+    # The browser remembers the key, so signing in again only takes the password.
+    page.get_by_label("用户名",exact=True).fill("alice")
+    page.get_by_label("密码",exact=True).fill(new)
+    button(page,"登录").click()
     page.locator("#org-trigger").click()
     page.get_by_role("menuitemradio", name="切换组织 设计组", exact=True).click()
     expect(page.get_by_role("heading",name="绘图工作站")).to_be_visible()
@@ -88,7 +97,7 @@ def change_password(browser, url, active):
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         work=Path(tmp)
-        with server(work) as url:
+        with server(work,{"RAYDESK_SERVER_KEY":KEY}) as url:
             browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True)
             try:
                 owner=signup(browser,url,"alice",1340)

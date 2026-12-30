@@ -104,14 +104,14 @@ pub(crate) async fn resolve_relay_addr(addr: &str) -> Result<SocketAddr> {
     let mut fallback = None;
     for resolved in tokio::net::lookup_host(addr)
         .await
-        .with_context(|| format!("无法解析中继地址 {addr}"))?
+        .with_context(|| t!("error.relay.resolve", address = addr))?
     {
         if resolved.is_ipv4() {
             return Ok(resolved);
         }
         fallback.get_or_insert(resolved);
     }
-    fallback.with_context(|| format!("中继地址 {addr} 没有可用 IP"))
+    fallback.with_context(|| t!("error.relay.no_ip", address = addr))
 }
 
 pub(crate) struct TcpRelayHandle {
@@ -128,8 +128,8 @@ pub(crate) async fn connect_tcp_relay(
 ) -> Result<TcpRelayHandle> {
     let mut stream = timeout(Duration::from_secs(4), TcpStream::connect(relay_addr))
         .await
-        .context("中继 TCP 连接超时")?
-        .context("无法连接中继 TCP")?;
+        .context(t!("error.relay.tcp_timeout"))?
+        .context(t!("error.relay.tcp"))?;
     let _ = stream.set_nodelay(true);
     let register = RelayFrame::Register {
         session_id,
@@ -138,19 +138,19 @@ pub(crate) async fn connect_tcp_relay(
     };
     timeout(Duration::from_secs(3), stream.write_all(&register.encode()))
         .await
-        .context("发送中继注册超时")??;
+        .context(t!("error.relay.register_timeout"))??;
 
     let mut ack_buf = [0u8; 21];
     timeout(Duration::from_secs(3), stream.read_exact(&mut ack_buf))
         .await
-        .context("等待中继确认超时")??;
+        .context(t!("error.relay.confirm_timeout"))??;
     let accepted = RelayFrame::RegAck {
         session_id,
         accepted: true,
     };
     ensure!(
         RelayFrame::decode(&ack_buf) == Some(accepted),
-        "中继注册被拒绝"
+        t!("error.relay.refused")
     );
 
     let (mut reader, mut writer) = stream.into_split();

@@ -66,7 +66,12 @@ impl Host<'_> {
             peer.monitor(&mut link, connected),
             ready,
             input,
-            async move { file_rx.recv().await.context("文件通道已关闭") },
+            async move {
+                file_rx
+                    .recv()
+                    .await
+                    .context(t!("error.transfer.channel_closed"))
+            },
             |capture, wake| {
                 stream_webrtc(capture, options, track, sender, wake, refresh_rx, format)
             },

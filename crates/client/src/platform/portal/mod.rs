@@ -58,7 +58,7 @@ pub(crate) fn forget_grant(key: &str) -> Result<()> {
 }
 
 fn save_token(path: &std::path::Path, token: &str) -> Result<()> {
-    let folder = path.parent().context("无效的授权目录")?;
+    let folder = path.parent().context(t!("error.portal.grant_directory"))?;
     fs::create_dir_all(folder)?;
     let mut f = tempfile::NamedTempFile::new_in(folder)?;
     f.write_all(token.as_bytes())?;
@@ -71,12 +71,12 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
     let bus = ashpd::zbus::Connection::session().await?;
     let remote = RemoteDesktop::with_connection(bus.clone())
         .await
-        .context("未安装 RemoteDesktop 桌面门户")?;
+        .context(t!("error.portal.missing"))?;
     let screencast = Screencast::with_connection(bus.clone()).await?;
     let devices = DeviceType::KEYBOARD | DeviceType::POINTER;
     ensure!(
         remote.available_device_types().await?.contains(devices),
-        "桌面门户未提供键盘和鼠标控制"
+        t!("error.portal.no_input")
     );
     let session = Arc::new(remote.create_session(Default::default()).await?);
     let closed = Arc::new(AtomicBool::new(false));
@@ -125,7 +125,7 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         .await?
         .response()?;
     let clipboard = crate::transfer::Clipboard::request(bus, grant.session.clone()).await;
-    eprintln!("Wayland · 等待系统桌面共享授权");
+    eprintln!("{}", t!("status.portal.waiting"));
     let response = grant
         .remote
         .start(&grant.session, None, Default::default())
@@ -133,23 +133,25 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         .response()
         .map_err(|error| match error {
             ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => {
-                anyhow::anyhow!("已取消桌面共享授权")
+                anyhow::anyhow!(t!("error.portal.canceled"))
             }
-            _ => anyhow::Error::new(error)
-                .context("桌面门户无法开始录屏，请检查 PipeWire 服务和合成器的图形加速"),
+            _ => anyhow::Error::new(error).context(t!("error.portal.recording")),
         })?;
     ensure!(
         response.devices().contains(devices),
-        "桌面未允许全部键鼠权限"
+        t!("error.portal.input_denied")
     );
-    let output = response.streams().first().context("没有选中显示器")?;
+    let output = response
+        .streams()
+        .first()
+        .context(t!("error.portal.no_screen"))?;
     let node = output.pipe_wire_node_id();
-    let (width, height) = output.size().context("桌面未提供输入坐标范围")?;
-    ensure!(width > 0 && height > 0, "无效的桌面尺寸");
+    let (width, height) = output.size().context(t!("error.portal.no_size"))?;
+    ensure!(width > 0 && height > 0, t!("error.portal.size"));
     if let Some(path) = path {
         if let Some(token) = response.restore_token() {
             if let Err(err) = save_token(&path, token) {
-                eprintln!("无法保存桌面授权，{err}")
+                eprintln!("{}", t!("error.portal.save_grant", reason = err))
             }
         } else {
             let _ = fs::remove_file(path);
@@ -169,7 +171,10 @@ pub(super) async fn open(remember: Option<&str>, fps: u32) -> Result<Desktop> {
         width: width as u32,
         height: height as u32,
     });
-    eprintln!("Wayland · 已授权 {width}×{height}");
+    eprintln!(
+        "{}",
+        t!("status.portal.granted", width = width, height = height)
+    );
     Ok(Desktop {
         capture,
         input,
@@ -188,7 +193,7 @@ impl Capture for Screen {
     fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
         ensure!(
             !self.grant.stopped.load(Ordering::Acquire),
-            "桌面共享权限已撤回"
+            t!("error.portal.withdrawn")
         );
         self.stream.read(wait)
     }
@@ -216,7 +221,7 @@ impl PortalInput {
     fn send(&self, request: impl Future<Output = ashpd::Result<()>>) -> Result<()> {
         ensure!(
             !self.grant.stopped.load(Ordering::Acquire),
-            "桌面共享权限已撤回"
+            t!("error.portal.withdrawn")
         );
         self.grant
             .runtime
@@ -242,7 +247,7 @@ impl Inject for PortalInput {
             0 => 0x110,
             1 => 0x112,
             2 => 0x111,
-            _ => bail!("无效鼠标按钮"),
+            _ => bail!(t!("error.capture.mouse_button")),
         };
         self.send(
             g.remote

@@ -1,5 +1,6 @@
 """Process, display, TURN relay, and HTTP account/enrollment test harness."""
 from contextlib import contextmanager
+from functools import partialmethod
 import http.cookiejar
 import json
 import os
@@ -16,6 +17,17 @@ BIN = Path(os.getenv("BIN", "target/debug"))
 ART = Path("target/qa")
 ART.mkdir(parents=True, exist_ok=True)
 DEFAULT_PASSWORD = "test-passphrase-long"
+
+# Tests look for the Chinese texts. Without this, programs and pages follow the machine that runs them.
+# Naming a locale that is not installed would keep Chromium from opening files with Chinese names.
+os.environ["LANGUAGE"] = "zh_CN"
+try:
+    from playwright.sync_api import Browser
+except ImportError:  # Some packages are tested without a browser.
+    pass
+else:
+    Browser.new_page = partialmethod(Browser.new_page, locale="zh-CN")
+    Browser.new_context = partialmethod(Browser.new_context, locale="zh-CN")
 
 
 @contextmanager
@@ -49,8 +61,8 @@ def free_port(bind_host="127.0.0.1"):
 
 
 @contextmanager
-def server(work, env=None):
-    addr = free_port()
+def server(work, env=None, addr=None):
+    addr = addr or free_port()
     with process(
         BIN / "raydesk-server",
         env={
@@ -102,7 +114,7 @@ def verify_assets(url, context=None):
 
 def pair_host(work, url, code, name="Studio Linux"):
     config = Path(work) / "machine.json"
-    app = [BIN / "raydesk-host", "--config", config]
+    app = [BIN / "raydesk", "--config", config]
     sp.run(
         [*app, "pair", "--server", url, "--name", name],
         input=code + "\n",
@@ -261,15 +273,15 @@ class AccountClient:
                 err.close()
 
     @classmethod
-    def register(cls, base_url, name="alice", password=DEFAULT_PASSWORD):
+    def register(cls, base_url, name="alice", password=DEFAULT_PASSWORD, key=None):
         client = cls(base_url)
-        client.post("register", {"name": name, "password": password})
+        client.post("register", {"name": name, "password": password, "serverKey": key})
         return client
 
     @classmethod
-    def login(cls, base_url, name="alice", password=DEFAULT_PASSWORD):
+    def login(cls, base_url, name="alice", password=DEFAULT_PASSWORD, key=None):
         client = cls(base_url)
-        client.post("login", {"name": name, "password": password})
+        client.post("login", {"name": name, "password": password, "serverKey": key})
         return client
 
     def me(self):

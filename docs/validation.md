@@ -224,7 +224,7 @@ Chromium（WebRTC）和 GPUI（`native-v1`）依次连接同一台设备。测�
 
 ## 复测部署
 
-执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。部署仅包含 `server`（内置动态鉴权中继）和 `edge` 两个容器，测试不发布端口，使用内部域名、临时 CA 和随机生成的注册密钥。Chromium 检查注册码和会话 Cookie，通过 HTTPS、WSS 和强制中继控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。
+执行 `deploy/build.sh`、`./dev cargo build --locked --workspace` 和 `tests/deploy.sh`。使用支持 Compose `!reset` 的 Docker Compose。部署仅包含 `server`（内置动态鉴权中继）和 `edge` 两个容器，测试不发布端口，使用内部域名、临时 CA 和随机生成的服务器密钥。Chromium 检查服务器密钥和会话 Cookie，通过 HTTPS、WSS 和强制中继控制真实的 X11 会话。测试在控制期间重启服务，确认旧会话关闭、被控端重新上线、主控重新连接后可以继续操作。最后另开浏览器登录，验证设备仍在列表内。临时卷会随测试清理。未在公网申请证书，也未测跨运营商 NAT。
 
 ## 原生 Wayland 主控
 
@@ -282,7 +282,7 @@ SAMPLES=90 REPEATS=3 tests/benchmarks.sh decoder
 
 ## 硬件编码与回退
 
-Linux 常规版默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk-host run --cpu` 可以强制使用软件编码。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
+Linux 常规版默认按 NVENC、可用 VA-API 渲染节点、x264 的次序初始化编码器。`raydesk run --cpu` 可以强制使用软件编码。可用 `RAYDESK_RENDER_NODE` 选择一个 VA-API 节点。具体的 H.264 支持取决于硬件与发行版提供的驱动。本次在 AMD gfx1036 上实际验证了 VA-API，Intel 设备尚未实测。
 
 ```sh
 ./dev cargo build --locked --release --workspace --bins --example codec_bench

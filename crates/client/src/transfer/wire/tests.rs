@@ -58,17 +58,17 @@ impl WireChannel for MemoryChannel {
     }
 
     async fn send_text(&mut self, text: String) -> Result<()> {
-        ensure!(self.is_open(), "文件通道已关闭");
+        ensure!(self.is_open(), "closed");
         self.tx
             .send(WirePacket {
                 is_string: true,
                 data: Bytes::from(text),
             })
-            .map_err(|_| anyhow::anyhow!("文件通道已断开"))
+            .map_err(|_| anyhow::anyhow!("disconnected"))
     }
 
     async fn send_binary(&mut self, data: Bytes) -> Result<()> {
-        ensure!(self.is_open(), "文件通道已关闭");
+        ensure!(self.is_open(), "closed");
         if self.hold_binary {
             *self.link.buffered.lock().unwrap() += data.len();
         }
@@ -77,7 +77,7 @@ impl WireChannel for MemoryChannel {
                 is_string: false,
                 data,
             })
-            .map_err(|_| anyhow::anyhow!("文件通道已断开"))
+            .map_err(|_| anyhow::anyhow!("disconnected"))
     }
 
     async fn recv(&mut self) -> Option<WirePacket> {
@@ -400,7 +400,7 @@ async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_acr
         match ev_rx.recv().await.unwrap() {
             TransferEvent::Progress { .. } => link.drain_to(0),
             TransferEvent::Complete(msg) => {
-                assert_eq!(msg, "已发送到远端剪贴板");
+                assert_eq!(msg, "Sent to the remote clipboard");
                 break;
             }
             other => panic!("unexpected push event: {other:?}"),
@@ -593,7 +593,7 @@ async fn file_upload_and_download_report_directional_byte_progress_and_notify_ho
                 upload_progress.push(transferred);
             }
             TransferEvent::Complete(msg) => {
-                assert_eq!(msg, "已发送 季度报告.pdf");
+                assert_eq!(msg, "Sent 季度报告.pdf");
                 break;
             }
             other => panic!("unexpected upload event: {other:?}"),

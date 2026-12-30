@@ -33,7 +33,7 @@ impl SharingPillWindow {
                 div()
                     .id("pill-main")
                     .role(Role::Button)
-                    .aria_label("主窗口")
+                    .aria_label(t!("sharing.main_window"))
                     .w(px(40.))
                     .h(px(22.))
                     .rounded(px(6.))
@@ -48,11 +48,11 @@ impl SharingPillWindow {
                     .text_color(rgb(pal.text_primary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(main_hover)))
-                    .child("主窗")
+                    .child(t!("sharing.main_window_short"))
                     .on_click(move |_, _, cx| {
                         desk_for_open.update(cx, |d, cx| {
-                            d.view_sharing = true;
-                            d.activate_main_window(cx);
+                            d.view_sharing = d.hub.is_authenticated();
+                            d.show_main_window(cx);
                             cx.notify();
                         });
                     }),
@@ -61,7 +61,7 @@ impl SharingPillWindow {
                 div()
                     .id("pill-stop")
                     .role(Role::Button)
-                    .aria_label("停止共享")
+                    .aria_label(t!("sharing.stop"))
                     .w(px(46.))
                     .h(px(22.))
                     .rounded(px(6.))
@@ -74,7 +74,7 @@ impl SharingPillWindow {
                     .text_color(rgb(pal.text_on_accent))
                     .cursor_pointer()
                     .hover(move |s| s.bg(stop_hover))
-                    .child("停止")
+                    .child(t!("sharing.stop_short"))
                     .on_click(move |_, _, cx| {
                         desk_for_stop.update(cx, |d, cx| {
                             d.stop_sharing_any(cx);
@@ -116,7 +116,7 @@ impl SharingPillWindow {
                 div()
                     .id("pill-reveal")
                     .role(Role::Button)
-                    .aria_label("打开收件箱")
+                    .aria_label(t!("sharing.open_inbox"))
                     .h(px(18.))
                     .px(px(7.))
                     .rounded(px(4.))
@@ -129,7 +129,7 @@ impl SharingPillWindow {
                     .text_color(rgb(pal.text_on_accent))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(open_hover)))
-                    .child("打开")
+                    .child(t!("sharing.open"))
                     .on_click(move |_, _, cx| {
                         cx.reveal_path(&fpath);
                     }),
@@ -150,7 +150,7 @@ impl Render for SharingPillWindow {
             .projection(Instant::now())
             .pill_window
             .unwrap_or(PillView {
-                title: "Raydesk 共享",
+                title: t!("sharing.window").into(),
                 width: PILL_WIDTH,
                 height: PILL_HEIGHT,
                 tone: PillTone::ManualStandby,

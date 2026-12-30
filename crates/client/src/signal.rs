@@ -50,7 +50,7 @@ impl SignalSender {
         self.0
             .send(message)
             .await
-            .map_err(|_| anyhow::anyhow!("信令已断开"))
+            .map_err(|_| anyhow::anyhow!(t!("error.session.signaling_lost")))
     }
 }
 
@@ -64,9 +64,9 @@ pub(crate) struct Signal {
 fn decode_fixed<const N: usize>(encoded: &str) -> Result<[u8; N]> {
     let raw = URL_SAFE_NO_PAD
         .decode(encoded)
-        .context("无效的会话凭证编码")?;
+        .context(t!("error.session.credential_encoding"))?;
     raw.try_into()
-        .map_err(|_| anyhow::anyhow!("会话凭证长度无效"))
+        .map_err(|_| anyhow::anyhow!(t!("error.session.credential_length")))
 }
 
 impl Signal {
@@ -162,15 +162,25 @@ impl Signal {
     }
 
     pub async fn wait_host_ready(&mut self) -> Result<()> {
-        let msg = self.recv().await.context("信令已断开")?;
-        ensure!(matches!(msg, SignalMessage::Ready), "会话状态不匹配");
+        let msg = self
+            .recv()
+            .await
+            .context(t!("error.session.signaling_lost"))?;
+        ensure!(
+            matches!(msg, SignalMessage::Ready),
+            t!("error.session.state")
+        );
         Ok(())
     }
 
     pub async fn wait_host_request(&mut self) -> Result<String> {
-        match self.recv().await.context("信令已断开")? {
+        match self
+            .recv()
+            .await
+            .context(t!("error.session.signaling_lost"))?
+        {
             SignalMessage::Request { user } => Ok(user),
-            _ => bail!("会话状态不匹配"),
+            _ => bail!(t!("error.session.state")),
         }
     }
 
@@ -196,12 +206,16 @@ impl Signal {
     pub async fn wait_viewer_start(&mut self) -> Result<StartNative> {
         match self.expect_start().await? {
             StartSession::Native(native) => Ok(native),
-            StartSession::WebRtc(_) => bail!("会话状态不匹配"),
+            StartSession::WebRtc(_) => bail!(t!("error.session.state")),
         }
     }
 
     async fn expect_start(&mut self) -> Result<StartSession> {
-        match self.recv().await.context("信令已断开")? {
+        match self
+            .recv()
+            .await
+            .context(t!("error.session.signaling_lost"))?
+        {
             SignalMessage::Start { ice_servers, relay } => {
                 Ok(StartSession::WebRtc(StartWebRtc { ice_servers, relay }))
             }
@@ -219,7 +233,7 @@ impl Signal {
                 if relay {
                     ensure!(
                         relay_addr.is_some() && relay_token.is_some(),
-                        "缺少中继连接凭证"
+                        t!("error.relay.no_credential")
                     );
                 }
                 Ok(StartSession::Native(StartNative {
@@ -230,7 +244,7 @@ impl Signal {
                     signaling_is_loopback: self.loopback,
                 }))
             }
-            _ => bail!("会话状态不匹配"),
+            _ => bail!(t!("error.session.state")),
         }
     }
 }

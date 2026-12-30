@@ -1,6 +1,7 @@
 use crate::{desk::Desk, hub::Action, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_shared::{Member, Org, Profile};
+use std::borrow::Cow;
 
 fn role_tone(owner: bool) -> Tone {
     if owner {
@@ -13,13 +14,17 @@ fn role_tone(owner: bool) -> Tone {
 fn role_badge(owner: bool) -> Div {
     pill(21., 8., role_tone(owner))
         .text_size(px(11.))
-        .child(if owner { "所有者" } else { "成员" })
+        .child(if owner {
+            t!("members.owner")
+        } else {
+            t!("members.member")
+        })
 }
 
 fn metric_chip(
-    label: &'static str,
+    label: Cow<'static, str>,
     value: String,
-    unit: &'static str,
+    unit: Cow<'static, str>,
     highlight: bool,
     pal: &Palette,
 ) -> Div {
@@ -72,27 +77,27 @@ fn org_metrics(org: &Org, pal: &Palette) -> Div {
         .grid_cols(3)
         .gap(px(10.))
         .child(metric_chip(
-            "组织成员",
+            t!("members.count"),
             if owner {
                 org.members.len().to_string()
             } else {
-                "已加入".into()
+                t!("members.joined").into()
             },
-            if owner { "人" } else { "" },
+            if owner { t!("members.unit") } else { "".into() },
             false,
             pal,
         ))
         .child(metric_chip(
-            "已登记被控机",
+            t!("devices.count"),
             org.devices.len().to_string(),
-            "台",
+            t!("devices.unit"),
             false,
             pal,
         ))
         .child(metric_chip(
-            "当前在线空闲",
+            t!("devices.available_count"),
             idle_count.to_string(),
-            "台",
+            t!("devices.unit"),
             idle_count > 0,
             pal,
         ))
@@ -112,10 +117,7 @@ fn member_note(org_name: &str, pal: &Palette) -> Div {
             div()
                 .text_size(px(12.5))
                 .text_color(rgb(pal.text_secondary))
-                .child(format!(
-                    "当前为「{}」普通成员，可向本组织在线被控机发起控制会话与收件箱传输。",
-                    org_name
-                )),
+                .child(t!("org.member_note", name = org_name)),
         )
 }
 
@@ -162,7 +164,7 @@ impl Desk {
             .child(
                 row()
                     .gap(px(10.))
-                    .child(heading("组织管理", pal))
+                    .child(heading(t!("org.title"), pal))
                     .child(self.org_switcher_pill(org, false, pal, cx))
                     .child(role_badge(owner).font_weight(FontWeight::SEMIBOLD)),
             )
@@ -172,7 +174,7 @@ impl Desk {
                     .child(
                         studio_button(
                             "create",
-                            "创建组织",
+                            t!("org.create_short"),
                             None,
                             BtnKind::Secondary,
                             cx,
@@ -184,7 +186,7 @@ impl Desk {
                     .child(
                         studio_button(
                             "join",
-                            "加入组织",
+                            t!("org.join_short"),
                             None,
                             BtnKind::Secondary,
                             cx,
@@ -197,7 +199,7 @@ impl Desk {
                         el.child(
                             studio_button(
                                 "invite",
-                                "邀请成员",
+                                t!("members.invite_short"),
                                 Some("icon/plus.svg"),
                                 BtnKind::Primary,
                                 cx,
@@ -236,13 +238,13 @@ impl Desk {
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(pal.text_primary))
-                            .child("成员与权限"),
+                            .child(t!("members.title")),
                     )
                     .child(
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(pal.text_muted))
-                            .child("所有者可签发配对码与邀请码；成员可发起控制会话"),
+                            .child(t!("members.help")),
                     ),
             );
         for (i, member) in org.members.iter().enumerate() {
@@ -316,7 +318,7 @@ impl Desk {
                             div()
                                 .text_size(px(11.))
                                 .text_color(rgb(pal.text_muted))
-                                .child("当前账号"),
+                                .child(t!("members.you")),
                         )
                     }),
             )
@@ -328,7 +330,7 @@ impl Desk {
                         el.child(
                             studio_button(
                                 ("remove", member_id as usize),
-                                "移除",
+                                t!("members.remove"),
                                 None,
                                 BtnKind::DangerSubtle,
                                 cx,
@@ -371,13 +373,13 @@ impl Desk {
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(pal.text_secondary))
-                            .child("配对码登记新被控机，邀请码添加成员，有效期 10 分钟。"),
+                            .child(t!("code.help")),
                     ),
             )
             .child(
                 studio_button(
                     "org-pair-code",
-                    "签发配对码",
+                    t!("code.issue_pairing"),
                     None,
                     BtnKind::Secondary,
                     cx,

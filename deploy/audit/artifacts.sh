@@ -86,8 +86,8 @@ run_programs() {
     observe server raydesk-server & runs+=($!)
     RAYDESK_LISTEN=127.0.0.1:9121 RAYDESK_DB=configured.db RAYDESK_ORIGIN=https://desk.example \
         RAYDESK_RELAY_LISTEN=0.0.0.0:3478 RAYDESK_PUBLIC_IP=192.0.2.1 observe server-configured raydesk-server & runs+=($!)
-    XDG_CONFIG_HOME=$HOME/unpaired observe host raydesk-host run --unattended & runs+=($!)
-    observe host-configured raydesk-host run --unattended & runs+=($!)
+    XDG_CONFIG_HOME=$HOME/unpaired observe host raydesk run --unattended & runs+=($!)
+    observe host-configured raydesk run --unattended & runs+=($!)
     XDG_CONFIG_HOME=$HOME/unpaired observe desktop raydesk & runs+=($!)
     RAYDESK_SERVER=https://192.0.2.10 observe desktop-configured raydesk & runs+=($!)
     wait "${runs[@]}"

@@ -1,13 +1,20 @@
-use raydesk_client::api::{Machine, Server, default_inbox_dir};
+use raydesk_client::{
+    api::{Machine, Server, ServerKeyRefused, default_inbox_dir},
+    settings::Settings,
+};
 use raydesk_server::{Config, router};
 use raydesk_shared::Role;
 use serde_json::json;
 use std::path::Path;
 
 async fn server() -> Server {
+    configured(Config::local(Path::new(":memory:"))).await
+}
+
+async fn configured(config: Config) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let app = router(Config::local(Path::new(":memory:"))).unwrap();
+    let app = router(config).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     Server::new(&url).unwrap()
 }
@@ -18,7 +25,7 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     assert!(Server::new("https://alice@example.com").is_err());
     let s = server().await;
     let user = s
-        .auth("alice", "test-passphrase-long", Some(""))
+        .register("alice", "test-passphrase-long", "")
         .await
         .unwrap();
     let invite = user.issue_pairing(1).await.unwrap();
@@ -27,7 +34,7 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     s.pair("Studio", &invite.code, &path).await.unwrap();
     let d = Machine::load(&path).unwrap();
     assert_eq!(d.enrollment.id, 1);
-    assert_eq!(d.enrollment.organization, "alice 的设备");
+    assert_eq!(d.enrollment.organization, "alice's devices");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -38,7 +45,7 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     }
     user.logout().await.unwrap();
     assert!(user.profile().await.is_err());
-    let user = s.auth("alice", "test-passphrase-long", None).await.unwrap();
+    let user = s.login("alice", "test-passphrase-long", "").await.unwrap();
     assert_eq!(
         user.profile().await.unwrap().orgs[0].devices[0].name,
         "Studio"
@@ -56,11 +63,11 @@ async fn typed_user_client_manages_organizations_members_devices_and_passwords()
     );
     let s = server().await;
     let owner = s
-        .auth("alice", "test-passphrase-long", Some(""))
+        .register("alice", "test-passphrase-long", "")
         .await
         .unwrap();
     let member = s
-        .auth("bruce", "test-passphrase-long", Some(""))
+        .register("bruce", "test-passphrase-long", "")
         .await
         .unwrap();
 
@@ -137,7 +144,7 @@ async fn typed_user_client_manages_organizations_members_devices_and_passwords()
     assert!(owner.current_profile().await.unwrap().is_none());
 
     let relogged = s
-        .auth("alice", "updated-passphrase-123", None)
+        .login("alice", "updated-passphrase-123", "")
         .await
         .unwrap();
     assert_eq!(relogged.profile().await.unwrap().name, "alice");
@@ -154,7 +161,7 @@ use tokio_tungstenite::{
 async fn attended_host_identifies_the_caller_and_can_decline_before_opening_a_display() {
     let s = server().await;
     let user = s
-        .auth("alice", "test-passphrase-long", Some(""))
+        .register("alice", "test-passphrase-long", "")
         .await
         .unwrap();
     let invite = user.issue_pairing(1).await.unwrap();
@@ -234,7 +241,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
             .unwrap();
         let s = server().await;
         let user = s
-            .auth("alice", "test-passphrase-long", Some(""))
+            .register("alice", "test-passphrase-long", "")
             .await
             .unwrap();
         let invite = user.issue_pairing(1).await.unwrap();
@@ -336,4 +343,59 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn a_refused_server_key_is_told_apart_from_a_wrong_password() {
+    let mut config = Config::local(Path::new(":memory:"));
+    config.server_key = Some("test-server-key".into());
+    let s = configured(config).await;
+    let password = "test-passphrase-long";
+    s.register("alice", password, " test-server-key\n")
+        .await
+        .unwrap();
+    s.login("alice", password, "test-server-key").await.unwrap();
+    let refused = s.login("alice", password, "").await.err().unwrap();
+    assert!(refused.is::<ServerKeyRefused>(), "{refused:#}");
+    let wrong = s
+        .login("alice", "another-passphrase", "test-server-key")
+        .await
+        .err()
+        .unwrap();
+    assert!(!wrong.is::<ServerKeyRefused>(), "{wrong:#}");
+}
+
+#[test]
+fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("raydesk").join("settings.json");
+    assert_eq!(Settings::load(&path).unwrap(), Settings::default());
+    assert!(!Settings::default().share && !Settings::default().unattended);
+    let saved = Settings {
+        server: "https://desk.example".into(),
+        key: "test-server-key".into(),
+        language: Some("en".into()),
+        share: true,
+        unattended: true,
+        fps: 120,
+        mbps: 30,
+    };
+    saved.save(&path).unwrap();
+    saved.save(&path).unwrap();
+    assert_eq!(Settings::load(&path).unwrap(), saved);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+
+    std::fs::write(&path, r#"{"share":true,"fps":100000,"mbps":0,"later":1}"#).unwrap();
+    let edited = Settings::load(&path).unwrap();
+    assert!(edited.share && !edited.unattended);
+    assert_eq!((edited.fps, edited.mbps), (120, 1));
+    std::fs::write(&path, "{").unwrap();
+    assert!(Settings::load(&path).is_err());
 }

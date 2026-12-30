@@ -304,17 +304,17 @@ fn quick_enter_device_row_and_command_palette_share_unified_connection_gating() 
 
     hub.select_org(1);
     assert!(hub.request_quick_connect().is_none());
-    assert_eq!(hub.status(), "该被控机占用中");
+    assert_eq!(hub.status(), "This device is in use");
 
     hub.clear_status();
     assert!(hub.request_connect(&rich.orgs[1].devices[0]).is_none());
-    assert_eq!(hub.status(), "该被控机占用中");
+    assert_eq!(hub.status(), "This device is in use");
 
     hub.clear_status();
     hub.open_palette();
     hub.set_palette_query("Render Node");
     assert!(hub.execute_palette_selection().is_none());
-    assert_eq!(hub.status(), "该被控机占用中");
+    assert_eq!(hub.status(), "This device is in use");
 
     hub.open_palette();
     hub.set_palette_query("Cached Offline");
@@ -407,7 +407,7 @@ async fn account_client_seam_drives_org_device_code_and_password_workflows_in_me
         hub.prepare_submit(&["secret-pass-12".into(), "a".into(), "b".into()])
             .is_none()
     );
-    assert_eq!(hub.status(), "两次输入的新密码不一致");
+    assert_eq!(hub.status(), "The new passwords do not match");
     let spaced = " new passphrase with spaces ";
     let outcome = hub
         .prepare_submit(&["secret-pass-12".into(), spaced.into(), spaced.into()])
@@ -416,7 +416,7 @@ async fn account_client_seam_drives_org_device_code_and_password_workflows_in_me
         .await;
     assert_eq!(hub.finish_submit(outcome), SubmitEffect::SignedOut);
     assert!(!hub.is_authenticated());
-    assert_eq!(hub.status(), "密码已修改，请重新登录");
+    assert_eq!(hub.status(), "Password changed. Sign in again");
     assert_eq!(client.state.lock().unwrap().password, spaced);
 
     let refreshed = client.profile().await.unwrap();

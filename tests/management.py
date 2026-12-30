@@ -8,20 +8,46 @@ from harness import (
     AccountClient,
     BIN,
     DEFAULT_PASSWORD,
+    free_port,
     process,
     server,
     wait_for,
 )
 
 
+KEY = "studio-server-key"
+
+
+def check_server_settings(url, home):
+    """The program asks for a missing server key, then remembers the server and its key."""
+    drv = GpuiDriver()
+    with process(BIN / "raydesk", env={"RAYDESK_SERVER": url, "HOME": home}) as app:
+        drv.wait_main_window(app, timeout=18)
+        wait_for(drv.is_signed_out, 15)
+        drv.login_keyboard()
+        time.sleep(1)
+        assert not drv.is_signed_in(), "Signed in without the key of the server"
+        drv.save_native_screenshot("server-key")
+        drv.xdo("type", KEY)
+        drv.xdo("key", "Return")
+        wait_for(drv.is_signed_in, 15)
+    settings = Path(home) / ".config" / "raydesk" / "settings.json"
+    assert settings.stat().st_mode & 0o077 == 0
+    print("The server key was asked for once and saved privately.")
+
+
 with tempfile.TemporaryDirectory() as folder:
     work = Path(folder)
-    with server(work) as url, process(
-        BIN / "raydesk", env={"RAYDESK_SERVER": url, "HOME": folder}
-    ) as app:
-        owner = AccountClient.register(url, "alice")
-        member = AccountClient.register(url, "bobby")
+    addr = free_port()
+    with server(work, {"RAYDESK_SERVER_KEY": KEY}, addr) as url:
+        owner = AccountClient.register(url, "alice", key=KEY)
+        member = AccountClient.register(url, "bobby", key=KEY)
+        check_server_settings(url, folder)
 
+    # The address now comes from the settings as well.
+    with server(work, {"RAYDESK_SERVER_KEY": KEY}, addr), process(
+        BIN / "raydesk", env={"HOME": folder}
+    ) as app:
         drv = GpuiDriver()
         drv.wait_main_window(app, timeout=18)
         wait_for(drv.is_signed_out, 15)
@@ -112,7 +138,7 @@ with tempfile.TemporaryDirectory() as folder:
         drv.xdo("type", new_pass)
         drv.xdo("key", "Return")
         wait_for(lambda: not drv.is_signed_out(), 4)
-        owner = AccountClient.login(url, "alice", new_pass)
+        owner = AccountClient.login(url, "alice", new_pass, key=KEY)
         assert len(owner.orgs()) == 3
         owner.change_password(new_pass, "replaced passphrase")
         wait_for(drv.is_signed_out, 6)

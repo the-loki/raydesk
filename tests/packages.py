@@ -12,6 +12,7 @@ import zipfile
 version=tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 dist=Path("dist")
 prefix=f"raydesk-{version}"
+license=Path("LICENSE").read_bytes()
 nvdec=(Path(os.getenv("RAYDESK_NVENC_INCLUDE","."))/"dynlink_nvcuvid.h").is_file()
 
 
@@ -47,10 +48,9 @@ def installed(root, app, bins, terms):
         decoder(binary.read_bytes(),terms)
         assert (root/"usr/share/applications/raydesk.desktop").exists()
         assert (root/"usr/share/icons/hicolor/scalable/apps/raydesk.svg").exists()
-    if app=="raydesk-host":
         assert version in sp.check_output([binary,"--version"],text=True)
-        unit=root/"usr/lib/systemd/user/raydesk-host.service"
-        assert "ExecStart=/usr/bin/raydesk-host run --unattended" in unit.read_text()
+        unit=root/"usr/lib/systemd/user/raydesk.service"
+        assert "ExecStart=/usr/bin/raydesk --tray\n" in unit.read_text()
 
 
 if "windows" in sys.argv:
@@ -58,21 +58,21 @@ if "windows" in sys.argv:
     with zipfile.ZipFile(dist/f"{name}.zip") as bundle:
         assert bundle.testzip() is None
         assert set(bundle.namelist())=={name+"/"+item for item in [
-            "raydesk.exe","raydesk-host.exe","THIRD-PARTY.txt","README.md"]}
-        for app in ("raydesk.exe","raydesk-host.exe"):
-            data=bundle.read(f"{name}/{app}")
-            assert data[:2]==b"MZ"
-            assert b"NvEncodeAPICreateInstance" in data
-            matches(data,Path("target/x86_64-pc-windows-gnu/release")/app)
+            "raydesk.exe","LICENSE","THIRD-PARTY.txt","README.md"]}
+        assert bundle.read(f"{name}/LICENSE")==license
+        data=bundle.read(f"{name}/raydesk.exe")
+        assert data[:2]==b"MZ"
+        assert b"NvEncodeAPICreateInstance" in data
+        matches(data,Path("target/x86_64-pc-windows-gnu/release/raydesk.exe"))
         terms=bundle.read(f"{name}/THIRD-PARTY.txt")
         notices(terms)
-        decoder(bundle.read(f"{name}/raydesk.exe"),terms)
+        decoder(data,terms)
         assert b"openh264-sys2" in terms and b"Copyright (c) 2013, Cisco Systems" in terms
         assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
 elif Path("/etc/arch-release").exists():
     name="Arch Linux"
     bins=Path(os.getenv("CARGO_TARGET_DIR","target"))/"release"
-    for app in ["raydesk","raydesk-host","raydesk-server"]:
+    for app in ["raydesk","raydesk-server"]:
         package=dist/f"{app}-{version}-1-x86_64.pkg.tar.zst"
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -82,6 +82,9 @@ elif Path("/etc/arch-release").exists():
             assert f"pkgname = {app}\n" in info and "depend = glibc\n" in info
             # The recorded library version stops pacman from pairing the package with another FFmpeg.
             assert ("depend = libavcodec.so=" in info) == (app!="raydesk-server")
+            assert "license = MIT\n" in info
+            assert ("replaces = raydesk-host\n" in info) == (app=="raydesk")
+            assert (root/"usr/share/licenses"/app/"LICENSE").read_bytes()==license
             installed(root,app,bins,(root/"usr/share/licenses"/app/"THIRD-PARTY.txt").read_bytes())
 else:
     portable="portable" in sys.argv
@@ -90,6 +93,7 @@ else:
     bins=Path(os.getenv("CARGO_TARGET_DIR","target/portable" if portable else "target"))/"release"
     with tarfile.open(dist/f"{name}.tar.gz") as bundle:
         assert all(m.name.startswith(name+"/") and m.isfile() for m in bundle)
+        assert bundle.extractfile(name+"/LICENSE").read()==license
         terms=bundle.extractfile(name+"/THIRD-PARTY.txt").read()
         notices(terms)
         decoder(bundle.extractfile(name+"/bin/raydesk").read(),terms)
@@ -97,7 +101,7 @@ else:
         if portable:
             assert b"Copyright (c) 2013, Cisco Systems" in terms
             assert b"Copyright (c) 2010-2022 NVIDIA Corporation" in terms
-        for app in ["raydesk","raydesk-host","raydesk-server"]:
+        for app in ["raydesk","raydesk-server"]:
             entry=bundle.getmember(f"{name}/bin/{app}")
             assert entry.mode & 0o111
             matches(bundle.extractfile(entry).read(),bins/app)
@@ -109,14 +113,17 @@ else:
     if portable:
         print("Package integrity and codec dependencies passed",name)
         sys.exit(0)
-    for app in ["raydesk","raydesk-host","raydesk-server"]:
+    for app in ["raydesk","raydesk-server"]:
         package=dist/f"{app}_{version}-1~deb{debian}_amd64.deb"
         info=sp.check_output(["dpkg-deb","--field",package],text=True)
         assert f"Package: {app}\n" in info and "libc6" in info
         assert ("libavcodec" in info) == (app!="raydesk-server")
+        assert ("Replaces: raydesk-host\n" in info) == (app=="raydesk")
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
             assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
-            installed(root,app,bins,(root/"usr/share/doc"/app/"copyright").read_bytes())
+            terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
+            assert terms.startswith(license)
+            installed(root,app,bins,terms)
 print("Package integrity and metadata passed",name)

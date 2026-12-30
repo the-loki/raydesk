@@ -2,24 +2,35 @@ use crate::{
     field::Field,
     hub::{DesktopHub, HubTab, Overlay},
     management::RailSection,
+    presence::MainWindow,
     remote::Remote,
     sharing::Sharing,
     surface,
     theme::*,
+    tray::Tray,
     ui::*,
 };
 use gpui::{prelude::*, *};
-use raydesk_client::api::Server;
-use std::time::Duration;
+use raydesk_client::{
+    api::{Server, ServerKeyRefused},
+    settings::{Settings, settings_path},
+};
+use std::{rc::Rc, time::Duration};
 
 pub(crate) struct Desk {
-    pub(crate) main_window: AnyWindowHandle,
+    pub(crate) platform: Rc<dyn Platform>,
+    pub(crate) main_window: MainWindow,
+    /// Runs while the main window is open.
+    pub(crate) refresh: Option<Task<()>>,
+    pub(crate) tray: Tray,
+    pub(crate) tray_shown: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) server: Entity<Field>,
+    pub(crate) server_key: Entity<Field>,
     pub(crate) server_expanded: bool,
     pub(crate) user: Entity<Field>,
     pub(crate) password: Entity<Field>,
-    pub(crate) signup: Entity<Field>,
+    pub(crate) settings: Settings,
     /// Inputs of the open dialog, or the query of the open palette.
     pub(crate) overlay_fields: Vec<Entity<Field>>,
     pub(crate) hub: DesktopHub,
@@ -31,35 +42,84 @@ pub(crate) struct Desk {
 }
 
 impl Desk {
-    pub(crate) fn new(
-        w: &mut Window,
-        cx: &mut Context<Self>,
-        platform: std::rc::Rc<dyn Platform>,
-    ) -> Self {
-        let endpoint =
-            std::env::var("RAYDESK_SERVER").unwrap_or_else(|_| "http://127.0.0.1:9120".into());
+    pub(crate) fn new(platform: Rc<dyn Platform>, tray: Tray, cx: &mut Context<Self>) -> Self {
+        let mut hub = DesktopHub::new();
+        let settings = settings_path()
+            .and_then(|path| Settings::load(&path))
+            .unwrap_or_else(|e| {
+                hub.set_status(format!("{e:#}"));
+                Settings::default()
+            });
+        let endpoint = std::env::var("RAYDESK_SERVER")
+            .ok()
+            .or_else(|| Some(settings.server.clone()))
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:9120".into());
         let user = Field::new_styled(
-            "用户名",
-            "输入账号用户名",
+            "auth.username",
+            "auth.username_hint",
             String::new(),
             false,
             false,
             false,
             cx,
         );
-        user.read(cx).focus_handle().focus(w, cx);
-        cx.observe_window_activation(w, |s, w, cx| {
-            if !w.is_window_active()
-                && let Some(remote) = &mut s.remote
-            {
-                remote.reset()
-            }
-            cx.notify()
+        let sharing = Sharing::new(&settings, cx);
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, Self::resume_sharing);
         })
         .detach();
+        Self {
+            platform,
+            main_window: MainWindow::default(),
+            refresh: None,
+            tray,
+            tray_shown: false,
+            focus: cx.focus_handle(),
+            user,
+            server: Field::new_styled(
+                "server.address",
+                "server.address_example",
+                endpoint,
+                false,
+                true,
+                true,
+                cx,
+            ),
+            server_key: Field::new_styled(
+                "server.key",
+                "server.key_hint",
+                settings.key.clone(),
+                true,
+                true,
+                true,
+                cx,
+            ),
+            server_expanded: false,
+            password: Field::new_styled(
+                "auth.password",
+                "auth.password_hint",
+                String::new(),
+                true,
+                false,
+                false,
+                cx,
+            ),
+            settings,
+            overlay_fields: Vec::new(),
+            hub,
+            remote: None,
+            surface: Default::default(),
+            clipboard: Default::default(),
+            sharing,
+            view_sharing: false,
+        }
+    }
+
+    /// Keeps the account shown in the window up to date.
+    pub(crate) fn refresh_profile(&self, w: &Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(w, async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
                 let Ok(poll_target) = this.update(cx, |s, _| {
                     s.clipboard.poll();
                     s.hub.begin_profile_poll(s.remote.is_some())
@@ -71,51 +131,19 @@ impl Desk {
                         tokio::spawn(DesktopHub::fetch_current_profile(user)).await
                 {
                     let _ = this.update_in(cx, |s, w, cx| {
-                        let hold = s.view_sharing || s.sharing.is_active() || s.remote.is_some();
-                        if s.hub.apply_polled_profile(revision, data, hold) {
+                        if s.hub
+                            .apply_polled_profile(revision, data, s.remote.is_some())
+                        {
+                            s.view_sharing = false;
                             s.close_overlay();
                             s.password.read(cx).focus_handle().focus(w, cx);
                         }
                         cx.notify();
                     });
                 }
+                cx.background_executor().timer(Duration::from_secs(3)).await;
             }
         })
-        .detach();
-        let sharing = Sharing::new(cx);
-        let (surface, clipboard) = surface::connect_platform(w, platform);
-        Self {
-            main_window: w.window_handle(),
-            focus: cx.focus_handle(),
-            user,
-            server: Field::new_styled(
-                "服务器地址",
-                "http://127.0.0.1:9120",
-                endpoint,
-                false,
-                true,
-                true,
-                cx,
-            ),
-            server_expanded: false,
-            password: Field::new_styled(
-                "密码",
-                "输入账号密码",
-                String::new(),
-                true,
-                false,
-                false,
-                cx,
-            ),
-            signup: Field::new_styled("注册码", "选填", String::new(), true, true, false, cx),
-            overlay_fields: Vec::new(),
-            hub: DesktopHub::new(),
-            remote: None,
-            surface,
-            clipboard,
-            sharing,
-            view_sharing: false,
-        }
     }
 
     pub(crate) fn auth(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -125,17 +153,21 @@ impl Desk {
         let url = self.server.read(cx).value.trim().to_owned();
         let name = self.user.read(cx).value.trim().to_owned();
         let password = self.password.read(cx).value.clone();
-        let key = self
-            .hub
-            .is_registering()
-            .then(|| self.signup.read(cx).value.clone());
+        let key = self.server_key.read(cx).value.trim().to_owned();
+        let registering = self.hub.is_registering();
         self.focus.focus(w, cx);
-        let task = tokio::spawn(async move {
-            let user = Server::new(&url)?
-                .auth(&name, &password, key.as_deref())
-                .await?;
-            let profile = user.profile().await?;
-            Ok::<_, anyhow::Error>((user, profile))
+        let task = tokio::spawn({
+            let (url, key) = (url.clone(), key.clone());
+            async move {
+                let server = Server::new(&url)?;
+                let user = if registering {
+                    server.register(&name, &password, &key).await?
+                } else {
+                    server.login(&name, &password, &key).await?
+                };
+                let profile = user.profile().await?;
+                Ok::<_, anyhow::Error>((user, profile))
+            }
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
@@ -144,19 +176,45 @@ impl Desk {
                     Ok((user, profile)) => {
                         s.hub.sign_in(user, profile);
                         s.server_expanded = false;
+                        s.settings.server = url;
+                        s.settings.key = key;
+                        if let Err(e) = s.save_settings() {
+                            s.hub
+                                .set_status(t!("server.save_failed", reason = e : {:#}));
+                        }
                         s.password.update(cx, |f, cx| f.clear(cx));
-                        s.signup.update(cx, |f, cx| f.clear(cx));
                         s.focus.focus(w, cx);
                     }
                     Err(e) => {
                         s.hub.fail_auth(e.to_string());
-                        s.password.read(cx).focus_handle().focus(w, cx);
+                        let field = if e.is::<ServerKeyRefused>() {
+                            s.server_expanded = true;
+                            &s.server_key
+                        } else {
+                            &s.password
+                        };
+                        field.read(cx).focus_handle().focus(w, cx);
                     }
                 }
                 cx.notify()
             });
         })
         .detach();
+    }
+
+    pub(crate) fn switch_language(&mut self, locale: &str, cx: &mut Context<Self>) {
+        rust_i18n::set_locale(locale);
+        self.settings.language = Some(locale.to_owned());
+        self.hub.clear_status();
+        if let Err(e) = self.save_settings() {
+            self.hub.set_status(format!("{e:#}"));
+        }
+        cx.notify();
+        cx.refresh_windows();
+    }
+
+    pub(crate) fn save_settings(&self) -> anyhow::Result<()> {
+        self.settings.save(&settings_path()?)
     }
 
     pub(crate) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -197,10 +255,7 @@ impl Desk {
         }
         if self.view_sharing {
             if !e.is_held {
-                if self.hub.is_authenticated()
-                    && (k.modifiers.control || k.modifiers.platform)
-                    && k.key == "k"
-                {
+                if (k.modifiers.control || k.modifiers.platform) && k.key == "k" {
                     self.view_sharing = false;
                     self.open_palette(w, cx);
                     w.prevent_default();
@@ -248,12 +303,10 @@ impl Desk {
                 let mut fields = Vec::with_capacity(4);
                 if self.server_expanded {
                     fields.push(&self.server);
+                    fields.push(&self.server_key);
                 }
                 fields.push(&self.user);
                 fields.push(&self.password);
-                if self.hub.is_registering() {
-                    fields.push(&self.signup);
-                }
                 Self::tab(&fields, k.modifiers.shift, w, cx);
             }
             (false, "enter") => self.auth(w, cx),
@@ -292,23 +345,19 @@ impl Render for Desk {
         let in_hub = self.remote.is_none() && !self.view_sharing && self.hub.is_authenticated();
         let body = if let Some(remote) = &mut self.remote {
             remote.render(w, cx, &mut self.surface)
-        } else if self.view_sharing {
-            let signed_in = self.hub.profile().cloned();
-            let sharing_content =
-                self.sharing
-                    .render(&self.server, self.hub.is_busy(), signed_in.is_some(), cx);
-            if let Some(p) = signed_in {
+        } else if let Some(p) = self.hub.profile().cloned() {
+            if self.view_sharing {
+                let owned_org = self.owned_org().map(|org| org.name.as_str());
+                let page = self.sharing.render(owned_org, self.hub.is_busy(), cx);
                 row()
                     .size_full()
                     .gap(px(0.))
                     .bg(rgb(pal.bg_app))
                     .child(self.render_rail(RailSection::Sharing, &p, pal, cx))
-                    .child(div().flex_1().min_w_0().h_full().child(sharing_content))
+                    .child(div().flex_1().min_w_0().h_full().child(page))
             } else {
-                sharing_content
+                self.devices(&p, w, cx)
             }
-        } else if let Some(p) = self.hub.profile().cloned() {
-            self.devices(&p, w, cx)
         } else {
             self.login(cx)
         }

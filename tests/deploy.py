@@ -46,13 +46,9 @@ def exercise(page):
         button(page, "注册账号").click()
     page.get_by_label("用户名", exact=True).fill("alice")
     page.get_by_label("密码", exact=True).fill("test-passphrase-long")
-    if signup:
-        button(page, "创建账号").click()
-        expect(page.get_by_text("请向服务管理员索取注册码")).to_be_visible()
-        page.get_by_label("注册码", exact=True).fill(os.environ["RAYDESK_SIGNUP_KEY"])
-        button(page, "创建账号").click()
-    else:
-        button(page, "登录").click()
+    button(page, "创建账号" if signup else "登录").click()
+    page.get_by_label("服务器密钥", exact=True).fill(os.environ["RAYDESK_SERVER_KEY"])
+    page.keyboard.press("Enter")
     expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
     cookie = next(c for c in page.context.cookies() if c["name"] == "raydesk")
     assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
@@ -70,7 +66,7 @@ def exercise(page):
         page.locator("video").click()
         pixel(page, 1)
         page.screenshot(path=ART / "deploy.png")
-        print("HTTPS, registration key, secure cookie, WSS and authenticated TURN passed.")
+        print("HTTPS, server key, secure cookie, WSS and authenticated TURN passed.")
         Path("/tmp/connected").touch()
         expect(page.locator("#session")).not_to_be_visible(timeout=15000)
         wait_for(ready, 15)

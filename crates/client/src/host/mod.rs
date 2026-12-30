@@ -81,7 +81,7 @@ pub async fn serve_once(
     events
         .send(HostEvent::Ready)
         .ok()
-        .context("本地窗口已关闭")?;
+        .context(t!("error.session.window_closed"))?;
     let user = link.wait_host_request().await?;
     let start = if options.unattended {
         link.accept_unattended().await?
@@ -93,7 +93,7 @@ pub async fn serve_once(
                 reply,
             })
             .ok()
-            .context("本地窗口已关闭")?;
+            .context(t!("error.session.window_closed"))?;
         let Some(start) = link.resolve_host_consent(rx).await? else {
             return Ok(());
         };
@@ -140,7 +140,7 @@ impl Host<'_> {
             self.events
                 .send(HostEvent::Active(self.user.clone()))
                 .ok()
-                .context("本地窗口已关闭")?;
+                .context(t!("error.session.window_closed"))?;
 
             let stop = CancellationToken::new();
             let _release = stop.clone().drop_guard();

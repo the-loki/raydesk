@@ -60,7 +60,7 @@ impl CaptureScheduler {
     pub fn new(start: Instant, fps: u32, mbps: u32, initial_bitrate: u32) -> Result<Self> {
         ensure!(
             (1..=120).contains(&fps) && (1..=100).contains(&mbps),
-            "无效的视频参数"
+            t!("error.capture.video_parameters")
         );
         let period = Duration::from_secs_f64(1. / f64::from(fps));
         Ok(Self {

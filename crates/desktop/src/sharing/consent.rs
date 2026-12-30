@@ -85,7 +85,7 @@ impl ConsentCardWindow {
                 div()
                     .id("consent-decline")
                     .role(Role::Button)
-                    .aria_label("拒绝")
+                    .aria_label(t!("consent.decline"))
                     .flex_1()
                     .h(px(32.))
                     .rounded(px(8.))
@@ -100,7 +100,7 @@ impl ConsentCardWindow {
                     .text_color(rgb(pal.text_primary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(decline_hover)))
-                    .child(consent.decline_label)
+                    .child(consent.decline_label.clone())
                     .on_click(move |_, _, cx| {
                         desk_decline.update(cx, |d, cx| d.decide_consent_click(false, cx));
                     }),
@@ -109,7 +109,7 @@ impl ConsentCardWindow {
                 div()
                     .id("consent-approve")
                     .role(Role::Button)
-                    .aria_label("允许连接")
+                    .aria_label(t!("consent.allow"))
                     .flex_1()
                     .h(px(32.))
                     .rounded(px(8.))
@@ -131,7 +131,7 @@ impl ConsentCardWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(pal.text_on_accent))
                     .cursor_pointer()
-                    .child(consent.approve_label)
+                    .child(consent.approve_label.clone())
                     .on_click(move |_, _, cx| {
                         desk_approve.update(cx, |d, cx| d.decide_consent_click(true, cx));
                     }),
@@ -153,15 +153,15 @@ impl Render for ConsentCardWindow {
             .consent_window
             .unwrap_or(ConsentView {
                 id: 0,
-                title: "Raydesk 授权",
+                title: t!("consent.window").into(),
                 width: CONSENT_WIDTH,
                 height: CONSENT_HEIGHT,
                 user: String::new(),
-                organization: "当前组织".into(),
+                organization: t!("org.current").into(),
                 remaining_secs: 0,
                 cooldown_complete: true,
-                approve_label: "允许 Enter",
-                decline_label: "拒绝 Esc",
+                approve_label: t!("consent.allow_key").into(),
+                decline_label: t!("consent.decline_key").into(),
             });
 
         let desk_key = self.desk.clone();
@@ -209,7 +209,7 @@ impl Render for ConsentCardWindow {
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(pal.text_primary))
-                                            .child("Raydesk 授权 · 请求控制本机"),
+                                            .child(t!("consent.title")),
                                     ),
                             )
                             .child(
@@ -235,7 +235,7 @@ impl Render for ConsentCardWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(pal.text_secondary))
-                    .child("将获得：屏幕画面 · 键鼠输入 · 剪贴板 · 收件箱传输"),
+                    .child(t!("consent.grants")),
             )
             .child(self.decisions(&consent))
     }

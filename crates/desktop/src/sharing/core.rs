@@ -2,9 +2,10 @@
 
 use crate::{
     theme::{CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH},
+    tray::TrayState,
     ui::format_bytes,
 };
-use raydesk_client::{api::Machine, host::HostOptions};
+use raydesk_client::{api::Machine, host::HostOptions, settings::Settings};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -40,7 +41,7 @@ pub(crate) struct FileToastView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PillView {
-    pub title: &'static str,
+    pub title: String,
     pub width: f32,
     pub height: f32,
     pub tone: PillTone,
@@ -48,18 +49,25 @@ pub(crate) struct PillView {
     pub file_toast: Option<FileToastView>,
 }
 
+impl PillView {
+    /// Nobody controls this machine and no file has just arrived.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.tone != PillTone::ActiveController && self.file_toast.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ConsentView {
     pub id: u64,
-    pub title: &'static str,
+    pub title: String,
     pub width: f32,
     pub height: f32,
     pub user: String,
     pub organization: String,
     pub remaining_secs: u64,
     pub cooldown_complete: bool,
-    pub approve_label: &'static str,
-    pub decline_label: &'static str,
+    pub approve_label: String,
+    pub decline_label: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,10 +147,15 @@ pub(crate) struct HostSharingCore {
 }
 
 impl HostSharingCore {
-    pub(crate) fn new(machine: Option<Arc<Machine>>, status: String) -> Self {
+    pub(crate) fn new(machine: Option<Arc<Machine>>, status: String, settings: &Settings) -> Self {
         Self {
             machine,
-            options: HostOptions::default(),
+            options: HostOptions {
+                unattended: settings.share && settings.unattended,
+                fps: settings.fps,
+                mbps: settings.mbps,
+                ..Default::default()
+            },
             active: false,
             confirm_remove: false,
             status,
@@ -165,8 +178,25 @@ impl HostSharingCore {
         &self.options
     }
 
+    /// Puts the choices that the next start has to resume into the settings.
+    pub(crate) fn store(&self, settings: &mut Settings) {
+        settings.share = self.active;
+        settings.unattended = self.options.unattended;
+        settings.fps = self.options.fps;
+        settings.mbps = self.options.mbps;
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub(crate) fn tray_state(&self) -> TrayState {
+        match (&self.machine, self.active, &self.controller) {
+            (None, ..) => TrayState::NotEnrolled,
+            (_, false, _) => TrayState::NotShared,
+            (_, true, None) => TrayState::Shared,
+            (_, true, Some(user)) => TrayState::Controlled(user.clone()),
+        }
     }
 
     pub(crate) fn is_confirming_remove(&self) -> bool {
@@ -206,7 +236,7 @@ impl HostSharingCore {
 
     pub(crate) fn finish_unpair(&mut self, error: Option<String>) {
         if let Some(err) = error {
-            self.status = format!("无法解除配对：{err}");
+            self.status = t!("sharing.unpair_failed", reason = err).into();
         } else {
             self.machine = None;
             self.status.clear();
@@ -284,7 +314,7 @@ impl HostSharingCore {
                 CLEAN_RECONNECT_DELAY
             }
             Some(err) => {
-                self.status = format!("{err} · 5s 后重试");
+                self.status = t!("sharing.retrying", reason = err).into();
                 ERROR_RECONNECT_DELAY
             }
         }
@@ -380,10 +410,10 @@ impl HostSharingCore {
             .machine
             .as_ref()
             .map(|m| m.enrollment.organization.clone())
-            .unwrap_or_else(|| "当前组织".into());
+            .unwrap_or_else(|| t!("org.current").into());
         Some(ConsentView {
             id: pending.id,
-            title: "Raydesk 授权",
+            title: t!("consent.window").into(),
             width: CONSENT_WIDTH,
             height: CONSENT_HEIGHT,
             user: pending.user.clone(),
@@ -391,11 +421,12 @@ impl HostSharingCore {
             remaining_secs,
             cooldown_complete,
             approve_label: if cooldown_complete {
-                "允许 Enter"
+                t!("consent.allow_key")
             } else {
-                "允许连接"
-            },
-            decline_label: "拒绝 Esc",
+                t!("consent.allow")
+            }
+            .into(),
+            decline_label: t!("consent.decline_key").into(),
         })
     }
 
@@ -413,16 +444,19 @@ impl HostSharingCore {
                 path: f.path.clone(),
             });
         let (tone, label) = if let Some(user) = &self.controller {
-            (PillTone::ActiveController, format!("{user} 控制中"))
+            (
+                PillTone::ActiveController,
+                t!("sharing.controlled", user = user),
+            )
         } else if self.options.unattended {
             (
                 PillTone::UnattendedStandby,
-                format!("无值守 · {}fps", self.options.fps),
+                t!("sharing.pill_unattended", fps = self.options.fps),
             )
         } else {
             (
                 PillTone::ManualStandby,
-                format!("共享中 · {}fps", self.options.fps),
+                t!("sharing.pill_shared", fps = self.options.fps),
             )
         };
         let height = if file_toast.is_some() {
@@ -431,11 +465,11 @@ impl HostSharingCore {
             PILL_HEIGHT
         };
         Some(PillView {
-            title: "Raydesk 共享",
+            title: t!("sharing.window").into(),
             width: PILL_WIDTH,
             height,
             tone,
-            label,
+            label: label.into(),
             file_toast,
         })
     }
@@ -474,9 +508,14 @@ impl HostSharingCore {
                     EnrolledPhase::Live {
                         controller: self.controller.clone(),
                         summary: match &self.controller {
-                            Some(user) => format!("{user} 控制中 · {} FPS", self.options.fps),
-                            None => format!("等待接入 · {} FPS", self.options.fps),
-                        },
+                            Some(user) => t!(
+                                "sharing.controlled_fps",
+                                user = user,
+                                fps = self.options.fps
+                            ),
+                            None => t!("sharing.waiting_fps", fps = self.options.fps),
+                        }
+                        .into(),
                         consent: consent.clone(),
                     }
                 } else {
@@ -503,7 +542,7 @@ mod tests {
     use crate::theme::{
         CONSENT_HEIGHT, CONSENT_WIDTH, PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH,
     };
-    use raydesk_client::api::Machine;
+    use raydesk_client::{api::Machine, settings::Settings};
     use raydesk_shared::Enrollment;
     use std::{
         path::PathBuf,
@@ -520,6 +559,10 @@ mod tests {
                 organization: "4K 渲染集群".into(),
             },
         })
+    }
+
+    fn sharing(settings: &Settings) -> HostSharingCore {
+        HostSharingCore::new(Some(enrolled_machine()), String::new(), settings)
     }
 
     fn enrolled(page: MainSharingView) -> EnrolledView {
@@ -539,7 +582,7 @@ mod tests {
     #[test]
     fn three_window_projections_enforce_cooldown_and_sixty_second_timeout_consistently() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         let initial = core.projection(t0);
         assert_eq!(initial.rail_dot, Some(RailDotTone::Enrolled));
         assert!(initial.pill_window.is_none());
@@ -550,11 +593,11 @@ mod tests {
         let standby = core.projection(t0);
         let pill = standby.pill_window.expect("pill window while sharing");
         assert_eq!(
-            (pill.title, pill.width, pill.height),
-            ("Raydesk 共享", PILL_WIDTH, PILL_HEIGHT)
+            (pill.title.as_str(), pill.width, pill.height),
+            ("Raydesk sharing", PILL_WIDTH, PILL_HEIGHT)
         );
         assert_eq!(pill.tone, PillTone::ManualStandby);
-        assert_eq!(pill.label, "共享中 · 120fps");
+        assert_eq!(pill.label, "Sharing · 120fps");
         assert!(standby.consent_window.is_none());
 
         let req_id = core.on_consent_requested("alice".into(), t0);
@@ -563,14 +606,14 @@ mod tests {
             .consent_window
             .expect("consent window while request pending");
         assert_eq!(
-            (card.title, card.width, card.height),
-            ("Raydesk 授权", CONSENT_WIDTH, CONSENT_HEIGHT)
+            (card.title.as_str(), card.width, card.height),
+            ("Raydesk approval", CONSENT_WIDTH, CONSENT_HEIGHT)
         );
         assert_eq!(card.user, "alice");
         assert_eq!(card.organization, "4K 渲染集群");
         assert_eq!(card.remaining_secs, 60);
         assert!(!card.cooldown_complete);
-        assert_eq!(card.approve_label, "允许连接");
+        assert_eq!(card.approve_label, "Allow");
         assert_eq!(main_consent(during_cooldown.main_page), Some(card));
 
         assert!(
@@ -585,7 +628,7 @@ mod tests {
         let after_cooldown = core.projection(t0 + CONSENT_COOLDOWN);
         let cooled_card = after_cooldown.consent_window.unwrap();
         assert!(cooled_card.cooldown_complete);
-        assert_eq!(cooled_card.approve_label, "允许 Enter");
+        assert_eq!(cooled_card.approve_label, "Allow Enter");
         assert_eq!(main_consent(after_cooldown.main_page), Some(cooled_card));
 
         let approved = core.decide_key("enter", t0 + CONSENT_COOLDOWN).unwrap();
@@ -623,12 +666,12 @@ mod tests {
     #[test]
     fn a_connection_error_stays_visible_while_sharing_waits_to_retry() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         assert!(core.start_sharing());
         core.on_connection_ended(Some("信令中断".into()));
         let waiting = enrolled(core.projection(t0).main_page);
         assert!(matches!(waiting.phase, EnrolledPhase::Live { .. }));
-        assert_eq!(waiting.status, "信令中断 · 5s 后重试");
+        assert_eq!(waiting.status, "信令中断 · retrying in 5 s");
 
         core.on_host_ready();
         assert_eq!(enrolled(core.projection(t0).main_page).status, "");
@@ -637,7 +680,7 @@ mod tests {
     #[test]
     fn inbox_file_expands_pill_for_ten_seconds_and_stopping_resets_unattended_mode() {
         let t0 = Instant::now();
-        let mut core = HostSharingCore::new(Some(enrolled_machine()), String::new());
+        let mut core = sharing(&Settings::default());
         core.toggle_unattended();
         assert!(core.options().unattended);
         assert!(core.start_sharing());
@@ -647,7 +690,10 @@ mod tests {
             idle_unattended.rail_dot,
             Some(RailDotTone::SharingUnattendedIdle)
         );
-        assert_eq!(idle_unattended.pill_window.unwrap().label, "无值守 · 60fps");
+        assert_eq!(
+            idle_unattended.pill_window.unwrap().label,
+            "Unattended · 60fps"
+        );
 
         core.on_session_active("alice".into());
         core.on_file_received(
@@ -667,7 +713,7 @@ mod tests {
             (PILL_WIDTH, PILL_EXPANDED_HEIGHT)
         );
         assert_eq!(expanded.tone, PillTone::ActiveController);
-        assert_eq!(expanded.label, "alice 控制中");
+        assert_eq!(expanded.label, "alice in control");
         let toast = expanded.file_toast.expect("expanded inbox file toast");
         assert_eq!(toast.name, "设计稿.pdf");
         assert_eq!(toast.formatted_size, "2.0 KiB");
@@ -696,5 +742,32 @@ mod tests {
         assert!(stopped.pill_window.is_none());
         assert!(stopped.consent_window.is_none());
         assert_eq!(stopped.rail_dot, Some(RailDotTone::Enrolled));
+    }
+
+    #[test]
+    fn a_restart_resumes_the_saved_choices_and_unattended_mode_ends_with_sharing() {
+        let mut settings = Settings {
+            unattended: true,
+            fps: 120,
+            mbps: 30,
+            ..Default::default()
+        };
+        let mut core = sharing(&settings);
+        assert!(
+            !core.options().unattended,
+            "unattended mode came back without sharing"
+        );
+        assert_eq!((core.options().fps, core.options().mbps), (120, 30));
+
+        core.toggle_unattended();
+        assert!(core.start_sharing());
+        core.store(&mut settings);
+        assert!(settings.share && settings.unattended);
+        assert!(sharing(&settings).options().unattended);
+
+        core.stop_sharing();
+        core.store(&mut settings);
+        assert!(!settings.share && !settings.unattended);
+        assert_eq!(settings.fps, 120);
     }
 }

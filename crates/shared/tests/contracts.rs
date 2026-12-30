@@ -49,7 +49,7 @@ fn management_payloads_match_camel_case_and_optional_field_wire_contracts() {
     let login = Credentials {
         name: "alice".into(),
         password: "test-passphrase-long".into(),
-        signup_key: None,
+        server_key: None,
     };
     let login_json = serde_json::to_value(&login).unwrap();
     assert_eq!(
@@ -58,10 +58,10 @@ fn management_payloads_match_camel_case_and_optional_field_wire_contracts() {
     );
 
     let signup: Credentials = serde_json::from_value(
-        json!({"name": "alice", "password": "test-passphrase-long", "signupKey": "invite-1"}),
+        json!({"name": "alice", "password": "test-passphrase-long", "serverKey": "invite-1"}),
     )
     .unwrap();
-    assert_eq!(signup.signup_key.as_deref(), Some("invite-1"));
+    assert_eq!(signup.server_key.as_deref(), Some("invite-1"));
 
     let change = PasswordChange {
         current_password: "old-password-1".into(),

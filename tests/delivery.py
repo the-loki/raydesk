@@ -19,7 +19,7 @@ files = {
 for deb in (12, 13):
     files.add(f"{prefix}-debian{deb}-amd64.tar.gz")
     files.update(f"{app}_{version}-1~deb{deb}_amd64.deb"
-                 for app in ("raydesk", "raydesk-host", "raydesk-server"))
+                 for app in ("raydesk", "raydesk-server"))
 
 
 def verify(directory):

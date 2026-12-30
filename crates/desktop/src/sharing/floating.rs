@@ -81,13 +81,14 @@ fn floating_bounds(width: f32, height: f32, anchor: FloatingAnchor, cx: &App) ->
 }
 
 pub(super) async fn open_floating_window_async<V: Render + 'static>(
-    title: &'static str,
+    title: impl Into<SharedString>,
     _namespace: &'static str,
     (width, height): (f32, f32),
     anchor: FloatingAnchor,
     cx: &mut AsyncApp,
     build: impl Fn(&mut Window, &mut Context<V>) -> V + Clone + 'static,
 ) -> Option<AnyWindowHandle> {
+    let title = title.into();
     let bounds = cx.update(|cx| floating_bounds(width, height, anchor, cx));
     #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -104,7 +105,7 @@ pub(super) async fn open_floating_window_async<V: Render + 'static>(
         let layer_opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some(title.into()),
+                title: Some(title.clone()),
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
@@ -124,9 +125,10 @@ pub(super) async fn open_floating_window_async<V: Render + 'static>(
             ..Default::default()
         };
         let build_clone = build.clone();
+        let window_title = title.clone();
         let task = cx.update(|cx| {
             cx.open_window(layer_opts, move |w, cx| {
-                w.set_window_title(title);
+                w.set_window_title(&window_title);
                 cx.new(|cx| build_clone(w, cx))
             })
         });
@@ -143,7 +145,7 @@ pub(super) async fn open_floating_window_async<V: Render + 'static>(
     let fallback_opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(title.clone()),
             appears_transparent: true,
             traffic_light_position: None,
         }),
@@ -156,7 +158,7 @@ pub(super) async fn open_floating_window_async<V: Render + 'static>(
     };
     let task = cx.update(|cx| {
         cx.open_window(fallback_opts, move |w, cx| {
-            w.set_window_title(title);
+            w.set_window_title(&title);
             cx.new(|cx| build(w, cx))
         })
     });

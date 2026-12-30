@@ -79,7 +79,11 @@ impl RemoteOffer {
     pub async fn receive(link: &mut Signal) -> Result<Self> {
         let mut pending = Vec::new();
         loop {
-            match link.recv().await.context("信令已断开")? {
+            match link
+                .recv()
+                .await
+                .context(t!("error.session.signaling_lost"))?
+            {
                 SignalMessage::Candidate { candidate } => {
                     if pending.len() < EARLY_CANDIDATE_LIMIT {
                         pending.push(candidate);
@@ -91,7 +95,7 @@ impl RemoteOffer {
                         pending,
                     });
                 }
-                _ => bail!("视频协商失败"),
+                _ => bail!(t!("error.session.video_negotiation")),
             }
         }
     }
@@ -113,7 +117,7 @@ impl RemoteOffer {
         if supports("VP8") {
             return Ok(VideoFormat::Vp8);
         }
-        bail!("双方没有可用的视频编码格式")
+        bail!(t!("error.session.video_format"))
     }
 }
 
@@ -229,7 +233,7 @@ impl Peer {
 
     async fn add(&self, msg: SignalMessage) -> Result<()> {
         let SignalMessage::Candidate { candidate } = msg else {
-            bail!("不支持重新协商");
+            bail!(t!("error.session.renegotiation"));
         };
         self.pc
             .add_ice_candidate(to_rtc_candidate(candidate))
@@ -248,7 +252,9 @@ impl Peer {
         loop {
             let state = *self.state.borrow_and_update();
             match state {
-                State::Failed | State::Closed | State::Disconnected => bail!("媒体连接已断开"),
+                State::Failed | State::Closed | State::Disconnected => {
+                    bail!(t!("error.session.media_lost"))
+                }
                 State::Connected => {
                     if let Some(notify) = ready.take() {
                         let _ = notify.send(());
@@ -257,7 +263,7 @@ impl Peer {
                 _ => {}
             }
             tokio::select! {
-                _=&mut deadline, if ready.is_some()=>bail!("媒体连接超时，请检查中继配置"),
+                _=&mut deadline, if ready.is_some()=>bail!(t!("error.session.media_timeout")),
                 result=self.state.changed()=>result?,
                 msg=link.recv()=>match msg {
                     Some(v)=>self.add(v).await?,
@@ -441,7 +447,11 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap_err();
-        assert!(host_err.to_string().contains("不支持重新协商"));
+        assert!(
+            host_err
+                .to_string()
+                .contains("Renegotiation is not supported")
+        );
         trickle.abort();
         let _ = browser.close().await;
     }

@@ -4,7 +4,7 @@
 
 ## 安装
 
-从[发布页面](https://github.com/the-loki/raydesk/releases)下载。`raydesk` 是桌面应用，可主控，也可共享本机。`raydesk-host` 是命令行被控端，`raydesk-server` 是服务端。
+从[发布页面](https://github.com/the-loki/raydesk/releases)下载。`raydesk` 是桌面应用，可主控，也可共享本机，还能在终端中作为被控端运行。`raydesk-server` 是服务端。
 
 - **Arch Linux** 先更新系统，再运行 `sudo pacman -U ./raydesk-版本-1-x86_64.pkg.tar.zst`。界面使用中文，系统没有中文字体时请安装 `noto-fonts-cjk`。
 - **Debian 12 或 13** 运行 `sudo apt install ./文件名.deb`，文件名中的 `deb12` 或 `deb13` 要与系统一致。
@@ -14,15 +14,23 @@
 
 ## 连接第一台电脑
 
-1. 在主控电脑打开管理员提供的 Raydesk HTTPS 地址，或启动桌面应用 `raydesk` 并填写同一个地址。注册或登录。新账号会得到一个自己的组织。注册密钥由服务管理员提供。
+1. 在主控电脑打开管理员提供的 Raydesk HTTPS 地址，或启动桌面应用 `raydesk` 并填写同一个地址。注册或登录。新账号会得到一个自己的组织。服务器设有密钥时，注册和登录都要填写，密钥由服务管理员提供。
 2. 组织所有者选择「添加设备」，将一次性配对码交给被控电脑前的使用者。配对码只使用一次，10 分钟内有效。
-3. 在被控电脑启动 `raydesk`，选择「本机共享」，填写服务器、名称和配对码。登记后，选择画面帧率上限并开始共享。默认逐次确认。系统提示录屏或远程控制时，核实请求并选择要共享的屏幕。
-4. 回到主控电脑，在「我的设备」中选择在线机器并连接。在被控电脑按「允许本次连接」。同一时间一台机器只接受一个主控。服务器保留设备登记，关闭被控程序后设备会显示为离线。
-5. 用工具栏断开，桌面主控也可以按 Ctrl+Alt+Esc 或 Ctrl+Shift+F12。断开会同时退出全屏。部分系统会拦截快捷键。被控端可以按 Esc 停止共享，或直接关闭应用。
+3. 在被控电脑启动 `raydesk` 并登录，选择「本机共享」。组织所有者只需填写本机名称，其他成员还要填写配对码。登记后，选择画面帧率上限并启用共享。默认逐次确认。系统提示录屏或远程控制时，核实请求并选择要共享的屏幕。
+4. 回到主控电脑，在「我的设备」中选择在线机器并连接。在被控电脑按「允许本次连接」。同一时间一台机器只接受一个主控。服务器保留设备登记，退出被控程序后设备会显示为离线。
+5. 用工具栏断开，桌面主控也可以按 Ctrl+Alt+Esc 或 Ctrl+Shift+F12。断开会同时退出全屏。部分系统会拦截快捷键。被控端可以在「本机共享」页按 Esc，或在托盘菜单中停止共享。
 
 「组织管理」可用来创建组织、邀请成员或输入邀请码加入组织。移除成员会结束其连接。「忘记设备」会移除整个组织中的登记。被控端也可在停止共享后选择「解除配对」。
 
 在账号旁边选择「修改密码」，输入当前密码和两次新密码。新密码至少 12 个字符，最多 256 字节。保存后所有主控都需要用新密码登录，该账号发起的控制连接会断开。组织、设备登记和本机共享设置会保留。若要停止被控端提供共享，请在被控电脑上停止共享或解除配对。
+
+## 托盘和语言
+
+关闭窗口后 `raydesk` 留在系统托盘，点击图标可再次打开。图标表示本机是否正在共享、是否有人控制，菜单可以开关共享和退出程序。关闭窗口会断开正在进行的主控，不影响本机共享。共享开关、画质和无人值守会保存，下次启动时恢复。
+
+- GNOME 需要安装 AppIndicator 扩展才显示托盘。没有托盘时，关闭窗口就会退出程序。
+- 登录系统后自动在托盘启动，Linux 运行 `systemctl --user enable --now raydesk.service`，取消时把 `enable` 换成 `disable`。Windows 在「启动」文件夹（`shell:startup`）中放一个 `raydesk.exe` 的快捷方式，并在目标末尾加上 ` --tray`。
+- 界面有中文和英文，默认跟随系统语言。在登录页点击语言名称，或在命令面板（Ctrl+K）中搜索「语言」即可切换。
 
 ## 剪贴板和文件
 
@@ -37,35 +45,26 @@
 
 共享前可选 30 FPS 和 5 Mbit/s、60 FPS 和 15 Mbit/s、120 FPS 和 30 Mbit/s 三组上限。实际码率随反馈变化。高刷优先使用硬件编码和有余量的网络，静止桌面会降低更新频率。原生桌面应用使用低延迟加密直连/中继协议，浏览器使用 WebRTC 回退；服务端开启内置单端口中继（`:3478` UDP/TCP）后，直连失败时两端均会自动切换中继并在 UDP 受限时回退 TCP。信令服务中断会关闭当前控制会话。
 
-## 命令行被控端
+## 在终端中共享
 
-Linux 解压包中的程序在 `bin/` 目录，Windows 在解压目录。下文使用已安装的 Linux 命令名。解压运行时，Linux 使用 `./bin/raydesk-host`，Windows PowerShell 使用 `.\raydesk-host.exe`。配对码在提示后输入。请勿把包含设备凭据的配置文件发送给他人。
-
-```sh
-raydesk-host pair --server https://desk.example.org --name Studio
-raydesk-host run
-```
-
-默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk-host run --fps 60 --mbps 15 --inbox /path/to/inbox`。使用 `--cpu` 强制软件编码。
-
-**无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关只对本次共享有效。命令行使用 `raydesk-host run --unattended`，按 Ctrl+C 停止。再次上线需重新启动程序。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本在 Linux 容器交叉构建，发布前只检查能否启动，尚未在真实桌面上验证共享与控制。
-
-Debian 或 Arch Linux 安装 `raydesk-host` 包后，使用 systemd 用户会话的桌面可选用用户服务。先完成配对和桌面授权，停止其他本机共享实例，再按需执行。服务由当前用户启用，随图形会话结束而停止。
+没有打开窗口时，也可以用命令登记和共享本机。Linux 解压包中的程序在 `bin/` 目录，Windows 在解压目录。解压运行时，Linux 使用 `./bin/raydesk`，Windows PowerShell 使用 `.\raydesk.exe`。配对码在提示后输入。请勿把包含设备凭据的配置文件发送给他人。
 
 ```sh
-systemctl --user daemon-reload
-systemctl --user enable --now raydesk-host.service
-systemctl --user status raydesk-host.service
+raydesk pair --server https://desk.example.org --name Studio
+raydesk run
 ```
 
-停止并取消后续登录时共享，按需解除配对。
+默认模式在终端提示时输入 `yes` 允许本次连接。已配对的机器只需运行第二行。也可选择 `raydesk run --fps 60 --mbps 15 --inbox /path/to/inbox`。使用 `--cpu` 强制软件编码。命令与桌面应用使用同一份登记，请勿同时共享。
 
-```sh
-systemctl --user disable --now raydesk-host.service
-raydesk-host unpair
-```
+**无人值守仅适用于信任全部组织成员的机器。** 桌面应用中的开关在停止共享后关闭。命令行使用 `raydesk run --unattended`，按 Ctrl+C 停止。Wayland 桌面仍可能要求本地授权，能否记住取决于桌面门户。Windows 只面向当前用户的交互桌面，不支持登录屏、UAC 安全桌面或提权。Windows 版本在 Linux 容器交叉构建，发布前只检查能否启动并留在托盘，尚未在真实桌面上验证共享与控制。
 
-离线执行 `raydesk-host unpair --local` 只能清除本地信息，仍需让组织所有者忘记该设备。Linux 配置通常位于 `~/.config/raydesk/machine.json`，Windows 通常位于 `%APPDATA%\raydesk\machine.json`。
+`raydesk unpair` 从组织中移除本机。离线执行 `raydesk unpair --local` 只能清除本地信息，仍需让组织所有者忘记该设备。Linux 配置通常位于 `~/.config/raydesk/`，Windows 通常位于 `%APPDATA%\raydesk\`。`machine.json` 是登记信息，`settings.json` 是程序设置。
+
+## 从 0.1.0 升级
+
+- `raydesk-host` 已并入 `raydesk`。安装新的 `raydesk` 包会移除旧包，本机的登记保留。原来的 `raydesk-host pair`、`run`、`unpair` 改为 `raydesk pair`、`run`、`unpair`。
+- 使用过 `raydesk-host.service` 时，升级前先运行 `systemctl --user disable --now raydesk-host.service`。升级后打开 `raydesk`，在「本机共享」中启用共享，再启用 `raydesk.service`。
+- 服务器的注册密钥改为服务器密钥，登录时也要提供。管理员需要先改名，见[部署指南](deploy.md#从-010-升级)。0.1.0 的客户端无法登录设有密钥的服务器，已登记的被控机不受影响。
 
 ## 环境与排查
 
@@ -74,5 +73,5 @@ raydesk-host unpair
 - 桌面主控可使用 NVIDIA NVDEC 解码，无法使用时回退到软件。若显卡正在处理其他任务，可在启动主控前设置环境变量 `RAYDESK_DECODER=cpu` 强制软件解码。此选项与被控端的 `--cpu` 编码选项相互独立。浏览器自行管理解码。
 - GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
 - 浏览器建议使用支持 WebRTC H.264 的 Chromium。Linux 被控端也能通过带 libvpx 编码器的 FFmpeg 为仅支持 VP8 等格式的浏览器提供画面。Firefox 可以用剪贴板面板中的文本框发送文字。
-- 若设备离线，检查服务器地址、机器配对和本地共享状态。若只能在同一网络连接，检查服务端内置中继的 `3478`（UDP 与 TCP）端口及 `RAYDESK_PUBLIC_IP` 配置。系统不信任证书时请联系管理员核实证书链。
+- 若设备离线，检查服务器地址、本机登记和共享状态。若只能在同一网络连接，检查服务端内置中继的 `3478`（UDP 与 TCP）端口及 `RAYDESK_PUBLIC_IP` 配置。系统不信任证书时请联系管理员核实证书链。
 - 自托管资料与源码见 [Raydesk 仓库](https://github.com/the-loki/raydesk)。单机试用可在 Linux 上启动 `raydesk-server`，用同一机器的浏览器访问 `http://127.0.0.1:9120`。跨机访问应使用 HTTPS 和可信域名。

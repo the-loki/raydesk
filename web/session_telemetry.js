@@ -1,4 +1,5 @@
 import {$} from './dom.js'
+import {t} from './i18n.js'
 
 export function parseCodecName(mimeType) {
     const raw = String(mimeType || '').trim()
@@ -26,7 +27,7 @@ export function rttHealth(ms) {
 
 export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) {
     let routeKind = 'connecting'
-    let routeLabel = '正在连接'
+    let routeLabel = t('session.connecting_route')
     let routeHealth = 'neutral'
     let rttMs = null
     let inbound = null
@@ -44,10 +45,10 @@ export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) 
                 const isRelay = types.includes('relay')
                 routeKind = isRelay ? 'relay' : types.every(Boolean) ? 'direct' : 'connected'
                 routeLabel = isRelay
-                    ? 'TURN 中继'
+                    ? t('session.route_relay')
                     : routeKind === 'direct'
-                      ? 'ICE 直连'
-                      : '已连接'
+                      ? t('session.route_direct')
+                      : t('session.connected')
                 routeHealth = isRelay ? 'warn' : routeKind === 'direct' ? 'good' : 'neutral'
                 rttMs = Number.isFinite(pair.currentRoundTripTime)
                     ? Math.round(pair.currentRoundTripTime * 1000)
@@ -97,7 +98,7 @@ export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) 
     const resText = videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '—'
     const decodeText = decodeMs !== null ? decodeMs.toFixed(1) + 'ms' : '—'
     const rttText = rttMs !== null ? rttMs + 'ms' : '—'
-    const fpsText = fps !== null ? `${fps} FPS` : inbound ? '静止' : '—'
+    const fpsText = fps !== null ? `${fps} FPS` : inbound ? t('session.still') : '—'
 
     return {
         inbound,

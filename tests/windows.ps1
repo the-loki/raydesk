@@ -1,4 +1,4 @@
-# Scan the Windows download with Microsoft Defender, then start both programs.
+# Scan the Windows download with Microsoft Defender, then start the program.
 param([Parameter(Mandatory)][string]$Archive)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) "raydesk-check-$PID"
@@ -32,25 +32,38 @@ foreach ($path in $work, (Resolve-Path -LiteralPath $Archive).Path) {
 
 $folder = (Get-ChildItem -LiteralPath $work -Directory).FullName
 foreach ($flag in '--version', '--help') {
-    & "$folder\raydesk-host.exe" $flag
-    if ($LASTEXITCODE -ne 0) { throw "raydesk-host.exe $flag exited with $LASTEXITCODE" }
+    # A pipe makes the shell wait for a program that has windows.
+    & "$folder\raydesk.exe" $flag | Out-String | Write-Host
+    if ($LASTEXITCODE -ne 0) { throw "raydesk.exe $flag exited with $LASTEXITCODE" }
 }
 
 $errors = Join-Path $work 'stderr.txt'
 $desktop = Start-Process "$folder\raydesk.exe" -PassThru -RedirectStandardError $errors
 $null = $desktop.Handle # Keeps the exit code readable after the process ends.
-try {
+
+function Wait-Window([bool]$Open) {
     # The process outlives a failure to open its window, so look for the window itself.
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Milliseconds 500
         $desktop.Refresh()
-    } until ($desktop.HasExited -or $desktop.MainWindowTitle -eq 'Raydesk' -or (Get-Date) -gt $deadline)
-    if ($desktop.HasExited) { throw "raydesk.exe exited with $($desktop.ExitCode)" }
-    if ($desktop.MainWindowTitle -ne 'Raydesk') { throw 'raydesk.exe did not open its window' }
+        if ($desktop.HasExited) { throw "raydesk.exe exited with $($desktop.ExitCode)" }
+    } until (($desktop.MainWindowTitle -eq 'Raydesk') -eq $Open -or (Get-Date) -gt $deadline)
+    if (($desktop.MainWindowTitle -eq 'Raydesk') -ne $Open) { throw "The window of raydesk.exe should be open: $Open" }
+}
+
+try {
+    Wait-Window $true
     if ($desktop.WaitForExit(15000)) { throw "raydesk.exe exited with $($desktop.ExitCode)" }
+    if (-not $desktop.CloseMainWindow()) { throw 'raydesk.exe did not take the request to close its window' }
+    Wait-Window $false
+    if ($desktop.WaitForExit(5000)) { throw 'raydesk.exe did not stay in the tray' }
+    # Another start only asks the running program for its window.
+    $second = Start-Process "$folder\raydesk.exe" -PassThru
+    if (-not $second.WaitForExit(15000)) { $second.Kill(); throw 'A second raydesk.exe kept running' }
+    Wait-Window $true
 } finally {
     if (-not $desktop.HasExited) { $desktop.Kill() }
     Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue
 }
-Write-Host 'Defender found nothing and both programs start.'
+Write-Host 'Defender found nothing. The program starts, stays in the tray and comes back.'

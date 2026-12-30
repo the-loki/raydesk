@@ -68,11 +68,9 @@ impl Rate {
         let target = self.update(now, loss, rtt);
         if previous != target {
             eprintln!(
-                "视频目标 {} kbit/s，丢包 {:.1}%，往返 {}",
-                target / 1000,
-                loss as f32 * 100. / 256.,
-                rtt.map(|ms| format!("{ms} ms"))
-                    .unwrap_or_else(|| "未知".into())
+                "{}",
+                t!("status.video.rate", rate = target / 1000, loss = loss as f32 * 100. / 256. : {:.1}, rtt = rtt.map(|ms| format!("{ms} ms"))
+                        .unwrap_or_else(|| t!("status.video.unknown").into()))
             );
         }
         target

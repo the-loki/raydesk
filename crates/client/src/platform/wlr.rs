@@ -57,7 +57,7 @@ pub(super) fn open() -> Result<Desktop> {
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let keymap =
         xkb::Keymap::new_from_names(&context, "", "", "", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS)
-            .context("无法创建 Wayland 键盘映射")?;
+            .context(t!("error.wayland.keymap"))?;
     let mut map = keymap
         .get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
         .into_bytes();
@@ -90,7 +90,7 @@ pub(super) fn open() -> Result<Desktop> {
         buffers: Vec::new(),
         pending: None,
     });
-    eprintln!("Wayland · wlroots 屏幕共享");
+    eprintln!("{}", t!("status.wayland.wlroots"));
     Ok(Desktop {
         capture,
         input,
@@ -200,7 +200,7 @@ impl Screen {
         let start = Instant::now();
         loop {
             self.queue.dispatch_pending(&mut self.events)?;
-            ensure!(!self.events.failed, "Wayland 拒绝了桌面捕获");
+            ensure!(!self.events.failed, t!("error.wayland.refused"));
             if done(&self.events) {
                 return Ok(true);
             }
@@ -255,9 +255,12 @@ impl Screen {
                 format,
                 Format::Argb8888 | Format::Xrgb8888 | Format::Abgr8888 | Format::Xbgr8888
             ),
-            "不支持 Wayland 像素格式 {format:?}"
+            t!("error.wayland.pixel_format", format = format : {:?})
         );
-        ensure!(stride >= width * 4 && stride <= 65536, "无效的像素行宽");
+        ensure!(
+            stride >= width * 4 && stride <= 65536,
+            t!("error.wayland.row_size")
+        );
         let len = stride * height;
         let file = video_memory(len as usize)?;
         let q = self.queue.handle();
@@ -303,9 +306,9 @@ impl Capture for Screen {
                     .capture_output(1, &self.output, &self.queue.handle(), ());
                 ensure!(
                     self.dispatch_until(timeout, |e| e.prepared)?,
-                    "Wayland 桌面未响应"
+                    t!("error.wayland.no_response")
                 );
-                let layout = self.events.layout.context("Wayland 未提供共享内存画面")?;
+                let layout = self.events.layout.context(t!("error.wayland.no_picture"))?;
                 let changed = copy.version() >= 2 && !self.buffers.is_empty();
                 let index = self.prepare(layout)?;
                 let object = &self.buffers[index].object;
@@ -315,7 +318,7 @@ impl Capture for Screen {
                     copy.copy(object);
                     ensure!(
                         self.dispatch_until(timeout, |e| e.ready)?,
-                        "Wayland 桌面未响应"
+                        t!("error.wayland.no_response")
                     );
                 }
                 (copy, index)
@@ -394,7 +397,7 @@ impl Inject for VirtualInput {
             0 => 0x110,
             1 => 0x112,
             2 => 0x111,
-            _ => bail!("无效鼠标按钮"),
+            _ => bail!(t!("error.capture.mouse_button")),
         };
         self.mouse.button(
             self.now(),

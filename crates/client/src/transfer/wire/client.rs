@@ -95,8 +95,14 @@ impl Wire {
                     for file in &entries {
                         check_name(&file.name)?;
                     }
-                    ensure!(list.len() + entries.len() <= INBOX_LIMIT, "收件箱过大");
-                    ensure!(data["more"] != true || !entries.is_empty(), "无效收件箱");
+                    ensure!(
+                        list.len() + entries.len() <= INBOX_LIMIT,
+                        t!("error.transfer.inbox_large")
+                    );
+                    ensure!(
+                        data["more"] != true || !entries.is_empty(),
+                        t!("error.transfer.inbox_list")
+                    );
                     list.extend(entries);
                     if data["more"] != true {
                         break;
@@ -114,7 +120,7 @@ impl Wire {
                     }
                 })
                 .await?;
-                format!("已发送 {name}")
+                t!("transfer.sent", name = name)
             }
             Transfer::Download(name) => {
                 check_name(&name)?;
@@ -122,7 +128,7 @@ impl Wire {
                 let offer: Offer = serde_json::from_value(self.reply("send").await?)?;
                 ensure!(
                     offer.kind == Kind::File && offer.name == name,
-                    "文件与请求不符"
+                    t!("error.transfer.mismatch")
                 );
                 let mut progress = Progress::new(offer.name.clone(), false);
                 let (saved, _) = self
@@ -132,13 +138,19 @@ impl Wire {
                         }
                     })
                     .await?;
-                format!("已保存到 {}", receiver.inbox.path().join(saved).display())
+                t!(
+                    "transfer.saved_to",
+                    path = receiver.inbox.path().join(saved).display()
+                )
             }
             Transfer::Pull => {
                 self.message(json!({"type":"pull"})).await?;
                 loop {
                     let offer: Offer = serde_json::from_value(self.reply("send").await?)?;
-                    ensure!(offer.kind != Kind::File, "无效剪贴板格式");
+                    ensure!(
+                        offer.kind != Kind::File,
+                        t!("error.transfer.clipboard_format")
+                    );
                     let more = offer.more;
                     let mut progress = Progress::new(offer.name.clone(), false);
                     self.receive(receiver, offer, |received, total| {
@@ -151,7 +163,7 @@ impl Wire {
                         break;
                     }
                 }
-                "已复制到本机剪贴板".into()
+                t!("transfer.copied_here")
             }
             Transfer::Push | Transfer::Paste(_) => {
                 let paste = if let Transfer::Paste(id) = cmd {
@@ -170,7 +182,7 @@ impl Wire {
                     .await;
             }
         };
-        Ok(TransferEvent::Complete(result))
+        Ok(TransferEvent::Complete(result.into()))
     }
 
     async fn push(
@@ -190,7 +202,7 @@ impl Wire {
         }
         Ok(match paste {
             Some(id) => TransferEvent::ClipboardReady(id),
-            None => TransferEvent::Complete("已发送到远端剪贴板".into()),
+            None => TransferEvent::Complete(t!("transfer.copied_there").into()),
         })
     }
 }

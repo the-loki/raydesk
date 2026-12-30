@@ -15,8 +15,8 @@ impl Desk {
             return;
         }
         let query = Field::new_styled(
-            "命令搜索",
-            "搜索被控机、组织或命令…",
+            "palette.search",
+            "palette.search_hint",
             String::new(),
             false,
             false,
@@ -72,6 +72,7 @@ impl Desk {
             Some(PaletteCommand::Connect(device)) => self.connect(device, w, cx),
             Some(PaletteCommand::OpenDialog(action)) => self.edit(action, w, cx),
             Some(PaletteCommand::OpenSharing) => self.open_sharing(w, cx),
+            Some(PaletteCommand::SwitchLanguage(locale)) => self.switch_language(&locale, cx),
             None => {}
         }
     }
@@ -99,7 +100,7 @@ impl Desk {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(rgb(pal.text_muted))
-                    .child("无匹配项"),
+                    .child(t!("palette.no_matches")),
             );
         }
 
@@ -110,7 +111,7 @@ impl Desk {
         let card = col()
             .id("palette-card")
             .role(Role::Dialog)
-            .aria_label("快速命令面板")
+            .aria_label(t!("palette.title"))
             .w(px(432.))
             .p(px(10.))
             .gap(px(8.))
@@ -178,27 +179,38 @@ impl Desk {
             } => Self::palette_device(org_name, device),
             PaletteItem::SwitchOrg { org_name, role, .. } => Self::palette_command(
                 "icon/org.svg",
-                format!("切换至 {org_name}"),
+                t!("palette.switch_org", name = org_name),
                 if role.is_owner() {
-                    "所有者"
+                    t!("members.owner")
                 } else {
-                    "成员"
+                    t!("members.member")
                 },
             ),
             PaletteItem::PairCurrentOrg => {
-                Self::palette_command("icon/plus.svg", "添加设备", "配对码")
+                Self::palette_command("icon/plus.svg", t!("devices.add"), t!("code.pairing"))
             }
             PaletteItem::InviteCurrentOrg => {
-                Self::palette_command("icon/users.svg", "邀请成员", "邀请码")
+                Self::palette_command("icon/users.svg", t!("members.invite"), t!("code.invite"))
             }
-            PaletteItem::CreateOrg => Self::palette_command("icon/org.svg", "创建组织", "新建"),
-            PaletteItem::JoinOrg => Self::palette_command("icon/key.svg", "加入组织", "邀请码"),
+            PaletteItem::CreateOrg => {
+                Self::palette_command("icon/org.svg", t!("org.create"), t!("palette.new"))
+            }
+            PaletteItem::JoinOrg => {
+                Self::palette_command("icon/key.svg", t!("org.join"), t!("code.invite"))
+            }
             PaletteItem::OpenSharing => {
-                Self::palette_command("icon/cast.svg", "本机共享", "被控机")
+                Self::palette_command("icon/cast.svg", t!("sharing.title"), t!("palette.device"))
             }
-            PaletteItem::ChangePassword => {
-                Self::palette_command("icon/shield.svg", "修改密码", "账号")
-            }
+            PaletteItem::SwitchLanguage(locale) => Self::palette_command(
+                "icon/edit.svg",
+                t!("language.switch", locale = locale),
+                t!("language.name", locale = locale),
+            ),
+            PaletteItem::ChangePassword => Self::palette_command(
+                "icon/shield.svg",
+                t!("account.change_password"),
+                t!("palette.account"),
+            ),
         };
         let sel_bg = pal.bg_surface_3;
         let row_bg = if selected {
@@ -291,7 +303,11 @@ impl Desk {
             )
     }
 
-    fn palette_command(ic: &'static str, title: impl Into<SharedString>, tag: &'static str) -> Div {
+    fn palette_command(
+        ic: &'static str,
+        title: impl Into<SharedString>,
+        tag: impl Into<SharedString>,
+    ) -> Div {
         let pal = palette();
         row()
             .justify_between()
@@ -311,7 +327,7 @@ impl Desk {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(pal.text_muted))
-                    .child(tag),
+                    .child(tag.into()),
             )
     }
 }

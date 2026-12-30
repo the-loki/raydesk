@@ -110,7 +110,7 @@ def enroll_machines(owner, work, url):
         owner.keyboard.press("Escape")
         off_dir = work / f"offline_host_{idx}"
         off_dir.mkdir()
-        app_cmd = [Path("target/debug/raydesk-host"), "--config", off_dir / "machine.json"]
+        app_cmd = [Path("target/debug/raydesk"), "--config", off_dir / "machine.json"]
         sp.run([*app_cmd, "pair", "--server", url, "--name", host_name], input=code_off + "\n", text=True, check=True)
     return code_live
 

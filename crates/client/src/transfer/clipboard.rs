@@ -74,7 +74,7 @@ impl Clipboard {
     pub async fn set_files(&mut self, paths: &[PathBuf]) -> Result<()> {
         ensure!(
             !paths.is_empty() && paths.len() <= 32,
-            "一次最多复制 32 个文件"
+            t!("error.clipboard.file_count")
         );
         #[cfg(test)]
         if let Some(fake) = &self.fake {
@@ -92,9 +92,12 @@ impl Clipboard {
     pub async fn set(&mut self, kind: Kind, data: Vec<u8>) -> Result<()> {
         match kind {
             Kind::Text => {
-                ensure!(data.len() as u64 <= TEXT_MAX, "文本过长");
+                ensure!(
+                    data.len() as u64 <= TEXT_MAX,
+                    t!("error.clipboard.text_long")
+                );
                 let text = String::from_utf8(data)?;
-                ensure!(!text.contains('\0'), "文本包含空字符");
+                ensure!(!text.contains('\0'), t!("error.clipboard.text_null"));
                 #[cfg(test)]
                 if let Some(fake) = &self.fake {
                     *fake.0.lock().unwrap() =
@@ -108,12 +111,15 @@ impl Clipboard {
                 self.system()?.set_text(text)?;
             }
             Kind::Png => {
-                ensure!(data.len() as u64 <= PNG_MAX, "图片过大");
+                ensure!(
+                    data.len() as u64 <= PNG_MAX,
+                    t!("error.clipboard.picture_large")
+                );
                 let (w, h) = ImageReader::with_format(Cursor::new(&data), ImageFormat::Png)
                     .into_dimensions()?;
                 ensure!(
                     w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
-                    "图片尺寸过大"
+                    t!("error.clipboard.picture_pixels")
                 );
                 let rgba =
                     image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
@@ -132,7 +138,7 @@ impl Clipboard {
                     bytes: rgba.into_raw().into(),
                 })?;
             }
-            _ => bail!("不支持的剪贴板内容"),
+            _ => bail!(t!("error.clipboard.unsupported")),
         }
         Ok(())
     }
@@ -141,7 +147,7 @@ impl Clipboard {
         #[cfg(test)]
         if let Some(fake) = &self.fake {
             let snapshot = match &*fake.0.lock().unwrap() {
-                FakeClipboardData::Empty => bail!("剪贴板中没有文本、图片或文件"),
+                FakeClipboardData::Empty => bail!(t!("error.clipboard.nothing")),
                 FakeClipboardData::Memory(kind, bytes) => Ok((*kind, bytes.clone())),
                 FakeClipboardData::Files(paths) => Err(paths.clone()),
             };
@@ -165,7 +171,7 @@ impl Clipboard {
                 pixels.width <= 8192
                     && pixels.height <= 8192
                     && pixels.width * pixels.height <= 16_777_216,
-                "图片尺寸过大"
+                t!("error.clipboard.picture_pixels")
             );
             let mut data = vec![];
             PngEncoder::new(&mut data).write_image(
@@ -180,7 +186,7 @@ impl Clipboard {
                 Kind::Text,
                 system
                     .get_text()
-                    .context("剪贴板中没有文本、图片或文件")?
+                    .context(t!("error.clipboard.nothing"))?
                     .into_bytes(),
             )
         };
@@ -189,13 +195,16 @@ impl Clipboard {
 }
 
 fn files(paths: Vec<PathBuf>) -> Result<Vec<Outgoing>> {
-    ensure!(!paths.is_empty(), "没有可发送的文件");
-    ensure!(paths.len() <= 32, "一次最多复制 32 个文件");
+    ensure!(!paths.is_empty(), t!("error.clipboard.no_files"));
+    ensure!(paths.len() <= 32, t!("error.clipboard.file_count"));
     let mut result = Vec::new();
     for path in &paths {
-        ensure!(path.is_absolute(), "文件路径无效");
+        ensure!(path.is_absolute(), t!("error.clipboard.file_path"));
         #[cfg(windows)]
-        ensure!(!path.to_string_lossy().starts_with(r"\\"), "只允许本地文件");
+        ensure!(
+            !path.to_string_lossy().starts_with(r"\\"),
+            t!("error.clipboard.local_only")
+        );
         let mut file = Outgoing::local(path, Kind::Copy)?;
         file.offer.more = result.len() + 1 < paths.len();
         result.push(file);

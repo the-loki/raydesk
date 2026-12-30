@@ -19,7 +19,7 @@ services:
     environment:
       HOME: /tmp
       BIN: ${BIN:-target/debug}
-      RAYDESK_SIGNUP_KEY: ${RAYDESK_SIGNUP_KEY:?}
+      RAYDESK_SERVER_KEY: ${RAYDESK_SERVER_KEY:?}
     volumes:
       - ..:/src:ro
       - ../target/qa:/src/target/qa

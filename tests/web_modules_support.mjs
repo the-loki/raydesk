@@ -1,3 +1,21 @@
+import {readFileSync} from 'node:fs'
+
+const messages = {}
+function flatten(tree, path = '') {
+    for (const [key, value] of Object.entries(tree)) {
+        if (typeof value === 'string') messages[path + key] = value
+        else flatten(value, path + key + '.')
+    }
+}
+flatten(JSON.parse(readFileSync(new URL('../locales/zh.json', import.meta.url))))
+const languages = [
+    {locale: 'en', name: 'English', switch: 'Switch to English'},
+    {locale: 'zh', name: '中文', switch: '切换到中文'},
+]
+// The page gets its texts from the server, which these tests do without. They expect the Chinese ones.
+globalThis.fetch = async () => ({json: async () => ({locale: 'zh', languages, messages})})
+Object.defineProperty(globalThis, 'localStorage', {value: {getItem: () => null}, configurable: true})
+
 function isEqual(a, b) {
     if (Object.is(a, b)) return true
     if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false

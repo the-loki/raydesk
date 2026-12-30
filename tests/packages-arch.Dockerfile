@@ -6,7 +6,7 @@ RUN pacman -Syu --noconfirm
 COPY ${PACKAGE} /pkgs/
 # Look for missing libraries before the desktop tools bring in their own.
 RUN pacman -U --noconfirm /pkgs/*.pkg.tar.zst && \
-    for app in raydesk raydesk-host raydesk-server; do \
+    for app in raydesk raydesk-server; do \
         libs=$(ldd "/usr/bin/$app") && ! printf '%s\n' "$libs" | grep 'not found' || exit 1; \
     done && \
     pacman -S --noconfirm --needed dbus desktop-file-utils xorg-server-xvfb xorg-xauth xclip xdotool mesa \
@@ -17,4 +17,4 @@ RUN pacman -U --noconfirm /pkgs/*.pkg.tar.zst && \
 USER ${TEST_UID}
 WORKDIR /src
 ENV HOME=/tmp EXPECT_XSHM=1 VK_ICD_FILENAMES=/dev/null BIN=/usr/bin
-CMD ["sh","-ec","export XDG_RUNTIME_DIR=$(mktemp -d); dbus-run-session -- systemd-analyze --user verify /usr/lib/systemd/user/raydesk-host.service; xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py"]
+CMD ["sh","-ec","export XDG_RUNTIME_DIR=$(mktemp -d); dbus-run-session -- systemd-analyze --user verify /usr/lib/systemd/user/raydesk.service; xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py"]

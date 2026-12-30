@@ -85,7 +85,7 @@ impl Inbox {
         if self.0.try_exists()? {
             ensure!(
                 !fs::symlink_metadata(&self.0)?.is_symlink(),
-                "收件箱不能是链接"
+                t!("error.transfer.inbox_link")
             );
             for file in fs::read_dir(&self.0)?.take(INBOX_LIMIT) {
                 let entry = file?;
@@ -125,7 +125,10 @@ pub struct Offer {
 
 impl Offer {
     fn check(&self) -> Result<()> {
-        ensure!(!self.more || self.kind == Kind::Copy, "无效的文件批次");
+        ensure!(
+            !self.more || self.kind == Kind::Copy,
+            t!("error.transfer.batch")
+        );
         let limit = match self.kind {
             Kind::File | Kind::Copy => {
                 check_name(&self.name)?;
@@ -134,7 +137,7 @@ impl Offer {
             Kind::Text => TEXT_MAX,
             Kind::Png => PNG_MAX,
         };
-        ensure!(self.size <= limit, "内容超出大小限制");
+        ensure!(self.size <= limit, t!("error.transfer.too_large"));
         Ok(())
     }
 }
@@ -163,7 +166,7 @@ fn check_name(name: &str) -> Result<()> {
             && !name.chars().any(|c| c.is_control()
                 || "/\\:*?\"<>|".contains(c)
                 || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')),
-        "文件名不安全或过长"
+        t!("error.transfer.name_unsafe")
     );
     Ok(())
 }
@@ -193,7 +196,7 @@ impl Incoming {
                 fs::create_dir_all(root)?;
                 ensure!(
                     !fs::symlink_metadata(root)?.is_symlink(),
-                    "收件箱不能是链接"
+                    t!("error.transfer.inbox_link")
                 );
                 Sink::File(NamedTempFile::new_in(root)?)
             }
@@ -210,7 +213,7 @@ impl Incoming {
             !data.is_empty()
                 && data.len() <= CHUNK
                 && data.len() as u64 <= self.offer.size - self.bytes,
-            "分片大小无效"
+            t!("error.transfer.part_size")
         );
         match &mut self.target {
             Sink::File(f) => f.write_all(data)?,
@@ -221,19 +224,26 @@ impl Incoming {
     }
 
     pub fn finish(self) -> Result<Received> {
-        ensure!(self.bytes == self.offer.size, "内容不完整");
+        ensure!(
+            self.bytes == self.offer.size,
+            t!("error.transfer.incomplete")
+        );
         let mut file = match self.target {
             Sink::Memory(v) => return Ok(Received::Clipboard(v)),
             Sink::File(f) => f,
         };
         file.as_file().sync_all()?;
-        let root = file.path().parent().context("无效的收件箱")?.to_path_buf();
+        let root = file
+            .path()
+            .parent()
+            .context(t!("error.transfer.inbox"))?
+            .to_path_buf();
         let name = &self.offer.name;
         let path = Path::new(name);
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .context("无效文件名")?;
+            .context(t!("error.transfer.name"))?;
         let suffix = &name[stem.len()..];
         for i in 0..1000 {
             let dest = if i == 0 {
@@ -247,7 +257,7 @@ impl Incoming {
                 Err(e) => return Err(e.error.into()),
             }
         }
-        bail!("收件箱中同名文件过多")
+        bail!(t!("error.transfer.same_names"))
     }
 }
 
@@ -262,7 +272,7 @@ impl Outgoing {
         check_name(name)?;
         ensure!(
             !fs::symlink_metadata(root)?.is_symlink(),
-            "收件箱不能是链接"
+            t!("error.transfer.inbox_link")
         );
         Self::local(&root.join(name), Kind::File)
     }
@@ -271,7 +281,7 @@ impl Outgoing {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .context("文件名必须是 UTF-8")?
+            .context(t!("error.transfer.name_encoding"))?
             .to_owned();
         let mut options = fs::OpenOptions::new();
         options.read(true);
@@ -289,11 +299,11 @@ impl Outgoing {
         }
         let file = options.open(path)?;
         let meta = file.metadata()?;
-        ensure!(meta.is_file(), "仅可发送普通文件");
+        ensure!(meta.is_file(), t!("error.transfer.regular_files"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            ensure!(meta.nlink() == 1, "不能发送硬链接");
+            ensure!(meta.nlink() == 1, t!("error.transfer.hard_link"));
         }
         #[cfg(windows)]
         {
@@ -304,7 +314,7 @@ impl Outgoing {
                 unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0
                     && info.nNumberOfLinks == 1
                     && info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-                "不能发送链接"
+                t!("error.transfer.link")
             );
         }
         Self::new(

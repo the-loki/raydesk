@@ -121,55 +121,56 @@
       <div class="auth-head">
         <img src="/logo.png" class="brand-logo brand-logo-lg" width="44" height="44" alt="" draggable="false">
         <h1 id="auth-title" class="auth-title">Raydesk</h1>
-        <p id="auth-sub" class="auth-sub">登录到工作空间</p>
+        <p id="auth-sub" class="auth-sub" data-i18n="auth.sign_in_title"></p>
       </div>
 
       <form id="auth" class="auth-form">
         <div class="field">
-          <label for="username" class="field-label">用户名</label>
-          <input id="username" class="input" required autocomplete="username" autocapitalize="none" maxlength="32" placeholder="输入账号用户名">
+          <label for="username" class="field-label" data-i18n="auth.username"></label>
+          <input id="username" class="input" required autocomplete="username" autocapitalize="none" maxlength="32" data-i18n-placeholder="auth.username_hint">
         </div>
 
         <div class="field">
-          <label for="password" class="field-label">密码</label>
-          <input id="password" class="input" required type="password" autocomplete="current-password" maxlength="256" placeholder="输入账号密码">
+          <label for="password" class="field-label" data-i18n="auth.password"></label>
+          <input id="password" class="input" required type="password" autocomplete="current-password" maxlength="256" data-i18n-placeholder="auth.password_hint">
         </div>
 
-        <div class="field" id="signup-label" hidden>
-          <label for="signup" class="field-label">注册码</label>
-          <input id="signup" class="input mono" type="password" autocomplete="off" placeholder="受限实例需填写注册码">
+        <div class="field" id="server-key-field" hidden>
+          <label for="server-key" class="field-label" data-i18n="server.key"></label>
+          <input id="server-key" class="input mono" type="password" autocomplete="off" data-i18n-placeholder="server.key_ask">
         </div>
 
         <p id="auth-error" class="form-alert" role="alert" hidden></p>
 
-        <button type="submit" class="btn btn-primary btn-lg btn-block auth-submit" id="submit">登录</button>
+        <button type="submit" class="btn btn-primary btn-lg btn-block auth-submit" id="submit" data-i18n="auth.sign_in"></button>
       </form>
 
       <div class="auth-switch">
-        <span id="switch-note">还没有账号？</span>
-        <button class="text-link" type="button" id="switch-auth">注册账号</button>
+        <span id="switch-note" data-i18n="auth.no_account"></span>
+        <button class="text-link" type="button" id="switch-auth" data-i18n="auth.register"></button>
+        <span id="languages"></span>
       </div>
     </section>
   </main>
 
   <!-- 2-Zone Twilight Slate Hub Shell (56px Icon Rail + Fluid Deck) -->
   <main id="desk" class="shell" hidden>
-    <aside class="rail" aria-label="主导航">
+    <aside class="rail" data-i18n-aria-label="nav.main">
       <div class="rail-top">
         <img src="/logo.png" class="brand-logo brand-logo-sm rail-brand" width="32" height="32" alt="" draggable="false">
-        <button type="button" id="devices-tab" class="rail-btn is-active" aria-label="我的设备" title="我的设备" aria-pressed="true">
+        <button type="button" id="devices-tab" class="rail-btn is-active" data-i18n-aria-label="devices.title" data-i18n-title="devices.title" aria-pressed="true">
           <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
         </button>
-        <button type="button" id="org-tab" class="rail-btn" aria-label="组织管理" title="组织管理" aria-pressed="false">
+        <button type="button" id="org-tab" class="rail-btn" data-i18n-aria-label="org.title" data-i18n-title="org.title" aria-pressed="false">
           <svg class="icon" aria-hidden="true"><use href="#i-users"></use></svg>
         </button>
-        <button type="button" id="open-palette" class="rail-btn" aria-label="快速命令" title="快速命令 (Ctrl+K)">
+        <button type="button" id="open-palette" class="rail-btn" data-i18n-aria-label="palette.commands" data-i18n-title="palette.open_hint">
           <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
         </button>
       </div>
 
       <div class="rail-bottom">
-        <button type="button" id="change-password" class="rail-btn" aria-label="修改密码" title="修改密码">
+        <button type="button" id="change-password" class="rail-btn" data-i18n-aria-label="account.change_password" data-i18n-title="account.change_password">
           <svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>
         </button>
         <div class="rail-divider" aria-hidden="true"></div>
@@ -178,7 +179,7 @@
           <span id="account" class="sr-only"></span>
           <span id="account-role" class="sr-only"></span>
         </div>
-        <button type="button" id="logout" class="rail-btn rail-btn-danger" aria-label="退出登录" title="退出登录">
+        <button type="button" id="logout" class="rail-btn rail-btn-danger" data-i18n-aria-label="auth.sign_out" data-i18n-title="auth.sign_out">
           <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
         </button>
       </div>
@@ -187,27 +188,27 @@
     <div class="deck">
       <header class="deck-header">
         <div class="header-left">
-          <h1 id="fleet-title" class="deck-title">我的设备</h1>
-          <h1 id="team-title" class="deck-title" hidden>组织管理</h1>
+          <h1 id="fleet-title" class="deck-title" data-i18n="devices.title"></h1>
+          <h1 id="team-title" class="deck-title" hidden data-i18n="org.title"></h1>
 
           <div class="org-picker" id="org-picker" data-open="false">
-            <button type="button" id="org-trigger" class="org-pill" aria-label="切换组织" aria-haspopup="menu" aria-expanded="false">
+            <button type="button" id="org-trigger" class="org-pill" data-i18n-aria-label="org.switch" aria-haspopup="menu" aria-expanded="false">
               <svg class="icon icon-sm" aria-hidden="true"><use href="#i-building"></use></svg>
               <span id="org-current-name" class="org-current-name"></span>
               <span id="org-current-ratio" class="org-ratio mono">0/0</span>
               <svg class="icon icon-xs" aria-hidden="true"><use href="#i-chevron"></use></svg>
             </button>
-            <div id="org-popover" class="org-popover" role="menu" aria-label="组织列表">
-              <div class="org-pop-label">切换当前组织</div>
+            <div id="org-popover" class="org-popover" role="menu" data-i18n-aria-label="org.list">
+              <div class="org-pop-label" data-i18n="org.switch_current"></div>
               <div id="org-options" class="org-options"></div>
               <div class="org-pop-sep"></div>
               <button type="button" id="org-pop-create" class="org-pop-action" role="menuitem">
                 <svg class="icon icon-xs" aria-hidden="true"><use href="#i-plus"></use></svg>
-                <span>创建组织</span>
+                <span data-i18n="org.create"></span>
               </button>
               <button type="button" id="org-pop-join" class="org-pop-action" role="menuitem">
                 <svg class="icon icon-xs" aria-hidden="true"><use href="#i-users"></use></svg>
-                <span>通过邀请码加入组织</span>
+                <span data-i18n="org.join_by_code"></span>
               </button>
             </div>
           </div>
@@ -216,70 +217,70 @@
         </div>
 
         <div id="fleet-controls" class="header-center">
-          <div id="fleet-stats" class="filter-track" role="group" aria-label="被控机状态筛选">
-            <button type="button" class="filter-chip is-active" data-filter="all" aria-label="筛选全部" aria-pressed="true">
-              <span>全部</span>
+          <div id="fleet-stats" class="filter-track" role="group" data-i18n-aria-label="devices.filter_state">
+            <button type="button" class="filter-chip is-active" data-filter="all" data-i18n-aria-label="devices.show_all" aria-pressed="true">
+              <span data-i18n="devices.all"></span>
               <span id="stat-all" class="filter-count mono">0</span>
             </button>
-            <button type="button" class="filter-chip" data-filter="online" aria-label="筛选空闲" aria-pressed="false">
+            <button type="button" class="filter-chip" data-filter="online" data-i18n-aria-label="devices.show_available" aria-pressed="false">
               <span class="status-dot dot-online" aria-hidden="true"></span>
-              <span>空闲</span>
+              <span data-i18n="devices.available"></span>
               <span id="stat-online" class="filter-count mono">0</span>
             </button>
-            <button type="button" class="filter-chip" data-filter="busy" aria-label="筛选占用" aria-pressed="false">
+            <button type="button" class="filter-chip" data-filter="busy" data-i18n-aria-label="devices.show_busy" aria-pressed="false">
               <span class="status-dot dot-warn" aria-hidden="true"></span>
-              <span>占用</span>
+              <span data-i18n="devices.busy_short"></span>
               <span id="stat-busy" class="filter-count mono">0</span>
             </button>
-            <button type="button" class="filter-chip" data-filter="offline" aria-label="筛选离线" aria-pressed="false">
+            <button type="button" class="filter-chip" data-filter="offline" data-i18n-aria-label="devices.show_offline" aria-pressed="false">
               <span class="status-dot dot-offline" aria-hidden="true"></span>
-              <span>离线</span>
+              <span data-i18n="devices.offline"></span>
               <span id="stat-offline" class="filter-count mono">0</span>
             </button>
           </div>
 
           <div id="fleet-search-wrap" class="search-pill">
             <svg class="icon icon-xs" aria-hidden="true"><use href="#i-search"></use></svg>
-            <input id="device-filter" type="search" placeholder="筛选被控机…" aria-label="筛选被控机" autocomplete="off">
+            <input id="device-filter" type="search" data-i18n-placeholder="devices.filter_hint" data-i18n-aria-label="devices.filter" autocomplete="off">
           </div>
         </div>
 
         <div id="fleet-actions" class="header-right">
-          <div class="view-toggle" role="group" aria-label="视图模式">
-            <button type="button" id="view-grid" class="view-toggle-btn is-active" aria-label="卡片网格视图" title="网格视图" aria-pressed="true">
+          <div class="view-toggle" role="group" data-i18n-aria-label="devices.layout">
+            <button type="button" id="view-grid" class="view-toggle-btn is-active" data-i18n-aria-label="devices.layout_grid" data-i18n-title="devices.grid" aria-pressed="true">
               <svg class="icon icon-xs" aria-hidden="true"><use href="#i-grid"></use></svg>
             </button>
-            <button type="button" id="view-list" class="view-toggle-btn" aria-label="紧凑列表视图" title="列表视图" aria-pressed="false">
+            <button type="button" id="view-list" class="view-toggle-btn" data-i18n-aria-label="devices.layout_list" data-i18n-title="devices.compact" aria-pressed="false">
               <svg class="icon icon-xs" aria-hidden="true"><use href="#i-list"></use></svg>
             </button>
           </div>
 
-          <button type="button" id="pair" class="btn btn-primary btn-sm" aria-label="添加设备">
+          <button type="button" id="pair" class="btn btn-primary btn-sm" data-i18n-aria-label="devices.add">
             <svg class="icon icon-xs" aria-hidden="true"><use href="#i-plus"></use></svg>
-            <span>添加设备</span>
+            <span data-i18n="devices.add"></span>
           </button>
         </div>
 
         <div id="team-actions" class="header-right" hidden>
-          <button type="button" id="create-org" class="btn btn-secondary btn-sm">创建组织</button>
-          <button type="button" id="join-org" class="btn btn-secondary btn-sm">加入组织</button>
+          <button type="button" id="create-org" class="btn btn-secondary btn-sm" data-i18n="org.create"></button>
+          <button type="button" id="join-org" class="btn btn-secondary btn-sm" data-i18n="org.join"></button>
           <button type="button" id="invite" class="btn btn-primary btn-sm">
             <svg class="icon icon-xs" aria-hidden="true"><use href="#i-plus"></use></svg>
-            <span>邀请成员</span>
+            <span data-i18n="members.invite"></span>
           </button>
         </div>
       </header>
 
       <div class="deck-scroll">
         <!-- Workspace A: Computers Deck -->
-        <section id="fleet" aria-label="被控机列表">
+        <section id="fleet" data-i18n-aria-label="devices.list">
           <div id="empty" class="empty-state" hidden>
             <div class="empty-card">
               <img src="/desks.svg" alt="" width="240" height="99">
-              <p id="empty-title" class="empty-title">暂无已登记被控机</p>
-              <button type="button" id="empty-issue-code" class="btn btn-primary btn-sm" aria-label="签发配对码">
+              <p id="empty-title" class="empty-title" data-i18n="devices.empty"></p>
+              <button type="button" id="empty-issue-code" class="btn btn-primary btn-sm" data-i18n-aria-label="code.issue_pairing">
                 <svg class="icon icon-xs" aria-hidden="true"><use href="#i-plus"></use></svg>
-                <span>签发配对码</span>
+                <span data-i18n="code.issue_pairing"></span>
               </button>
             </div>
           </div>
@@ -287,32 +288,32 @@
           <div id="devices" class="devices-grid" role="list" data-view="grid"></div>
 
           <div id="filter-empty" class="filter-empty-bar" hidden>
-            <span>无匹配当前筛选条件的被控机</span>
-            <button type="button" id="reset-filter" class="text-link">重置筛选</button>
+            <span data-i18n="devices.no_match"></span>
+            <button type="button" id="reset-filter" class="text-link" data-i18n="devices.reset_filter"></button>
           </div>
         </section>
 
         <!-- Workspace B: Organization Management (820px Clean Studio Workspace) -->
-        <section id="team" class="org-container" aria-label="组织管理工作区" hidden>
+        <section id="team" class="org-container" data-i18n-aria-label="org.workspace" hidden>
           <div class="metrics-strip">
             <div class="metric-chip">
-              <span class="metric-label">组织成员</span>
+              <span class="metric-label" data-i18n="members.count"></span>
               <span id="org-metric-members" class="metric-value mono">–</span>
             </div>
             <div class="metric-chip">
-              <span class="metric-label">已登记被控机</span>
-              <span id="org-metric-devices" class="metric-value mono">0 <span class="metric-unit">台</span></span>
+              <span class="metric-label" data-i18n="devices.count"></span>
+              <span id="org-metric-devices" class="metric-value mono">0 <span class="metric-unit" data-i18n="devices.unit"></span></span>
             </div>
             <div class="metric-chip">
-              <span class="metric-label">当前在线空闲</span>
-              <span id="org-metric-online" class="metric-value metric-value-online mono">0 <span class="metric-unit">台</span></span>
+              <span class="metric-label" data-i18n="devices.available_count"></span>
+              <span id="org-metric-online" class="metric-value metric-value-online mono">0 <span class="metric-unit" data-i18n="devices.unit"></span></span>
             </div>
           </div>
 
-          <section id="members-card" class="surface-card" aria-label="组织成员列表">
+          <section id="members-card" class="surface-card" data-i18n-aria-label="members.list">
             <div class="card-section-head">
-              <h2 id="member-title" class="card-section-title">成员与权限</h2>
-              <span class="card-section-sub">所有者可签发配对码与邀请码；成员可发起控制会话</span>
+              <h2 id="member-title" class="card-section-title" data-i18n="members.title"></h2>
+              <span class="card-section-sub" data-i18n="members.help"></span>
             </div>
             <ul id="people" class="member-list"></ul>
           </section>
@@ -320,9 +321,9 @@
           <div id="org-hint-bar" class="org-hint-bar">
             <div class="org-hint-left">
               <svg class="icon icon-sm" aria-hidden="true"><use href="#i-shield"></use></svg>
-              <span>配对码登记新被控机，邀请码添加成员，有效期 10 分钟。</span>
+              <span data-i18n="code.help"></span>
             </div>
-            <button type="button" id="org-pair-btn" class="btn btn-secondary btn-sm">签发配对码</button>
+            <button type="button" id="org-pair-btn" class="btn btn-secondary btn-sm" data-i18n="code.issue_pairing"></button>
           </div>
 
           <section id="membership-card" class="surface-card member-scope-card" hidden>
@@ -337,7 +338,7 @@
   <!-- Active Remote Control Session (100% Zero-Chrome Canvas + Free-Drag 36x36 Logo + 188px Compact Parsec Menu + On-Demand Popovers) -->
   <main id="session" data-menu="closed" data-popover="none" data-manual-clip="closed" data-perf="hidden" data-toast="hidden" data-toast-side="right" data-route="connecting" data-fullscreen="false" data-pulse="idle" hidden>
     <section id="stage">
-      <video id="screen" autoplay muted playsinline tabindex="0" aria-label="远程桌面"></video>
+      <video id="screen" autoplay muted playsinline tabindex="0" data-i18n-aria-label="session.screen"></video>
 
       <div id="waiting-wrap" class="waiting-wrap">
         <p id="waiting" role="status"></p>
@@ -346,16 +347,16 @@
       <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
         <div class="drop-pill">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#i-upload"></use></svg>
-          <span>松开以发送至远端收件箱</span>
+          <span data-i18n="session.drop_files"></span>
         </div>
       </div>
     </section>
 
     <!-- Toggleable Parsec-Style 26px Frosted Twilight Slate Performance Bar (OFF by default) -->
-    <div class="perf-bar mono" id="perf-bar" role="status" aria-label="性能指标条">
+    <div class="perf-bar mono" id="perf-bar" role="status" data-i18n-aria-label="session.performance_bar">
       <span class="perf-seg">
         <span id="perf-route-dot" class="status-dot dot-accent" aria-hidden="true"></span>
-        <span id="perf-route" class="perf-val" data-health="neutral">正在连接</span>
+        <span id="perf-route" class="perf-val" data-health="neutral" data-i18n="session.connecting_route"></span>
       </span>
       <span id="perf-codec-sep" class="perf-sep" hidden></span>
       <span id="perf-codec-seg" class="perf-seg" hidden>
@@ -363,12 +364,12 @@
       </span>
       <span class="perf-sep"></span>
       <span class="perf-seg">
-        <span class="perf-label">解码</span>
+        <span class="perf-label" data-i18n="session.decode"></span>
         <span id="perf-decode" class="perf-val" data-health="neutral">—</span>
       </span>
       <span class="perf-sep"></span>
       <span class="perf-seg">
-        <span class="perf-label">网络</span>
+        <span class="perf-label" data-i18n="session.network"></span>
         <span id="perf-rtt" class="perf-val" data-health="neutral">—</span>
       </span>
       <span class="perf-sep"></span>
@@ -386,19 +387,19 @@
     </div>
 
     <!-- Direct Sibling Overlays (Zero-Inline CSSOM translate3d, preserves backdrop-filter) -->
-    <button type="button" class="session-fab" id="session-fab" aria-label="会话菜单" aria-expanded="false" aria-controls="session-menu" title="Raydesk 会话菜单（可自由拖动）">
+    <button type="button" class="session-fab" id="session-fab" data-i18n-aria-label="session.menu" aria-expanded="false" aria-controls="session-menu" data-i18n-title="session.menu_hint">
       <img src="/logo.png" class="fab-logo" width="28" height="28" alt="" draggable="false">
       <span class="fab-status-dot" aria-hidden="true"></span>
     </button>
 
     <!-- 188px Single-Column Compact Parsec Popup Menu -->
-    <div class="session-menu" id="session-menu" role="menu" aria-label="控制会话菜单">
+    <div class="session-menu" id="session-menu" role="menu" data-i18n-aria-label="session.control_menu">
       <div class="menu-host">
         <div class="menu-host-name">
           <span class="status-dot menu-host-dot" aria-hidden="true"></span>
           <span id="device-title"></span>
         </div>
-        <span id="route" class="menu-route-badge mono" data-health="neutral">正在连接</span>
+        <span id="route" class="menu-route-badge mono" data-health="neutral" data-i18n="session.connecting_route"></span>
       </div>
 
       <div class="menu-sep"></div>
@@ -406,15 +407,15 @@
       <div class="menu-toggle-row" id="menu-perf-row">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-activity"></use></svg>
-          <span>性能指标条</span>
+          <span data-i18n="session.performance_bar"></span>
         </span>
-        <button type="button" class="switch" id="perf-switch" role="switch" aria-checked="false" aria-label="性能指标" title="性能指标条 (Ctrl+Shift+M)"></button>
+        <button type="button" class="switch" id="perf-switch" role="switch" aria-checked="false" data-i18n-aria-label="session.performance" data-i18n-title="session.performance_hint"></button>
       </div>
 
       <button type="button" class="menu-item" id="menu-keys" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-keys">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-keyboard"></use></svg>
-          <span>组合键</span>
+          <span data-i18n="session.shortcuts"></span>
         </span>
         <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
       </button>
@@ -422,7 +423,7 @@
       <button type="button" class="menu-item" id="menu-clipboard" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-clipboard">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-clipboard"></use></svg>
-          <span>剪贴板</span>
+          <span data-i18n="session.clipboard"></span>
         </span>
         <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
       </button>
@@ -430,32 +431,32 @@
       <button type="button" class="menu-item" id="menu-files" aria-haspopup="dialog" aria-expanded="false" aria-controls="popover-files">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-folder"></use></svg>
-          <span id="inbox-toggle-label">文件与收件箱</span>
+          <span id="inbox-toggle-label" data-i18n="session.files"></span>
         </span>
         <svg class="icon icon-chevron" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
       </button>
 
-      <button type="button" class="menu-item" id="fullscreen" aria-label="全屏">
+      <button type="button" class="menu-item" id="fullscreen" data-i18n-aria-label="session.full_screen_short">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-maximize"></use></svg>
-          <span id="fullscreen-label">全屏模式</span>
+          <span id="fullscreen-label" data-i18n="session.full_screen"></span>
         </span>
       </button>
 
       <div class="menu-sep"></div>
 
-      <button type="button" class="menu-item menu-item-danger" id="end" aria-label="断开" title="断开会话 (Ctrl+Alt+Esc)">
+      <button type="button" class="menu-item menu-item-danger" id="end" data-i18n-aria-label="session.disconnect" data-i18n-title="session.end_hint">
         <span class="menu-item-left">
           <svg class="icon icon-menu" aria-hidden="true"><use href="#i-power"></use></svg>
-          <span>断开会话</span>
+          <span data-i18n="session.end"></span>
         </span>
       </button>
     </div>
 
     <!-- On-Demand Floating Feature Popover 1: Keys (216px) -->
-    <div class="session-popover popover-keys" id="popover-keys" role="dialog" aria-label="组合键">
+    <div class="session-popover popover-keys" id="popover-keys" role="dialog" data-i18n-aria-label="session.shortcuts">
       <div class="popover-head">
-        <span>组合键</span>
+        <span data-i18n="session.shortcuts"></span>
       </div>
       <div class="menu-grid-2">
         <button type="button" class="menu-chip mono" data-combo="ControlLeft,AltLeft,Delete">Ctrl+Alt+Del</button>
@@ -466,56 +467,56 @@
     </div>
 
     <!-- On-Demand Floating Feature Popover 2: Clipboard (232px) -->
-    <div class="session-popover popover-clipboard" id="popover-clipboard" role="dialog" aria-label="剪贴板">
+    <div class="session-popover popover-clipboard" id="popover-clipboard" role="dialog" data-i18n-aria-label="session.clipboard">
       <div class="popover-head">
-        <span>剪贴板</span>
-        <button type="button" class="menu-micro-link" id="toggle-manual-clip" aria-expanded="false" aria-label="手动输入剪贴板">
-          <span>手动</span>
+        <span data-i18n="session.clipboard"></span>
+        <button type="button" class="menu-micro-link" id="toggle-manual-clip" aria-expanded="false" data-i18n-aria-label="session.manual_clipboard">
+          <span data-i18n="session.manual"></span>
           <svg class="icon icon-xs" aria-hidden="true"><use href="#i-edit"></use></svg>
         </button>
       </div>
       <div class="menu-grid-2">
         <button type="button" id="send-clip" class="menu-chip">
           <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
-          <span>发送剪贴板</span>
+          <span data-i18n="session.send_clipboard"></span>
         </button>
         <button type="button" id="pull-clip" class="menu-chip">
           <svg class="icon icon-xs" aria-hidden="true"><use href="#i-download"></use></svg>
-          <span>取回剪贴板</span>
+          <span data-i18n="session.fetch_clipboard"></span>
         </button>
       </div>
       <div class="menu-manual-clip">
-        <textarea id="clip-text" rows="2" aria-label="手动传递文本" placeholder="粘贴需发送至被控机的纯文本…"></textarea>
-        <button type="button" id="send-text" class="btn btn-primary btn-sm btn-block">发送文本</button>
+        <textarea id="clip-text" rows="2" data-i18n-aria-label="session.text_to_send" data-i18n-placeholder="session.text_hint"></textarea>
+        <button type="button" id="send-text" class="btn btn-primary btn-sm btn-block" data-i18n="session.send_text"></button>
       </div>
     </div>
 
     <!-- On-Demand Floating Feature Popover 3: Files & Inbox (256px) -->
-    <div class="session-popover popover-files" id="popover-files" role="dialog" aria-label="文件与收件箱">
+    <div class="session-popover popover-files" id="popover-files" role="dialog" data-i18n-aria-label="session.files">
       <div class="popover-head">
-        <span>文件与收件箱</span>
+        <span data-i18n="session.files"></span>
         <label class="popover-upload-btn file-pick">
           <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
-          <span>发送文件</span>
+          <span data-i18n="session.send_files"></span>
           <input type="file" multiple id="upload" class="sr-only">
         </label>
       </div>
       <div class="inbox-well">
         <div class="inbox-rows-scroll">
           <ul id="inbox" class="inbox-list"></ul>
-          <p id="inbox-empty" class="inbox-empty">收件箱为空</p>
+          <p id="inbox-empty" class="inbox-empty" data-i18n="session.inbox_empty"></p>
         </div>
         <div class="inbox-foot">
-          <button type="button" id="reload-files" class="inbox-foot-btn" aria-label="刷新">
+          <button type="button" id="reload-files" class="inbox-foot-btn" data-i18n-aria-label="session.refresh">
             <svg class="icon icon-xs" aria-hidden="true"><use href="#i-refresh"></use></svg>
-            <span>刷新</span>
+            <span data-i18n="session.refresh"></span>
           </button>
         </div>
       </div>
     </div>
 
     <!-- Lightweight Auto-Dismissing Corner Transfer Progress Micro-Toast -->
-    <div id="transfer-toast" class="transfer-toast" role="status" aria-label="文件传输进度">
+    <div id="transfer-toast" class="transfer-toast" role="status" data-i18n-aria-label="transfer.progress">
       <div class="toast-row">
         <div class="toast-file">
           <svg class="icon icon-xs" aria-hidden="true"><use href="#i-upload"></use></svg>
@@ -528,16 +529,16 @@
   </main>
 
   <!-- Spotlight Ctrl+K Command Palette (460px Twilight Slate Glass) -->
-  <dialog id="palette" class="palette-dialog" aria-label="快速命令面板">
+  <dialog id="palette" class="palette-dialog" data-i18n-aria-label="palette.title">
     <div class="palette">
       <div class="palette-head">
         <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search"></use></svg>
-        <input id="palette-input" class="palette-input" type="text" placeholder="搜索被控机或执行命令…" aria-label="搜索被控机或命令" autocomplete="off">
+        <input id="palette-input" class="palette-input" type="text" data-i18n-placeholder="palette.search_run" data-i18n-aria-label="palette.search_label" autocomplete="off">
         <span class="kbd mono">ESC</span>
       </div>
-      <div id="palette-list" class="palette-body" role="listbox" aria-label="搜索结果"></div>
+      <div id="palette-list" class="palette-body" role="listbox" data-i18n-aria-label="palette.results"></div>
       <div class="palette-foot">
-        <span>↑ ↓ 选择 · ↵ 执行</span>
+        <span data-i18n="palette.keys"></span>
         <span class="mono">Ctrl + K</span>
       </div>
     </div>
@@ -550,9 +551,9 @@
         <div class="sheet-title-group">
           <h2 id="code-title" class="sheet-title"></h2>
           <span id="code-org" class="role-pill role-owner"></span>
-          <span class="badge-warn mono">10m 有效</span>
+          <span class="badge-warn mono" data-i18n="code.valid"></span>
         </div>
-        <button type="button" class="icon-btn dismiss" aria-label="关闭">
+        <button type="button" class="icon-btn dismiss" data-i18n-aria-label="dialog.close">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#i-close"></use></svg>
         </button>
       </div>
@@ -563,7 +564,7 @@
       </div>
       <button type="button" id="copy-code" class="btn btn-primary btn-lg btn-block">
         <svg class="icon icon-sm" aria-hidden="true"><use href="#i-copy"></use></svg>
-        <span id="copy-code-label">复制配对码</span>
+        <span id="copy-code-label" data-i18n="code.copy_pairing"></span>
       </button>
     </div>
   </dialog>
@@ -573,7 +574,7 @@
     <form id="edit-form" class="sheet">
       <div class="sheet-head">
         <h2 id="edit-title" class="sheet-title"></h2>
-        <button type="button" class="icon-btn dismiss" aria-label="关闭">
+        <button type="button" class="icon-btn dismiss" data-i18n-aria-label="dialog.close">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#i-close"></use></svg>
         </button>
       </div>
@@ -587,15 +588,15 @@
       <fieldset id="password-fields" class="password-fieldset" disabled hidden>
         <input id="edit-user" autocomplete="username" hidden>
         <div class="field">
-          <label for="current-password" class="field-label">当前密码</label>
+          <label for="current-password" class="field-label" data-i18n="account.current_password"></label>
           <input id="current-password" class="input" type="password" required maxlength="256" autocomplete="current-password">
         </div>
         <div class="field">
-          <label for="new-password" class="field-label">新密码</label>
+          <label for="new-password" class="field-label" data-i18n="account.new_password"></label>
           <input id="new-password" class="input" type="password" required minlength="12" maxlength="256" autocomplete="new-password">
         </div>
         <div class="field">
-          <label for="confirm-password" class="field-label">确认新密码</label>
+          <label for="confirm-password" class="field-label" data-i18n="account.confirm_password"></label>
           <input id="confirm-password" class="input" type="password" required maxlength="256" autocomplete="new-password">
         </div>
       </fieldset>
@@ -603,7 +604,7 @@
       <p id="edit-error" class="form-alert" role="alert"></p>
 
       <div class="sheet-actions">
-        <button type="button" id="edit-cancel" class="btn btn-secondary">取消</button>
+        <button type="button" id="edit-cancel" class="btn btn-secondary" data-i18n="dialog.cancel"></button>
         <button type="submit" id="edit-go" class="btn btn-primary"></button>
       </div>
     </form>

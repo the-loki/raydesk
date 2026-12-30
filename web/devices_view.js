@@ -1,4 +1,5 @@
 import {$, element, icon} from './dom.js'
+import {t} from './i18n.js'
 import {buildStageArt} from './stage_art.js'
 
 function syncToolbarControls(snap) {
@@ -85,25 +86,29 @@ export function mountDevices({workbench, startSession, edit}) {
         const actions = element('div', '', 'card-actions')
         if (owner) {
             actions.append(
-                microAction('edit', '重命名 ' + device.name, '重命名', () =>
-                    edit({
-                        title: '重命名设备',
-                        label: '设备名称',
-                        value: device.name,
-                        submit: '保存',
-                        apply: name => workbench.renameDevice(device.id, name),
-                    })
+                microAction(
+                    'edit',
+                    t('devices.rename_named', {name: device.name}),
+                    t('devices.rename'),
+                    () =>
+                        edit({
+                            title: t('devices.rename_device'),
+                            label: t('devices.name'),
+                            value: device.name,
+                            submit: t('dialog.save'),
+                            apply: name => workbench.renameDevice(device.id, name),
+                        })
                 ),
                 microAction(
                     'trash',
-                    '忘记 ' + device.name,
-                    '忘记被控机',
+                    t('devices.forget_named', {name: device.name}),
+                    t('devices.forget_title'),
                     () =>
                         edit({
-                            title: '忘记设备',
-                            submit: '忘记设备',
+                            title: t('devices.forget_device'),
+                            submit: t('devices.forget_device'),
                             danger: true,
-                            note: `确定从当前组织移除被控机「${device.name}」？后续需重新签发配对码登记。`,
+                            note: t('devices.forget_note', {name: device.name}),
                             apply: () => workbench.forgetDevice(device.id),
                         }),
                     true
@@ -113,7 +118,7 @@ export function mountDevices({workbench, startSession, edit}) {
 
         let cta
         if (connectable) {
-            cta = element('button', '连接', 'btn btn-primary connect-cta')
+            cta = element('button', t('devices.connect'), 'btn btn-primary connect-cta')
             cta.type = 'button'
             cta.onclick = event => {
                 event.stopPropagation()
@@ -141,7 +146,7 @@ export function mountDevices({workbench, startSession, edit}) {
         $('stat-offline').textContent = String(snap.stats.offline)
 
         $('empty').hidden = !snap.showEmptyFleet
-        $('empty-title').textContent = '暂无已登记被控机'
+        $('empty-title').textContent = t('devices.empty')
 
         syncToolbarControls(snap)
         $('filter-empty').hidden = !snap.showFilterEmpty

@@ -285,7 +285,7 @@ impl Render for Field {
         let entity = cx.entity();
         let active = self.active(window);
         let is_empty = self.value.is_empty();
-        let placeholder = self.placeholder;
+        let placeholder = t!(self.placeholder);
         let mono = self.monospace;
         let font_size = if self.compact { px(11.5) } else { px(12.5) };
         let content: SharedString = if is_empty {
@@ -363,7 +363,7 @@ impl Render for Field {
         let box_el = div()
             .id(self.label)
             .role(Role::TextInput)
-            .aria_label(self.label)
+            .aria_label(t!(self.label))
             .track_focus(&self.focus)
             .flex()
             .items_center()
@@ -424,7 +424,7 @@ impl Render for Field {
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(pal.text_secondary))
-                        .child(self.label),
+                        .child(t!(self.label)),
                 )
                 .child(box_el)
         }

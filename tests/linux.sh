@@ -31,6 +31,8 @@ export XDG_RUNTIME_DIR=$(mktemp -d)
 xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python -u tests/gpui_ux.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/sharing.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/management.py
+VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/tray.py
+VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/languages.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/native.py --fullscreen
 CYCLES=3 MAX_CONNECT_MS=1500 MAX_SERVER_DELTA_MIB=8 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/reconnect.py --native --relay
 for mode in --direct --relay; do

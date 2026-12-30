@@ -1,4 +1,5 @@
 import {$, element, icon} from './dom.js'
+import {t} from './i18n.js'
 
 export function setOrgPopoverOpen(open) {
     $('org-picker').dataset.open = String(open)
@@ -37,10 +38,13 @@ export function mountOrgs({workbench, switchOrg, edit}) {
                 btn.type = 'button'
                 btn.setAttribute('role', 'menuitemradio')
                 btn.setAttribute('aria-checked', String(org.active))
-                btn.setAttribute('aria-label', '切换组织 ' + org.name)
+                btn.setAttribute('aria-label', t('palette.switch_org', {name: org.name}))
 
                 const main = element('span', '', 'org-option-main')
-                main.append(icon(org.active ? 'check' : 'building', 'icon-xs'), element('span', org.name))
+                main.append(
+                    icon(org.active ? 'check' : 'building', 'icon-xs'),
+                    element('span', org.name)
+                )
                 const meta = element(
                     'span',
                     `${org.idleCount}/${org.totalCount} · ${org.roleLabel}`,
@@ -68,16 +72,16 @@ export function mountOrgs({workbench, switchOrg, edit}) {
         $('membership-card').hidden = owner
 
         if (org.summary.memberCount !== null) {
-            setMetricValue($('org-metric-members'), org.summary.memberCount, '人')
+            setMetricValue($('org-metric-members'), org.summary.memberCount, t('members.unit'))
         } else {
-            $('org-metric-members').textContent = '已加入'
+            $('org-metric-members').textContent = t('members.joined')
         }
-        setMetricValue($('org-metric-devices'), org.summary.deviceCount, '台')
-        setMetricValue($('org-metric-online'), org.summary.onlineCount, '台')
+        setMetricValue($('org-metric-devices'), org.summary.deviceCount, t('devices.unit'))
+        setMetricValue($('org-metric-online'), org.summary.onlineCount, t('devices.unit'))
         $('org-metric-online').classList.toggle('metric-value-online', org.summary.onlineCount > 0)
 
         if (owner) {
-            $('member-title').textContent = '成员与权限'
+            $('member-title').textContent = t('members.title')
             $('membership').textContent = ''
             $('people').replaceChildren(
                 ...org.members.map(person => {
@@ -92,7 +96,7 @@ export function mountOrgs({workbench, switchOrg, edit}) {
                     const nameWrap = element('div')
                     nameWrap.append(element('span', person.name, 'member-name'))
                     if (person.id === snap.account.id) {
-                        nameWrap.append(element('span', '当前账号', 'member-self'))
+                        nameWrap.append(element('span', t('members.you'), 'member-self'))
                     }
                     info.append(av, nameWrap)
 
@@ -100,20 +104,26 @@ export function mountOrgs({workbench, switchOrg, edit}) {
                     right.append(
                         element(
                             'span',
-                            person.role === 'owner' ? '所有者' : '成员',
+                            person.role === 'owner' ? t('members.owner') : t('members.member'),
                             'role-pill ' + (person.role === 'owner' ? 'role-owner' : 'role-member')
                         )
                     )
                     if (person.role === 'member') {
-                        const rm = element('button', '移除', 'member-remove')
+                        const rm = element('button', t('members.remove'), 'member-remove')
                         rm.type = 'button'
-                        rm.setAttribute('aria-label', '移除 ' + person.name)
+                        rm.setAttribute(
+                            'aria-label',
+                            t('members.remove_named', {name: person.name})
+                        )
                         rm.onclick = () =>
                             edit({
-                                title: '移除成员',
-                                submit: '移除成员',
+                                title: t('members.remove_title'),
+                                submit: t('members.remove_title'),
                                 danger: true,
-                                note: `确定将成员「${person.name}」移出「${org.name}」？其当前控制会话也将立即终止。`,
+                                note: t('members.remove_note', {
+                                    member: person.name,
+                                    organization: org.name,
+                                }),
                                 apply: () => workbench.removeMember(org.id, person.id),
                             })
                         right.append(rm)
@@ -124,7 +134,7 @@ export function mountOrgs({workbench, switchOrg, edit}) {
             )
         } else {
             $('people').replaceChildren()
-            $('membership').textContent = `当前为「${org.name}」普通成员，可向本组织在线被控机发起控制会话与收件箱传输。`
+            $('membership').textContent = t('org.member_note', {name: org.name})
         }
     }
 

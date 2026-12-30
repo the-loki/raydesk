@@ -1,4 +1,5 @@
 import {$, icon} from './dom.js'
+import {t} from './i18n.js'
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
 
 export function transfers(dc, on, notice, input, session, hooks = {}) {
@@ -89,11 +90,11 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         },
         onProgress: renderProgress,
         onNotice: notice,
-        onError: err => console.error('文件交换异常', err.message),
+        onError: err => console.error(t('error.transfer.exchange'), err.message),
         onInbox(files) {
             $('inbox-toggle-label').textContent = files.length
-                ? `文件与收件箱 (${files.length})`
-                : '文件与收件箱'
+                ? t('session.files_count', {count: files.length})
+                : t('session.files')
             $('inbox').replaceChildren(
                 ...files.map(file => {
                     const row = document.createElement('li')
@@ -109,8 +110,8 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
                     const button = document.createElement('button')
                     button.type = 'button'
                     button.className = 'inbox-dl-btn'
-                    button.setAttribute('aria-label', '下载 ' + file.name)
-                    button.title = '下载 ' + file.name
+                    button.setAttribute('aria-label', t('session.download', {name: file.name}))
+                    button.title = t('session.download', {name: file.name})
                     button.append(icon('download', 'icon-xs'))
                     button.onclick = () => protocol.download(file)
                     row.append(name, size, button)
@@ -122,14 +123,14 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         },
         async openWriter(file) {
             if (!window.showSaveFilePicker) {
-                throw new Error('大文件请使用桌面端，或支持直接保存的浏览器')
+                throw new Error(t('error.transfer.browser_save'))
             }
             const handle = await window.showSaveFilePicker({suggestedName: file.name})
             return handle.createWritable()
         },
         saveBlob,
         async readClipboard() {
-            if (!navigator.clipboard) throw new Error('需要 HTTPS，或点击「手动」输入文本')
+            if (!navigator.clipboard) throw new Error(t('error.clipboard.https_manual'))
             const items = navigator.clipboard.read ? await navigator.clipboard.read() : []
             for (const type of ['image/png', 'text/plain']) {
                 const item = items.find(value => value.types.includes(type))
@@ -141,7 +142,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
                 }
             }
             const text = await navigator.clipboard.readText()
-            if (!text) throw new Error('请在远程画面中按 Ctrl+V 粘贴文件')
+            if (!text) throw new Error(t('error.clipboard.paste_files'))
             return {blob: new Blob([text]), kind: 'text'}
         },
         async writeClipboard({blob, text}) {
