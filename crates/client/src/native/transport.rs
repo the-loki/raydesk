@@ -671,9 +671,9 @@ mod tests {
     #[tokio::test]
     async fn a_late_tcp_connection_does_not_replace_a_working_udp_relay() {
         let ms = Duration::from_millis;
-        let relay = SlowRelay::start(ms(450), ms(300)).await;
+        let relay = SlowRelay::start(ms(650), ms(600)).await;
         let (mut viewer, _host) = relay.viewer(Duration::ZERO).await;
-        run_for(&mut viewer, ms(1_000)).await;
+        run_for(&mut viewer, ms(1_300)).await;
         assert_eq!(relay.tcp_connections.load(Ordering::Relaxed), 1);
         let before = relay.udp_frames.load(Ordering::Relaxed);
         assert!(before > 0);

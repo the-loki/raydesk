@@ -14,11 +14,11 @@ use tokio::{
 use tokio_util::task::AbortOnDropHandle;
 
 pub(crate) const RELAY_MAGIC: u8 = 0xD2;
-pub(crate) const RELAY_OP_REGISTER: u8 = 0x01;
-pub(crate) const RELAY_OP_REG_ACK: u8 = 0x02;
-pub(crate) const RELAY_OP_FORWARD: u8 = 0x03;
-pub(crate) const RELAY_OP_KEEPALIVE: u8 = 0x04;
-pub(crate) const MAX_RELAY_BODY: usize = 1320;
+const RELAY_OP_REGISTER: u8 = 0x01;
+const RELAY_OP_REG_ACK: u8 = 0x02;
+const RELAY_OP_FORWARD: u8 = 0x03;
+const RELAY_OP_KEEPALIVE: u8 = 0x04;
+const MAX_RELAY_BODY: usize = 1320;
 
 const STUN_BINDING_REQUEST: u16 = 0x0001;
 const STUN_BINDING_SUCCESS: u16 = 0x0101;
@@ -71,12 +71,9 @@ pub(crate) enum RelayFrame<'a> {
         sender_role: Role,
         datagram: &'a [u8],
     },
-    Keepalive {
-        session_id: [u8; 16],
-        role: Role,
-    },
 }
 
+/// Decode what the relay sends. Echoed keepalives need no reaction.
 pub(crate) fn decode_relay_frame(raw: &[u8]) -> Option<RelayFrame<'_>> {
     if raw.len() < 4 || raw[0] != RELAY_MAGIC {
         return None;
@@ -96,10 +93,6 @@ pub(crate) fn decode_relay_frame(raw: &[u8]) -> Option<RelayFrame<'_>> {
             session_id: body[..16].try_into().ok()?,
             sender_role: Role::from_byte(body[16])?,
             datagram: &body[17..],
-        }),
-        RELAY_OP_KEEPALIVE if body.len() == 17 => Some(RelayFrame::Keepalive {
-            session_id: body[..16].try_into().ok()?,
-            role: Role::from_byte(body[16])?,
         }),
         _ => None,
     }
@@ -302,13 +295,10 @@ mod tests {
         );
 
         let ka = encode_relay_keepalive(&sid, Role::Viewer);
-        assert_eq!(
-            decode_relay_frame(&ka),
-            Some(RelayFrame::Keepalive {
-                session_id: sid,
-                role: Role::Viewer,
-            })
-        );
+        assert_eq!(&ka[..4], &[RELAY_MAGIC, RELAY_OP_KEEPALIVE, 0, 17]);
+        assert_eq!(&ka[4..20], &sid);
+        assert_eq!(ka[20], 1);
+        assert_eq!(decode_relay_frame(&ka), None);
 
         let mut ack = BytesMut::new();
         ack.put_u8(RELAY_MAGIC);
