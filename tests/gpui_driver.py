@@ -515,6 +515,24 @@ class GpuiDriver:
     def connect_first_keyboard(self):
         self.xdo("key", "Return")
 
+    def wait_connect_ready(self, row=0, timeout=15):
+        from Xlib import X, display as xdisplay
+
+        target_display = self.display or os.environ.get("DISPLAY")
+        x, y = device_action_point("connect", row=row, width=self.size[0])
+        if self.origin is not None:
+            x += self.origin[0]
+            y += self.origin[1]
+        d = xdisplay.Display(target_display)
+        try:
+            def ready():
+                bgrx = d.screen().root.get_image(x, y, 1, 1, X.ZPixmap, 0xFFFFFFFF).data
+                return is_primary_accent((bgrx[2], bgrx[1], bgrx[0]))
+
+            _poll_until(ready, timeout)
+        finally:
+            d.close()
+
     def switch_rail_tab(self, tab, pause=0.35):
         x, y = rail_tab_point(tab, height=self.size[1])
         self.click_point(x, y, pause=pause)

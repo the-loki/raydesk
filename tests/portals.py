@@ -8,7 +8,13 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import exchange_clipboard, exchange_files, pixel
+from browser import (
+    close_session_menu,
+    exchange_clipboard,
+    exchange_files,
+    open_session_menu,
+    pixel,
+)
 from harness import ART, DEFAULT_PASSWORD, host, process, register_host_code, server, wait_for
 from portal_dialog import choose, desktop, xdo
 
@@ -56,6 +62,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 exchange_files(page, work)
                 sp.run(["wl-copy", "-t", "text/plain;charset=utf-8"], input=b"file:///tmp/plain-text-only",
                        check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+                open_session_menu(page)
                 disconnect.click()
                 time.sleep(.7)
                 connect.click(timeout=12000)
@@ -63,12 +70,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 video.click()
                 pixel(page, 1)
                 print(desktop, "session restored with no second prompt.")
-                page.get_by_role("button", name="剪贴板", exact=True).click()
-                page.get_by_role("button", name="取回到本机", exact=True).click()
+                open_session_menu(page)
+                page.get_by_role("button", name="取回剪贴板", exact=True).click()
                 expect(page.locator("#file-status")).to_have_text("已复制到本机")
                 assert page.evaluate("navigator.clipboard.readText()") == "file:///tmp/plain-text-only"
-                page.get_by_role("button", name="关闭工具面板").click()
+                close_session_menu(page)
                 exchange_clipboard(page, work, wayland=True)
+                open_session_menu(page)
                 disconnect.click()
             finally:
                 print(log.read_text())

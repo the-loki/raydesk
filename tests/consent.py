@@ -7,7 +7,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, pixel
+from browser import enroll, open_session_menu, pixel
 from harness import pair_host, process, server, wait_for
 
 
@@ -42,8 +42,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             pixel(page,2)
             page.locator("video").click()
             pixel(page,1)
+            open_session_menu(page)
             page.get_by_role("button",name="断开",exact=True).click()
             request(3)
+            open_session_menu(page)
             page.get_by_role("button",name="断开",exact=True).click()
             wait_for(lambda:log.read_text().count("已上线") >= 4)
             answer(b"yes\n")

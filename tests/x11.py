@@ -7,7 +7,7 @@ import time
 from PIL import ImageGrab
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll
+from browser import close_session_menu, enroll, open_session_menu
 from gpui_driver import is_dominant_channel, launch_gpui, xdo
 from harness import (
     ART,
@@ -90,15 +90,16 @@ def control(page, wid, note):
         assert page.evaluate("navigator.clipboard.readText()") == "local only"
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
-    page.get_by_role("button",name="剪贴板",exact=True).click()
-    page.get_by_role("button",name="取回到本机",exact=True).click()
+    open_session_menu(page)
+    page.get_by_role("button",name="取回剪贴板",exact=True).click()
     expect(page.locator("#file-status")).to_have_text("已复制到本机")
     assert page.evaluate("navigator.clipboard.readText()")==text
-    page.get_by_role("button",name="关闭工具面板").click()
+    close_session_menu(page)
     page.screenshot(path=ART/f"{desktop}-editor.png")
     if "--handoff" in sys.argv:
         from handoff import upload
         upload(page,work,note,wid,desktop)
+    open_session_menu(page)
     page.get_by_role("button",name="断开",exact=True).click()
     print(desktop,wm,editor[0],"click, typing, Unicode paste, save, copy and disconnect passed.")
 

@@ -5,10 +5,11 @@ import time
 
 from playwright.sync_api import expect
 
+from browser import open_session_inbox
 from gpui_driver import launch_gpui, window_size_for_canvas, xdo
 from harness import ART, wait_for, x11_display
 
-HANDOFF_CANVAS_SIZE = (1572, 900)
+HANDOFF_CANVAS_SIZE = (1280, 900)
 REMOTE_DESKTOP_SIZE = (1280, 900)
 
 name = "工作站操作说明.txt"
@@ -20,19 +21,21 @@ notes = """Raydesk  /  Studio Linux
      使用组织账号登录，选择已配对的 Studio Linux。
 
 02   文件
-     右侧收件箱中的操作说明由浏览器发送。
+     会话菜单收件箱中的操作说明由浏览器发送。
      切换到桌面应用后，下载同一份文件。
 
 03   窗口
      Ctrl + S           保存当前文档
-     Ctrl + Shift + F12  断开远程连接
+     Ctrl + Shift + M   切换性能指标条
+     Ctrl + Shift + F12 断开远程连接
 
 工作记录
   • Chromium  已发送操作说明并保存文档"""
 
 
 def upload(page, work, note, editor, desktop):
-    xdo("windowsize", editor, 824, 592, "windowmove", editor, 158, 102)
+    page.set_viewport_size(dict(width=HANDOFF_CANVAS_SIZE[0], height=HANDOFF_CANVAS_SIZE[1]))
+    xdo("windowsize", editor, 864, 640, "windowmove", editor, 304, 76)
     page.wait_for_timeout(400)
     page.locator("video").click()
     page.keyboard.press("Control+a")
@@ -48,16 +51,22 @@ def upload(page, work, note, editor, desktop):
     page.wait_for_timeout(500)
     page.keyboard.press("Control+s")
     wait_for(lambda: note.read_text().rstrip("\n") == notes)
-    page.get_by_role("button", name="文件", exact=True).click()
+    page.keyboard.press("Control+Shift+M")
+    expect(page.locator("#perf-bar")).to_be_visible()
+    expect(page.locator("#perf-res")).to_have_text("1280×900", timeout=5000)
+    open_session_inbox(page)
     page.get_by_label("发送文件", exact=True).set_input_files(
         {"name": name, "mimeType": "text/plain", "buffer": notes.encode()}
     )
     target = work / "inbox" / name
     expect(page.get_by_role("button", name="下载 " + name)).to_be_enabled()
     assert target.read_bytes() == notes.encode()
-    page.set_viewport_size(dict(width=1640, height=960))
-    page.mouse.move(140, 30)
-    page.wait_for_timeout(1000)
+    page.wait_for_function(
+        "() => document.getElementById('perf-bitrate').textContent !== '—'",
+        timeout=5000,
+    )
+    page.mouse.move(1220, 820)
+    page.wait_for_timeout(1200)
     page.screenshot(path=ART / f"{desktop}-handoff-browser.png")
 
 
@@ -83,12 +92,13 @@ def resume(url, work, note, desktop):
                     lambda: "X11 direct decode 1280x900" in (profile / "viewer.log").read_text(),
                     15,
                 )
-                drv.toggle_session_files(pause=1.0)
+                drv.open_session_inbox(pause=1.0)
                 drv.download_inbox_row(0)
                 received = profile / "Raydesk" / name
                 wait_for(received.exists)
                 assert received.read_bytes() == notes.encode()
-                drv.click_canvas(0.35, 0.43, source_size=REMOTE_DESKTOP_SIZE)
+                drv.close_session_menu(pause=0.25)
+                drv.click_canvas(0.60, 0.45, source_size=REMOTE_DESKTOP_SIZE)
                 drv.xdo("key", "ctrl+End", "Return")
                 edit = "  • GPUI      已下载文件并完成核对"
                 sp.run(
@@ -102,8 +112,10 @@ def resume(url, work, note, desktop):
                 time.sleep(0.6)
                 drv.xdo("key", "ctrl+s")
                 wait_for(lambda: note.read_text().rstrip("\n") == notes + "\n" + edit)
-                drv.move_point(*drv.canvas_point(0.8, 0.82, source_size=REMOTE_DESKTOP_SIZE))
-                time.sleep(4.4)
+                drv.toggle_perf_bar(pause=0.4)
+                drv.open_session_inbox(pause=0.8)
+                drv.move_point(*drv.canvas_point(0.95, 0.90, source_size=REMOTE_DESKTOP_SIZE))
+                time.sleep(2.5)
                 drv.capture(ART / f"{desktop}-handoff-native.png")
                 drv.disconnect_shortcut(desktop="GNOME")
                 print(

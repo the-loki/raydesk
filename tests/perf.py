@@ -12,6 +12,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser import close_session_menu, open_session_inbox
 from gpui_driver import (
     GpuiDriver,
     SESSION_BAR_HEIGHT,
@@ -88,7 +89,7 @@ class BackgroundFile:
         self.started=None
 
     def web(self,page):
-        page.get_by_role("button",name="文件",exact=True).click()
+        open_session_inbox(page)
         page.locator("#reload-files").wait_for()
         if self.download:
             button=page.get_by_role("button",name="下载 payload.dat")
@@ -98,15 +99,15 @@ class BackgroundFile:
         else:
             self.started=time.time()
             page.locator("#upload").set_input_files(self.source)
-        page.get_by_role("button",name="关闭工具面板").click()
+        close_session_menu(page)
         page.locator("video").focus()
 
     def desktop(self, drv, env):
         if self.download:
-            drv.toggle_session_files(pause=0.5)
+            drv.open_session_inbox(pause=0.5)
             self.started = time.time()
             drv.download_inbox_row(0)
-            drv.toggle_session_files(pause=0)
+            drv.close_session_menu(pause=0)
         else:
             sp.run(
                 ["xclip", "-selection", "clipboard", "-in", "-target", "text/uri-list"],

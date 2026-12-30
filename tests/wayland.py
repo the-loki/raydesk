@@ -5,7 +5,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import enroll, exchange_clipboard, pixel
+from browser import enroll, exchange_clipboard, open_session_menu, pixel
 from harness import ART, host, network, process, server, wait_for
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 wait_for(lambda:"key A" in events.read_text(),3)
                 print("Wayland video, pointer and keyboard including shift passed.",width,height)
                 exchange_clipboard(page,work,wayland=True)
+                open_session_menu(page)
                 page.get_by_role("button",name="断开",exact=True).click()
         finally:
             print(events.read_text())
