@@ -51,7 +51,8 @@ pub(crate) fn is_annex_b_idr(data: &[u8]) -> bool {
 pub(crate) struct VideoSender {
     next_frame_id: u32,
     next_seq: u16,
-    history: Vec<Option<VideoFrag>>,
+    /// Consecutive fragments: the newest frame and up to `HISTORY_WINDOW` before it.
+    history: VecDeque<VideoFrag>,
 }
 
 impl Default for VideoSender {
@@ -65,7 +66,7 @@ impl VideoSender {
         Self {
             next_frame_id: 1,
             next_seq: start_seq,
-            history: vec![None; HISTORY_WINDOW],
+            history: VecDeque::new(),
         }
     }
 
@@ -104,9 +105,11 @@ impl VideoSender {
                 capture_ts_us,
                 payload: data.slice(start..end),
             };
-            self.history[usize::from(seq) % HISTORY_WINDOW] = Some(frag.clone());
             frags.push(frag);
         }
+        let stale = self.history.len().saturating_sub(HISTORY_WINDOW);
+        self.history.drain(..stale);
+        self.history.extend(frags.iter().cloned());
 
         let mut fecs = Vec::new();
         if fec_enabled {
@@ -142,15 +145,16 @@ impl VideoSender {
     }
 
     pub fn retransmit(&self, seqs: &[u16]) -> Vec<VideoFrag> {
-        let mut out = Vec::new();
-        for &seq in seqs {
-            if let Some(frag) = &self.history[usize::from(seq) % HISTORY_WINDOW]
-                && frag.seq == seq
-            {
-                out.push(frag.clone());
-            }
-        }
-        out
+        let Some(oldest) = self.history.front() else {
+            return Vec::new();
+        };
+        seqs.iter()
+            .filter_map(|seq| {
+                self.history
+                    .get(usize::from(seq.wrapping_sub(oldest.seq)))
+                    .cloned()
+            })
+            .collect()
     }
 }
 
@@ -703,5 +707,40 @@ mod tests {
 
         let stats = asm.take_ack_stats(at(250)).unwrap();
         assert_eq!(stats.total_lost, 1);
+    }
+
+    #[test]
+    fn a_frame_larger_than_the_history_window_recovers_a_fragment_lost_anywhere() {
+        let now = Instant::now();
+        let mut sender = VideoSender::new(65_000);
+        let mut asm = NativeVideoAssembler::default();
+        let previous = idr_frame(MAX_VIDEO_PAYLOAD * 3);
+        let (mut frags, _) = sender.packetize(previous.clone(), 1000, false);
+        let large = idr_frame(2 << 20);
+        frags.extend(sender.packetize(large.clone(), 2000, false).0);
+        assert!(frags.len() > 1800);
+
+        let mut frames = Vec::new();
+        for (i, frag) in frags.iter().enumerate() {
+            if [1, 4, 700, 1700].contains(&i) {
+                continue;
+            }
+            let step = asm.push_frag(frag.clone(), now);
+            frames.extend(step.frames);
+            for repair in sender.retransmit(&step.nack) {
+                frames.extend(asm.push_frag(repair, now).frames);
+            }
+        }
+        assert!(frames == [previous.to_vec(), large.to_vec()]);
+
+        // Later small frames release the large one.
+        for _ in 0..600 {
+            sender.packetize(p_frame(50), 3000, false);
+        }
+        assert!(
+            sender
+                .retransmit(&[frags[4].seq, frags[700].seq])
+                .is_empty()
+        );
     }
 }
