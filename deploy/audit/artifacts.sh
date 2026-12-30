@@ -2,9 +2,9 @@
 # Check released packages before anyone installs them. Any finding fails the check.
 # usage: deploy/audit/artifacts.sh <directory with .deb, .pkg.tar.zst, .zip and .tar.gz packages>
 set -euo pipefail
-debian12=public.ecr.aws/docker/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
-debian13=public.ecr.aws/docker/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
-arch=public.ecr.aws/docker/library/archlinux:base@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
+debian12=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+debian13=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+arch=archlinux:base@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
 observe_seconds=20
 
 # Unpack every package without running it, then look at its files and scan them.
@@ -123,8 +123,10 @@ build() {
     }
 }
 scanner() {
+    local base
+    base=$(./pull.sh "$debian13")
     mkdir "$work/empty"
-    printf 'FROM %s\nRUN %s\n' "$debian13" 'apt-get -o Acquire::Retries=5 -qq update && apt-get -o Acquire::Retries=5 -qq install -y \
+    printf 'FROM %s\nRUN %s\n' "$base" 'apt-get -o Acquire::Retries=5 -qq update && apt-get -o Acquire::Retries=5 -qq install -y \
         --no-install-recommends binutils ca-certificates clamav clamav-freshclam python3 zstd' >"$work/scanner.Dockerfile"
     build scanner "$work/empty"
 }
@@ -139,6 +141,7 @@ runtime_checks() {
     mkdir -p "$context" "$work/traces/$system"
     chmod 777 "$work/traces/$system"
     cp "${@:4}" "$context/"
+    base=$(./pull.sh "$base")
     printf 'FROM %s\nCOPY . /packages/\nRUN %s\n' "$base" "$install" >"$work/$system.Dockerfile"
     build "$system" "$context"
     docker run --rm --init --cpu-shares=512 --shm-size=1g --network none --cap-add NET_ADMIN -e INSIDE_AUDIT=prepare_network \

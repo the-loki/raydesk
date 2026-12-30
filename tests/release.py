@@ -1,6 +1,7 @@
 """Check the files offered on a release page, using stand-ins for the packages."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -56,4 +57,20 @@ for names in (packages[1:], [*packages, "machine.json"]):
     with tempfile.TemporaryDirectory() as tmp:
         run, release = collect(Path(tmp), names)
         assert run.returncode != 0 and not release.exists(), names
-print("Release files, checksums, component list and notes passed.")
+
+# Public registries refuse busy shared addresses at times. The digest makes the other one equal.
+image = "debian:trixie-slim@sha256:" + "0"*64
+with tempfile.TemporaryDirectory() as tmp:
+    for name, script in {
+        "docker": 'echo; [ "$1" = pull ] || exit 1; case $3 in "$WORKING"/*) echo "$3" ;; *) exit 1 ;; esac',
+        "sleep": "exit 0",
+    }.items():
+        tool = Path(tmp)/name
+        tool.write_text(f"#!/bin/sh\n{script}\n")
+        tool.chmod(0o755)
+    for working in ("docker.io", "public.ecr.aws", "nowhere"):
+        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "WORKING": working}
+        run = sp.run(["deploy/audit/pull.sh", image], env=env, capture_output=True, text=True)
+        found = "" if working == "nowhere" else f"{working}/{'docker/' * (working != 'docker.io')}library/{image}\n"
+        assert (run.returncode == 0, run.stdout) == (bool(found), found), run
+print("Release files, checksums, component list, notes and image sources passed.")

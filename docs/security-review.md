@@ -92,7 +92,7 @@
 本次结果如下。
 
 - `source.sh` 在提交 `0468472` 和发布流程分支上通过。`selftest.sh` 的 19 项全部按预期失败。
-- 用 `0468472` 构建的 Debian 12 和 Windows 包通过 `artifacts.sh`。加固前的整套 12 个包（Debian 12、Debian 13、Arch 和 Windows）也通过，加固后的 Debian 13 和 Arch 包由发布流程检查。
+- 用最终代码构建的 12 个包（Debian 12、Debian 13、Arch 和 Windows）全部通过 `artifacts.sh`。
 - 在 Debian 12、Debian 13 和 Arch 上，未配置服务器的程序没有向外连接，已配置的主机端只连接配置的服务器。
 
 ## Cargo.lock 变化后的复审

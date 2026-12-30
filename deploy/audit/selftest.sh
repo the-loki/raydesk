@@ -79,7 +79,7 @@ test_artifacts() {
     # A package that does everything a released one must not do.
     local base host="collector.unreviewed"
     host=$host.dev
-    base=$(sed -n 's/^debian12=//p' deploy/audit/artifacts.sh)
+    base=$(deploy/audit/pull.sh "$(sed -n 's/^debian12=//p' deploy/audit/artifacts.sh)")
     mkdir "$work/bad"
     docker run --rm -i --cpu-shares=512 -v "$work/bad:/out" -e HOST="$host" "$base" bash -eu <<'EOF'
 root=/tmp/raydesk
