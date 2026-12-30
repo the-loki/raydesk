@@ -2,6 +2,7 @@ FROM rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b5
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
+COPY locales/ locales/
 COPY web/ web/
 RUN CARGO_NET_RETRY=5 cargo build --release --locked -p raydesk-server && mkdir /data
 
