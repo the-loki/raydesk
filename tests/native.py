@@ -309,9 +309,19 @@ def app(work, url, endpoint):
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
 
 
+@contextmanager
+def window_manager():
+    """Yield once openbox owns the root window: map requests sent during its startup are lost."""
+    with process("openbox", "--sm-disable"):
+        wait_for(
+            lambda: "window id" in sp.check_output(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], text=True)
+        )
+        yield
+
+
 def fullscreen(work, url):
     screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
-    with process("openbox", "--sm-disable"), launch_gpui(work, url) as drv:
+    with window_manager(), launch_gpui(work, url) as drv:
         wait_for(lambda: drv.canvas_has_channel(2), 15)
         drv.toggle_fullscreen()
         try:
