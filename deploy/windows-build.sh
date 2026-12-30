@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-cargo fetch --locked --target x86_64-pc-windows-gnu
+# Packaging later lists the dependencies offline, which also reads the crates of the build host.
+cargo fetch --locked
 export GPUI_SHADERS_DIR="/src/target/shaders"
 mkdir -p "$GPUI_SHADERS_DIR"
 cp "$CARGO_HOME"/registry/src/*/gpui_renderer_d3d11-0.3.0/src/shaders.hlsl "$GPUI_SHADERS_DIR/"
