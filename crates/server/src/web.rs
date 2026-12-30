@@ -21,7 +21,14 @@ macro_rules! assets {
 pub(super) fn routes() -> Router<App> {
     assets! {
         "/" => "index.html", HTML;
-        "/style.css" => "style.css", CSS;
+        "/base.css" => "base.css", CSS;
+        "/components.css" => "components.css", CSS;
+        "/auth.css" => "auth.css", CSS;
+        "/shell.css" => "shell.css", CSS;
+        "/devices.css" => "devices.css", CSS;
+        "/org.css" => "org.css", CSS;
+        "/session.css" => "session.css", CSS;
+        "/dialogs.css" => "dialogs.css", CSS;
         "/app.js" => "app.js", JS;
         "/workbench.js" => "workbench.js", JS;
         "/session.js" => "session.js", JS;

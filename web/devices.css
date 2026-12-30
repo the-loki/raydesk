@@ -1,0 +1,309 @@
+/* ==========================================================================
+   COMPUTERS DECK — 16:10 Twilight Slate Visual Hero Machine Cards
+   ========================================================================== */
+
+.devices-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(284px, 1fr));
+  gap: 18px;
+}
+
+.devices-grid[data-view="list"] {
+  grid-template-columns: 1fr;
+  gap: 8px;
+  max-width: 920px;
+}
+
+.machine-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 160ms ease;
+}
+
+.machine-card[data-state="idle"] {
+  cursor: pointer;
+}
+
+.machine-card[data-state="idle"]:hover,
+.machine-card[data-selected="true"] {
+  border-color: var(--accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 26px -10px rgba(65, 108, 227, 0.30);
+}
+
+.machine-card[data-state="idle"]:hover {
+  transform: translateY(-1px);
+}
+
+.card-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9.2;
+  overflow: hidden;
+  border-bottom: 1px solid var(--card-stage-border);
+  background: #24314e;
+}
+
+.card-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, transparent 32%, rgba(24, 31, 48, 0.34) 100%);
+  pointer-events: none;
+}
+
+.stage-art {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.machine-card[data-state="offline"] .stage-art {
+  opacity: 0.62;
+  filter: saturate(0.35);
+}
+
+.stage-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+.stage-badge-idle {
+  background: rgba(29, 60, 62, 0.86);
+  color: var(--status-online-fg);
+  border: 1px solid rgba(94, 234, 212, 0.36);
+}
+
+.stage-badge-busy {
+  background: rgba(66, 56, 39, 0.88);
+  color: var(--status-warn-fg);
+  border: 1px solid rgba(252, 211, 77, 0.38);
+}
+
+.stage-badge-offline {
+  background: rgba(56, 66, 89, 0.86);
+  color: var(--status-offline-fg);
+  border: 1px solid rgba(194, 206, 223, 0.28);
+}
+
+.stage-id {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgba(37, 44, 62, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stage-monogram {
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  background: rgba(37, 44, 62, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 8px 22px rgba(15, 20, 34, 0.40);
+  backdrop-filter: blur(6px);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.machine-card[data-state="offline"] .stage-monogram {
+  color: var(--status-offline-fg);
+  background: rgba(37, 44, 62, 0.70);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.card-footer {
+  height: 50px;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.card-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.machine-card[data-state="offline"] .card-name {
+  color: var(--text-secondary);
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.micro-action {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.machine-card:hover .micro-action,
+.machine-card:focus-within .micro-action,
+.micro-action:focus-visible {
+  opacity: 0.90;
+}
+
+.micro-action:hover {
+  opacity: 1;
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+}
+
+.micro-action-danger:hover {
+  opacity: 1;
+  background: var(--danger-ghost-bg);
+  color: var(--danger-ghost-fg);
+}
+
+.connect-cta {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-left: 3px;
+}
+
+/* Compact List Mode */
+.devices-grid[data-view="list"] .machine-card {
+  flex-direction: row;
+  align-items: center;
+  height: 58px;
+  padding: 0 14px;
+}
+
+.devices-grid[data-view="list"] .card-stage {
+  width: 72px;
+  height: 42px;
+  aspect-ratio: auto;
+  border-radius: 7px;
+  border: 1px solid var(--card-stage-border);
+  flex: none;
+}
+
+.devices-grid[data-view="list"] .stage-top {
+  display: none;
+}
+
+.devices-grid[data-view="list"] .stage-monogram {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+
+.devices-grid[data-view="list"] .card-footer {
+  flex: 1;
+  height: auto;
+  padding: 0 0 0 14px;
+}
+
+/* Empty Fleet & Filter Empty */
+.empty-state {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 0;
+}
+
+.empty-card {
+  width: min(360px, 100%);
+  padding: 28px 24px;
+  border-radius: 14px;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.filter-empty-bar {
+  margin-top: 24px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .devices-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
