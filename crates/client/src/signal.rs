@@ -12,6 +12,7 @@ use tokio_tungstenite::{
     connect_async,
     tungstenite::{Message, client::IntoClientRequest},
 };
+use tokio_util::task::AbortOnDropHandle;
 
 pub(crate) struct StartWebRtc {
     pub ice_servers: Vec<IceServer>,
@@ -32,19 +33,6 @@ pub(crate) enum StartSession {
     Native(StartNative),
 }
 
-pub(crate) struct TransportChannels {
-    pub incoming: mpsc::Receiver<SignalMessage>,
-    pub outgoing: mpsc::Sender<SignalMessage>,
-    pub pump: Option<tokio::task::JoinHandle<()>>,
-    pub loopback: bool,
-}
-
-pub(crate) trait SignalTransport {
-    fn into_channels(self) -> TransportChannels;
-}
-
-pub(crate) struct WebSocketTransport(TransportChannels);
-
 fn origin_is_loopback(origin: &str) -> bool {
     url::Url::parse(origin).ok().is_some_and(|u| {
         matches!(
@@ -54,8 +42,35 @@ fn origin_is_loopback(origin: &str) -> bool {
     })
 }
 
-impl WebSocketTransport {
-    pub async fn connect(
+#[derive(Clone)]
+pub(crate) struct SignalSender(mpsc::Sender<SignalMessage>);
+
+impl SignalSender {
+    pub async fn send(&self, message: SignalMessage) -> Result<()> {
+        self.0
+            .send(message)
+            .await
+            .map_err(|_| anyhow::anyhow!("信令已断开"))
+    }
+}
+
+pub(crate) struct Signal {
+    incoming: mpsc::Receiver<SignalMessage>,
+    outgoing: SignalSender,
+    _pump: Option<AbortOnDropHandle<()>>,
+    loopback: bool,
+}
+
+fn decode_fixed<const N: usize>(encoded: &str) -> Result<[u8; N]> {
+    let raw = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .context("无效的会话凭证编码")?;
+    raw.try_into()
+        .map_err(|_| anyhow::anyhow!("会话凭证长度无效"))
+}
+
+impl Signal {
+    async fn connect(
         server: &Server,
         path: &str,
         header: &'static str,
@@ -102,122 +117,36 @@ impl WebSocketTransport {
                 }
             }
         });
-        Ok(Self(TransportChannels {
+        Ok(Self {
             incoming,
-            outgoing,
-            pump: Some(pump),
+            outgoing: SignalSender(outgoing),
+            _pump: Some(AbortOnDropHandle::new(pump)),
             loopback,
-        }))
-    }
-}
-
-impl SignalTransport for WebSocketTransport {
-    fn into_channels(self) -> TransportChannels {
-        self.0
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct MemoryTransport(TransportChannels);
-
-#[cfg(test)]
-impl MemoryTransport {
-    pub fn pair() -> (Self, Self) {
-        let (a_tx, b_rx) = mpsc::channel(128);
-        let (b_tx, a_rx) = mpsc::channel(128);
-        (
-            Self(TransportChannels {
-                incoming: a_rx,
-                outgoing: a_tx,
-                pump: None,
-                loopback: true,
-            }),
-            Self(TransportChannels {
-                incoming: b_rx,
-                outgoing: b_tx,
-                pump: None,
-                loopback: true,
-            }),
-        )
-    }
-}
-
-#[cfg(test)]
-impl SignalTransport for MemoryTransport {
-    fn into_channels(self) -> TransportChannels {
-        self.0
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct SignalSender(mpsc::Sender<SignalMessage>);
-
-impl SignalSender {
-    pub async fn send(&self, message: SignalMessage) -> Result<()> {
-        self.0
-            .send(message)
-            .await
-            .map_err(|_| anyhow::anyhow!("信令已断开"))
-    }
-}
-
-pub(crate) struct Signal {
-    incoming: mpsc::Receiver<SignalMessage>,
-    outgoing: SignalSender,
-    pump: Option<tokio::task::JoinHandle<()>>,
-    loopback: bool,
-}
-
-impl Drop for Signal {
-    fn drop(&mut self) {
-        if let Some(pump) = &self.pump {
-            pump.abort();
-        }
-    }
-}
-
-fn decode_fixed<const N: usize>(encoded: &str) -> Result<[u8; N]> {
-    let raw = URL_SAFE_NO_PAD
-        .decode(encoded)
-        .context("无效的会话凭证编码")?;
-    raw.try_into()
-        .map_err(|_| anyhow::anyhow!("会话凭证长度无效"))
-}
-
-impl Signal {
-    pub fn from_transport(transport: impl SignalTransport) -> Self {
-        let channels = transport.into_channels();
-        Self {
-            incoming: channels.incoming,
-            outgoing: SignalSender(channels.outgoing),
-            pump: channels.pump,
-            loopback: channels.loopback,
-        }
+        })
     }
 
     #[cfg(test)]
     pub fn memory_pair() -> (Self, Self) {
-        let (left, right) = MemoryTransport::pair();
-        (Self::from_transport(left), Self::from_transport(right))
+        let (left_tx, right_rx) = mpsc::channel(128);
+        let (right_tx, left_rx) = mpsc::channel(128);
+        [(left_tx, left_rx), (right_tx, right_rx)]
+            .map(|(outgoing, incoming)| Self {
+                incoming,
+                outgoing: SignalSender(outgoing),
+                _pump: None,
+                loopback: true,
+            })
+            .into()
     }
 
     pub async fn connect_host(server: &Server, enrollment_token: &str) -> Result<Self> {
         let bearer = format!("Bearer {enrollment_token}");
-        Ok(Self::from_transport(
-            WebSocketTransport::connect(server, "/api/host", "authorization", &bearer).await?,
-        ))
+        Self::connect(server, "/api/host", "authorization", &bearer).await
     }
 
     pub async fn connect_viewer(user: &User, device: i64) -> Result<Self> {
-        Ok(Self::from_transport(
-            WebSocketTransport::connect(
-                &user.server,
-                &format!("/api/control/{device}?transport=native"),
-                "cookie",
-                &user.cookie,
-            )
-            .await?,
-        ))
+        let path = format!("/api/control/{device}?transport=native");
+        Self::connect(&user.server, &path, "cookie", &user.cookie).await
     }
 
     pub fn sender(&self) -> SignalSender {
