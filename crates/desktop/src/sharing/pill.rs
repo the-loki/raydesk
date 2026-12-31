@@ -1,11 +1,12 @@
 use super::{
-    core::{FileToastView, PillTone, PillView},
+    core::{FileToastView, PillView},
     floating::drag_grip,
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use std::time::Instant;
 
+/// The small window that says over the desktop who is in control, and ends that.
 pub(super) struct SharingPillWindow {
     desk: Entity<Desk>,
     focus: FocusHandle,
@@ -20,120 +21,77 @@ impl SharingPillWindow {
         }
     }
 
-    fn actions(&self) -> Div {
-        let pal = palette();
+    fn status(&self, pill: &PillView) -> Div {
         let desk_for_open = self.desk.clone();
         let desk_for_stop = self.desk.clone();
-        let main_hover = pal.bg_surface_2_hover;
-        let stop_hover = danger_hover_gradient();
         row()
+            .w_full()
+            .h(px(PILL_HEIGHT - 2.))
             .flex_none()
-            .gap(px(5.))
+            .pl(px(10.))
+            .pr(px(9.))
+            .gap(px(10.))
             .child(
                 div()
                     .id("pill-main")
                     .role(Role::Button)
-                    .aria_label(t!("sharing.main_window"))
-                    .w(px(40.))
-                    .h(px(22.))
-                    .rounded(px(6.))
-                    .bg(rgb(pal.bg_surface_2))
-                    .border_1()
-                    .border_color(rgba(pal.border_strong))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(pal.text_primary))
+                    .aria_label(t!("tray.open"))
+                    .flex_none()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(main_hover)))
-                    .child(t!("sharing.main_window_short"))
+                    .hover(|s| s.opacity(0.85))
+                    .child(logo(22.))
                     .on_click(move |_, _, cx| {
                         desk_for_open.update(cx, |d, cx| {
-                            d.view_sharing = d.hub.is_authenticated();
                             d.show_main_window(cx);
                             cx.notify();
                         });
                     }),
             )
             .child(
-                div()
-                    .id("pill-stop")
-                    .role(Role::Button)
-                    .aria_label(t!("sharing.stop"))
-                    .w(px(46.))
-                    .h(px(22.))
-                    .rounded(px(6.))
-                    .bg(danger_gradient())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.text_on_accent))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(stop_hover))
-                    .child(t!("sharing.stop_short"))
-                    .on_click(move |_, _, cx| {
-                        desk_for_stop.update(cx, |d, cx| {
-                            d.stop_sharing_any(cx);
-                        });
-                    }),
+                drag_grip(
+                    "pill-drag",
+                    row()
+                        .h_full()
+                        .child(medium(13., pill.label.clone()).min_w_0().truncate()),
+                )
+                .h_full()
+                .min_w_0()
+                .flex_1(),
             )
+            .child({
+                let label: SharedString = t!("home.stop").into();
+                small(button_face("pill-stop", label.clone(), Look::Danger))
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        desk_for_stop.update(cx, |d, cx| d.stop_sharing_any(cx));
+                    })
+            })
     }
 
     fn received_file(toast: FileToastView) -> Div {
         let pal = palette();
-        let fpath = toast.path;
-        let open_hover = pal.accent_hover;
+        let path = toast.path;
         row()
-            .h(px(23.))
-            .px(px(7.))
-            .rounded(px(6.))
-            .bg(rgb(pal.status_online_bg))
-            .border_1()
-            .border_color(rgb(pal.status_online_border))
-            .justify_between()
-            .gap(px(6.))
-            .child(
-                row()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(5.))
-                    .child(icon("icon/folder.svg", 11., pal.status_online_fg))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.status_online_fg))
-                            .truncate()
-                            .child(format!("{} {}", toast.name, toast.formatted_size)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("pill-reveal")
-                    .role(Role::Button)
-                    .aria_label(t!("sharing.open_inbox"))
-                    .h(px(18.))
-                    .px(px(7.))
-                    .rounded(px(4.))
-                    .bg(rgb(pal.accent_primary))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.text_on_accent))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(open_hover)))
-                    .child(t!("sharing.open"))
-                    .on_click(move |_, _, cx| {
-                        cx.reveal_path(&fpath);
-                    }),
-            )
+            .w_full()
+            .flex_1()
+            .pl(px(15.))
+            .pr(px(9.))
+            .gap(px(16.))
+            .border_t_1()
+            .border_color(rgba(pal.line))
+            .child(icon("folder", 15., pal.ink_soft))
+            .child(text(12., pal.ink, toast.name).flex_1().min_w_0().truncate())
+            .child(text(12., pal.ink_faint, toast.formatted_size).flex_none())
+            .child({
+                let label: SharedString = t!("sharing.open").into();
+                small(button_face(
+                    "pill-reveal",
+                    t!("sharing.open_inbox"),
+                    Look::Plain,
+                ))
+                .child(label)
+                .on_click(move |_, _, cx| cx.reveal_path(&path))
+            })
     }
 }
 
@@ -142,84 +100,31 @@ impl Render for SharingPillWindow {
         let pal = palette();
         let csd = matches!(w.window_decorations(), Decorations::Client { .. })
             || cfg!(target_os = "windows");
-        let pill = self
-            .desk
-            .read(cx)
-            .sharing
-            .core
-            .projection(Instant::now())
-            .pill_window
-            .unwrap_or(PillView {
-                title: t!("sharing.window").into(),
-                width: PILL_WIDTH,
-                height: PILL_HEIGHT,
-                tone: PillTone::Standby,
-                label: String::new(),
-                file_toast: None,
-            });
-
-        if (f32::from(w.viewport_size().height) - pill.height).abs() > 1.5 {
+        let pill = self.desk.read(cx).sharing.core.pill(Instant::now());
+        if let Some(pill) = &pill
+            && (f32::from(w.viewport_size().height) - pill.height).abs() > 1.5
+        {
             w.resize(size(px(pill.width), px(pill.height)));
         }
-
         let desk_for_key = self.desk.clone();
-
-        let top_row = row()
-            .w_full()
-            .h(px(26.))
-            .justify_between()
-            .gap(px(5.))
-            .child(
-                drag_grip(
-                    "pill-drag",
-                    row()
-                        .min_w_0()
-                        .flex_1()
-                        .gap(px(6.))
-                        .child(icon("icon/grip.svg", 11., pal.text_muted))
-                        .child(dot(6.5, pal.status_online_fg))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(pal.text_primary))
-                                .truncate()
-                                .child(pill.label),
-                        ),
-                )
-                .min_w_0()
-                .flex_1(),
-            )
-            .child(self.actions());
-
-        let expanded = pill.file_toast.is_some();
         col()
             .size_full()
-            .px(px(10.))
-            .py(px(5.))
-            .justify_start()
-            .gap(px(4.))
             .font_family(FONT_UI)
             .track_focus(&self.focus)
-            .when(csd, |el| {
-                el.rounded(px(if expanded { 12. } else { 19. }))
-                    .bg(rgba(pal.bg_hud_glass))
-            })
-            .when(!csd, |el| el.bg(rgb(pal.bg_hud_solid)))
+            .when(csd, |el| el.rounded(px(8.)))
+            .bg(rgb(pal.floating))
             .border_1()
-            .border_color(rgba(pal.border_strong))
+            .border_color(rgba(pal.line_strong))
             .on_key_down(move |e: &KeyDownEvent, _, cx| {
                 if !e.is_held && e.keystroke.key == "escape" {
-                    desk_for_key.update(cx, |d, cx| {
-                        d.stop_sharing_any(cx);
-                    });
+                    desk_for_key.update(cx, |d, cx| d.stop_sharing_any(cx));
                 }
             })
-            .child(top_row)
-            .when_some(pill.file_toast, |el, toast| {
-                el.child(Self::received_file(toast))
-            })
+            .children(pill.map(|pill| {
+                col()
+                    .size_full()
+                    .child(self.status(&pill))
+                    .children(pill.file_toast.map(Self::received_file))
+            }))
     }
 }

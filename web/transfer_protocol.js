@@ -140,10 +140,7 @@ export function createTransferProtocol({
         } catch (err) {
             if (aborted) return false
             onError(err)
-            if (err?.name !== 'AbortError') {
-                progress(err.message)
-                onNotice(err.message)
-            }
+            if (err?.name !== 'AbortError') progress(err.message)
             return false
         } finally {
             busy = false
@@ -374,9 +371,9 @@ export function createTransferProtocol({
         },
         sendClipboard() {
             return run(async () => {
-                if (!readClipboard) throw new Error(t('error.clipboard.https_text'))
-                const {blob, kind} = await readClipboard()
-                await sendImpl(blob, kind)
+                // Null when the browser keeps the clipboard closed and the user was offered a way out.
+                const content = await readClipboard()
+                if (content) await sendImpl(content.blob, content.kind)
             })
         },
         sendText(text) {
@@ -406,7 +403,7 @@ export function createTransferProtocol({
                     for (const [n, file] of list.entries()) {
                         await sendImpl(file, 'copy', file.name, n + 1 < list.length)
                     }
-                    if (!aborted) onNotice(t('transfer.files_sent', {count: list.length}))
+                    if (!aborted) progress(t('transfer.files_sent', {count: list.length}))
                 } else if (text) {
                     await sendImpl(new Blob([text]), 'text')
                 } else {

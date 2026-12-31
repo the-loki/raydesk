@@ -2,121 +2,92 @@
 from Xlib import X, display
 from playwright.sync_api import expect
 
-from browser_page import (
-    close_session_menu,
-    open_session_inbox,
-    open_session_menu,
-    open_session_popover,
-    pixel,
-)
+from browser_page import close_session_menu, open_session_inbox, open_session_menu, open_session_popover, pixel
 from harness import wait_for
-from page_checks import (
-    TWILIGHT_CANVAS_BG,
-    assert_inside_viewport,
-    assert_logo_image,
-    check_no_inline_styles,
-    drag_fab_to,
-)
+from page_checks import assert_inside_viewport, check_no_inline_styles, drag_fab_to
 
 
 def check_resting_session(page):
     viewport = page.viewport_size
     session = page.locator("#session")
     video_box = page.locator("#screen").bounding_box()
-    assert video_box == {
-        "x": 0,
-        "y": 0,
-        "width": viewport["width"],
-        "height": viewport["height"],
-    }, f"Video did not occupy 100% zero-chrome viewport: {video_box}"
+    assert video_box == {"x": 0, "y": 0, **viewport}, f"The video does not fill the window: {video_box}"
 
-    # Session canvas uses deep Twilight Slate (#1E2433), never pitch-black.
-    session_bg = page.evaluate("() => getComputedStyle(document.getElementById('session')).backgroundColor")
-    assert session_bg == TWILIGHT_CANVAS_BG, (
-        f"Expected Twilight Slate canvas {TWILIGHT_CANVAS_BG}, got {session_bg}"
-    )
-
-    # 36x36 floating Raydesk logo emblem at default (12, 12), menu closed, popovers hidden, perf bar OFF.
     expect(session).to_have_attribute("data-menu", "closed")
     expect(session).to_have_attribute("data-popover", "none")
-    expect(session).to_have_attribute("data-perf", "hidden")
     expect(page.locator("#perf-bar")).to_be_hidden()
-
-    fab = page.locator("#session-fab")
-    expect(fab).to_be_visible()
-    fab_box = fab.bounding_box()
-    assert round(fab_box["width"]) == 36 and round(fab_box["height"]) == 36, (
-        f"Expected 36x36 floating logo button, got {fab_box}"
-    )
-    assert abs(fab_box["x"] - 12) <= 1 and abs(fab_box["y"] - 12) <= 1, (
-        f"Expected initial FAB at (12, 12), got {fab_box}"
-    )
-    assert_logo_image(page, "#session-fab .fab-logo", 28)
+    logo = page.locator("#session-fab").bounding_box()
+    assert logo == {"x": 14, "y": 14, "width": 36, "height": 36}, f"Unexpected place of the logo: {logo}"
 
 
-def check_menu_and_popovers(page):
+def check_menu(page):
     session = page.locator("#session")
-    fab_box = page.locator("#session-fab").bounding_box()
-    # Micro-movement <= 4px (3px jitter) still counts as a click and opens ONLY the 188px compact popup menu!
-    cx = fab_box["x"] + fab_box["width"] / 2
-    cy = fab_box["y"] + fab_box["height"] / 2
-    page.mouse.move(cx, cy)
+    logo = page.locator("#session-fab").bounding_box()
+    # A click that moves a little is still a click.
+    x, y = logo["x"] + 20, logo["y"] + 20
+    page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(cx + 3, cy)
+    page.mouse.move(x + 3, y)
     page.mouse.up()
     expect(session).to_have_attribute("data-menu", "open")
     expect(session).to_have_attribute("data-popover", "none")
 
     menu = page.locator("#session-menu")
-    expect(menu).to_be_visible()
-    menu_box = menu.bounding_box()
-    assert menu_box["width"] <= 200 and abs(menu_box["width"] - 188) <= 2, (
-        f"Expected compact 188px Parsec popup menu, got {menu_box}"
-    )
-    assert menu_box["height"] <= 270, f"Compact popup menu height bloated: {menu_box}"
-    expect(page.locator("#popover-keys")).to_be_hidden()
-    expect(page.locator("#popover-clipboard")).to_be_hidden()
-    expect(page.locator("#popover-files")).to_be_hidden()
+    box = menu.bounding_box()
+    assert (box["x"], box["y"], box["width"]) == (58, 14, 220), f"Expected the menu beside the logo, got {box}"
+    rows = [row.split("\n")[0] for row in menu.locator(".menu-row").all_inner_texts()]
+    assert rows == ["全屏", "画面信息", "发送文件", "收件箱", "发送剪贴板", "取回剪贴板",
+                    "发送 Ctrl+Alt+Del", "其他按键", "断开"], rows
+    expect(menu.locator(".menu-foot")).to_contain_text("Studio-Node")
+    expect(page.locator("#route")).to_contain_text("直连，延迟")
 
-    # Disconnect row must be subtle crimson text/icon (transparent resting fill, not a solid red brick).
-    end_bg = page.locator("#end").evaluate("el => getComputedStyle(el).backgroundColor")
-    assert end_bg == "rgba(0, 0, 0, 0)", f"Disconnect menu item should have transparent resting bg, got {end_bg}"
-
-    # Mutually exclusive on-demand floating feature popovers + stepped Escape dismissal.
+    # Only one second level is open at a time, beside the row that opened it.
+    keys, files = page.locator("#popover-keys"), page.locator("#popover-files")
     page.locator("#menu-keys").click()
-    expect(page.locator("#popover-keys")).to_be_visible()
-    expect(page.locator("#popover-clipboard")).to_be_hidden()
-    expect(page.locator("#popover-files")).to_be_hidden()
-    assert page.locator("#popover-keys").bounding_box()["width"] <= 224
-
-    page.locator("#menu-clipboard").click()
-    expect(page.locator("#popover-clipboard")).to_be_visible()
-    expect(page.locator("#popover-keys")).to_be_hidden()
-    expect(page.locator("#popover-files")).to_be_hidden()
-    expect(page.locator("#clip-text")).to_be_hidden()
-    page.locator("#toggle-manual-clip").click()
-    expect(page.locator("#clip-text")).to_be_visible()
-    page.locator("#toggle-manual-clip").click()
-    expect(page.locator("#clip-text")).to_be_hidden()
-
-    before_video = page.locator("#screen").bounding_box()
+    expect(keys).to_be_visible()
+    row, opened = page.locator("#menu-keys").bounding_box(), keys.bounding_box()
+    assert opened["x"] == 284 and abs(opened["y"] - row["y"]) <= 2, f"{opened} is not beside {row}"
     page.locator("#menu-files").click()
-    expect(page.locator("#popover-files")).to_be_visible()
-    expect(page.locator("#popover-clipboard")).to_be_hidden()
+    expect(files).to_be_visible()
+    expect(keys).to_be_hidden()
     expect(page.locator("#inbox-empty")).to_be_visible()
-    files_box = page.locator("#popover-files").bounding_box()
-    assert files_box["width"] <= 264 and files_box["height"] <= 240, f"Files popover oversized: {files_box}"
-    assert page.locator("#screen").bounding_box() == before_video, "Files popover must never squeeze video"
 
-    # Stepped Escape: 1st Esc closes active feature popover only; 2nd Esc closes compact menu.
+    # Escape goes back one step at a time.
     page.keyboard.press("Escape")
-    expect(session).to_have_attribute("data-popover", "none")
-    expect(page.locator("#popover-files")).to_be_hidden()
+    expect(files).to_be_hidden()
     expect(menu).to_be_visible()
     page.keyboard.press("Escape")
-    expect(session).to_have_attribute("data-menu", "closed")
     expect(menu).to_be_hidden()
     check_no_inline_styles(page)
+
+
+def check_clipboard_by_hand(page):
+    """A browser that keeps its clipboard closed offers a field for the text instead."""
+    page.evaluate("""() => {
+        const denied = () => Promise.reject(new DOMException('denied', 'NotAllowedError'))
+        for (const name of ['read', 'readText', 'write', 'writeText']) {
+            Object.defineProperty(navigator.clipboard, name, {value: denied, configurable: true})
+        }
+    }""")
+    text = page.locator("#clip-text")
+    status = page.locator("#file-status")
+    open_session_menu(page)
+    page.get_by_role("button", name="发送剪贴板", exact=True).click()
+    expect(page.locator("#popover-clipboard")).to_contain_text("把文字粘贴到这里")
+    expect(text).to_be_focused()
+    text.fill("written by hand")
+    page.get_by_role("button", name="发送文字", exact=True).click()
+    expect(status).to_have_text("已更新远端剪贴板")
+    expect(page.locator("#session-menu")).to_be_hidden()
+    open_session_menu(page)
+    page.get_by_role("button", name="取回剪贴板", exact=True).click()
+    expect(page.locator("#popover-clipboard")).to_contain_text("请按 Ctrl+C 复制")
+    expect(text).to_have_value("written by hand")
+    assert text.evaluate("el => el.selectionStart === 0 && el.selectionEnd === el.value.length")
+    page.evaluate("""() => {
+        for (const name of ['read', 'readText', 'write', 'writeText']) delete navigator.clipboard[name]
+    }""")
+    close_session_menu(page)
 
 
 def check_logo_drag(page):
@@ -124,68 +95,71 @@ def check_logo_drag(page):
     session = page.locator("#session")
     fab = page.locator("#session-fab")
     menu = page.locator("#session-menu")
-    # Free-form arbitrary (x, y) dragging (> 4px threshold):
-    # Open menu first, drag to arbitrary center-right (820, 460) -> closes menu and does NOT toggle open on release!
+    # A drag closes the menu, and the release does not open it again.
     open_session_menu(page)
     dragged_center_right = drag_fab_to(page, 820, 460)
     expect(session).to_have_attribute("data-menu", "closed")
     assert abs(dragged_center_right["x"] - 820) <= 3 and abs(dragged_center_right["y"] - 460) <= 3, (
-        f"FAB did not move freely to arbitrary (820, 460): {dragged_center_right}"
+        f"The logo did not follow to (820, 460): {dragged_center_right}"
     )
     check_no_inline_styles(page)
 
-    # Drag to bottom-left (28, 730) and verify free positioning.
-    dragged_bl = drag_fab_to(page, 28, 730)
-    assert abs(dragged_bl["x"] - 28) <= 3 and abs(dragged_bl["y"] - 730) <= 3, (
-        f"FAB did not move freely to bottom-left (28, 730): {dragged_bl}"
-    )
-
-    # Drag past bottom-right corner -> clamps at 8px edge margin, flips toast side, flips menu & files popover inside viewport!
+    # Past the corner it stops at the edge, and everything opens towards the inside.
     dragged_br = drag_fab_to(page, viewport["width"] + 80, viewport["height"] + 80)
     assert abs(dragged_br["x"] - (viewport["width"] - 36 - 8)) <= 2, f"Right edge clamp failed: {dragged_br}"
     assert abs(dragged_br["y"] - (viewport["height"] - 36 - 8)) <= 2, f"Bottom edge clamp failed: {dragged_br}"
     expect(session).to_have_attribute("data-toast-side", "left")
 
     open_session_inbox(page)
-    assert_inside_viewport(menu.bounding_box(), viewport, "bottom-right flipped menu")
-    assert_inside_viewport(page.locator("#popover-files").bounding_box(), viewport, "bottom-right flipped files popover")
+    assert_inside_viewport(menu.bounding_box(), viewport, "menu in the corner")
+    assert_inside_viewport(page.locator("#popover-files").bounding_box(), viewport, "inbox in the corner")
     check_no_inline_styles(page)
     close_session_menu(page)
 
-    # Viewport resize clamping: shrink from 1280x800 to 800x600 while parked at bottom-right -> FAB re-clamps inside 8px!
+    # A smaller window takes the logo along.
     page.set_viewport_size({"width": 800, "height": 600})
     wait_for(lambda: fab.bounding_box()["x"] <= 800 - 36 - 8 + 1, timeout=3)
-    assert_inside_viewport(fab.bounding_box(), {"width": 800, "height": 600}, "resized FAB")
+    assert_inside_viewport(fab.bounding_box(), {"width": 800, "height": 600}, "logo in a smaller window")
     check_no_inline_styles(page)
     page.set_viewport_size(viewport)
 
-    # Drag past top-left negative coords -> clamps cleanly to (8, 8).
     dragged_tl = drag_fab_to(page, -60, -60)
     assert abs(dragged_tl["x"] - 8) <= 2 and abs(dragged_tl["y"] - 8) <= 2, f"Top-left clamp failed: {dragged_tl}"
     check_no_inline_styles(page)
 
 
 def check_performance_bar(page):
-    session = page.locator("#session")
-    # Toggle Parsec single-line top performance bar via Ctrl+Shift+M and menu inline switch.
+    bar = page.locator("#perf-bar")
     page.locator("#screen").focus()
     page.keyboard.press("Control+Shift+M")
-    expect(session).to_have_attribute("data-perf", "visible")
-    perf_bar = page.locator("#perf-bar")
-    expect(perf_bar).to_be_visible()
-    perf_box = perf_bar.bounding_box()
-    assert perf_box["height"] <= 28, f"Perf bar height {perf_box['height']}px exceeded 28px"
-    pointer_events = perf_bar.evaluate("el => getComputedStyle(el).pointerEvents")
-    assert pointer_events == "none", f"Perf bar must be click-through, got pointer-events={pointer_events}"
-    expect(page.locator("#perf-route")).to_contain_text("直连")
+    expect(bar).to_be_visible()
+    box = bar.bounding_box()
+    assert box["y"] == 10 and box["height"] == 24, f"Unexpected bar {box}"
+    assert abs(box["x"] + box["width"] / 2 - page.viewport_size["width"] / 2) <= 1, f"The bar is not centered: {box}"
+    look = bar.evaluate("el => [getComputedStyle(el).pointerEvents, getComputedStyle(el).backgroundColor]")
+    assert look == ["none", "rgba(20, 20, 22, 0.72)"], look
+    expect(page.locator("#perf-route")).to_have_text("直连")
     expect(page.locator("#perf-res")).to_have_text("1280×800", timeout=5000)
+    page.wait_for_function("() => document.getElementById('perf-bitrate').textContent !== '—'", timeout=5000)
+    size, bitrate = page.locator(".perf-size"), page.locator(".perf-bitrate")
+    page.set_viewport_size({"width": 700, "height": 600})
+    expect(size).to_be_hidden()
+    expect(bitrate).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 700})
+    expect(bitrate).to_be_hidden()
+    assert_inside_viewport(bar.bounding_box(), {"width": 390, "height": 700}, "bar on a phone")
+    assert bar.bounding_box()["x"] >= 54, "The bar lies under the logo on a phone"
+    page.set_viewport_size({"width": 1280, "height": 800})
 
     open_session_menu(page)
-    expect(page.locator("#perf-switch")).to_have_attribute("aria-checked", "true")
-    page.locator("#perf-switch").click()
-    expect(perf_bar).to_be_hidden()
-    page.locator("#perf-switch").click()
-    expect(perf_bar).to_be_visible()
+    switch = page.get_by_role("switch", name="画面信息", exact=True)
+    expect(switch).to_be_checked()
+    expect(switch.locator(".menu-check")).to_be_visible()
+    switch.click()
+    expect(bar).to_be_hidden()
+    expect(switch.locator(".menu-check")).to_be_hidden()
+    switch.click()
+    expect(bar).to_be_visible()
     close_session_menu(page)
 
 
@@ -212,7 +186,6 @@ def check_shortcut_release(page):
 
 def check_special_keys(page):
     menu = page.locator("#session-menu")
-    # Real X11 Special Keys delivered from on-demand Keys popover!
     page.locator("#screen").click()
     pixel(page, 1)
     x11 = display.Display()
@@ -244,8 +217,8 @@ def check_special_keys(page):
         wait_for(lambda: 133 in collect_keys(), timeout=4)
         pressed_details.clear()
 
-        open_session_popover(page, "keys")
-        page.locator("#popover-keys [data-combo='ControlLeft,AltLeft,Delete']").click()
+        open_session_menu(page)
+        page.get_by_role("button", name="发送 Ctrl+Alt+Del", exact=True).click()
         wait_for(lambda: [37, 64, 119] == collect_keys()[:3], timeout=4)
     finally:
         x11.ungrab_keyboard(X.CurrentTime)
@@ -255,19 +228,19 @@ def check_special_keys(page):
 
 def check_file_drop(page, work):
     session = page.locator("#session")
-    # Direct drag-and-drop onto canvas uploads WITHOUT opening any menu or popover (corner micro-toast only).
+    # Files dropped on the picture are sent without opening the menu.
     page.evaluate("""() => {
         const stage = document.getElementById('stage')
         const dt = new DataTransfer()
-        dt.items.add(new File(['hello parsec'], 'drag-note.txt', {type: 'text/plain'}))
+        dt.items.add(new File(['hello'], 'drag-note.txt', {type: 'text/plain'}))
         stage.dispatchEvent(new DragEvent('dragenter', {bubbles: true, cancelable: true, dataTransfer: dt}))
     }""")
     expect(page.locator("#stage")).to_have_attribute("data-drop", "active")
-    expect(page.locator("#drop-overlay")).to_be_visible()
+    expect(page.locator(".drop-hint")).to_be_visible()
     page.evaluate("""() => {
         const stage = document.getElementById('stage')
         const dt = new DataTransfer()
-        dt.items.add(new File(['hello parsec'], 'drag-note.txt', {type: 'text/plain'}))
+        dt.items.add(new File(['hello'], 'drag-note.txt', {type: 'text/plain'}))
         stage.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: dt}))
     }""")
     assert page.locator("#stage").get_attribute("data-drop") is None
@@ -278,19 +251,20 @@ def check_file_drop(page, work):
     expect(page.locator("#file-status")).to_have_text("已发送 drag-note.txt")
     check_no_inline_styles(page)
 
-    # Opening Files & Inbox popover lists the uploaded file compactly and updates menu row counter.
     open_session_inbox(page)
     expect(page.get_by_role("button", name="下载 drag-note.txt", exact=True)).to_be_visible()
-    expect(page.locator("#inbox-toggle-label")).to_have_text("文件与收件箱 (1)")
-    check_no_inline_styles(page)
+    expect(page.locator("#inbox-count")).to_have_text("1")
+    close_session_menu(page)
 
 
 def verify_session(page, work):
     """Check the picture, floating logo, menu, shortcuts and file drop of a running control session."""
     check_resting_session(page)
-    check_menu_and_popovers(page)
+    check_menu(page)
     check_logo_drag(page)
     check_performance_bar(page)
     check_shortcut_release(page)
     check_special_keys(page)
     check_file_drop(page, work)
+    check_clipboard_by_hand(page)
+    open_session_menu(page)

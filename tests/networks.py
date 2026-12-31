@@ -11,9 +11,9 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import pixel
+from browser_page import connect, pixel, sign_in_here
 from gpui_driver import launch_gpui
-from harness import ART, BIN, DEFAULT_PASSWORD, host, process, register_host_code, wait_for
+from harness import ART, BIN, host, process, register_host_code, wait_for
 
 url = "http://127.0.0.1:9120"
 transport = os.environ["TURN_TRANSPORT"]
@@ -109,10 +109,8 @@ def viewer(work):
                     policies.append(data["relay"])
             page.on("websocket",lambda ws:ws.on("framereceived",receive))
             page.goto(url)
-            page.get_by_label("用户名",exact=True).fill("alice")
-            page.get_by_label("密码",exact=True).fill(DEFAULT_PASSWORD)
-            page.get_by_role("button",name="登录",exact=True).click()
-            page.get_by_role("button",name="连接",exact=True).first.click(timeout=14000)
+            sign_in_here(page)
+            connect(page)
             pixel(page,2)
             assert policies == [False], policies
             expect(page.locator("#route")).to_contain_text("中继", timeout=5000)

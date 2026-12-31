@@ -20,7 +20,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use language::{ErrorKey, requested_locale, translate_error};
 use rand::{RngCore, rngs::OsRng};
 use raydesk_shared::{
-    CreatedEntity, Credentials, Device, Member, Org, PasswordChange, Profile, Role,
+    CreatedEntity, Credentials, Device, Guest, Member, Org, PasswordChange, Profile, Role,
     validate_account_name, validate_password,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -116,6 +116,8 @@ struct App {
     auth_changed: Arc<tokio::sync::watch::Sender<u64>>,
     config: Arc<Config>,
     attempts: Arc<Mutex<attempts::Attempts>>,
+    /// The minute in which machines were registered last, and how many.
+    registered: Arc<Mutex<(i64, u32)>>,
     hashing: Arc<tokio::sync::Semaphore>,
 }
 
@@ -153,12 +155,13 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         None => None,
     };
     let db = open_database(&config.db)?;
+    number_devices(&db)?;
     db.execute_batch(include_str!("schema.sql"))?;
-    add_device_accounts(&db)?;
     let origin = config.origin.clone();
     let (auth_changed, _) = tokio::sync::watch::channel(0u64);
     let app = App {
         attempts: Default::default(),
+        registered: Default::default(),
         hashing: Arc::new(tokio::sync::Semaphore::new(4)),
         config: Arc::new(config),
         db: Arc::new(Mutex::new(db)),
@@ -167,6 +170,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         auth_changed: Arc::new(auth_changed),
     };
     Ok(Router::new()
+        .route("/api/guest", post(guest))
         .route("/api/register", post(register))
         .route("/api/login", post(login))
         .route("/api/password", post(change_password))
@@ -197,17 +201,31 @@ fn open_database(path: &Path) -> anyhow::Result<Connection> {
     Ok(Connection::open(path)?)
 }
 
-/// Databases of earlier versions do not say who enrolled a machine. In an organization of one person
-/// it counts as theirs. Elsewhere nobody gets access without the secret of the machine.
-fn add_device_accounts(db: &Connection) -> rusqlite::Result<()> {
-    if db.prepare("SELECT account FROM devices").is_ok() {
+/// In databases of earlier versions machines have small numbers and always an organization.
+fn number_devices(db: &Connection) -> rusqlite::Result<()> {
+    let has = |column| db.prepare(&format!("SELECT {column} FROM devices")).is_ok();
+    if !has("id") || has("seen") {
         return Ok(());
     }
+    db.execute_batch("BEGIN")?;
+    if !has("account") {
+        // Nothing says who enrolled a machine. In an organization of one person it counts as
+        // theirs. Elsewhere nobody gets access without the secret of the machine.
+        db.execute_batch(
+            "ALTER TABLE devices ADD COLUMN account INTEGER REFERENCES accounts;
+            UPDATE devices SET account=(SELECT account FROM members WHERE org=devices.org)
+            WHERE (SELECT count(*) FROM members WHERE org=devices.org)=1;",
+        )?;
+    }
     db.execute_batch(
-        "BEGIN;
-        ALTER TABLE devices ADD COLUMN account INTEGER REFERENCES accounts;
-        UPDATE devices SET account=(SELECT account FROM members WHERE org=devices.org)
-        WHERE (SELECT count(*) FROM members WHERE org=devices.org)=1;
+        "ALTER TABLE devices RENAME TO old_devices;
+        DROP INDEX device_organization;",
+    )?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    db.execute_batch(
+        "INSERT INTO devices SELECT 100000000+abs(random()%900000000),org,name,token,account,0
+        FROM old_devices;
+        DROP TABLE old_devices;
         COMMIT;",
     )
 }
@@ -215,7 +233,9 @@ fn add_device_accounts(db: &Connection) -> rusqlite::Result<()> {
 /// A refusal, with the key of the text that explains it.
 struct Error(StatusCode, &'static str);
 type Result<T> = std::result::Result<T, Error>;
+const KEY: Error = Error(StatusCode::FORBIDDEN, "error.server.key");
 const AUTH: Error = Error(StatusCode::UNAUTHORIZED, "error.account.signed_out");
+const DAY: i64 = 86400;
 const INTERNAL: Error = Error(StatusCode::INTERNAL_SERVER_ERROR, "error.server.internal");
 
 impl IntoResponse for Error {
@@ -251,15 +271,14 @@ fn digest(value: &str) -> [u8; 32] {
     Sha256::digest(value).into()
 }
 
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+    let mut pairs = cookies.split(';').filter_map(|c| c.trim().split_once('='));
+    pairs.find_map(|(key, value)| (key == name).then_some(value))
+}
+
 fn session(headers: &HeaderMap) -> Result<[u8; 32]> {
-    let cookie = headers
-        .get(header::COOKIE)
-        .and_then(|h| h.to_str().ok())
-        .ok_or(AUTH)?;
-    cookie
-        .split(';')
-        .find_map(|pair| pair.trim().strip_prefix("raydesk=").map(digest))
-        .ok_or(AUTH)
+    cookie(headers, "raydesk").map(digest).ok_or(AUTH)
 }
 
 fn account(db: &Connection, headers: &HeaderMap, now: i64) -> Result<i64> {
@@ -272,14 +291,15 @@ fn account(db: &Connection, headers: &HeaderMap, now: i64) -> Result<i64> {
     .ok_or(AUTH)
 }
 
-fn new_session(db: &Connection, id: i64, now: i64) -> Result<Response> {
+fn new_session(db: &Connection, id: i64, now: i64, remember: bool) -> Result<Response> {
     let secret = token();
+    let age = if remember { 30 } else { 1 } * DAY;
     db.execute("DELETE FROM sessions WHERE expires<=?", [now])?;
     db.execute(
         "INSERT INTO sessions VALUES (?,?,?)",
-        params![digest(&secret), id, now + 86400],
+        params![digest(&secret), id, now + age],
     )?;
-    let value = format!("raydesk={secret}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400");
+    let value = format!("raydesk={secret}; HttpOnly; Path=/; SameSite=Strict; Max-Age={age}");
     Ok(([(header::SET_COOKIE, value)], Json(CreatedEntity { id })).into_response())
 }
 
@@ -312,14 +332,25 @@ async fn password_task<T: Send + 'static>(
 }
 
 /// Turns away callers without this server's key before they cost a password check or a try.
-fn check_server_key(app: &App, input: &Credentials) -> Result<()> {
+fn check_server_key(app: &App, given: Option<&str>) -> Result<()> {
     // Comparing digests keeps the time of a refusal from revealing how much of a guess was right.
     if let Some(key) = &app.config.server_key
-        && input.server_key.as_deref().map(digest) != Some(digest(key))
+        && given.map(digest) != Some(digest(key))
     {
-        return Err(Error(StatusCode::FORBIDDEN, "error.server.key"));
+        return Err(KEY);
     }
     Ok(())
+}
+
+/// Lets callers without an account in. The pass proves the key without containing it.
+async fn guest(State(app): State<App>, Json(input): Json<Guest>) -> Result<Response> {
+    check_server_key(&app, input.server_key.as_deref())?;
+    let value = format!(
+        "raydesk-key={}; HttpOnly; Path=/; SameSite=Strict; Max-Age={}",
+        app.pass(),
+        365 * DAY
+    );
+    Ok(([(header::SET_COOKIE, value)], StatusCode::NO_CONTENT).into_response())
 }
 
 async fn register(
@@ -327,7 +358,7 @@ async fn register(
     headers: HeaderMap,
     Json(input): Json<Credentials>,
 ) -> Result<Response> {
-    check_server_key(&app, &input)?;
+    check_server_key(&app, input.server_key.as_deref())?;
     let name = validate_account_name(&input.name).map_err(bad_request)?;
     validate_password(&input.password).map_err(bad_request)?;
     let hash = password_task(app.capacity(name)?, move || hash_password(&input.password)).await?;
@@ -352,7 +383,7 @@ async fn register(
         "INSERT INTO members VALUES (?,?,'owner')",
         [tx.last_insert_rowid(), id],
     )?;
-    let response = new_session(&tx, id, now)?;
+    let response = new_session(&tx, id, now, input.remember)?;
     tx.commit()?;
     Ok(response)
 }
@@ -386,7 +417,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for org in &mut orgs {
             let mut devices = db.prepare_cached(
-                "SELECT id,name,account IS ? FROM devices WHERE org=? ORDER BY id",
+                "SELECT id,name,account IS ? FROM devices WHERE org=? ORDER BY name COLLATE NOCASE,id",
             )?;
             org.devices = devices
                 .query_map([id, org.id], |r| {
@@ -432,7 +463,7 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>>
 }
 
 async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result<Response> {
-    check_server_key(&app, &input)?;
+    check_server_key(&app, input.server_key.as_deref())?;
     let permit = app.capacity(&input.name)?;
     let account: Option<(i64, String)> = app
         .db
@@ -465,7 +496,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
         .lock()
         .map_err(|_| INTERNAL)?
         .forget(&input.name);
-    new_session(&db, id, now)
+    new_session(&db, id, now, input.remember)
 }
 
 async fn change_password(
@@ -582,6 +613,16 @@ async fn boundary(
 }
 
 impl App {
+    fn pass(&self) -> String {
+        URL_SAFE_NO_PAD.encode(digest(self.config.server_key.as_deref().unwrap_or("")))
+    }
+
+    fn check_pass(&self, headers: &HeaderMap) -> Result<()> {
+        let known = self.config.server_key.is_none()
+            || cookie(headers, "raydesk-key").map(digest) == Some(digest(&self.pass()));
+        known.then_some(()).ok_or(KEY)
+    }
+
     fn now(&self) -> i64 {
         self.config.clock.unix_seconds()
     }

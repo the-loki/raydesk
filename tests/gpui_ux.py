@@ -9,14 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser_page import connect, sign_in
 from gpui_driver import GpuiDriver
-from gpui_geometry import (
-    LAUNCHER_SIZE,
-    auth_surface_probe_point,
-    centered_origin,
-    compute_overlay_layout,
-    hub_surface_probe_point,
-)
-from gpui_probes import is_twilight_slate
+from gpui_geometry import LAUNCHER_SIZE, centered_origin
 from gpui_scenery import (
     make_controller_backdrop,
     make_host_desktop_backdrop,
@@ -27,16 +20,16 @@ from harness import (
     AccountClient,
     BIN,
     DEFAULT_PASSWORD,
-    connection_code,
     host,
     network,
     process,
+    random_password,
     server,
     sway_compositor,
     wait_for,
 )
 
-LIVE_DIR = Path(os.environ.get("RAYDESK_SHOT_DIR", str(ART / "gpui-twilight")))
+LIVE_DIR = Path(os.environ.get("RAYDESK_SHOT_DIR", str(ART / "gpui")))
 SCREEN_SIZE = (1280, 800)
 
 
@@ -78,16 +71,16 @@ def desktop_session(work, backdrop):
 
 
 @contextmanager
-def host_on(display, work, url, code):
+def host_on(display, work, url, code, name):
     """A shared machine that captures the given X11 display."""
     work.mkdir(exist_ok=True)
     log = work / "host.log"
-    with log.open("w") as out, host(work, url, code, log=out, env={"DISPLAY": display}):
+    with log.open("w") as out, host(work, url, code, log=out, env={"DISPLAY": display}, name=name):
         yield log
 
 
-def check_controller(work, url):
-    """Sign in, open a session, drag the menu button and walk through the menu."""
+def check_controller(work, url, index):
+    """Sign in, open a session with one of the computers, drag the button and walk through the menu."""
     home = work / "ctrl_home"
     home.mkdir()
     backdrop = work / "ctrl_backdrop.png"
@@ -104,75 +97,59 @@ def check_controller(work, url):
             },
             stderr=clog,
         ) as app:
-            wait_for(ctrl.is_signed_out, 15)
+            wait_for(ctrl.is_ready, 15)
+            time.sleep(0.5)
+            ctrl.capture(LIVE_DIR / "01-first-page.png")
+            ctrl.open_login()
             assert app.poll() is None
-            ctrl.xdo("type", "alice")
-            time.sleep(0.25)
-            ctrl.capture(LIVE_DIR / "01-gpui-auth-twilight.png")
-            bg_px = ctrl.window_pixel(*auth_surface_probe_point())
-            assert is_twilight_slate(
-                bg_px
-            ), f"Expected Twilight Slate auth surface, got {bg_px}"
-
-            ctrl.xdo("key", "Tab")
-            ctrl.xdo("type", DEFAULT_PASSWORD)
-            ctrl.xdo("key", "Return")
+            ctrl.login_keyboard("alice")
             wait_for(ctrl.is_signed_in, 15)
-
-            ctrl.capture(LIVE_DIR / "02-gpui-hub-twilight.png")
-            hub_px = ctrl.window_pixel(*hub_surface_probe_point())
-            assert is_twilight_slate(
-                hub_px
-            ), f"Expected Twilight Slate hub surface, got {hub_px}"
+            assert ctrl.hub_is_visible()
+            ctrl.wait_connect_ready(index)
+            ctrl.capture(LIVE_DIR / "02-computers.png")
 
             ctrl.switch_rail_tab("org", pause=0.45)
-            ctrl.capture(LIVE_DIR / "03-gpui-org-twilight.png")
+            ctrl.capture(LIVE_DIR / "03-organization.png")
+            ctrl.switch_rail_tab("settings", pause=0.45)
+            ctrl.capture(LIVE_DIR / "04-settings.png")
 
-            ctrl.switch_rail_tab("devices", pause=0.35)
-            ctrl.connect_first_keyboard()
+            ctrl.switch_rail_tab("home", pause=0.35)
+            ctrl.connect_first(index)
             wait_for(lambda: "Wayland direct decode" in ctrl_log.read_text(), 12)
             time.sleep(1.2)
             wait_for(lambda: shared_video_buffers(app.pid) == 3, 4)
 
-            # Free-form arbitrary drag of floating logo to (520, 56), verify zero-copy resumes.
-            dragged = ctrl.drag_session_fab(520, 56, pause=0.35)
-            assert dragged == (520, 56), dragged
+            # The button goes wherever it is dragged, and the video returns to the compositor.
+            dragged = ctrl.drag_session_fab(620, 56, pause=0.35)
+            assert dragged == (620, 56), dragged
             wait_for(lambda: shared_video_buffers(app.pid) == 3, 4)
+            ctrl.drag_session_fab(12, 12, pause=0.35)
 
-            # Toggle top perf bar ON and open ONLY the compact 188px Parsec popup menu.
+            # The bar lies over the picture. The menu opens alone, and a list only when asked for.
             ctrl.toggle_perf_bar(pause=0.35)
+            ctrl.capture(LIVE_DIR / "05-performance.png")
             ctrl.toggle_session_menu(pause=0.45)
-            ctrl.capture(LIVE_DIR / "06-gpui-session-menu-only.png")
-            assert ctrl.menu_overlay_is_visible(), "Expected Twilight Slate compact menu"
-            layout = compute_overlay_layout(dragged, LAUNCHER_SIZE, "files")
-            px, py = layout["popover"]
-            # Verify no big inbox/keys panel is open before explicitly clicking a submenu.
-            before_pop = ctrl.window_pixel(px + 120, py + 70)
-            assert not is_twilight_slate(
-                before_pop
-            ), f"Popover area should show remote video before click, got {before_pop}"
-
-            # Explicitly click "文件与收件箱 ▸": on-demand popover opens to the left of menu!
+            assert ctrl.menu_overlay_is_visible() and not ctrl.popover_is_visible("files")
+            ctrl.capture(LIVE_DIR / "06-session-menu.png")
             ctrl.click_session_menu("files", pause=0.6)
-            ctrl.capture(LIVE_DIR / "07-gpui-session-inbox-popover.png")
-            after_pop = ctrl.window_pixel(px + 120, py + 20)
-            assert is_twilight_slate(
-                after_pop
-            ), f"Expected Twilight Slate files popover after click, got {after_pop}"
+            assert ctrl.popover_is_visible("files")
+            ctrl.capture(LIVE_DIR / "07-session-inbox.png")
+            ctrl.click_session_menu("keys", pause=0.4)
+            assert ctrl.popover_is_visible("keys")
+            ctrl.capture(LIVE_DIR / "08-session-keys.png")
 
-            # Stepped Esc: 1st Esc closes popover ONLY (menu stays open); 2nd Esc closes menu.
+            # Esc closes the list first and the menu second.
             ctrl.close_session_popover(pause=0.3)
-            assert ctrl.menu_overlay_is_visible(), "1st Esc should keep compact menu open"
-            cleared_pop = ctrl.window_pixel(px + 120, py + 20)
-            assert not is_twilight_slate(
-                cleared_pop
-            ), f"1st Esc should close files popover, got {cleared_pop}"
+            assert ctrl.menu_overlay_is_visible() and not ctrl.popover_is_visible("keys")
             ctrl.close_session_menu(pause=0.25)
+            assert not ctrl.menu_overlay_is_visible()
             ctrl.toggle_perf_bar(pause=0.35)
             wait_for(lambda: shared_video_buffers(app.pid) == 3, 4)
 
             ctrl.disconnect_shortcut()
+            wait_for(ctrl.hub_is_visible, 5)
             time.sleep(0.5)
+            ctrl.capture(LIVE_DIR / "09-last-picture.png")
 
 
 def check_host_sharing(work, url, browser):
@@ -187,18 +164,13 @@ def check_host_sharing(work, url, browser):
             BIN / "raydesk",
             env={**hdrv.wayland_env, "HOME": str(host_home), "RAYDESK_SERVER": url},
         ) as host_app:
-            wait_for(hdrv.is_signed_out, 15)
-            assert host_app.poll() is None
-            hdrv.login_keyboard()
-            wait_for(hdrv.is_signed_in, 15)
-            hdrv.switch_rail_tab("sharing", pause=0.45)
-            hdrv.enroll_local_host("Wayland Studio", pause=0)
             wait_for((host_home / ".config/raydesk/machine.json").exists, 15)
-            time.sleep(0.5)
-
+            assert host_app.poll() is None
+            hdrv.sign_in()
+            hdrv.add_this_computer("Wayland Studio")
             hdrv.select_sharing_fps(120, pause=0.3)
-            hdrv.capture(LIVE_DIR / "04-gpui-sharing-standby.png")
-            hdrv.start_host_sharing(via_click=True, pause=0.6)
+            hdrv.capture(LIVE_DIR / "10-own-settings.png")
+            hdrv.toggle_sharing(pause=0.6)
 
             alice_page = sign_in(browser, url)
             connect(alice_page, name="Wayland Studio")
@@ -207,7 +179,7 @@ def check_host_sharing(work, url, browser):
                 timeout=10000,
             )
 
-            hdrv.capture(LIVE_DIR / "05-gpui-live-pill.png")
+            hdrv.capture(LIVE_DIR / "11-controlled.png")
             web_upload_file(
                 alice_page,
                 {
@@ -220,6 +192,7 @@ def check_host_sharing(work, url, browser):
                 lambda: (host_home / "Raydesk" / "设计交付清单.pdf").exists(), 6
             )
             time.sleep(0.4)
+            hdrv.capture(LIVE_DIR / "12-received-file.png")
 
             hdrv.stop_sharing_pill(screen_width=screen_w)
             expect(alice_page.locator("#session")).to_be_hidden(timeout=5000)
@@ -247,25 +220,22 @@ def main():
             (inbox / "benchmark-120hz.json").write_bytes(b'{"p50_ms": 4.82}\n' * 128)
 
             with remote_x11_workstation(":91", 780, 520), remote_x11_workstation(":93", 800, 600):
-                with host_on(":91", work, url, code_idle), host_on(
-                    ":93", work / "busy_host", url, code_busy
+                with host_on(":91", work, url, code_idle, "Studio Linux 工作站"), host_on(
+                    ":93", work / "busy_host", url, code_busy, "RTX 渲染节点"
                 ) as busy_log:
-                    devs = alice.orgs()[0]["devices"]
-                    alice.rename_device(devs[1]["id"], "Studio Linux 工作站")
-                    alice.rename_device(devs[2]["id"], "RTX 渲染节点")
-
                     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
                     bobby_page = sign_in(browser, url, "bobby")
-                    connect(bobby_page, connection_code(busy_log), name="RTX 渲染节点")
+                    connect(bobby_page, random_password(busy_log), name="RTX 渲染节点")
                     bobby_page.wait_for_function(
                         "() => document.querySelector('video').videoWidth === 800", timeout=10000
                     )
                     wait_for(lambda: any(d["busy"] for d in alice.orgs()[0]["devices"]), 5)
 
-                    check_controller(work, url)
+                    names = [each["name"] for each in alice.orgs()[0]["devices"] if each["online"]]
+                    check_controller(work, url, names.index("Studio Linux 工作站"))
                     check_host_sharing(work, url, browser)
                     browser.close()
-    print("Desktop windows, session menu, host sharing and all 7 live Wayland screenshots passed.")
+    print("Desktop windows, session menu, host sharing and their Wayland screenshots passed.")
 
 
 if __name__ == "__main__":

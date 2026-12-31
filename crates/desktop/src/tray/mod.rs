@@ -43,8 +43,8 @@ impl TrayState {
     fn dot(&self) -> Option<[u8; 3]> {
         match self {
             Self::NotEnrolled | Self::NotShared => None,
-            Self::Shared => Some([0x2d, 0xd4, 0xa8]),
-            Self::Controlled(_) => Some([0xf9, 0x73, 0x16]),
+            Self::Shared => Some([0x58, 0xc2, 0x6b]),
+            Self::Controlled(_) => Some([0xcf, 0x42, 0x38]),
         }
     }
 }
@@ -65,7 +65,7 @@ fn icon(state: &TrayState) -> Vec<u8> {
             if distance <= RADIUS - 3. {
                 *pixel = image::Rgba([r, g, b, 0xff]);
             } else if distance <= RADIUS {
-                *pixel = image::Rgba([0x1b, 0x22, 0x33, 0xff]);
+                *pixel = image::Rgba([0x14, 0x14, 0x16, 0xff]);
             }
         }
     }

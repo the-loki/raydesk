@@ -1,7 +1,4 @@
-use super::{
-    AccountClient, Action, DesktopHub, HubTab, Overlay, PaletteCommand, PaletteItem, SubmitEffect,
-    fuzzy_match,
-};
+use super::{AccountClient, Action, DesktopHub, Overlay, SubmitEffect};
 use anyhow::{Result, bail};
 use raydesk_shared::{CreatedEntity, Device, IssuedCode, Member, Org, Profile, Role};
 use std::sync::{Arc, Mutex};
@@ -190,182 +187,22 @@ impl AccountClient for MemoryAccountClient {
 }
 
 #[test]
-fn algebraic_overlay_prevents_overlapping_org_menu_palette_and_dialogs() {
+fn a_dialog_takes_the_place_of_an_open_menu() {
     let client = MemoryAccountClient::new(sample_profile(), "secret-pass-12");
     let mut hub = DesktopHub::new();
     hub.sign_in(client, sample_profile());
-
     assert_eq!(hub.overlay(), &Overlay::None);
-    hub.toggle_org_menu();
-    assert_eq!(hub.overlay(), &Overlay::OrgMenu);
 
-    hub.open_palette();
-    assert!(matches!(hub.overlay(), Overlay::Palette(_)));
+    hub.open_menu(Overlay::Computer(11));
+    hub.open_menu(Overlay::Account);
+    assert_eq!(hub.overlay(), &Overlay::Account);
 
     hub.open_dialog(Action::Create);
     assert!(matches!(
         hub.overlay(),
         Overlay::Dialog(d) if d.action == Action::Create
     ));
-}
-
-#[test]
-fn editing_command_palette_query_resets_cursor_and_clamps_shortened_results() {
-    let client = MemoryAccountClient::new(sample_profile(), "secret-pass-12");
-    let mut hub = DesktopHub::new();
-    hub.sign_in(client, sample_profile());
-
-    hub.open_palette();
-    hub.move_palette(1);
-    hub.move_palette(1);
-    let (_, selected_before) = hub.palette_view().unwrap();
-    assert_eq!(selected_before, 2);
-
-    assert!(hub.set_palette_query("Render"));
-    assert!(!hub.set_palette_query("Render"));
-    let (filtered, selected_after_edit) = hub.palette_view().unwrap();
-    assert_eq!(selected_after_edit, 0);
-    assert!(matches!(
-        filtered.first(),
-        Some(PaletteItem::Connect { device, .. }) if device.name == "Render Node"
-    ));
-
-    hub.set_palette_query("");
-    let (all_items, _) = hub.palette_view().unwrap();
-    for _ in 0..all_items.len() - 1 {
-        hub.move_palette(1);
-    }
-    let mut smaller = sample_profile();
-    smaller.orgs.truncate(1);
-    smaller.orgs[0].devices.clear();
-    hub.update_profile(smaller, None);
-    let (shrunk_items, clamped) = hub.palette_view().unwrap();
-    assert!(clamped < shrunk_items.len());
-}
-
-#[test]
-fn quick_enter_device_row_and_command_palette_share_unified_connection_gating() {
-    let solo_cached_offline = Profile {
-        id: 1,
-        name: "alice".into(),
-        orgs: vec![Org {
-            id: 1,
-            name: "个人".into(),
-            role: Role::Owner,
-            devices: vec![dev(5, "Offline Solo", false, false)],
-            members: vec![],
-        }],
-    };
-    let client = MemoryAccountClient::new(solo_cached_offline.clone(), "secret-pass-12");
-    let mut hub = DesktopHub::new();
-    hub.sign_in(client, solo_cached_offline.clone());
-
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(5));
-    assert_eq!(
-        hub.request_connect(&solo_cached_offline.orgs[0].devices[0])
-            .map(|d| d.id),
-        Some(5)
-    );
-
-    let rich = Profile {
-        id: 10,
-        name: "alice".into(),
-        orgs: vec![
-            Org {
-                id: 1,
-                name: "研发组".into(),
-                role: Role::Member,
-                devices: vec![
-                    dev(10, "Cached Offline", false, false),
-                    dev(11, "Studio Linux", true, false),
-                ],
-                members: vec![],
-            },
-            Org {
-                id: 2,
-                name: "渲染集群".into(),
-                role: Role::Owner,
-                devices: vec![dev(22, "Render Node", true, true)],
-                members: vec![],
-            },
-        ],
-    };
-    let client2 = MemoryAccountClient::new(rich.clone(), "secret-pass-12");
-    hub.sign_in(client2, rich.clone());
-
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(11));
-
-    // Keyboard card selection connects the focused card directly.
-    hub.move_device_selection(1);
-    assert_eq!(hub.selected_device_index(), Some(0));
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(10));
-    hub.move_device_selection(1);
-    assert_eq!(hub.selected_device_index(), Some(1));
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(11));
-
-    hub.select_org(1);
-    assert!(hub.request_quick_connect().is_none());
-    assert_eq!(hub.status(), "This device is in use");
-
-    hub.clear_status();
-    assert!(hub.request_connect(&rich.orgs[1].devices[0]).is_none());
-    assert_eq!(hub.status(), "This device is in use");
-
-    hub.clear_status();
-    hub.open_palette();
-    hub.set_palette_query("Render Node");
-    assert!(hub.execute_palette_selection().is_none());
-    assert_eq!(hub.status(), "This device is in use");
-
-    hub.open_palette();
-    hub.set_palette_query("Cached Offline");
-    let retry_cmd = hub.execute_palette_selection();
-    assert!(matches!(retry_cmd, Some(PaletteCommand::Connect(d)) if d.id == 10));
-    assert_eq!(hub.active_org_index(), 0);
-    assert_eq!(hub.tab(), HubTab::Devices);
-    assert_eq!(hub.status(), "");
-}
-
-#[test]
-fn the_selected_device_stays_selected_when_the_list_changes_around_it() {
-    let listing = |ids: &[i64]| {
-        let mut profile = sample_profile();
-        profile.orgs[0].devices = ids.iter().map(|&id| dev(id, "Node", true, false)).collect();
-        profile
-    };
-    let client = MemoryAccountClient::new(sample_profile(), "secret-pass-12");
-    let mut hub = DesktopHub::new();
-    hub.sign_in(client, listing(&[11, 12, 13]));
-    hub.move_device_selection(1);
-    hub.move_device_selection(1);
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(12));
-
-    hub.update_profile(listing(&[12, 13]), None);
-    assert_eq!(hub.selected_device_index(), Some(0));
-    assert_eq!(hub.request_quick_connect().map(|d| d.id), Some(12));
-
-    hub.update_profile(listing(&[13]), None);
-    assert_eq!(hub.selected_device_index(), None);
-}
-
-#[test]
-fn connecting_from_the_palette_leaves_no_selection_behind_in_the_other_organization() {
-    let mut profile = sample_profile();
-    profile.orgs[1].devices[1].busy = false;
-    let client = MemoryAccountClient::new(profile.clone(), "secret-pass-12");
-    let mut hub = DesktopHub::new();
-    hub.sign_in(client, profile);
-    hub.move_device_selection(1);
-    assert_eq!(hub.selected_device_index(), Some(0));
-
-    hub.open_palette();
-    hub.set_palette_query("Render Node");
-    assert!(matches!(
-        hub.execute_palette_selection(),
-        Some(PaletteCommand::Connect(d)) if d.id == 22
-    ));
-    assert_eq!(hub.active_org_index(), 1);
-    assert_eq!(hub.selected_device_index(), None);
+    assert!(hub.begin_profile_poll(false).is_none());
 }
 
 #[tokio::test]
@@ -433,62 +270,4 @@ async fn account_client_seam_drives_org_device_code_and_password_workflows_in_me
     hub.sign_out("");
     assert!(client.state.lock().unwrap().logged_out);
     assert!(!hub.is_authenticated());
-}
-
-#[test]
-fn command_palette_matches_machines_org_switches_and_owner_actions_without_theme_toggle() {
-    let profile = sample_profile();
-    let client = MemoryAccountClient::new(profile.clone(), "secret-pass-12");
-    let mut hub = DesktopHub::new();
-    hub.sign_in(client, profile);
-
-    hub.open_palette();
-    let (member_all, _) = hub.palette_view().unwrap();
-    assert!(
-        !member_all
-            .iter()
-            .any(|i| matches!(i, PaletteItem::PairCurrentOrg))
-    );
-    assert!(
-        !member_all
-            .iter()
-            .any(|i| matches!(i, PaletteItem::InviteCurrentOrg))
-    );
-    assert!(
-        member_all
-            .iter()
-            .any(|i| matches!(i, PaletteItem::SwitchOrg { org_index: 1, .. }))
-    );
-
-    hub.set_palette_query("theme");
-    let (theme_hits, _) = hub.palette_view().unwrap();
-    assert!(theme_hits.is_empty());
-
-    hub.select_org(1);
-    hub.open_palette();
-    let (owner_all, _) = hub.palette_view().unwrap();
-    assert!(
-        owner_all
-            .iter()
-            .any(|i| matches!(i, PaletteItem::PairCurrentOrg))
-    );
-    assert!(
-        owner_all
-            .iter()
-            .any(|i| matches!(i, PaletteItem::InviteCurrentOrg))
-    );
-
-    hub.set_palette_query("studio");
-    let (cross_org, _) = hub.palette_view().unwrap();
-    assert!(cross_org.iter().any(
-        |item| matches!(item, PaletteItem::Connect { org_index: 0, device, .. } if device.id == 11)
-    ));
-}
-
-#[test]
-fn the_palette_finds_a_name_from_a_few_of_its_characters_in_order() {
-    assert!(fuzzy_match("", "Studio Linux"));
-    assert!(fuzzy_match("stlnx", "Studio Linux"));
-    assert!(fuzzy_match("渲染", "4K 渲染工作站"));
-    assert!(!fuzzy_match("mac", "Studio Linux"));
 }

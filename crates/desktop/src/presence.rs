@@ -8,6 +8,7 @@ use crate::{
     tray::Request,
 };
 use gpui::{prelude::*, *};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[derive(Clone, Copy, Default)]
@@ -96,11 +97,7 @@ impl Desk {
     fn window_opened(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.main_window = MainWindow::Open(w.window_handle());
         (self.surface, self.clipboard) = surface::connect_platform(w, self.platform.clone());
-        if self.hub.is_authenticated() {
-            self.focus.focus(w, cx);
-        } else {
-            self.user.read(cx).focus_handle().focus(w, cx);
-        }
+        self.page_focus(cx).focus(w, cx);
         cx.observe_window_activation(w, |s, w, cx| {
             if !w.is_window_active()
                 && let Some(remote) = &mut s.remote
@@ -119,7 +116,7 @@ impl Desk {
             });
             true
         });
-        self.refresh = Some(self.refresh_profile(w, cx));
+        self.refresh = Some(self.refresh_profile(Duration::ZERO, w, cx));
     }
 
     fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {

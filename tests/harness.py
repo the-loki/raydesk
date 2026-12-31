@@ -125,10 +125,10 @@ def pair_host(work, url, code, name="Studio Linux"):
     return app
 
 
-def connection_code(log):
-    """The newest code in the output of a machine shared from a terminal."""
-    codes = wait_for(lambda: re.findall(r"连接码 (\d{8})", Path(log).read_text()))
-    return codes[-1]
+def random_password(log):
+    """The newest random password in the output of a machine shared from a terminal."""
+    found = wait_for(lambda: re.findall(r"随机密码 (\d{8})", Path(log).read_text()))
+    return found[-1]
 
 
 @contextmanager
@@ -308,9 +308,6 @@ class AccountClient:
 
     def pair_device(self, code, name="Laptop"):
         return self.post("pair", {"name": name, "code": code})
-
-    def rename_device(self, device_id, name):
-        return self.post(f"devices/{device_id}", {"name": name})
 
     def issue_invite(self, org_id=1):
         code = self.post(f"orgs/{org_id}/invites", {})["code"]

@@ -22,33 +22,35 @@ pub(super) fn routes() -> Router<App> {
     assets! {
         "/" => "index.html", HTML;
         "/base.css" => "base.css", CSS;
-        "/components.css" => "components.css", CSS;
-        "/auth.css" => "auth.css", CSS;
-        "/shell.css" => "shell.css", CSS;
-        "/devices.css" => "devices.css", CSS;
-        "/org.css" => "org.css", CSS;
+        "/controls.css" => "controls.css", CSS;
+        "/pages.css" => "pages.css", CSS;
         "/session.css" => "session.css", CSS;
-        "/dialogs.css" => "dialogs.css", CSS;
+        "/account.js" => "account.js", JS;
+        "/api.js" => "api.js", JS;
         "/app.js" => "app.js", JS;
-        "/auth.js" => "auth.js", JS;
-        "/devices_view.js" => "devices_view.js", JS;
+        "/computers_view.js" => "computers_view.js", JS;
+        "/connect_form.js" => "connect_form.js", JS;
         "/dialogs.js" => "dialogs.js", JS;
         "/dom.js" => "dom.js", JS;
+        "/forms.js" => "forms.js", JS;
         "/i18n.js" => "i18n.js", JS;
         "/input_channel.js" => "input_channel.js", JS;
-        "/org_view.js" => "org_view.js", JS;
-        "/palette_view.js" => "palette_view.js", JS;
+        "/invitation.js" => "invitation.js", JS;
+        "/menu.js" => "menu.js", JS;
+        "/opened.js" => "opened.js", JS;
+        "/organization_view.js" => "organization_view.js", JS;
+        "/recent.js" => "recent.js", JS;
         "/session.js" => "session.js", JS;
+        "/session_controls.js" => "session_controls.js", JS;
         "/session_layout.js" => "session_layout.js", JS;
         "/session_overlay.js" => "session_overlay.js", JS;
+        "/session_peer.js" => "session_peer.js", JS;
         "/session_telemetry.js" => "session_telemetry.js", JS;
-        "/stage_art.js" => "stage_art.js", JS;
         "/transfer.js" => "transfer.js", JS;
         "/transfer_protocol.js" => "transfer_protocol.js", JS;
         "/workbench.js" => "workbench.js", JS;
         "/logo.png" => "logo.png", PNG;
         "/logo.svg" => "logo.svg", SVG;
-        "/desks.svg" => "desks.svg", SVG;
     }
 }
 

@@ -6,45 +6,64 @@ from playwright.sync_api import expect
 from harness import ART, DEFAULT_PASSWORD, wait_for
 
 
+def fill_account(page, user):
+    form = page.locator("#auth")
+    form.get_by_label("用户名", exact=True).fill(user)
+    form.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
+    return form
+
+
 def enroll(page, url):
     page.goto(url, wait_until="networkidle")
     page.screenshot(path=ART / "login.png")
-    page.get_by_role("button", name="注册账号").click(timeout=3000)
-    page.get_by_label("用户名", exact=True).fill("alice")
-    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
-    page.get_by_role("button", name="创建账号").click()
-    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
-    page.get_by_role("button", name="退出登录").click()
-    page.get_by_label("用户名", exact=True).fill("alice")
-    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
+    page.get_by_role("button", name="登录或注册", exact=True).click(timeout=3000)
+    page.get_by_role("button", name="注册账号", exact=True).click()
+    fill_account(page, "alice").get_by_role("button", name="创建账号", exact=True).click()
+    page.get_by_role("button", name="设置", exact=True).click()
+    page.get_by_role("button", name="退出登录", exact=True).click()
     page.get_by_role("button", name="登录", exact=True).click()
-    page.get_by_role("button", name="添加设备").first.click()
-    expect(page.get_by_label("配对码",exact=True)).to_be_visible()
-    code=page.get_by_label("配对码",exact=True).input_value()
+    fill_account(page, "alice").get_by_role("button", name="登录", exact=True).click()
+    page.get_by_role("button", name="添加电脑", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_label("登记码", exact=True)).to_be_visible()
+    code = dialog.get_by_label("登记码", exact=True).input_value()
     assert len(code)>=32
     page.keyboard.press("Escape")
     return code
 
 
+def sign_in_here(page, user="alice"):
+    """Signs in on a page of the server that is open already."""
+    page.get_by_role("button", name="登录", exact=True).click()
+    fill_account(page, user).get_by_role("button", name="登录", exact=True).click()
+
+
 def sign_in(browser, url, user="alice"):
     page = browser.new_page()
     page.goto(url)
-    page.get_by_label("用户名", exact=True).fill(user)
-    page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
-    page.get_by_role("button", name="登录", exact=True).click()
+    sign_in_here(page, user)
     return page
 
 
 def connect(page, secret=None, name=None):
-    """Connects to a machine. Machines of other accounts ask for a secret first."""
+    """Connects to a machine in the list. Machines of other accounts ask for a password first."""
     card = page.locator("article.machine", has_text=name)
     start = card.get_by_role("button", name="连接", exact=True).first
     expect(start).to_be_enabled(timeout=12000)
     start.click()
     if secret is not None:
-        form = page.get_by_role("dialog")
-        form.get_by_label("连接密码或连接码", exact=True).fill(secret)
+        form = page.locator("#dial")
+        expect(form.get_by_label("对方的密码", exact=True)).to_be_focused()
+        form.get_by_label("对方的密码", exact=True).fill(secret)
         form.get_by_role("button", name="连接", exact=True).click()
+
+
+def dial(page, number, password):
+    """Calls a machine by its number, with the form that needs no account."""
+    form = page.locator("#dial")
+    form.get_by_label("对方的设备号", exact=True).fill(str(number))
+    form.get_by_label("对方的密码", exact=True).fill(password)
+    form.get_by_role("button", name="连接", exact=True).click()
 
 
 def pixel(page, channel):
@@ -72,7 +91,10 @@ def close_session_menu(page):
 
 
 def open_session_popover(page, name):
+    """Opens a second level of the menu. The clipboard has none, its commands are in the menu."""
     open_session_menu(page)
+    if name == "clipboard":
+        return
     if page.locator("#session").get_attribute("data-popover") != name:
         page.locator(f"#menu-{name}").click()
     expect(page.locator(f"#popover-{name}")).to_be_visible()

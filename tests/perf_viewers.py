@@ -10,6 +10,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_page import sign_in_here
 from gpui_driver import GpuiDriver
 from harness import ART, BIN, process, sway_compositor, x11_display
 from perf_observe import finish_usage, interrupt_link, observe, start_usage
@@ -65,10 +66,8 @@ def browser(url,transfer):
                 }
             }""")
         page.goto(url)
-        page.get_by_label("用户名",exact=True).fill("alice")
-        page.get_by_label("密码",exact=True).fill("test-passphrase-long")
-        page.get_by_role("button",name="登录",exact=True).click()
-        page.get_by_role("button",name="连接",exact=True).first.click(timeout=15000)
+        sign_in_here(page)
+        page.locator("article.machine").get_by_role("button", name="连接", exact=True).first.click(timeout=15000)
         if PORTAL:
             from portal_dialog import choose
             choose(True)
@@ -155,10 +154,11 @@ def native(url, work, transfer):
                 )
                 mode = output["current_mode"]
                 assert (mode["width"], mode["height"]) == (WIDTH, HEIGHT)
+            drv.switch_rail_tab("login")
             drv.login_keyboard()
             # Wait for the actual enabled Connect button, including under delayed signaling.
             try:
-                drv.wait_connect_ready(row=0, timeout=15)
+                drv.wait_connect_ready(timeout=15)
             except TimeoutError:
                 drv.capture(ART / "controller-login-failed.png")
                 raise
@@ -166,7 +166,7 @@ def native(url, work, transfer):
                 drv.resize_window(WIDTH // 2, HEIGHT // 2 + 88)
             if WINDOW:
                 drv.resize_window(1040, 712)
-            drv.connect_first_keyboard()
+            drv.connect_first()
             if PORTAL:
                 from portal_dialog import choose
 

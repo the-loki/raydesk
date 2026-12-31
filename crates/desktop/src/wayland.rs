@@ -76,15 +76,13 @@ impl DisplayContext {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 struct BadgeKey {
     x: i32,
     y: i32,
     logical_size: i32,
     pixel_size: u32,
-    status_rgb: u32,
-    hovered: bool,
-    quiet: bool,
+    opacity: f32,
 }
 
 struct Badge {
@@ -125,27 +123,16 @@ impl Badge {
             y: fab.y.round() as i32,
             logical_size,
             pixel_size,
-            status_rgb: fab.status_rgb,
-            hovered: fab.hovered,
-            quiet: fab.fullscreen_quiet,
+            opacity: fab.opacity,
         };
         if self.key == Some(next) {
             return;
         }
-        let need_redraw = self.key.is_none_or(|prev| {
-            prev.pixel_size != next.pixel_size
-                || prev.status_rgb != next.status_rgb
-                || prev.hovered != next.hovered
-                || prev.quiet != next.quiet
-        });
+        let need_redraw = self
+            .key
+            .is_none_or(|prev| prev.pixel_size != next.pixel_size || prev.opacity != next.opacity);
         if need_redraw {
-            let pixels = rasterize_fab_badge(
-                pixel_size,
-                fab.radius * scale,
-                fab.status_rgb,
-                fab.hovered,
-                fab.fullscreen_quiet,
-            );
+            let pixels = rasterize_fab_badge(pixel_size, fab.opacity);
             let Ok(file) = write_badge_shm(&pixels) else {
                 self.hide();
                 return;
@@ -206,32 +193,6 @@ fn write_badge_shm(pixels: &[u8]) -> Result<std::fs::File> {
     Ok(file)
 }
 
-fn blend_premul(dst: &mut [u8], r: u8, g: u8, b: u8, a: f32) {
-    let src_a = a.clamp(0.0, 1.0);
-    if src_a <= 0.0 {
-        return;
-    }
-    let inv = 1.0 - src_a;
-    let dst_b = f32::from(dst[0]) / 255.0;
-    let dst_g = f32::from(dst[1]) / 255.0;
-    let dst_r = f32::from(dst[2]) / 255.0;
-    let dst_a = f32::from(dst[3]) / 255.0;
-    let out_a = src_a + dst_a * inv;
-    let out_r = (f32::from(r) / 255.0) * src_a + dst_r * inv;
-    let out_g = (f32::from(g) / 255.0) * src_a + dst_g * inv;
-    let out_b = (f32::from(b) / 255.0) * src_a + dst_b * inv;
-    dst[0] = (out_b * 255.0).round().clamp(0.0, 255.0) as u8;
-    dst[1] = (out_g * 255.0).round().clamp(0.0, 255.0) as u8;
-    dst[2] = (out_r * 255.0).round().clamp(0.0, 255.0) as u8;
-    dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-}
-
-fn rounded_box_sdf(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32) -> f32 {
-    let qx = (px - cx).abs() - hx + r;
-    let qy = (py - cy).abs() - hy + r;
-    (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - r
-}
-
 const LOGO_PNG: &[u8] = include_bytes!("../../../web/logo.png");
 static LOGO_RGBA: OnceLock<image::RgbaImage> = OnceLock::new();
 
@@ -243,94 +204,16 @@ fn decoded_logo() -> &'static image::RgbaImage {
     })
 }
 
-pub(crate) fn rasterize_fab_badge(
-    size: u32,
-    radius: f32,
-    status_rgb: u32,
-    hovered: bool,
-    quiet: bool,
-) -> Vec<u8> {
-    let mut buf = vec![0u8; (size * size * 4) as usize];
-    let s = size as f32;
-    let half = s * 0.5;
-    let opacity = if hovered {
-        1.0
-    } else if quiet {
-        0.42
-    } else {
-        0.92
+/// The logo as premultiplied pixels in the byte order of the compositor.
+fn rasterize_fab_badge(size: u32, opacity: f32) -> Vec<u8> {
+    let filter = image::imageops::FilterType::Lanczos3;
+    let logo = image::imageops::resize(decoded_logo(), size, size, filter);
+    let premultiplied = |pixel: &image::Rgba<u8>| {
+        let [r, g, b, a] = pixel.0.map(f32::from);
+        let alpha = a / 255. * opacity;
+        [b * alpha, g * alpha, r * alpha, 255. * alpha].map(|value| value.round() as u8)
     };
-    let (br, bg, bb, ba) = if hovered {
-        (0x63, 0x94, 0xff, 0.95)
-    } else {
-        (0xff, 0xff, 0xff, 0.28)
-    };
-    let sr = ((status_rgb >> 16) & 0xff) as u8;
-    let sg = ((status_rgb >> 8) & 0xff) as u8;
-    let sb = (status_rgb & 0xff) as u8;
-
-    let icon_px = (s * (30.0 / 36.0)).round().clamp(1.0, s) as u32;
-    let icon_img = image::imageops::resize(
-        decoded_logo(),
-        icon_px,
-        icon_px,
-        image::imageops::FilterType::Lanczos3,
-    );
-    let icon_off = ((size - icon_px) / 2) as i32;
-
-    let scale = s / 36.0;
-    let dot_cx = 30.0 * scale;
-    let dot_cy = 30.0 * scale;
-    let dot_r = 3.25 * scale;
-    let ring_r = 4.6 * scale;
-
-    for y in 0..size {
-        for x in 0..size {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let idx = ((y * size + x) * 4) as usize;
-            let pix = &mut buf[idx..idx + 4];
-
-            let d = rounded_box_sdf(px, py, half, half, half - 0.5, half - 0.5, radius);
-            let body_cov = (0.5 - d).clamp(0.0, 1.0);
-            if body_cov <= 0.0 {
-                continue;
-            }
-
-            let bg_alpha = if hovered { 0.94 } else { 0.86 } * opacity * body_cov;
-            blend_premul(pix, 0x2b, 0x34, 0x4a, bg_alpha);
-            let border_cov = (1.0 - (d + 0.7).abs()).clamp(0.0, 1.0) * body_cov;
-            if border_cov > 0.0 {
-                blend_premul(pix, br, bg, bb, ba * opacity * border_cov);
-            }
-
-            let ix = x as i32 - icon_off;
-            let iy = y as i32 - icon_off;
-            if ix >= 0 && iy >= 0 && (ix as u32) < icon_px && (iy as u32) < icon_px {
-                let [lr, lg, lb, la] = icon_img.get_pixel(ix as u32, iy as u32).0;
-                if la > 0 {
-                    blend_premul(
-                        pix,
-                        lr,
-                        lg,
-                        lb,
-                        (f32::from(la) / 255.0) * opacity * body_cov,
-                    );
-                }
-            }
-
-            let dd = (px - dot_cx).hypot(py - dot_cy);
-            let ring_cov = (ring_r + 0.5 - dd).clamp(0.0, 1.0);
-            if ring_cov > 0.0 {
-                blend_premul(pix, 0x2b, 0x34, 0x4a, ring_cov * opacity);
-            }
-            let dot_cov = (dot_r + 0.5 - dd).clamp(0.0, 1.0);
-            if dot_cov > 0.0 {
-                blend_premul(pix, sr, sg, sb, dot_cov * opacity.max(0.8));
-            }
-        }
-    }
-    buf
+    logo.pixels().flat_map(premultiplied).collect()
 }
 
 pub(crate) struct Output {
@@ -616,32 +499,19 @@ impl Drop for Output {
 }
 
 #[test]
-fn fab_badge_rasterizer_renders_twilight_housing_embedded_logo_and_status_dot() {
-    let pixels = rasterize_fab_badge(36, 10.0, 0x5eead4, false, false);
-    assert_eq!(pixels.len(), 36 * 36 * 4);
-    let px = |x: usize, y: usize| -> [u8; 4] {
-        let i = (y * 36 + x) * 4;
-        // ARGB8888 little-endian memory order is [B, G, R, A].
-        [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+fn the_button_over_the_video_is_the_logo_with_clear_corners() {
+    let size = 40;
+    let pixels = rasterize_fab_badge(size, 1.0);
+    let quiet = rasterize_fab_badge(size, 0.5);
+    assert_eq!(pixels.len(), (size * size * 4) as usize);
+    let at = |pixels: &[u8], x: u32, y: u32| -> [u8; 4] {
+        let i = ((y * size + x) * 4) as usize;
+        pixels[i..i + 4].try_into().unwrap()
     };
-    // Outer rounded corner stays fully transparent.
-    assert_eq!(px(0, 0)[3], 0);
-    // Frosted Twilight Slate outer housing edge is slate-blue (B > G > R, translucent).
-    let edge = px(1, 18);
-    assert!(
-        edge[3] > 140 && edge[0] > edge[1] && edge[1] >= edge[2],
-        "{edge:?}"
-    );
-    // Embedded sapphire-iris bespoke logo paints vibrant blue-dominant pixels inside the bezel.
-    let logo_tl = px(8, 8);
-    assert!(
-        logo_tl[3] > 200 && logo_tl[0] > 150 && logo_tl[0] > logo_tl[2] + 40,
-        "{logo_tl:?}"
-    );
-    // Bottom-right mint-teal status dot renders bright cyan-green premultiplied pixel.
-    let dot = px(30, 30);
-    assert!(
-        dot[3] > 200 && dot[1] > 150 && dot[0] > 130 && dot[1] > dot[2] + 40,
-        "{dot:?}"
-    );
+    assert!(at(&pixels, 0, 0)[3] < 16);
+    // Blue, green, red and alpha of the yellow beside the letter.
+    let [blue, green, red, alpha] = at(&pixels, 3, 20);
+    assert!(blue < 80 && green > 180 && red > 230 && alpha == 255);
+    let [_, _, dimmed, alpha] = at(&quiet, 3, 20);
+    assert!((120..=124).contains(&dimmed) && (126..=129).contains(&alpha));
 }

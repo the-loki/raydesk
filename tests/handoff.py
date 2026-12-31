@@ -18,15 +18,15 @@ notes = """Raydesk  /  Studio Linux
 远程工作站 · 交接记录
 
 01   连接
-     使用组织账号登录，选择已配对的 Studio Linux。
+     登录自己的账号，点一下 Studio Linux 就能连接。
 
 02   文件
      会话菜单收件箱中的操作说明由浏览器发送。
-     切换到桌面应用后，下载同一份文件。
+     换到桌面应用后，取回同一份文件。
 
 03   窗口
      Ctrl + S           保存当前文档
-     Ctrl + Shift + M   切换性能指标条
+     Ctrl + Shift + M   开关性能条
      Ctrl + Shift + F12 断开远程连接
 
 工作记录
@@ -99,7 +99,7 @@ def resume(url, work, note, desktop):
             )
             with launch_gpui(profile, url, connect=False) as drv:
                 drv.resize_window(*HANDOFF_CANVAS_SIZE, move_to=(0, 0))
-                drv.connect_first_keyboard()
+                drv.connect_first()
                 wait_for(
                     lambda: "X11 direct decode 1280x900" in (profile / "viewer.log").read_text(),
                     15,

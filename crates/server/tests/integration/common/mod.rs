@@ -116,12 +116,21 @@ impl Server {
     }
 }
 
+pub fn control(device: &Value) -> String {
+    format!("/api/control/{}", device["id"])
+}
+
+pub fn cookie(response: &Response) -> String {
+    let value = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    value.split(';').next().unwrap().to_owned()
+}
+
 impl Server {
     pub async fn socket(&self, path: &str, auth: &str) -> Result<Socket, u16> {
         let mut req = format!("{}{path}", self.url.replace("http://", "ws://"))
             .into_client_request()
             .unwrap();
-        let key = if path == "/api/host" {
+        let key = if path.starts_with("/api/host") {
             header::AUTHORIZATION
         } else {
             header::COOKIE

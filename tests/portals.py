@@ -15,8 +15,9 @@ from browser_page import (
     open_session_menu,
     open_session_popover,
     pixel,
+    sign_in_here,
 )
-from harness import ART, DEFAULT_PASSWORD, host, process, register_host_code, server, wait_for
+from harness import ART, host, process, register_host_code, server, wait_for
 from portal_dialog import choose, desktop, xdo
 
 
@@ -36,10 +37,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             try:
                 page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
                 page.goto(url)
-                page.get_by_label("用户名", exact=True).fill("alice")
-                page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
-                page.get_by_role("button", name="登录", exact=True).click()
-                connect = page.get_by_role("button", name="连接", exact=True).first
+                sign_in_here(page)
+                connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
                 disconnect = page.get_by_role("button", name="断开", exact=True)
                 video = page.locator("video")
                 connect.click(timeout=12000)

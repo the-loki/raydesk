@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import pixel
+from browser_page import connect, pixel
 from harness import ART, host, process, verify_assets, wait_for
 from organizations import button, code
 
@@ -42,14 +42,16 @@ def key_pin():
 def exercise(page):
     page.goto(url)
     signup = sys.argv[1] == "register"
+    button(page, "登录").click()
     if signup:
         button(page, "注册账号").click()
-    page.get_by_label("用户名", exact=True).fill("alice")
-    page.get_by_label("密码", exact=True).fill("test-passphrase-long")
-    button(page, "创建账号" if signup else "登录").click()
-    page.get_by_label("服务器密钥", exact=True).fill(os.environ["RAYDESK_SERVER_KEY"])
+    form = page.locator("#auth")
+    form.get_by_label("用户名", exact=True).fill("alice")
+    form.get_by_label("密码", exact=True).fill("test-passphrase-long")
     page.keyboard.press("Enter")
-    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
+    form.get_by_label("服务器密钥", exact=True).fill(os.environ["RAYDESK_SERVER_KEY"])
+    page.keyboard.press("Enter")
+    expect(button(page, "添加电脑")).to_be_visible()
     cookie = next(c for c in page.context.cookies() if c["name"] == "raydesk")
     assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
     if not signup:
@@ -57,10 +59,10 @@ def exercise(page):
         verify_assets(url, context)
         print("Account, device and current web assets verified after server restart.")
         return
-    page.locator("#pair").click()
-    pair = code(page, "配对码")
+    button(page, "添加电脑").click()
+    pair = code(page, "登记码")
     with tempfile.TemporaryDirectory() as tmp, process(sys.executable, "tests/surface.py"), host(Path(tmp), url, pair):
-        button(page, "连接").click(timeout=12500)
+        connect(page)
         pixel(page, 2)
         expect(page.locator("#route")).to_contain_text("中继", timeout=5000)
         page.locator("video").click()
@@ -71,7 +73,7 @@ def exercise(page):
         expect(page.locator("#session")).not_to_be_visible(timeout=15000)
         wait_for(ready, 15)
         page.reload()
-        button(page, "连接").click(timeout=15000)
+        connect(page)
         pixel(page, 1)
         page.keyboard.press("x")
         pixel(page, 0)

@@ -1,43 +1,41 @@
 """Where things are in Raydesk's own windows, in window or screen coordinates."""
 
-LAUNCHER_SIZE = (780, 520)
-RAIL_WIDTH = 54
+LAUNCHER_SIZE = (800, 520)
+RAIL_WIDTH = 72
+PAGE_MARGIN = 24
+PAGE_TOP = 52
+PAGE_MAX_WIDTH = 1040
+CARD_GAP = 14
+HERO_HEIGHT = 146
+COMPUTERS_TOP = PAGE_TOP + HERO_HEIGHT + 50
+COMPUTER_HEIGHT = 152
+SETTING_HEIGHT = 48
+MEMBER_HEIGHT = 42
 FAB_SIZE = 36
 FAB_DEFAULT_ORIGIN = 12
 EDGE_MARGIN = 8
 OVERLAY_GAP = 8
-MENU_WIDTH = 188
-MENU_HEIGHT = 250
-POPOVER_SIZES = {
-    "keys": (216, 106),
-    "clipboard": (232, 82),
-    "files": (256, 180),
-}
-SHARING_PILL_SIZE = (288, 38)
+MENU_ROW = 28
+MENU_WIDTH = 220
+MENU_HEIGHT = 338
+# Around the lines of a menu, and between its groups.
+_MENU_FRAME = 5
+_MENU_LINE = 9
+_MENU_GROUPS = (
+    ("fullscreen", "perf"),
+    ("upload", "files", "push", "pull"),
+    ("key-cad", "keys"),
+    ("disconnect",),
+)
+_OTHER_KEYS = ("key-win", "key-alttab", "key-prtsc")
+# Each list opens beside its line of the menu. The inbox grows with its files.
+POPOVER_SIZES = {"keys": (176, 94), "files": (264, 75)}
+SHARING_PILL_SIZE = (280, 40)
 FLOATING_RIGHT_MARGIN = 12
 SHARING_PILL_TOP_MARGIN = 12
 
 DEFAULT_SCREEN_CANVAS_PROBE = (352, 320)
 FULLSCREEN_TOP_PROBE = (576, 22)
-
-_SESSION_MENU_ROW_OFFSETS = {
-    "perf": (94, 61),
-    "keys": (94, 93),
-    "clipboard": (94, 125),
-    "files": (94, 157),
-    "fullscreen": (94, 189),
-    "disconnect": (94, 228),
-}
-
-_SESSION_POPOVER_OFFSETS = {
-    "key-cad": ("keys", 58, 49),
-    "key-win": ("keys", 161, 49),
-    "key-alttab": ("keys", 58, 82),
-    "key-prtsc": ("keys", 161, 82),
-    "push": ("clipboard", 61, 53),
-    "pull": ("clipboard", 171, 53),
-    "upload": ("files", 206, 22),
-}
 
 
 def clamp_fab_pos(x, y, width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
@@ -53,40 +51,29 @@ def compute_overlay_layout(
     raw_fab=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     viewport=LAUNCHER_SIZE,
     popover="files",
+    files=1,
 ):
-    vw, vh = viewport
-    clamp = lambda v, lo, hi: min(max(v, lo), max(lo, hi))
-    fab = clamp_fab_pos(raw_fab[0], raw_fab[1], vw, vh)
-    pop_w, pop_h = POPOVER_SIZES.get(popover, POPOVER_SIZES["keys"])
+    width, height = viewport
 
-    menu_raw_x = (
-        fab[0] if fab[0] + MENU_WIDTH + EDGE_MARGIN <= vw else fab[0] + FAB_SIZE - MENU_WIDTH
-    )
-    menu_x = round(clamp(menu_raw_x, EDGE_MARGIN, vw - MENU_WIDTH - EDGE_MARGIN))
+    def beside(left, own, needed):
+        furthest = width - needed - EDGE_MARGIN
+        right = left + own + OVERLAY_GAP
+        x = right if right <= furthest else left - OVERLAY_GAP - needed
+        return round(min(max(x, EDGE_MARGIN), max(EDGE_MARGIN, furthest)))
 
-    menu_raw_y = (
-        fab[1] + FAB_SIZE + OVERLAY_GAP
-        if fab[1] + FAB_SIZE + OVERLAY_GAP + MENU_HEIGHT + EDGE_MARGIN <= vh
-        else fab[1] - OVERLAY_GAP - MENU_HEIGHT
-    )
-    menu_y = round(clamp(menu_raw_y, EDGE_MARGIN, vh - MENU_HEIGHT - EDGE_MARGIN))
+    def level(top, needed):
+        return round(min(max(top, EDGE_MARGIN), max(EDGE_MARGIN, height - needed - EDGE_MARGIN)))
 
-    pop_raw_y = menu_y
-    if menu_x + MENU_WIDTH + OVERLAY_GAP + pop_w + EDGE_MARGIN <= vw:
-        pop_raw_x = menu_x + MENU_WIDTH + OVERLAY_GAP
-    elif menu_x - OVERLAY_GAP - pop_w >= EDGE_MARGIN:
-        pop_raw_x = menu_x - OVERLAY_GAP - pop_w
-    else:
-        pop_raw_x = clamp(fab[0], EDGE_MARGIN, vw - pop_w - EDGE_MARGIN)
-        pop_raw_y = (
-            fab[1] + FAB_SIZE + OVERLAY_GAP
-            if fab[1] + FAB_SIZE + OVERLAY_GAP + pop_h + EDGE_MARGIN <= vh
-            else fab[1] - OVERLAY_GAP - pop_h
-        )
-    pop_x = round(clamp(pop_raw_x, EDGE_MARGIN, vw - pop_w - EDGE_MARGIN))
-    pop_y = round(clamp(pop_raw_y, EDGE_MARGIN, vh - pop_h - EDGE_MARGIN))
-
-    return {"fab": fab, "menu": (menu_x, menu_y), "popover": (pop_x, pop_y)}
+    fab = clamp_fab_pos(*raw_fab, width, height)
+    menu = (beside(fab[0], FAB_SIZE, MENU_WIDTH), level(fab[1], MENU_HEIGHT))
+    pop_w, pop_h = POPOVER_SIZES[popover]
+    if popover == "files":
+        pop_h += (max(1, min(files, 5)) - 1) * MENU_ROW
+    return {
+        "fab": fab,
+        "menu": menu,
+        "popover": (beside(menu[0], MENU_WIDTH, pop_w), level(menu[1] + _above(popover), pop_h)),
+    }
 
 
 def session_fab_point(
@@ -99,17 +86,28 @@ def session_fab_point(
     return (ox + half, oy + half)
 
 
+def _above(control):
+    """The lines of the menu over this one."""
+    above = 0
+    for group in _MENU_GROUPS:
+        if control in group:
+            return above + group.index(control) * MENU_ROW
+        above += len(group) * MENU_ROW + _MENU_LINE
+    raise ValueError(f"unknown session menu control: {control}")
+
+
+def _line(origin, above, width):
+    return (origin[0] + width // 2, origin[1] + _MENU_FRAME + above + MENU_ROW // 2)
+
+
 def session_menu_point(
     control,
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
 ):
-    if control not in _SESSION_MENU_ROW_OFFSETS:
-        raise ValueError(f"unknown session menu control: {control}")
-    mx, my = compute_overlay_layout(fab_pos, (width, height))["menu"]
-    dx, dy = _SESSION_MENU_ROW_OFFSETS[control]
-    return (mx + dx, my + dy)
+    menu = compute_overlay_layout(fab_pos, (width, height))["menu"]
+    return _line(menu, _above(control), MENU_WIDTH)
 
 
 def session_popover_point(
@@ -118,21 +116,21 @@ def session_popover_point(
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
 ):
-    if control not in _SESSION_POPOVER_OFFSETS:
+    if control not in _OTHER_KEYS:
         raise ValueError(f"unknown session popover control: {control}")
-    kind, dx, dy = _SESSION_POPOVER_OFFSETS[control]
-    px, py = compute_overlay_layout(fab_pos, (width, height), popover=kind)["popover"]
-    return (px + dx, py + dy)
+    at = compute_overlay_layout(fab_pos, (width, height), popover="keys")["popover"]
+    return _line(at, _OTHER_KEYS.index(control) * MENU_ROW, POPOVER_SIZES["keys"][0])
 
 
 def inbox_download_point(
     row=0,
+    files=1,
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
 ):
-    px, py = compute_overlay_layout(fab_pos, (width, height), popover="files")["popover"]
-    return (px + 225, py + 60 + row * 29)
+    layout = compute_overlay_layout(fab_pos, (width, height), popover="files", files=files)
+    return _line(layout["popover"], row * MENU_ROW, POPOVER_SIZES["files"][0])
 
 
 def centered_origin(
@@ -144,99 +142,146 @@ def centered_origin(
     return ((screen_width - window_width) // 2, (screen_height - window_height) // 2)
 
 
-def rail_tab_point(tab, height=LAUNCHER_SIZE[1]):
-    cx = RAIL_WIDTH // 2
-    top_tabs = {
-        "devices": 72,
-        "org": 116,
-        "sharing": 160,
-        "palette": 204,
-    }
-    if tab in top_tabs:
-        return (cx, top_tabs[tab])
-    bottom_offsets = {
-        "password": 97,
-        "logout": 27,
-    }
-    if tab in bottom_offsets:
-        return (cx, height - bottom_offsets[tab])
+def rail_tab_point(tab, height=LAUNCHER_SIZE[1], signed_in=True):
+    x = RAIL_WIDTH // 2
+    tabs = ["home", "org", "settings"] if signed_in else ["home", "settings"]
+    if tab in tabs:
+        return (x, 79 + 50 * tabs.index(tab))
+    if tab == ("account" if signed_in else "login"):
+        return (x, height - 35)
     raise ValueError(f"unknown rail tab: {tab}")
 
 
-def add_device_point(width=LAUNCHER_SIZE[0]):
-    return (width - 62, 24)
+def account_menu_point(action, height=LAUNCHER_SIZE[1]):
+    rows = ("password", "logout")
+    return (RAIL_WIDTH + 90, height - 12 - 66 + _MENU_FRAME + MENU_ROW // 2 + MENU_ROW * rows.index(action))
 
 
-def org_header_action_point(action, width=LAUNCHER_SIZE[0], owner=True):
-    offsets = (
-        {"invite": 60, "join": 148, "create": 230}
-        if owner
-        else {"join": 54, "create": 136}
-    )
-    if action not in offsets:
-        raise ValueError(f"unknown org header action: {action}")
-    return (width - offsets[action], 24)
+def _page(width):
+    """Left edge and width of the content of a page."""
+    room = width - RAIL_WIDTH - 2 * PAGE_MARGIN
+    content = min(room, PAGE_MAX_WIDTH)
+    return RAIL_WIDTH + PAGE_MARGIN + (room - content) // 2, content
 
 
-def org_invite_point(width=LAUNCHER_SIZE[0]):
-    return org_header_action_point("invite", width=width, owner=True)
+def form_point(control, width=LAUNCHER_SIZE[0]):
+    """The fields and the button of the page to sign in on."""
+    left, _ = _page(width)
+    y = {"user": 117, "password": 182, "submit": 228}[control]
+    return (left + 40, y)
 
 
-def device_action_point(action, row=0, width=LAUNCHER_SIZE[0]):
-    cols = 3 if width >= 1020 else 2
-    deck_inner = width - RAIL_WIDTH - 32
-    card_w = (deck_inner - (cols - 1) * 12) / cols
-    r, c = divmod(row, cols)
-    card_left = RAIL_WIDTH + 16 + c * (card_w + 12)
-    card_right = card_left + card_w
-    card_top = 62 + r * 171
-    footer_y = round(card_top + 134)
-    offsets = {
-        "connect": (round(card_right - 42), footer_y),
-        "forget": (round(card_right - 89), footer_y),
-        "rename": (round(card_right - 120), footer_y),
-        "stage": (round(card_left + card_w * 0.5), round(card_top + 54)),
+def home_point(control, width=LAUNCHER_SIZE[0]):
+    left, content = _page(width)
+    half = content / 2
+    # The two halves of the panel: this computer, and the way to another one.
+    this, other = left + 18, left + half + 19
+    password = this + (half - 36) * 0.54
+    step = (this + 40, PAGE_TOP + 114)
+    points = {
+        "copy-number": (this + 50, PAGE_TOP + 49),
+        "renew-random": (password + 38, PAGE_TOP + 49),
+        # Both change what the button does.
+        "share": step,
+        "copy-invitation": step,
+        "stop": step,
+        # Left of the knob, where the switch shows its color.
+        "unshare": (left + half - 40, PAGE_TOP + 23),
+        "edge": (left + 9, PAGE_TOP + 90),
+        "number": (other + 150, PAGE_TOP + 64),
+        "secret": (other + 80, PAGE_TOP + 112),
+        "dial": (left + content - 47, PAGE_TOP + 112),
+        "add": (left + content - 24, PAGE_TOP + HERO_HEIGHT + 31),
     }
-    if action not in offsets:
-        raise ValueError(f"unknown device action: {action}")
-    return offsets[action]
+    if control not in points:
+        raise ValueError(f"unknown control of the home page: {control}")
+    x, y = points[control]
+    return round(x), round(y)
 
 
-def member_remove_point(row=1, width=LAUNCHER_SIZE[0]):
-    return (width - 55, 186 + row * 45)
+def computer_point(action, index=0, width=LAUNCHER_SIZE[0]):
+    """Something on the card of a computer, counted along the rows."""
+    left, content = _page(width)
+    columns = int((content + CARD_GAP) // (210 + CARD_GAP))
+    card = (content - (columns - 1) * CARD_GAP) / columns
+    row, column = divmod(index, columns)
+    x = left + column * (card + CARD_GAP)
+    y = COMPUTERS_TOP + row * (COMPUTER_HEIGHT + CARD_GAP)
+    menu_top = y + 31
+    points = {
+        "picture": (x + card / 2, y + 56),
+        "connect": (x + card - 32, y + 128),
+        "light": (x + 15, y + 137),
+        "more": (x + card - 16, y + 16),
+        "rename": (x + card - 80, menu_top + 19),
+        "remove": (x + card - 80, menu_top + 47),
+        # The only entry in the menu of a computer that was reached by its number.
+        "remove-recent": (x + card - 80, menu_top + 19),
+    }
+    if action not in points:
+        raise ValueError(f"unknown action on a computer: {action}")
+    x, y = points[action]
+    return round(x), round(y)
 
 
-def modal_confirm_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    return (width // 2 + 130, height // 2 + 34)
+def settings_point(control, width=LAUNCHER_SIZE[0], owned=False):
+    left, content = _page(width)
+    right = left + content - 14
+    first = PAGE_TOP + 22 + SETTING_HEIGHT // 2
+    row = lambda i: first + SETTING_HEIGHT * i
+    # What belongs to the program stands below everything about sharing.
+    program = lambda i: row((5 if owned else 4) + i) + 40
+    points = {
+        "password": (right - 22, row(0)),
+        "change-password": (right - 62, row(0)),
+        "each-use": (right - 42, row(1)),
+        "daily": (right - 121, row(1)),
+        "fps-120": (right - 29, row(2)),
+        "fps-60": (right - 83, row(2)),
+        "fps-30": (right - 133, row(2)),
+        "belongs": (right - 22, row(4)),
+        "autostart": (right - 22, program(0)),
+        "chinese": (right - 24, program(1)),
+        "server": (right - 22, program(2)),
+    }
+    if control not in points:
+        raise ValueError(f"unknown setting: {control}")
+    return points[control]
 
 
-def sharing_fps_point(fps, width=LAUNCHER_SIZE[0]):
-    dx = {30: 41, 60: 167, 120: 293}
-    if fps not in dx:
-        raise ValueError(f"unknown sharing fps preset: {fps}")
-    return (width // 2 + dx[fps], 162)
+def org_point(control, row=1, width=LAUNCHER_SIZE[0], members=1, tabs=False):
+    """`tabs` tells that names of several organizations stand over the members."""
+    left, content = _page(width)
+    top = PAGE_TOP + (35 if tabs else 0)
+    points = {
+        "invite": (left + content - 38, 29),
+        "remove": (left + content - 36, top + MEMBER_HEIGHT // 2 + MEMBER_HEIGHT * row),
+        "create": (left + 24, top + MEMBER_HEIGHT * members + 23),
+        "join": (left + 90, top + MEMBER_HEIGHT * members + 23),
+    }
+    if control not in points:
+        raise ValueError(f"unknown control of the organization page: {control}")
+    return points[control]
 
 
-def sharing_access_point(action, width=LAUNCHER_SIZE[0]):
-    points = {"copy-code": (269, 288), "renew-code": (321, 288), "password": (321, 346)}
-    dx, y = points[action]
-    return (width // 2 + dx, y)
+def empty_add_point(width=LAUNCHER_SIZE[0]):
+    """The button that stands where computers will be."""
+    left, content = _page(width)
+    return (left + content - 54, COMPUTERS_TOP + 32)
 
 
-def sharing_switch_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 + 167, 436)
+def elsewhere_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
+    """The link of the dialog that adds this computer, for adding another one."""
+    return (width // 2 - 135, height // 2 + 62)
 
 
-def sharing_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 - 186, 450)
-
-
-def sharing_confirm_unlink_point(width=LAUNCHER_SIZE[0]):
-    return (width // 2 - 218, 449)
+def removal_confirm_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
+    """The red button of a dialog that asks before something is removed."""
+    return (width // 2 + 123, height // 2 + 36)
 
 
 def sharing_pill_button_point(action="stop", screen_width=None):
-    points = {"stop": (255, 19), "main": (207, 19)}
+    points = {"stop": (236, 20), "main": (22, 20)}
     if action not in points:
         raise ValueError(f"unknown sharing pill action: {action}")
     lx, ly = points[action]
@@ -245,16 +290,13 @@ def sharing_pill_button_point(action="stop", screen_width=None):
     return (screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0] + lx, SHARING_PILL_TOP_MARGIN + ly)
 
 
-def auth_surface_probe_point():
-    return (60, 260)
-
-
 def hub_surface_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    return (width // 2 + 10, height - 30)
+    """Bare page, right of the rail."""
+    return (RAIL_WIDTH + 12, height // 2)
 
 
 def modal_scrim_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    return (width - 24, height - 24)
+    return (RAIL_WIDTH + 12, height - 12)
 
 
 def window_canvas_probe_point(width=800, height=600):

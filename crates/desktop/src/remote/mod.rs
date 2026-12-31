@@ -3,11 +3,10 @@
 mod core;
 mod hud;
 mod menu;
-mod popovers;
 mod view;
 
 use self::core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport};
-use crate::{desk::Desk, hub::Action};
+use crate::{desk::Desk, theme::PICTURE_WIDTH};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
@@ -15,10 +14,14 @@ use raydesk_client::{
     viewer::{self, Event, Transfer},
 };
 use raydesk_shared::Device;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 
 pub(crate) struct Remote {
+    device: i64,
     _session: Task<()>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
@@ -30,15 +33,6 @@ pub(crate) struct Remote {
 }
 
 impl Desk {
-    /// Opens the user's own machine at once and asks for a secret before any other.
-    pub fn connect(&mut self, device: Device, w: &mut Window, cx: &mut Context<Self>) {
-        if device.own {
-            self.open_session(device, None, w, cx);
-        } else {
-            self.edit(Action::Unlock(device), w, cx);
-        }
-    }
-
     pub(crate) fn open_session(
         &mut self,
         device: Device,
@@ -46,20 +40,23 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(user) = self.hub.client().cloned() else {
-            return;
-        };
         if self.remote.is_some() {
             return;
         }
+        let Some(user) = self.hub.client().or(self.guest.as_ref()).cloned() else {
+            self.refusal = t!("home.no_number").into();
+            return;
+        };
         self.close_overlay();
         self.surface.ensure_attached(w);
-        let mut view = viewer::connect(user, device.id, secret, default_inbox_dir());
+        let mut view = viewer::connect(user, device.id, secret.clone(), default_inbox_dir());
         Remote::size_video(&view, w);
         let input = view.input.clone();
         let files = view.files.clone();
         self.hub.clear_status();
+        self.refusal.clear();
         self.focus.focus(w, cx);
+        let (number, name) = (device.id, device.name.clone());
         let task = cx.spawn_in(w, async move |this, cx| {
             while let Some(event) = view.events.recv().await {
                 if this
@@ -67,6 +64,13 @@ impl Desk {
                         let Some(r) = &mut s.remote else { return };
                         let now = Instant::now();
                         match event {
+                            Event::Accepted(name) => {
+                                s.call_accepted(&device, name, secret.as_ref(), cx);
+                            }
+                            Event::Refused => {
+                                s.disconnect(w, cx);
+                                return s.password_refused(number, w, cx);
+                            }
                             Event::Ready { relay } => {
                                 r.core.on_ready(relay);
                             }
@@ -107,11 +111,11 @@ impl Desk {
                             }
                             Event::Closed(message) => {
                                 s.disconnect(w, cx);
-                                s.hub.set_status(message);
+                                s.refusal = message;
                                 return;
                             }
                             Event::ClipboardReady(id) => {
-                                if r.core.on_clipboard_ready(id, w.is_window_active(), now) {
+                                if r.core.on_clipboard_ready(id, w.is_window_active()) {
                                     let _ = r.synthesize_paste();
                                 }
                                 r.schedule_wake(now, cx);
@@ -123,8 +127,7 @@ impl Desk {
                                 upload,
                             } => {
                                 r.core
-                                    .on_transfer_progress(name, transferred, total, upload, now);
-                                r.schedule_wake(now, cx);
+                                    .on_transfer_progress(name, transferred, total, upload);
                             }
                             Event::Complete(msg) => {
                                 if r.core.on_transfer_complete(msg, now) {
@@ -152,10 +155,11 @@ impl Desk {
             }
         });
         self.remote = Some(Remote {
+            device: number,
             _session: task,
             wake_timer: None,
             scheduled_wake: None,
-            core: SessionCore::new(device.name),
+            core: SessionCore::new(name),
             input,
             files,
             image: None,
@@ -207,14 +211,18 @@ impl Desk {
         if let Some(mut r) = self.remote.take() {
             self.surface.hide();
             r.reset();
-            if let Some(old) = r.image.take() {
+            let last = r.last_picture();
+            let outdated = last.and_then(|last| self.pictures.insert(r.device, last));
+            for old in r.image.take().into_iter().chain(outdated) {
                 cx.drop_image(old, Some(w))
             }
             if w.is_fullscreen() {
                 w.toggle_fullscreen();
             }
             self.hub.clear_status();
-            self.focus.focus(w, cx);
+            // The computer counts as busy until it has noticed that nobody is there.
+            self.refresh = Some(self.refresh_profile(Duration::from_secs(1), w, cx));
+            self.page_focus(cx).focus(w, cx);
             cx.notify();
         }
     }
@@ -251,6 +259,16 @@ impl Desk {
 }
 
 impl Remote {
+    /// A small copy of the picture that was shown last, to recognize the computer by.
+    fn last_picture(&self) -> Option<Arc<RenderImage>> {
+        let (width, height) = self.core.dimensions();
+        let pixels = &self.pixels.as_ref()?[..];
+        let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
+        let small_height = (PICTURE_WIDTH * height).div_ceil(width);
+        let small = image::imageops::thumbnail(&frame, PICTURE_WIDTH, small_height);
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
+    }
+
     fn send(&self, event: Input) {
         if self.core.is_ready()
             && (!matches!(event, Input::Move { .. }) || self.input.capacity() > 32)
@@ -368,10 +386,7 @@ impl Remote {
         if !self.core.is_ready() {
             return;
         }
-        if self.files.try_send(op).is_ok() {
-            self.core.pulse_fab_dot(now);
-            self.schedule_wake(now, cx);
-        } else {
+        if self.files.try_send(op).is_err() {
             self.core.show_toast(t!("transfer.queue_full"), true, now);
             self.schedule_wake(now, cx);
         }

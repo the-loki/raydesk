@@ -103,7 +103,7 @@ def verify(report):
 def browser_sessions(work, url):
     def session(n):
         nonlocal page
-        connect = page.get_by_role("button", name="连接", exact=True).first
+        connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
         expect(connect).to_be_enabled(timeout=10000)
         started = time.monotonic()
         connect.click()
@@ -150,8 +150,6 @@ def desktop_sessions(work, url):
         os.environ.setdefault("EXPECT_XSHM", "pixmap")
     with x11_display(":91", size + "x24"):
         env = {"DISPLAY": ":91"}
-        # The saved device is offline at login. Start it just before pressing Enter,
-        # before the next background poll can refresh the list.
         with process(sys.executable, "tests/surface.py", env=env), launch_gpui(
             work, url, connect=False
         ) as drv:
@@ -173,9 +171,9 @@ def desktop_sessions(work, url):
             def session(n):
                 started = time.monotonic()
                 if "--relay" in sys.argv:
-                    drv.click_device_action("connect", row=0, pause=0, sync=True)
+                    drv.click_computer("connect", pause=0, sync=True)
                 else:
-                    drv.connect_first_keyboard()
+                    drv.connect_first()
                 try:
                     first_picture(0 if n else 2)
                     first_ms = round(1000 * (time.monotonic() - started), 2)
@@ -212,7 +210,7 @@ def desktop_sessions(work, url):
             with log.open("w") as out, process(
                 *app, "run", "--inbox", work / "inbox", env=env, stderr=out
             ) as endpoint:
-                wait_for(lambda: "已上线" in log.read_text())
+                drv.wait_connect_ready()
                 report = exercise(endpoint, session, controller=pid)
             display.close()
             if size != "800x600":

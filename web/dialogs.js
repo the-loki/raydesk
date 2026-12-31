@@ -1,32 +1,27 @@
 import {$, action, notice} from './dom.js'
 import {t} from './i18n.js'
-import {setOrgPopoverOpen} from './org_view.js'
 
-export function mountDialogs({workbench, refresh}) {
-    function edit({title, label, submit, value, note, apply, danger, password, secret}) {
-        setOrgPopoverOpen(false)
+export function mountDialogs({workbench, refresh, showView}) {
+    function edit({title, label, submit, value, note, apply, danger, password}) {
         const dialog = $('edit')
         const input = $('edit-value')
-        const accountName = workbench.snapshot().account?.name || ''
         $('edit-title').textContent = title
         $('edit-note').textContent = note || ''
         $('edit-note').hidden = !note
         $('edit-error').textContent = ''
         $('edit-field').hidden = !label
-        $('password-fields').hidden = $('password-fields').disabled = !password
-        if (password) $('edit-user').value = accountName
         $('edit-label').textContent = label || ''
-        input.type = secret ? 'password' : 'text'
-        input.required = !!label
+        $('password-fields').hidden = $('password-fields').disabled = !password
+        input.required = Boolean(label)
         input.value = value || ''
         $('edit-go').textContent = submit
-        $('edit-go').className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary')
+        $('edit-go').className = 'button ' + (danger ? 'button-danger' : 'button-action')
         $('edit-form').onsubmit = async event => {
             event.preventDefault()
             if ($('edit-go').disabled) return
             $('edit-go').disabled = true
             try {
-                const result = await apply(input.value.trim())
+                const result = await apply(input.value)
                 dialog.close()
                 await refresh(result?.id)
             } catch (err) {
@@ -37,27 +32,23 @@ export function mountDialogs({workbench, refresh}) {
             }
         }
         dialog.showModal()
-        if (label) {
-            input.focus()
-            input.select()
-        } else if (password) {
-            $('current-password').focus()
-        } else {
-            $('edit-cancel').focus()
-        }
+        if (label) input.select()
+        else if (password) $('current-password').focus()
+        else $('edit-cancel').focus()
     }
 
     $('edit-cancel').onclick = () => $('edit').close()
+    $('edit-form').oninput = () => {
+        $('edit-error').textContent = ''
+    }
     $('edit').onclose = () => {
         $('edit-form').reset()
         $('edit-form').onsubmit = null
-        $('edit-error').textContent = ''
-        $('edit-note').textContent = ''
-        $('edit-note').hidden = true
     }
 
-    function openPasswordModal() {
-        const accountName = workbench.snapshot().account?.name || ''
+    $('change-password').onclick = () => {
+        const {name} = workbench.snapshot().account
+        $('edit-user').value = name
         edit({
             title: t('account.change_password'),
             password: true,
@@ -68,78 +59,86 @@ export function mountDialogs({workbench, refresh}) {
                     newPassword: $('new-password').value,
                     confirmPassword: $('confirm-password').value,
                 })
-                $('username').value = accountName
+                $('username').value = name
+                showView('sign-in')
                 notice(t('account.password_changed'))
             },
         })
     }
-
-    function openCreateOrgModal() {
+    $('create-org').onclick = () =>
         edit({
             title: t('org.create'),
             label: t('org.name'),
             submit: t('org.create_submit'),
             apply: name => workbench.createOrg(name),
         })
-    }
-
-    function openJoinOrgModal() {
+    $('join-org').onclick = () =>
         edit({
             title: t('org.join'),
             label: t('code.invite'),
             submit: t('org.join_submit'),
             apply: code => workbench.joinOrg(code),
         })
+
+    let copyLabel
+    function showCode({title, help, label, copy, code}) {
+        $('code-title').textContent = title
+        $('code-help').textContent = help
+        $('code-value').setAttribute('aria-label', label)
+        $('code-value').value = code
+        copyLabel = copy
+        $('copy-code').textContent = copy
+        if (!$('code').open) $('code').showModal()
+        $('copy-code').focus()
     }
 
-    $('change-password').onclick = openPasswordModal
-    $('create-org').onclick = openCreateOrgModal
-    $('join-org').onclick = openJoinOrgModal
-    $('org-pop-create').onclick = openCreateOrgModal
-    $('org-pop-join').onclick = openJoinOrgModal
-
-    let copyResetTimer
-    async function issue(pair) {
-        setOrgPopoverOpen(false)
-        const issued = await workbench.issueCode(pair)
-        if (!issued) return
-        clearTimeout(copyResetTimer)
-        $('copy-code').classList.remove('btn-copied')
-        $('code-title').textContent = issued.title
-        $('code-org').textContent = issued.orgName
-        $('code-desc').textContent = issued.description
-        $('pair-code').value = issued.code
-        $('code-label').textContent = issued.label
-        $('copy-code-label').textContent = issued.copyLabel
-        $('pairing').showModal()
+    async function issuePairing(organizationId) {
+        showCode({
+            title: t('home.add'),
+            help: t('code.pairing_help'),
+            label: t('code.pairing'),
+            copy: t('code.copy_pairing'),
+            code: await workbench.issuePairing(organizationId),
+        })
     }
 
-    action('pair', () => issue(true))
-    action('empty-issue-code', () => issue(true))
-    action('org-pair-btn', () => issue(true))
-    action('invite', () => issue(false))
-    $('pairing').onclose = () => {
-        clearTimeout(copyResetTimer)
-        $('copy-code').classList.remove('btn-copied')
-        $('pair-code').value = ''
-        $('code-label').textContent = ''
-    }
-    action('copy-code', async () => {
-        $('pair-code').select()
-        const defaultText = $('copy-code-label').textContent
-        try {
-            await navigator.clipboard.writeText($('pair-code').value)
-            $('copy-code').classList.add('btn-copied')
-            $('copy-code-label').textContent = t('code.copied')
-            clearTimeout(copyResetTimer)
-            copyResetTimer = setTimeout(() => {
-                $('copy-code').classList.remove('btn-copied')
-                $('copy-code-label').textContent = defaultText
-            }, 1800)
-        } catch {
-            $('copy-code-label').textContent = t('code.copy_by_hand')
-        }
+    action('add-computer', async () => {
+        const {organizations, organization} = workbench.snapshot()
+        const owned = organizations.filter(org => org.owner)
+        const chosen = owned.find(org => org.id === organization.id) || owned[0]
+        $('code-org-field').hidden = owned.length < 2
+        $('code-org').replaceChildren(
+            ...owned.map(({id, name}) => new Option(name, id, false, id === chosen.id))
+        )
+        await issuePairing(chosen.id)
     })
+    $('code-org').onchange = event =>
+        issuePairing(Number(event.target.value)).catch(e => notice(e.message))
+    action('invite', async () => {
+        $('code-org-field').hidden = true
+        showCode({
+            title: t('members.invite'),
+            help: t('code.invite_help'),
+            label: t('code.invite'),
+            copy: t('code.copy_invite'),
+            code: await workbench.issueInvite(),
+        })
+    })
+    $('code').onclose = () => {
+        $('code-value').value = ''
+    }
+    $('copy-code').onclick = async () => {
+        $('code-value').select()
+        try {
+            await navigator.clipboard.writeText($('code-value').value)
+            $('copy-code').textContent = t('code.copied')
+            setTimeout(() => {
+                $('copy-code').textContent = copyLabel
+            }, 2000)
+        } catch {
+            $('copy-code').textContent = t('code.copy_by_hand')
+        }
+    }
 
-    return {edit, issue, openPasswordModal, openCreateOrgModal, openJoinOrgModal}
+    return {edit}
 }

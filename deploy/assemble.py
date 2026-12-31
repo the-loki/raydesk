@@ -23,8 +23,8 @@ for suite in (12,13):
         assets[f"{label}{suite}"]=f"{binary}_{version}-1~deb{suite}_amd64.deb"
 
 sizes={f"{key}_size":f"{(dist/path).stat().st_size/1048576:.1f} MiB" for key,path in assets.items()}
-art={name:Path(f"web/{name}.svg").read_text() for name in ("logo","desks")}
-html=Template(Path("deploy/guide.html").read_text()).substitute(version=version,**art,**assets,**sizes)
+logo=Path("web/logo.svg").read_text()
+html=Template(Path("deploy/guide.html").read_text()).substitute(version=version,logo=logo,**assets,**sizes)
 (dist/"index.html").write_text(html)
 names=sorted([*assets.values(),"index.html"])
 (dist/"SHA256SUMS").write_text("".join(digest(dist/name) for name in names))

@@ -8,6 +8,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Instant};
 
+/// Around a picture that does not fill the window.
+const CANVAS: u32 = 0x0e0e10;
+
 impl Remote {
     pub(crate) fn render(
         &mut self,
@@ -15,7 +18,6 @@ impl Remote {
         cx: &Context<Desk>,
         surface: &mut NativeSurface,
     ) -> Div {
-        let pal = palette();
         let now = Instant::now();
         let viewport = Viewport::from_window(w);
         if self.core.is_drag_active() && !cx.has_active_drag() {
@@ -40,11 +42,11 @@ impl Remote {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgb(pal.bg_canvas))
+            .bg(rgb(CANVAS))
             .when(picture, |el| {
                 el.child(self.render_picture(self.core.canvas_area(viewport), cx))
             })
-            .when(!picture, |el| el.child(self.render_waiting_card(pal, cx)))
+            .when(!picture, |el| el.child(self.render_waiting(cx)))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if let Some(r) = &mut s.remote {
                     let now = Instant::now();
@@ -60,7 +62,7 @@ impl Remote {
         let mut view = div()
             .size_full()
             .relative()
-            .bg(rgb(pal.bg_canvas))
+            .bg(rgb(CANVAS))
             .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
                 if let Some(r) = &mut s.remote
                     && r.core.on_file_drag_hover()
@@ -114,33 +116,29 @@ impl Remote {
             .child(canvas_el);
 
         if self.core.is_drag_active() {
-            view = view.child(deferred(render_drop_overlay(pal)).with_priority(75));
+            view = view.child(deferred(render_drop_overlay()).with_priority(75));
         }
 
-        if self.core.is_perf_bar_visible() {
-            view = view.child(deferred(self.render_perf_bar(pal)).with_priority(50));
+        if picture && self.core.is_perf_bar_visible() {
+            view = view.child(deferred(self.render_perf_bar(viewport)).with_priority(50));
         }
 
         if picture {
-            view = view
-                .child(deferred(self.render_fab(viewport, now, direct, pal, cx)).with_priority(65));
+            view = view.child(deferred(self.render_fab(viewport, direct, cx)).with_priority(75));
         }
 
         if self.core.is_menu_open() {
             let layout = self.core.compute_overlay_layout(viewport);
-            view = view.child(
-                deferred(self.render_popup_menu(viewport, layout, pal, cx)).with_priority(70),
-            );
+            let menu = self.render_menu(viewport.fullscreen, layout, cx);
+            view = view.child(deferred(appear("menu", menu)).with_priority(70));
             if let Some(popover) = self.core.active_popover() {
-                view = view.child(
-                    deferred(self.render_active_popover(popover, layout, pal, cx))
-                        .with_priority(72),
-                );
+                let list = self.render_popover(popover, layout, cx);
+                view = view.child(deferred(appear("popover", list)).with_priority(72));
             }
         }
 
-        if let Some(toast) = self.render_transfer_toast(viewport, now, pal) {
-            view = view.child(deferred(toast).with_priority(60));
+        if let Some(notice) = self.render_notice(viewport, now) {
+            view = view.child(deferred(notice).with_priority(60));
         }
 
         view
@@ -218,79 +216,57 @@ impl Remote {
             }))
     }
 
-    fn render_waiting_card(&self, pal: &Palette, cx: &Context<Desk>) -> Div {
+    fn render_waiting(&self, cx: &Context<Desk>) -> Div {
+        let pal = palette();
+        let state = if self.core.is_ready() {
+            t!("session.waiting_remote")
+        } else {
+            t!("session.waiting_host")
+        };
         col()
-            .w(px(268.))
-            .p(px(20.))
-            .rounded(px(14.))
-            .bg(rgb(pal.bg_hud_solid))
-            .border_1()
-            .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow())
             .items_center()
-            .gap(px(10.))
-            .child(brand_emblem(40., 10.))
+            .child(icon("computer", 44., pal.ink_faint))
             .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(pal.text_primary))
-                    .child(if self.core.is_ready() {
-                        t!("session.waiting_picture")
-                    } else {
-                        t!("session.waiting_host")
-                    }),
+                medium(14., self.core.name().to_owned())
+                    .line_height(px(20.))
+                    .mt(px(12.)),
             )
             .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(pal.text_secondary))
-                    .child(self.core.name().to_owned()),
+                text(12., pal.ink_faint, state)
+                    .line_height(px(18.))
+                    .mt(px(2.)),
             )
             .child(
-                studio_button(
+                button(
                     "cancel-session",
-                    t!("session.cancel_connection"),
-                    None,
-                    BtnKind::Secondary,
+                    t!("dialog.cancel"),
+                    Look::Plain,
                     cx,
                     Desk::disconnect,
                 )
-                .mt(px(4.))
-                .h(px(30.)),
+                .mt(px(16.))
+                .min_w(px(72.)),
             )
     }
 }
 
-fn render_drop_overlay(pal: &Palette) -> Stateful<Div> {
+fn render_drop_overlay() -> Stateful<Div> {
+    let pal = palette();
     div()
         .id("drop-overlay")
         .absolute()
         .inset(px(10.))
-        .rounded(px(12.))
-        .border_2()
-        .border_color(rgb(pal.ring_focus))
-        .bg(rgba(0x1e24338f))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(pal.action))
+        .bg(rgba(pal.scrim))
         .flex()
         .items_center()
         .justify_center()
         .child(
             row()
-                .h(px(36.))
-                .px(px(14.))
-                .gap(px(8.))
-                .rounded_full()
-                .bg(rgba(pal.bg_hud_glass))
-                .border_1()
-                .border_color(rgba(pal.accent_border))
-                .shadow(hud_shadow())
-                .child(icon("icon/upload.svg", 14., pal.accent_text))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(pal.text_primary))
-                        .child(t!("session.drop_files")),
-                ),
+                .gap(px(10.))
+                .child(icon("upload", 17., pal.action))
+                .child(medium(13., t!("session.drop_files"))),
         )
 }

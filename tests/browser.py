@@ -53,7 +53,7 @@ def resize_desktop(page):
 
 
 def operate(page,work):
-    connect = page.get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=8000)
     page.screenshot(path=ART/"devices.png")
     connect.click()
@@ -115,7 +115,7 @@ def operate(page,work):
     assert not page.locator("#clip-text").input_value()
     assert not page.locator("#file-status").text_content()
     print("Late clipboard decisions cannot restore content after disconnect.")
-    expect(page.get_by_role("heading",name="我的设备")).to_be_visible()
+    expect(page.get_by_role("heading",name="电脑",exact=True)).to_be_visible()
 
 
 def main():

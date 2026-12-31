@@ -15,7 +15,7 @@ from tray_host import tray_host
 CHINESE = re.compile("[\u4e00-\u9fff]")
 ENGLISH = {"LANGUAGE": "en_US"}
 # How each language is offered to those who read it.
-OFFERS = {"中文", "切换到中文"}
+OFFERS = {"中文"}
 
 
 def flatten(tree, path=""):
@@ -40,7 +40,7 @@ def check_catalogs():
     assert not chinese, f"English texts in Chinese: {chinese}"
 
     section = "|".join(sorted({key.split(".")[0] for key in keys}))
-    key = re.compile(rf"""["'](({section})(\.(?!js\b|css\b)[a-z_]+)+)["']""")
+    key = re.compile(rf"""["'](({section})(\.(?!js\b|css\b|json\b)[a-z_]+)+)["']""")
     used = set()
     for path in [*Path("crates").glob("*/src/**/*.rs"), *Path("web").glob("*.js"), Path("web/index.html")]:
         if path.name == "tests.rs":
@@ -72,35 +72,41 @@ def check_page(browser, url):
     page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 800})
     page.goto(url)
     button = lambda name: page.get_by_role("button", name=name, exact=True)
-    page.get_by_label("Username", exact=True).fill("alice")
-    page.get_by_label("Password", exact=True).fill("wrong")
+    expect(page.get_by_text("Computers you connect to stay here.")).to_be_visible()
+    assert not chinese_on(page), chinese_on(page)
+    page.screenshot(path=ART / "english-start.png")
     button("Sign in").click()
+    form = page.locator("#auth")
+    form.get_by_label("Username", exact=True).fill("alice")
+    form.get_by_label("Password", exact=True).fill("wrong")
+    form.get_by_role("button", name="Sign in", exact=True).click()
     expect(page.get_by_text("The username or password is wrong")).to_be_visible()
     page.screenshot(path=ART / "english-sign-in.png")
     button("Create one").click()
-    page.get_by_label("Password", exact=True).fill(DEFAULT_PASSWORD)
+    form.get_by_label("Password", exact=True).fill(DEFAULT_PASSWORD)
     button("Create account").click()
-    expect(page.locator("#org-current-name")).to_have_text("alice's devices")
-    assert not chinese_on(page), chinese_on(page)
-    page.locator("#pair").click()
-    expect(button("Copy pairing code")).to_be_visible()
+    button("Add a computer").click()
+    expect(button("Copy enrollment code")).to_be_visible()
     page.screenshot(path=ART / "english-pairing.png")
     assert not chinese_on(page), chinese_on(page)
     page.keyboard.press("Escape")
     button("Organization").click()
+    expect(page.get_by_role("heading", name="alice's computers")).to_be_visible()
     page.screenshot(path=ART / "english-organization.png")
     assert not chinese_on(page), chinese_on(page)
+    # No word of the navigation is cut off.
+    cut = page.evaluate("""() => [...document.querySelectorAll('.rail-item span')]
+        .filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)""")
+    assert not cut, cut
+    button("Settings").click()
+    page.screenshot(path=ART / "english-settings.png")
     button("Change password").click()
     assert not chinese_on(page), chinese_on(page)
     page.keyboard.press("Escape")
-    page.keyboard.press("Control+k")
-    page.screenshot(path=ART / "english-palette.png")
-    assert not chinese_on(page), chinese_on(page)
-    page.locator("#palette-input").fill("chinese")
-    page.keyboard.press("Enter")
-    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
+    button("中文").click()
+    expect(page.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
     page.reload()
-    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
+    expect(page.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
     print("The page is entirely English until its reader switches to Chinese, which it remembers.")
 
 
@@ -118,29 +124,24 @@ def check_program(work, url):
             assert not any(CHINESE.search(label) for label in tray.menu()), tray.menu()
             drv = GpuiDriver()
             drv.wait_main_window(app)
-            wait_for(drv.is_signed_out, 15)
-            drv.save_native_screenshot("english-sign-in")
-            drv.login_keyboard()
-            wait_for(drv.is_signed_in, 15)
-            time.sleep(0.5)
-            for tab in ("org", "sharing"):
-                drv.switch_rail_tab(tab)
-                drv.save_native_screenshot(f"english-{tab}")
-            drv.enroll_local_host("Study")
             wait_for((work / ".config/raydesk/machine.json").exists, 15)
             time.sleep(0.5)
-            drv.save_native_screenshot("english-studio")
-            drv.start_host_sharing()
+            drv.save_native_screenshot("english-home")
+            drv.open_login()
+            drv.save_native_screenshot("english-sign-in")
+            drv.sign_in()
+            for tab in ("org", "settings"):
+                drv.switch_rail_tab(tab)
+                drv.save_native_screenshot(f"english-{tab}")
+            drv.add_this_computer("Study")
+            drv.save_native_screenshot("english-added")
+            drv.toggle_sharing()
             drv.save_native_screenshot("english-live")
-            drv.xdo("key", "Escape")
-            drv.switch_rail_tab("devices")
+            drv.toggle_sharing()
             time.sleep(3.3)
             drv.save_native_screenshot("english-devices")
-            drv.xdo("key", "ctrl+k")
-            time.sleep(0.3)
-            drv.save_native_screenshot("english-palette")
-            drv.xdo("type", "chinese")
-            drv.xdo("key", "Return")
+            drv.click_setting("chinese", owned=True)
+            drv.save_native_screenshot("chinese-settings")
             wait_for(lambda: "打开 Raydesk" in tray.menu(), 5)
             assert json.loads(settings.read_text())["language"] == "zh"
         tray.items.clear()

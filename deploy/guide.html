@@ -5,76 +5,69 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Raydesk $version · 安装与连接</title>
 <style>
+:root { color-scheme:dark }
 * { box-sizing:border-box }
-body { margin:0; background:#f4f7fc; color:#172747; font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif }
-main { max-width:1096px; margin:auto; padding:0 28px }
+body { margin:0; background:#1b1b1e; color:#ececec; font:13px/1.65 "Noto Sans","Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif }
+main { max-width:1016px; margin:auto; padding:0 28px }
 header,footer,header b,.get { display:flex; align-items:center; justify-content:space-between; gap:12px }
-header { height:76px }
-header svg { width:32px }
-header b { font-size:20px; letter-spacing:-.45px; gap:9px }
-a { color:#2153cc; text-decoration:none; font-weight:550 }
-a:hover { text-decoration:underline }
-header span,footer,small { color:#586a87; font-size:13px }
-article,aside,section { border-radius:16px }
-article { display:flex; align-items:center; justify-content:space-between; color:white; background:linear-gradient(115deg,#12245a,#1e3777); padding:30px 44px }
-article>svg { width:240px; height:186px; flex:none }
-article p { color:#d7e4ff; max-width:530px; font-size:16px }
+header { height:64px }
+header svg { width:26px; height:26px }
+header b { font-weight:500; gap:10px }
+a { color:#ececec; text-decoration:underline; text-decoration-color:rgba(255,255,255,.24); text-underline-offset:4px }
+a:hover { text-decoration-color:currentColor }
+:focus-visible { outline:1px solid rgba(255,255,255,.34); outline-offset:2px }
+header span,footer,small { color:#929298; font-size:12px }
+article { padding:8px 0 10px }
+article p { color:#b0b0b4; max-width:640px }
 h1,h2,p { margin:0 }
-h1 { font-size:clamp(28px,4vw,38px); letter-spacing:.5px; margin-bottom:7px }
-h2 { font-size:21px; letter-spacing:.2px; margin-bottom:16px }
-h3 { font-size:16px; margin:20px 0 5px }
-.grid { display:grid; grid-template-columns:1.55fr 1fr; gap:20px; margin:20px 0 }
-section,aside { background:white; border:1px solid #e1e8f3; padding:26px 28px; min-width:0 }
-section p,aside p,ol { color:#51637f }
-.choices { display:flex; gap:3px; padding:4px; border-radius:10px; background:#edf2fb }
+h1 { font-size:18px; font-weight:400; line-height:28px; margin-bottom:4px }
+h2 { font-size:13px; font-weight:500; margin-bottom:10px }
+.grid { display:grid; grid-template-columns:1.55fr 1fr; gap:14px; margin:14px 0 }
+section,aside { background:#222226; border-radius:8px; padding:18px; min-width:0 }
+section p,aside p,ol { color:#b0b0b4 }
+.choices { display:flex; gap:2px; padding:2px; border-radius:6px; background:#17171a }
 label { flex:1; position:relative; cursor:pointer; text-align:center }
 input { position:absolute; width:1px; height:1px; opacity:0 }
-label span { display:block; padding:8px 2px; border-radius:7px; font-size:14px; font-weight:580; color:#425574 }
-label:hover span { background:#e0e9ff }
-input:checked+span { color:#1d4ebf; background:white; box-shadow:0 2px 5px #123a701a }
-input:focus-visible+span { outline:2px solid #254fe4 }
-.package { display:none; margin-top:18px }
+label span { display:block; padding:2px; border-radius:4px; font-size:12px; color:#929298; transition:color 120ms }
+label:hover span { color:#ececec }
+input:checked+span { color:#ececec; background:rgba(255,255,255,.12) }
+input:focus-visible+span { outline:1px solid rgba(255,255,255,.34) }
+.package { display:none; margin-top:16px }
 .choices:has(#d12:checked)~.d12,.choices:has(#d13:checked)~.d13,
 .choices:has(#win:checked)~.win,.choices:has(#portable:checked)~.portable { display:block }
-.get { background:#2858df; color:white; padding:12px 16px; margin:14px 0; border-radius:9px }
-.get:hover { background:#1d48bf; text-decoration:none }
-.get span { font-weight:450; font-size:13px; white-space:nowrap }
-code,pre { font-family:ui-monospace,Consolas,monospace; font-size:13px; overflow-wrap:anywhere }
-pre { white-space:pre-wrap; background:#f2f6fd; color:#163567; padding:14px; border-radius:9px; margin:14px 0 }
+.get { width:max-content; gap:20px; background:#f4c430; color:#17171a; font-weight:500; text-decoration:none; padding:5px 12px; margin:14px 0; border-radius:6px; transition:background-color 120ms }
+.get:hover { background:#ffd44f }
+.get:active { background:#dcae1f }
+.get span { font-weight:400; font-size:12px; white-space:nowrap }
+code,pre { font-family:"Noto Sans Mono",Consolas,monospace; font-size:12px; overflow-wrap:anywhere }
+pre { white-space:pre-wrap; background:#17171a; padding:10px 12px; border-radius:6px; margin:14px 0 }
 details { margin-top:12px }
-summary { cursor:pointer; font-size:14px; color:#2153cc; font-weight:550 }
-details a { display:block; margin:8px 0; font-size:14px }
-ol { margin:0; padding:0; list-style:none; counter-reset:steps }
-li { margin:0 0 13px; counter-increment:steps; padding-left:35px; position:relative }
-li:before { content:counter(steps); position:absolute; left:0; top:1px; background:#eaf0ff; color:#2155cc; width:24px; text-align:center; border-radius:50%; line-height:24px; font-size:13px; font-weight:650 }
-li b { color:#182c51 }
+summary { cursor:pointer; color:#b0b0b4 }
+summary:hover { color:#ececec }
+details a { display:table; margin:8px 0 }
+ol { margin:0 0 16px; padding:0; list-style:none; counter-reset:steps }
+li { margin:0 0 12px; counter-increment:steps; padding-left:24px; position:relative }
+li:before { content:counter(steps); position:absolute; left:0; color:#929298 }
+li b { color:#ececec; font-weight:500 }
 .grid.bottom { grid-template-columns:1fr 1fr }
-.line { display:block; border-top:1px solid #e3eaf4; margin-top:16px; padding-top:12px }
-footer { margin:22px 0 40px }
+.line { display:block; border-top:1px solid rgba(255,255,255,.06); margin-top:16px; padding-top:12px }
+footer { margin:24px 0 40px }
 @media(max-width:820px) {
   main { padding:0 16px }
-  .grid,.grid.bottom { grid-template-columns:100%; gap:14px; margin:14px 0 }
-  section,aside,article { padding:22px }
-  article>svg { width:160px }
+  .grid,.grid.bottom { grid-template-columns:100% }
 }
 @media(max-width:540px) {
-  header { height:62px }
-  header b { font-size:18px }
-  article>svg { display:none }
-  article p { font-size:14px }
-  .choices { display:grid; grid-template-columns:1fr 1fr }
-  section,aside { padding:18px }
+  header { height:64px }
+  section,aside { padding:16px }
   footer { align-items:flex-start; flex-direction:column }
 }
+@media(prefers-reduced-motion:reduce) { * { transition:none!important } }
 </style>
 <main>
 <header><b>$logo Raydesk</b><span>版本 $version · x86-64</span></header>
 <article>
-  <div>
-    <h1>安装与连接</h1>
-    <p>在要共享的电脑上安装桌面应用。主控端可以用同一款应用，也可以用浏览器打开组织的服务地址。</p>
-  </div>
-  $desks
+  <h1>安装与连接</h1>
+  <p>在要共享的电脑上安装桌面应用。主控端可以用同一款应用，也可以用浏览器打开组织的服务地址。</p>
 </article>
 <div class="grid">
   <section>
@@ -118,11 +111,11 @@ footer { margin:22px 0 40px }
   <aside>
     <h2>第一次连接</h2>
     <ol>
-      <li><b>登录账号。</b> 在主控端打开组织的服务器地址。填写服务管理员提供的服务器密钥。自行搭建时，先看<a href="#service">自托管服务</a>。</li>
-      <li><b>配对设备。</b> 所有者选择「添加设备」。在被控端登录后，到「本机共享」中填写名称和配对码。</li>
-      <li><b>开始共享。</b> 在被控端打开共享开关，主控从「我的设备」连接。登记这台电脑的账号直接进入，其他账号输入对方的连接密码或连接码。</li>
+      <li><b>填写服务器。</b> 在两台电脑上启动 Raydesk，填写服务管理员提供的地址和服务器密钥，不需要注册。自行搭建时，先看<a href="#service">自托管服务</a>。</li>
+      <li><b>打开共享。</b> 在要控制的电脑上点「共享这台电脑」，再点「复制，发给对方」。</li>
+      <li><b>连接。</b> 在浏览器中打开收到的链接，或把整段内容粘贴到 Raydesk。登录后点「添加电脑」，以后连接自己的电脑不用密码。</li>
     </ol>
-    <small>连接密码和连接码只交给允许操作这台电脑的人。Wayland 首次连接时可能需要在本机选择屏幕。</small>
+    <small>密码只交给允许操作这台电脑的人，需要时可以随时更换。Wayland 首次连接时可能需要在本机选择屏幕。</small>
   </aside>
 </div>
 <div class="grid bottom">
@@ -136,7 +129,7 @@ footer { margin:22px 0 40px }
 deploy/init.sh desk.example.com 203.0.113.5
 cd deploy
 docker compose up -d --no-build</pre>
-      <small>服务器密钥为 deploy/.env 中的 RAYDESK_SERVER_KEY，注册和登录都需要。请妥善保管该文件。</small>
+      <small>服务器密钥为 deploy/.env 中的 RAYDESK_SERVER_KEY，连接、注册和登录都需要。请妥善保管该文件。</small>
     </details>
   </section>
   <section>

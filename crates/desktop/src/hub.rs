@@ -1,20 +1,6 @@
-use raydesk_client::{api::User, settings::other_languages};
-use raydesk_shared::{CreatedEntity, Device, IssuedCode, Org, Profile, Role};
-use std::{borrow::Cow, future::Future};
-
-pub(crate) fn fuzzy_match(query: &str, candidate: &str) -> bool {
-    let q = query.trim();
-    if q.is_empty() {
-        return true;
-    }
-    let mut chars = candidate.chars().flat_map(char::to_lowercase);
-    for target in q.chars().flat_map(char::to_lowercase) {
-        if !chars.any(|c| c == target) {
-            return false;
-        }
-    }
-    true
-}
+use raydesk_client::api::User;
+use raydesk_shared::{CreatedEntity, Device, IssuedCode, Org, Profile};
+use std::future::Future;
 
 pub(crate) trait AccountClient: Clone + Send + Sync + 'static {
     fn profile(&self) -> impl Future<Output = anyhow::Result<Profile>> + Send;
@@ -100,13 +86,6 @@ impl AccountClient for User {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HubTab {
-    #[default]
-    Devices,
-    Organization,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Password,
@@ -121,10 +100,12 @@ pub(crate) enum Action {
         id: i64,
         name: String,
     },
-    /// Asks for what opens a machine of another account.
-    Unlock(Device),
-    /// The password that opens this machine to other accounts.
+    /// Chooses the permanent password of this machine.
     AccessPassword,
+    /// Adds this machine to the computers of the account.
+    Adopt,
+    /// Takes this machine out of its organization.
+    Leave,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,49 +114,16 @@ pub(crate) struct DialogState {
     pub code: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PaletteState {
-    pub query: String,
-    pub selected: usize,
-}
-
+/// What lies over the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Overlay {
     #[default]
     None,
-    OrgMenu,
+    /// The menu of the account.
+    Account,
+    /// The menu of a computer.
+    Computer(i64),
     Dialog(DialogState),
-    Palette(PaletteState),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PaletteItem {
-    Connect {
-        org_index: usize,
-        org_name: String,
-        device: Device,
-    },
-    SwitchOrg {
-        org_index: usize,
-        org_name: String,
-        role: Role,
-    },
-    PairCurrentOrg,
-    InviteCurrentOrg,
-    CreateOrg,
-    JoinOrg,
-    OpenSharing,
-    ChangePassword,
-    /// To the language of this locale.
-    SwitchLanguage(Cow<'static, str>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PaletteCommand {
-    Connect(Device),
-    OpenDialog(Action),
-    OpenSharing,
-    SwitchLanguage(Cow<'static, str>),
 }
 
 pub(crate) enum MutationOutcome {
@@ -217,7 +165,9 @@ impl<C: AccountClient> DialogMutation<C> {
             return Ok(MutationOutcome::PasswordChanged);
         }
         let (code, selected_org) = match action {
-            Action::Password | Action::Unlock(_) | Action::AccessPassword => unreachable!(),
+            Action::Password | Action::AccessPassword | Action::Adopt | Action::Leave => {
+                unreachable!()
+            }
             Action::Create => (None, Some(client.create_org(&value).await?.id)),
             Action::Join => (None, Some(client.join_org(&value).await?.id)),
             Action::Rename(device) => {
@@ -250,8 +200,6 @@ impl<C: AccountClient> DialogMutation<C> {
 pub(crate) struct DesktopHub<C = User> {
     account: Option<(C, Profile)>,
     active_org: usize,
-    selected_device: Option<i64>,
-    tab: HubTab,
     overlay: Overlay,
     registering: bool,
     busy: bool,
@@ -264,8 +212,6 @@ impl<C: AccountClient> DesktopHub<C> {
         Self {
             account: None,
             active_org: 0,
-            selected_device: None,
-            tab: HubTab::Devices,
             overlay: Overlay::None,
             registering: false,
             busy: false,
@@ -294,18 +240,12 @@ impl<C: AccountClient> DesktopHub<C> {
         self.profile()?.orgs.get(self.active_org)
     }
 
-    pub(crate) fn tab(&self) -> HubTab {
-        self.tab
-    }
-
-    pub(crate) fn set_tab(&mut self, tab: HubTab) {
-        self.overlay = Overlay::None;
-        self.tab = tab;
-        self.status.clear();
-    }
-
     pub(crate) fn overlay(&self) -> &Overlay {
         &self.overlay
+    }
+
+    pub(crate) fn open_menu(&mut self, menu: Overlay) {
+        self.overlay = menu;
     }
 
     pub(crate) fn close_overlay(&mut self) {
@@ -356,8 +296,6 @@ impl<C: AccountClient> DesktopHub<C> {
         self.busy = false;
         self.account = Some((client, profile));
         self.active_org = 0;
-        self.selected_device = None;
-        self.tab = HubTab::Devices;
         self.overlay = Overlay::None;
         self.status.clear();
         self.revision += 1;
@@ -376,8 +314,6 @@ impl<C: AccountClient> DesktopHub<C> {
         self.account = None;
         self.status = message.into();
         self.active_org = 0;
-        self.selected_device = None;
-        self.tab = HubTab::Devices;
         self.overlay = Overlay::None;
         self.revision += 1;
         self.registering = false;
@@ -437,155 +373,8 @@ impl<C: AccountClient> DesktopHub<C> {
     pub(crate) fn select_org(&mut self, org_index: usize) {
         if self.profile().is_some_and(|p| org_index < p.orgs.len()) {
             self.active_org = org_index;
-            self.selected_device = None;
-            if self.overlay == Overlay::OrgMenu {
-                self.overlay = Overlay::None;
-            }
             self.status.clear();
         }
-    }
-
-    pub(crate) fn selected_device_index(&self) -> Option<usize> {
-        let id = self.selected_device?;
-        let devices = &self.active_org()?.devices;
-        devices.iter().position(|d| d.id == id)
-    }
-
-    pub(crate) fn move_device_selection(&mut self, delta: isize) {
-        let current = self.selected_device_index();
-        let devices = self.active_org().map_or(&[][..], |o| &o.devices);
-        let next = match current {
-            Some(i) => (i as isize + delta).rem_euclid(devices.len() as isize) as usize,
-            None if delta < 0 => devices.len().saturating_sub(1),
-            None => 0,
-        };
-        self.selected_device = devices.get(next).map(|d| d.id);
-    }
-
-    pub(crate) fn toggle_org_menu(&mut self) {
-        self.overlay = if self.overlay == Overlay::OrgMenu {
-            Overlay::None
-        } else {
-            Overlay::OrgMenu
-        };
-    }
-
-    pub(crate) fn open_palette(&mut self) {
-        if self.is_authenticated() {
-            self.overlay = Overlay::Palette(PaletteState::default());
-        }
-    }
-
-    pub(crate) fn set_palette_query(&mut self, query: impl Into<String>) -> bool {
-        let next = query.into();
-        if let Overlay::Palette(pal) = &mut self.overlay
-            && pal.query != next
-        {
-            pal.query = next;
-            pal.selected = 0;
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn palette_view(&self) -> Option<(Vec<PaletteItem>, usize)> {
-        let Overlay::Palette(pal) = &self.overlay else {
-            return None;
-        };
-        let profile = self.profile()?;
-        let entries = palette_entries(profile, self.active_org, &pal.query);
-        let selected = pal.selected.min(entries.len().saturating_sub(1));
-        Some((entries, selected))
-    }
-
-    pub(crate) fn move_palette(&mut self, delta: isize) {
-        let Some((entries, current)) = self.palette_view() else {
-            return;
-        };
-        if let Overlay::Palette(pal) = &mut self.overlay {
-            if entries.is_empty() {
-                pal.selected = 0;
-            } else {
-                let len = entries.len() as isize;
-                pal.selected = (current as isize + delta).rem_euclid(len) as usize;
-            }
-        }
-    }
-
-    pub(crate) fn execute_palette_selection(&mut self) -> Option<PaletteCommand> {
-        let (entries, selected) = self.palette_view()?;
-        let choice = entries.get(selected)?.clone();
-        self.execute_palette_item(choice)
-    }
-
-    pub(crate) fn execute_palette_item(&mut self, item: PaletteItem) -> Option<PaletteCommand> {
-        self.overlay = Overlay::None;
-        let active_org_id = self.active_org().map(|o| o.id);
-        match item {
-            PaletteItem::Connect {
-                org_index, device, ..
-            } => {
-                self.select_org(org_index);
-                self.tab = HubTab::Devices;
-                self.gate_device_connection(&device)
-                    .map(PaletteCommand::Connect)
-            }
-            PaletteItem::SwitchOrg { org_index, .. } => {
-                self.select_org(org_index);
-                None
-            }
-            PaletteItem::PairCurrentOrg => {
-                active_org_id.map(|id| PaletteCommand::OpenDialog(Action::Pair(id)))
-            }
-            PaletteItem::InviteCurrentOrg => {
-                active_org_id.map(|id| PaletteCommand::OpenDialog(Action::Invite(id)))
-            }
-            PaletteItem::CreateOrg => Some(PaletteCommand::OpenDialog(Action::Create)),
-            PaletteItem::JoinOrg => Some(PaletteCommand::OpenDialog(Action::Join)),
-            PaletteItem::OpenSharing => Some(PaletteCommand::OpenSharing),
-            PaletteItem::ChangePassword => Some(PaletteCommand::OpenDialog(Action::Password)),
-            PaletteItem::SwitchLanguage(locale) => Some(PaletteCommand::SwitchLanguage(locale)),
-        }
-    }
-
-    fn gate_device_connection(&mut self, device: &Device) -> Option<Device> {
-        if device.busy {
-            self.status = t!("devices.busy_notice").into();
-            None
-        } else {
-            self.overlay = Overlay::None;
-            self.status.clear();
-            Some(device.clone())
-        }
-    }
-
-    pub(crate) fn request_connect(&mut self, device: &Device) -> Option<Device> {
-        let latest = self
-            .active_org()
-            .and_then(|o| o.devices.iter().find(|d| d.id == device.id))
-            .cloned()
-            .unwrap_or_else(|| device.clone());
-        self.gate_device_connection(&latest)
-    }
-
-    pub(crate) fn request_quick_connect(&mut self) -> Option<Device> {
-        if self.tab != HubTab::Devices || self.overlay != Overlay::None {
-            return None;
-        }
-        let candidate = {
-            let org = self.active_org()?;
-            if let Some(sel) = self.selected_device_index().map(|i| &org.devices[i]) {
-                sel.clone()
-            } else {
-                org.devices
-                    .iter()
-                    .find(|d| d.online && !d.busy)
-                    .or_else(|| org.devices.iter().find(|d| !d.busy))
-                    .or_else(|| org.devices.first())
-                    .cloned()?
-            }
-        };
-        self.gate_device_connection(&candidate)
     }
 
     pub(crate) fn open_dialog(&mut self, action: Action) {
@@ -698,82 +487,6 @@ impl<C: AccountClient> DesktopHub<C> {
             }
         }
     }
-}
-
-fn palette_entries(profile: &Profile, active_org: usize, query: &str) -> Vec<PaletteItem> {
-    let mut items = Vec::new();
-    for (org_index, org) in profile.orgs.iter().enumerate() {
-        for device in &org.devices {
-            let haystack = format!("{} {} #{}", device.name, org.name, device.id);
-            if fuzzy_match(query, &haystack) {
-                items.push(PaletteItem::Connect {
-                    org_index,
-                    org_name: org.name.clone(),
-                    device: device.clone(),
-                });
-            }
-        }
-    }
-    if profile.orgs.len() > 1 {
-        for (org_index, org) in profile.orgs.iter().enumerate() {
-            if org_index == active_org {
-                continue;
-            }
-            let haystack = t!("palette.keywords.switch_org", name = org.name);
-            if fuzzy_match(query, &haystack) {
-                items.push(PaletteItem::SwitchOrg {
-                    org_index,
-                    org_name: org.name.clone(),
-                    role: org.role,
-                });
-            }
-        }
-    }
-    let is_owner = profile
-        .orgs
-        .get(active_org)
-        .is_some_and(|o| o.role.is_owner());
-    let actions: &[(Cow<str>, PaletteItem, bool)] = &[
-        (
-            t!("palette.keywords.add_device"),
-            PaletteItem::PairCurrentOrg,
-            is_owner,
-        ),
-        (
-            t!("palette.keywords.invite"),
-            PaletteItem::InviteCurrentOrg,
-            is_owner,
-        ),
-        (
-            t!("palette.keywords.create_org"),
-            PaletteItem::CreateOrg,
-            true,
-        ),
-        (t!("palette.keywords.join_org"), PaletteItem::JoinOrg, true),
-        (
-            t!("palette.keywords.sharing"),
-            PaletteItem::OpenSharing,
-            true,
-        ),
-        (
-            t!("palette.keywords.password"),
-            PaletteItem::ChangePassword,
-            true,
-        ),
-    ];
-    for (keywords, item, allowed) in actions {
-        if *allowed && fuzzy_match(query, keywords) {
-            items.push(item.clone());
-        }
-    }
-    if fuzzy_match(query, &t!("palette.keywords.language")) {
-        items.extend(
-            other_languages()
-                .into_iter()
-                .map(PaletteItem::SwitchLanguage),
-        );
-    }
-    items
 }
 
 #[cfg(test)]

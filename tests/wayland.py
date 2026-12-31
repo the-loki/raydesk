@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.set_default_timeout(5000)
             code=enroll(page,url)
             with host(work,url,code):
-                button=page.get_by_role("button",name="连接",exact=True).first
+                button=page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
                 expect(button).to_be_enabled(timeout=8000)
                 button.click()
                 pixel(page,2)

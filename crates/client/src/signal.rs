@@ -1,4 +1,4 @@
-use crate::api::{Server, User};
+use crate::api::{Refused, Server, User};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::{sync::mpsc, time::timeout};
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
+    tungstenite::{self, Message, client::IntoClientRequest},
 };
 use tokio_util::task::AbortOnDropHandle;
 
@@ -81,7 +81,16 @@ impl Signal {
         let mut credential = value.parse::<reqwest::header::HeaderValue>()?;
         credential.set_sensitive(true);
         req.headers_mut().insert(header, credential);
-        let (mut ws, _) = timeout(Duration::from_secs(12), connect_async(req)).await??;
+        let language = rust_i18n::locale().parse::<reqwest::header::HeaderValue>()?;
+        req.headers_mut().insert("accept-language", language);
+        let connected = timeout(Duration::from_secs(12), connect_async(req)).await?;
+        let (mut ws, _) = connected.map_err(|e| match e {
+            tungstenite::Error::Http(answer) => {
+                let body = answer.body().as_deref().unwrap_or_default();
+                Refused::new(answer.status(), body).into()
+            }
+            e => anyhow::Error::from(e),
+        })?;
         let (tx, incoming) = mpsc::channel(64);
         let (outgoing, mut rx) = mpsc::channel::<SignalMessage>(64);
         let pump = tokio::spawn(async move {
@@ -140,13 +149,19 @@ impl Signal {
 
     pub async fn connect_host(server: &Server, enrollment_token: &str) -> Result<Self> {
         let bearer = format!("Bearer {enrollment_token}");
-        Self::connect(server, "/api/host", "authorization", &bearer).await
+        // Without this the server takes the machine for an earlier version that expects members only.
+        Self::connect(server, "/api/host?guests=true", "authorization", &bearer).await
     }
 
-    /// Machines of other accounts ask for a secret.
+    /// Machines of others ask for a secret.
     pub async fn connect_viewer(user: &User, device: i64, secret: Option<String>) -> Result<Self> {
         let path = format!("/api/control/{device}?transport=native");
-        let signal = Self::connect(&user.server, &path, "cookie", &user.cookie).await?;
+        let signal = Self::connect(&user.server, &path, "cookie", &user.cookie)
+            .await
+            .map_err(|e| match e.is::<Refused>() {
+                true => e,
+                false => e.context(t!("error.session.unavailable")),
+            })?;
         if let Some(secret) = secret {
             signal.send(SignalMessage::Unlock { secret }).await?;
         }
@@ -165,16 +180,21 @@ impl Signal {
         self.incoming.recv().await
     }
 
-    pub async fn wait_host_ready(&mut self) -> Result<()> {
+    /// The number of this machine, its organization and its account, unless the server is older.
+    pub async fn wait_host_ready(&mut self) -> Result<Option<(i64, String, String)>> {
         let msg = self
             .recv()
             .await
             .context(t!("error.session.signaling_lost"))?;
-        ensure!(
-            matches!(msg, SignalMessage::Ready),
-            t!("error.session.state")
-        );
-        Ok(())
+        match msg {
+            SignalMessage::Ready { id: 0, .. } => Ok(None),
+            SignalMessage::Ready {
+                id,
+                organization,
+                account,
+            } => Ok(Some((id, organization, account))),
+            _ => bail!(t!("error.session.state")),
+        }
     }
 
     /// The name of the caller, and whether their account enrolled this machine.
@@ -189,7 +209,7 @@ impl Signal {
         }
     }
 
-    /// What a caller from another account offers. Callers that offer nothing do not hold the
+    /// What a caller who does not own this machine offers. Callers that offer nothing do not hold the
     /// machine for long.
     pub async fn wait_secret(&mut self) -> Option<String> {
         match timeout(SECRET_WAIT, self.recv()).await {
@@ -214,17 +234,19 @@ impl Signal {
         Ok(())
     }
 
-    pub async fn wait_viewer_start(&mut self) -> Result<StartNative> {
+    /// How to reach the machine, and its name. Without a start the machine refused the secret.
+    pub async fn wait_viewer_start(&mut self) -> Result<Option<(StartNative, String)>> {
         let start = self.recv().await;
-        ensure!(
-            start != Some(SignalMessage::Refused),
-            t!("error.access.refused")
-        );
+        let name = match &start {
+            Some(SignalMessage::Refused) => return Ok(None),
+            Some(SignalMessage::StartNative { name, .. }) => name.clone(),
+            _ => String::new(),
+        };
         match self
             .read_start(start)
             .context(t!("error.session.not_accepted"))?
         {
-            StartSession::Native(native) => Ok(native),
+            StartSession::Native(native) => Ok(Some((native, name))),
             StartSession::WebRtc(_) => bail!(t!("error.session.state")),
         }
     }
@@ -239,6 +261,7 @@ impl Signal {
                 relay_addr,
                 relay_token,
                 relay,
+                ..
             } => {
                 let session_id = decode_fixed::<16>(&session_id)?;
                 let relay_token = match relay_token {
@@ -270,10 +293,18 @@ mod tests {
 
     #[tokio::test]
     async fn host_and_viewer_handshake_handles_secrets_refusal_and_both_kinds_of_start() {
+        let ready = SignalMessage::Ready {
+            id: 123_456_789,
+            organization: "Lab".into(),
+            account: "alice".into(),
+        };
         // 1) The host learns who calls and what they offer.
         let (mut host, broker) = Signal::memory_pair();
-        broker.send(SignalMessage::Ready).await.unwrap();
-        host.wait_host_ready().await.unwrap();
+        broker.send(ready.clone()).await.unwrap();
+        assert_eq!(
+            host.wait_host_ready().await.unwrap(),
+            Some((123_456_789, "Lab".into(), "alice".into()))
+        );
         broker
             .send(SignalMessage::Request {
                 user: "bob".into(),
@@ -299,8 +330,7 @@ mod tests {
         assert!(host.wait_secret().await.is_none());
         let (mut host, mut viewer) = Signal::memory_pair();
         let refusal = tokio::spawn(async move { host.refuse().await });
-        let reason = viewer.wait_viewer_start().await.unwrap_err();
-        assert_eq!(reason.to_string(), t!("error.access.refused"));
+        assert!(viewer.wait_viewer_start().await.unwrap().is_none());
         drop(viewer);
         refusal.await.unwrap().unwrap();
 
@@ -332,6 +362,7 @@ mod tests {
         let tok = [9u8; 32];
         broker
             .send(SignalMessage::StartNative {
+                name: "Studio".into(),
                 session_id: URL_SAFE_NO_PAD.encode(sid),
                 relay_addr: Some("127.0.0.1:3478".into()),
                 relay_token: Some(URL_SAFE_NO_PAD.encode(tok)),
@@ -339,7 +370,8 @@ mod tests {
             })
             .await
             .unwrap();
-        let native = viewer.wait_viewer_start().await.unwrap();
+        let (native, name) = viewer.wait_viewer_start().await.unwrap().unwrap();
+        assert_eq!(name, "Studio");
         assert_eq!(native.session_id, sid);
         assert_eq!(native.relay_token, Some(tok));
         assert!(native.relay);
@@ -347,12 +379,13 @@ mod tests {
 
         // 4) Out-of-sequence or malformed session token fails validation.
         let (mut viewer, broker) = Signal::memory_pair();
-        broker.send(SignalMessage::Ready).await.unwrap();
+        broker.send(ready.clone()).await.unwrap();
         assert!(viewer.wait_viewer_start().await.is_err());
 
         let (mut viewer, broker) = Signal::memory_pair();
         broker
             .send(SignalMessage::StartNative {
+                name: "Studio".into(),
                 session_id: "too-short".into(),
                 relay_addr: None,
                 relay_token: None,

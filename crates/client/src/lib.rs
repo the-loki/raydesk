@@ -5,6 +5,7 @@ i18n!("../../locales", fallback = "en");
 
 pub mod access;
 pub mod api;
+pub mod autostart;
 mod capture_schedule;
 pub mod codec;
 pub mod host;

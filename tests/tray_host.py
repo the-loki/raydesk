@@ -52,8 +52,12 @@ class TrayHost:
     def choose(self, label):
         entry = self.menu()[label]
         assert entry.get("enabled", True), f"{label} is not available"
-        self._call(self.property("Menu"), MENU, "Event",
-                   GLib.Variant("(isvu)", (entry["id"], "clicked", GLib.Variant("i", 0), 0)))
+        # A desktop does not wait for an answer, which a program that quits may not send any more.
+        self.bus.call(
+            self.items[-1], self.property("Menu"), MENU, "Event",
+            GLib.Variant("(isvu)", (entry["id"], "clicked", GLib.Variant("i", 0), 0)),
+            None, Gio.DBusCallFlags.NONE, 3000, None, None,
+        )
 
 
 @contextmanager

@@ -8,11 +8,12 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_page import sign_in_here
 from gpui_driver import GpuiDriver, MAIN_WINDOW_PATTERN, SHARING_PILL_TITLE, close_window
-from harness import ART, BIN, AccountClient, DEFAULT_PASSWORD, process, server, wait_for
+from harness import ART, BIN, AccountClient, process, server, wait_for
 from tray_host import tray_host
 
-OPEN, SHARE, QUIT = "打开 Raydesk", "共享本机", "退出"
+OPEN, SHARE, QUIT = "打开 Raydesk", "共享这台电脑", "退出"
 
 
 def main_window():
@@ -29,7 +30,7 @@ def start(env, *args):
 
 def check_tray(work, url, page):
     env = {"HOME": str(work), "RAYDESK_SERVER": url}
-    connect = page.get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
     settings = work / ".config/raydesk/settings.json"
     with tray_host() as tray, process(BIN / "raydesk", "--tray", env=env) as app:
         wait_for(lambda: tray.items, 15)
@@ -39,18 +40,14 @@ def check_tray(work, url, page):
         idle = tray.property("IconPixmap")
         assert idle and len(idle[0][2]) == idle[0][0] * idle[0][1] * 4
         tray.save_icon(ART / "tray-idle.png")
-        assert {OPEN, QUIT} <= set(tray.menu()) and SHARE not in tray.menu()
+        assert {OPEN, QUIT} <= set(tray.menu())
+        wait_for(lambda: SHARE in tray.menu(), 10)
 
         tray.activate()
         drv = GpuiDriver()
         drv.wait_main_window(app)
-        wait_for(drv.is_signed_out, 15)
-        drv.login_keyboard()
-        wait_for(drv.is_signed_in, 15)
-        drv.switch_rail_tab("sharing")
-        drv.enroll_local_host("Study")
-        wait_for((work / ".config/raydesk/machine.json").exists, 15)
-        wait_for(lambda: SHARE in tray.menu(), 5)
+        drv.sign_in()
+        drv.add_this_computer("Study")
         close_window(drv.wid)
         wait_for(lambda: not main_window(), 5)
         time.sleep(0.5)
@@ -110,9 +107,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
         page = browser.new_page()
         page.goto(url)
-        page.get_by_label("用户名", exact=True).fill("alice")
-        page.get_by_label("密码", exact=True).fill(DEFAULT_PASSWORD)
-        page.keyboard.press("Enter")
+        sign_in_here(page)
         check_tray(work, url, page)
         check_without_tray(work, url)
         browser.close()
