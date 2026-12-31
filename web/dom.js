@@ -10,21 +10,16 @@ export function notice(message) {
     clearTimeout(toastTimer)
     toastTimer = setTimeout(() => {
         toast.hidden = true
-    }, 4000)
+    }, 5000)
 }
 
-export function svgEl(tag, attrs = {}, children = []) {
-    const node = document.createElementNS(SVG_NS, tag)
-    for (const [k, v] of Object.entries(attrs)) {
-        node.setAttribute(k, String(v))
-    }
-    if (children.length) node.append(...children)
-    return node
-}
-
-export function icon(name, sizeClass = '') {
-    const svg = svgEl('svg', {class: ('icon ' + sizeClass).trim(), 'aria-hidden': 'true'})
-    svg.append(svgEl('use', {href: '#i-' + name}))
+export function icon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('class', 'icon')
+    svg.setAttribute('aria-hidden', 'true')
+    const use = document.createElementNS(SVG_NS, 'use')
+    use.setAttribute('href', '#i-' + name)
+    svg.append(use)
     return svg
 }
 
@@ -35,16 +30,23 @@ export function element(tag, text, className) {
     return node
 }
 
+export function button(text, className, onClick) {
+    const node = element('button', text, className)
+    node.type = 'button'
+    node.onclick = onClick
+    return node
+}
+
+/** Runs what a button stands for, once at a time, and shows why it failed. */
 export function action(id, fn) {
-    $(id).addEventListener('click', async event => {
-        const button = event.currentTarget
-        button.disabled = true
+    $(id).addEventListener('click', async () => {
+        $(id).disabled = true
         try {
             await fn()
         } catch (e) {
             notice(e.message)
         } finally {
-            button.disabled = false
+            $(id).disabled = false
         }
     })
 }

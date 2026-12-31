@@ -4,7 +4,6 @@ const CHOICE = 'raydesk-language'
 const choice = localStorage.getItem(CHOICE)
 const response = await fetch('/locale.json', {headers: choice ? {'Accept-Language': choice} : {}})
 export const {locale, languages, messages} = await response.json()
-export const otherLanguages = languages.filter(language => language.locale !== locale)
 
 export const t = (key, values = {}) =>
     messages[key].replace(/%\{(\w+)\}/g, (_, name) => values[name])

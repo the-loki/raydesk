@@ -1,152 +1,83 @@
 import {$} from './dom.js'
 import {t} from './i18n.js'
 
-export function parseCodecName(mimeType) {
-    const raw = String(mimeType || '').trim()
-    if (!raw) return null
-    const sub = raw.includes('/') ? raw.split('/')[1] : raw
-    const upper = sub.toUpperCase()
-    if (upper === 'H264') return 'H.264'
-    if (upper === 'H265' || upper === 'HEVC') return 'H.265'
-    return upper || null
-}
+const NONE = '—'
 
-export function decodeHealth(ms) {
-    if (ms === null || !Number.isFinite(ms)) return 'neutral'
-    if (ms <= 8) return 'good'
-    if (ms <= 16) return 'warn'
-    return 'bad'
-}
-
-export function rttHealth(ms) {
-    if (ms === null || !Number.isFinite(ms)) return 'neutral'
-    if (ms < 25) return 'good'
-    if (ms <= 60) return 'warn'
-    return 'bad'
-}
-
-export function summarizeTelemetry(stats, prevInbound, videoWidth, videoHeight) {
-    let routeKind = 'connecting'
-    let routeLabel = t('session.connecting_route')
-    let routeHealth = 'neutral'
-    let rttMs = null
-    let inbound = null
-
-    if (stats) {
-        for (const stat of stats.values()) {
-            const pair =
-                stat.type === 'transport'
-                    ? stats.get(stat.selectedCandidatePairId)
-                    : stat.type === 'candidate-pair' && stat.selected && stat
-            if (pair) {
-                const types = [pair.localCandidateId, pair.remoteCandidateId].map(
-                    id => stats.get(id)?.candidateType
-                )
-                const isRelay = types.includes('relay')
-                routeKind = isRelay ? 'relay' : types.every(Boolean) ? 'direct' : 'connected'
-                routeLabel = isRelay
-                    ? t('session.route_relay')
-                    : routeKind === 'direct'
-                      ? t('session.route_direct')
-                      : t('session.connected')
-                routeHealth = isRelay ? 'warn' : routeKind === 'direct' ? 'good' : 'neutral'
-                rttMs = Number.isFinite(pair.currentRoundTripTime)
-                    ? Math.round(pair.currentRoundTripTime * 1000)
-                    : null
-            }
-            if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
-                inbound = stat
-            }
+function routeOf(stats) {
+    for (const stat of stats.values()) {
+        const pair =
+            stat.type === 'transport'
+                ? stats.get(stat.selectedCandidatePairId)
+                : stat.type === 'candidate-pair' && stat.selected && stat
+        if (!pair) continue
+        const types = [pair.localCandidateId, pair.remoteCandidateId].map(
+            id => stats.get(id)?.candidateType
+        )
+        if (!types.every(Boolean)) continue
+        return {
+            name: types.includes('relay') ? t('session.route_relay') : t('session.route_direct'),
+            delay: Number.isFinite(pair.currentRoundTripTime)
+                ? Math.round(pair.currentRoundTripTime * 1000)
+                : null,
         }
     }
+    return null
+}
 
-    let codecLabel = ''
-    let decodeMs = null
-    let fps = null
-    let bitrateText = '—'
+function decodeTime(inbound, before) {
+    const frames = inbound.framesDecoded - (before?.framesDecoded || 0)
+    const seconds = inbound.totalDecodeTime - (before?.totalDecodeTime || 0)
+    if (!(frames > 0 && seconds >= 0)) return NONE
+    return t('session.milliseconds', {count: ((seconds * 1000) / frames).toFixed(1)})
+}
 
+function bitrateOf(inbound, before) {
+    const elapsed = inbound.timestamp - before?.timestamp
+    const bytes = inbound.bytesReceived - before?.bytesReceived
+    if (!(elapsed > 0 && bytes >= 0)) return NONE
+    const rate = (bytes * 8000) / elapsed
+    return rate >= 1e6 ? (rate / 1e6).toFixed(1) + ' Mbps' : Math.round(rate / 1000) + ' kbps'
+}
+
+/** The texts about the running session. A value that is not measured yet shows as a dash. */
+export function summarizeTelemetry(stats, before, videoWidth, videoHeight) {
+    const route = stats && routeOf(stats)
+    const inbound =
+        (stats &&
+            [...stats.values()].find(
+                stat => stat.type === 'inbound-rtp' && stat.kind === 'video'
+            )) ||
+        null
+    const name = route ? route.name : t('session.connecting_route')
+    const measured = route && route.delay !== null
+    let frameRate = NONE
     if (inbound) {
-        const mime = inbound.codecId ? stats?.get(inbound.codecId)?.mimeType : null
-        const codec = parseCodecName(mime)
-        const rawDecoder = String(inbound.decoderImplementation || '').trim()
-        const decoder = rawDecoder && rawDecoder.toLowerCase() !== 'unknown' ? rawDecoder : ''
-        codecLabel = [codec, decoder].filter(Boolean).join(' · ')
-
-        const frames = (inbound.framesDecoded || 0) - (prevInbound?.framesDecoded || 0)
-        const delta = (inbound.totalDecodeTime || 0) - (prevInbound?.totalDecodeTime || 0)
-        if (frames > 0 && Number.isFinite(delta) && delta >= 0) {
-            decodeMs = (delta * 1000) / frames
-        }
-
-        if (Number.isFinite(inbound.framesPerSecond)) {
-            fps = Math.round(inbound.framesPerSecond)
-        }
-
-        if (
-            prevInbound &&
-            inbound.timestamp > prevInbound.timestamp &&
-            inbound.bytesReceived >= prevInbound.bytesReceived
-        ) {
-            const bps =
-                ((inbound.bytesReceived - prevInbound.bytesReceived) * 8000) /
-                (inbound.timestamp - prevInbound.timestamp)
-            bitrateText =
-                bps >= 1e6 ? (bps / 1e6).toFixed(1) + ' Mbps' : Math.round(bps / 1000) + ' kbps'
-        }
+        frameRate = Number.isFinite(inbound.framesPerSecond)
+            ? String(Math.round(inbound.framesPerSecond))
+            : t('session.still')
     }
-
-    const resText = videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '—'
-    const decodeText = decodeMs !== null ? decodeMs.toFixed(1) + 'ms' : '—'
-    const rttText = rttMs !== null ? rttMs + 'ms' : '—'
-    const fpsText = fps !== null ? `${fps} FPS` : inbound ? t('session.still') : '—'
-
     return {
         inbound,
-        routeKind,
-        routeLabel,
-        routeHealth,
-        codecLabel,
-        decodeMs,
-        decodeText,
-        decodeHealth: decodeHealth(decodeMs),
-        rttMs,
-        rttText,
-        rttHealth: rttHealth(rttMs),
-        resText,
-        fps,
-        fpsText,
-        bitrateText,
+        route: name,
+        line: measured ? t('session.latency', {route: name, delay: route.delay}) : name,
+        frameRate,
+        network: measured ? t('session.milliseconds', {count: route.delay}) : NONE,
+        decode: inbound ? decodeTime(inbound, before) : NONE,
+        bitrate: inbound ? bitrateOf(inbound, before) : NONE,
+        size: videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : NONE,
     }
 }
 
-export function applyTelemetry(view, summary) {
-    view.dataset.route =
-        summary.routeKind === 'direct' || summary.routeKind === 'relay'
-            ? summary.routeKind
-            : 'connecting'
-    $('route').textContent = summary.routeLabel
-    $('route').dataset.health = summary.routeHealth
-
-    $('perf-route').textContent = summary.routeLabel
-    $('perf-route').dataset.health = summary.routeHealth
-    $('perf-route-dot').className =
-        'status-dot ' +
-        (summary.routeKind === 'direct'
-            ? 'dot-online'
-            : summary.routeKind === 'relay'
-              ? 'dot-warn'
-              : 'dot-accent')
-
-    const hasCodec = Boolean(summary.codecLabel)
-    $('perf-codec-seg').hidden = !hasCodec
-    $('perf-codec-sep').hidden = !hasCodec
-    $('perf-codec').textContent = summary.codecLabel
-
-    $('perf-decode').textContent = summary.decodeText
-    $('perf-decode').dataset.health = summary.decodeHealth
-    $('perf-rtt').textContent = summary.rttText
-    $('perf-rtt').dataset.health = summary.rttHealth
-    $('perf-res').textContent = summary.resText
-    $('perf-fps').textContent = summary.fpsText
-    $('perf-bitrate').textContent = summary.bitrateText
+export function showTelemetry(summary) {
+    for (const [id, text] of [
+        ['route', summary.line],
+        ['perf-route', summary.route],
+        ['perf-fps', summary.frameRate],
+        ['perf-rtt', summary.network],
+        ['perf-decode', summary.decode],
+        ['perf-bitrate', summary.bitrate],
+        ['perf-res', summary.size],
+    ]) {
+        $(id).textContent = text
+    }
 }

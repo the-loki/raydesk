@@ -1,0 +1,358 @@
+.button {
+  height: 28px;
+  padding: 0 12px 1px;
+  border-radius: 6px;
+  background: var(--fill);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--fast), color var(--fast);
+}
+
+.button-small {
+  height: 26px;
+  padding: 0 10px 1px;
+  font-size: 12px;
+}
+
+.button:hover {
+  background: var(--fill-strong);
+}
+
+.button:active {
+  background: var(--fill-pressed);
+}
+
+.button-action,
+.dial:valid .button {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.button-action:hover,
+.dial:valid .button:hover {
+  background: var(--action-hover);
+}
+
+.button-action:active,
+.dial:valid .button:active {
+  background: var(--action-pressed);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.button-danger:hover {
+  background: var(--danger-hover);
+}
+
+.button-danger:active {
+  background: var(--danger-pressed);
+}
+
+.button:disabled {
+  background: var(--fill-pressed);
+  color: var(--faint);
+  cursor: default;
+}
+
+.link {
+  color: var(--soft);
+  font-size: 12px;
+  border-radius: 2px;
+  transition: color var(--fast);
+}
+
+.link:hover {
+  color: var(--ink);
+}
+
+.link:active {
+  color: var(--faint);
+}
+
+.field {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 1px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-overflow: ellipsis;
+  transition: box-shadow var(--fast);
+}
+
+.field::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+.field:hover {
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.field:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+
+textarea.field {
+  height: auto;
+  padding: 8px 10px;
+  resize: none;
+}
+
+select {
+  appearance: none;
+  cursor: pointer;
+}
+
+.choice {
+  position: relative;
+}
+
+.choice .icon {
+  position: absolute;
+  top: calc(50% - 7px);
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  pointer-events: none;
+  transition: color var(--fast);
+}
+
+.choice:hover .icon {
+  color: var(--ink);
+}
+
+option {
+  background: var(--floating);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.labelled {
+  display: grid;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.labelled .field {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.stack {
+  display: grid;
+  gap: 12px;
+}
+
+.stack > .button {
+  justify-self: start;
+  min-width: 88px;
+  height: 32px;
+  margin-top: 2px;
+}
+
+.segments {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--well);
+}
+
+.segment {
+  height: 22px;
+  padding: 0 10px 1px;
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: 12px;
+  transition: background-color var(--fast), color var(--fast);
+}
+
+.segment:hover {
+  color: var(--ink);
+}
+
+.segment:active {
+  background: var(--fill-pressed);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--fill-strong);
+  color: var(--ink);
+}
+
+.floating {
+  background: var(--floating);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  animation: appear var(--fast);
+}
+
+.menu-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fast);
+}
+
+.menu-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-row small {
+  font-size: 11px;
+}
+
+.menu-row .icon {
+  color: var(--soft);
+}
+
+.menu-row .menu-next {
+  width: 10px;
+  height: 10px;
+  color: var(--faint);
+}
+
+.menu-row .menu-check {
+  width: 13px;
+  height: 13px;
+  color: var(--ink);
+}
+
+.menu-row[aria-checked="false"] .menu-check {
+  visibility: hidden;
+}
+
+.menu-row:hover,
+.menu-row[aria-expanded="true"] {
+  background: var(--fill);
+}
+
+.menu-row:active {
+  background: var(--fill-pressed);
+}
+
+.menu-row:focus-visible,
+.menu-row:has(:focus-visible) {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.menu-row-danger,
+.menu-row-danger .icon {
+  color: var(--danger-text);
+}
+
+.menu-line {
+  height: 1px;
+  margin: 4px 8px;
+  border: 0;
+  background: var(--line);
+}
+
+.more-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--faint);
+  transition: background-color var(--fast), color var(--fast);
+}
+
+.more-button .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.more-button:hover,
+.more-button[aria-expanded="true"] {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.more-button:active {
+  background: var(--fill-pressed);
+}
+
+.menu {
+  position: absolute;
+  z-index: 5;
+  top: 26px;
+  right: 0;
+  width: 144px;
+  padding: 4px;
+}
+
+.dialog {
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  overflow: auto;
+}
+
+.dialog h2 {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.dialog h2 + .soft,
+.dialog .labelled + .soft {
+  margin-top: -6px;
+  font-size: 12px;
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  animation: appear var(--fast);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dialog-actions .button {
+  min-width: 72px;
+}
+
+textarea.code-value {
+  font: 13px/20px "Noto Sans Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  word-break: break-all;
+}
+
+.toast {
+  position: fixed;
+  z-index: 60;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 9px 12px;
+  font-size: 12px;
+}

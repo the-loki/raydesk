@@ -22,9 +22,7 @@ pub(crate) struct FabOverlay {
     pub y: f32,
     pub size: f32,
     pub radius: f32,
-    pub status_rgb: u32,
-    pub hovered: bool,
-    pub fullscreen_quiet: bool,
+    pub opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -436,9 +434,7 @@ mod tests {
             y: 12.0,
             size: 36.0,
             radius: 10.0,
-            status_rgb: 0x5eead4,
-            hovered: false,
-            fullscreen_quiet: false,
+            opacity: 1.0,
         };
         let strips = x11_fab_cutout_strips(rect, fab, 1.0);
         assert_eq!(strips.len(), 21);

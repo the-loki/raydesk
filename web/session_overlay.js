@@ -1,6 +1,6 @@
 import {DEFAULT_FAB_POS, computeOverlayLayout} from './session_layout.js'
 
-export const POPOVER_NAMES = ['keys', 'clipboard', 'files']
+export const POPOVER_NAMES = ['files', 'clipboard', 'keys']
 const DRAG_THRESHOLD = 4
 
 // What the floating logo, its menu and popovers show during a control session, and which keys they
@@ -8,7 +8,6 @@ const DRAG_THRESHOLD = 4
 export function createSessionOverlay() {
     let menuOpen
     let popover
-    let manualClip
     let perfVisible
     let fab
     let drag
@@ -18,7 +17,6 @@ export function createSessionOverlay() {
     function reset() {
         menuOpen = false
         popover = 'none'
-        manualClip = false
         perfVisible = false
         fab = DEFAULT_FAB_POS
         drag = null
@@ -59,23 +57,20 @@ export function createSessionOverlay() {
     reset()
 
     return {
-        snapshot: () => ({menuOpen, popover, manualClip, perfVisible}),
+        snapshot: () => ({menuOpen, popover, perfVisible}),
         reset,
         closeMenu,
         toggleMenu,
         togglePopover,
         togglePerf,
-        toggleManualClip() {
-            manualClip = !manualClip
-        },
-        showManualClipboard() {
+        // A clipboard that the browser keeps closed is replaced by a field for its text.
+        showClipboardText() {
             menuOpen = true
             popover = 'clipboard'
-            manualClip = true
         },
         // Also keeps the logo inside the viewport, so a later drag starts from where it is seen.
-        layout(viewport, menuSize, popoverSize) {
-            const layout = computeOverlayLayout(fab, viewport, menuSize, popoverSize)
+        layout(viewport, menuSize, popoverSize, row) {
+            const layout = computeOverlayLayout(fab, viewport, menuSize, popoverSize, row)
             fab = layout.fab
             return layout
         },

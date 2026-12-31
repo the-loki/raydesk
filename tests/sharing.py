@@ -1,4 +1,4 @@
-"""Share a machine from its window and enter it from browsers of two accounts."""
+"""Share a machine from its window and enter it from browsers with and without an account."""
 from pathlib import Path
 import json
 import tempfile
@@ -6,7 +6,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, sign_in
+from browser_page import connect, dial, sign_in
 from gpui_driver import GpuiDriver, SHARING_PILL_TITLE
 from gpui_geometry import SHARING_PILL_SIZE
 from harness import (
@@ -18,16 +18,14 @@ from harness import (
     wait_for,
 )
 
-PASSWORD = "correct horse"
+WRONG = "密码不对"
+PASSWORD = "correct horse battery"
+DAY = 24 * 60 * 60
 
 
-def open_sharing_page(proc):
+def open_window(proc):
     drv = GpuiDriver()
     drv.wait_main_window(proc, timeout=20)
-    wait_for(drv.is_signed_out, 15)
-    drv.login_keyboard()
-    wait_for(drv.is_signed_in, 15)
-    drv.switch_rail_tab("sharing")
     return drv
 
 
@@ -43,127 +41,211 @@ def disconnect(page):
     expect(page.locator("#session")).to_be_hidden(timeout=5000)
 
 
-def refused(page, secret):
-    connect(page, secret)
-    expect(page.get_by_text("连接密码或连接码不正确")).to_be_visible(timeout=8000)
+def enter(page, number, password):
+    dial(page, number, password)
+    shown(page)
+    disconnect(page)
+
+
+def refused(page, number, password):
+    dial(page, number, password)
+    expect(page.get_by_text(WRONG)).to_be_visible(timeout=8000)
     expect(page.locator("#session")).to_be_hidden()
-    expect(page.get_by_text("连接密码或连接码不正确")).to_be_hidden(timeout=12000)
-
-
-def stop(drv):
-    drv.xdo("windowfocus", "--sync", drv.wid)
-    drv.xdo("key", "Escape")
-    drv.wait_aux_closed(SHARING_PILL_TITLE, timeout=4)
 
 
 with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     work = Path(temp)
     machine = work / ".config" / "raydesk" / "machine.json"
     settings = machine.with_name("settings.json")
+    autostart = work / ".config" / "autostart" / "org.raydesk.Raydesk.desktop"
+    enrollment = lambda: json.loads(machine.read_text())["enrollment"]
     remembered = lambda key: json.loads(settings.read_text()).get(key)
+    env = {"HOME": str(work), "XDG_CONFIG_HOME": str(work / ".config")}
+    host_log = work / "host.log"
+
+    def program():
+        return process(BIN / "raydesk", env=env, stderr=host_log.open("w"))
+
     with server(work) as url:
-        alice = AccountClient.register(url)
-        AccountClient.register(url, "bobby").join_org(alice.issue_invite())
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
-        owner = sign_in(browser, url)
-        guest = sign_in(browser, url, "bobby")
-        env = {"HOME": str(work), "RAYDESK_SERVER": url}
+        stranger = browser.new_page()
+        stranger.goto(url)
 
-        host_log = work / "host.log"
-        with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as proc:
-            drv = open_sharing_page(proc)
-            drv.save_native_screenshot("pair")
-            drv.enroll_local_host("Study", pause=0.7)
+        with program() as proc:
+            drv = open_window(proc)
+            time.sleep(1)
+            drv.save_native_screenshot("first-start")
+            drv.xdo("type", url)
+            drv.xdo("key", "Return")
             wait_for(machine.exists, 15)
-            drv.save_native_screenshot("paired")
-            assert json.loads(machine.read_text())["enrollment"]["id"] == 1
-            assert machine.stat().st_mode & 0o077 == 0
-            print("The owner enrolled this machine without typing a code.")
+            wait_for(drv.is_ready, 5)
+            number = drv.own_number()
+            assert number == str(enrollment()["id"]) and enrollment()["organization"] == ""
+            assert machine.stat().st_mode & 0o077 == settings.stat().st_mode & 0o077 == 0
+            print("The machine got a number from the server without an account.")
 
-            drv.select_sharing_fps(120, pause=0.35)
+            drv.select_sharing_fps(120)
             drv.save_native_screenshot("high-rate")
-            drv.start_host_sharing(pause=0)
+            drv.toggle_sharing(pause=0)
             drv.wait_aux_window(SHARING_PILL_TITLE, SHARING_PILL_SIZE, timeout=5)
-            connect(owner)
-            shown(owner)
+            random = drv.random_password()
+            dial(stranger, number, random)
+            shown(stranger)
             assert "1152x800 120fps" in host_log.read_text(), "High frame rate was not applied"
             time.sleep(0.4)
             drv.save_native_screenshot("sharing")
-            owner.screenshot(path=ART / "browser-controls-gpui.png")
-            drv.click_access("password")
-            assert drv.modal_scrim_is_clear(), "A caller in control could change the password"
-            disconnect(owner)
-            print("The owner's account entered without a secret or a click on this machine.")
+            stranger.screenshot(path=ART / "browser-controls-gpui.png")
+            disconnect(stranger)
+            enter(stranger, number, random)
+            refused(stranger, number, "00000000")
+            assert drv.random_password() == random
+            drv.save_native_screenshot("random")
+            print("Someone without an account entered repeatedly with the number and the password.")
 
-            code = drv.copy_connection_code()
-            drv.save_native_screenshot("code")
-            refused(guest, "00000000")
-            connect(guest, code)
-            shown(guest)
-            disconnect(guest)
-            assert wait_for(drv.copy_connection_code) != code
-            refused(guest, code)
-            print("Another account entered with the code shown here, once.")
+            drv.click_home("renew-random")
+            renewed = drv.random_password()
+            assert renewed != random
+            refused(stranger, number, random)
+            enter(stranger, number, renewed)
+            print("The renewed password replaced the old one.")
 
-            drv.set_access_password(PASSWORD)
+            assert not remembered("password_on")
+            drv.choose_password("short")
+            time.sleep(0.4)
+            drv.save_native_screenshot("password-short")
+            assert not remembered("password_on")
+            drv.xdo("key", "ctrl+a")
+            drv.xdo("type", PASSWORD)
+            drv.xdo("key", "Return")
+            wait_for(lambda: remembered("password_on"), 5)
+            drv.wait_modal_closed()
             assert PASSWORD not in settings.read_text()
+            # A complaint that stayed on the page would push the switch down.
+            wait_for(lambda: drv.setting_is_on("password"), 3)
             drv.save_native_screenshot("password")
-            for _ in range(2):
-                connect(guest, PASSWORD)
-                shown(guest)
-                disconnect(guest)
-            print("Another account entered repeatedly with the password chosen here.")
+            enter(stranger, number, PASSWORD)
+            enter(stranger, number, renewed)
+            print("The permanent password worked beside the random one once it was switched on.")
 
-            connect(guest, PASSWORD)
-            shown(guest)
-            stop(drv)
-            expect(guest.locator("#session")).to_be_hidden(timeout=5000)
+            # The page hides the random password and locks the switches until the caller is gone.
+            assert drv.random_password() == renewed
+            drv.click_setting("password")
+            wait_for(lambda: not remembered("password_on"), 5)
+            refused(stranger, number, PASSWORD)
+            drv.click_setting("password")
+            wait_for(lambda: remembered("password_on"), 5)
+            enter(stranger, number, PASSWORD)
+            print("The switch kept the permanent password while it was off.")
+
+            drv.click_setting("each-use")
+            enter(stranger, number, PASSWORD)
+            assert drv.random_password() == renewed, "The permanent password used up the random one"
+            enter(stranger, number, renewed)
+            once = wait_for(lambda: (now := drv.random_password()) != renewed and now)
+            refused(stranger, number, renewed)
+            assert remembered("single_use") and remembered("random") is None
+            drv.save_native_screenshot("single-use")
+            drv.click_setting("daily")
+            assert remembered("random")["digits"] == once
+            print("With the single use option each random password worked once.")
+
+        kept = json.loads(settings.read_text())
+        kept["random"]["since"]["secs_since_epoch"] = int(time.time()) - DAY + 30
+        settings.write_text(json.dumps(kept))
+
+        # The program ended while sharing, so it shares again before anyone opens its window.
+        with program() as proc:
+            drv = open_window(proc)
+            drv.wait_aux_window(SHARING_PILL_TITLE, SHARING_PILL_SIZE, timeout=5)
+            time.sleep(0.4)
+            enter(stranger, number, once)
+            enter(stranger, number, PASSWORD)
+            assert "1152x800 120fps" in host_log.read_text(), "The frame rate was not remembered"
+            assert drv.own_number() == number
+            print("The switches, the number and the passwords were remembered by the program.")
+
+            drv.choose_password("another horse battery", "change-password")
+            drv.wait_modal_closed()
+            refused(stranger, number, PASSWORD)
+            enter(stranger, number, "another horse battery")
+            print("The changed permanent password replaced the old one.")
+
+            wait_for(lambda: remembered("random")["digits"] != once, 90)
+            daily = drv.random_password()
+            assert remembered("random")["digits"] == daily and remembered("share")
+            refused(stranger, number, once)
+            print("The random password changed by itself after a day.")
+
+            alice = AccountClient.register(url)
+            AccountClient.register(url, "bobby").join_org(alice.issue_invite())
+            owner, member = sign_in(browser, url), sign_in(browser, url, "bobby")
+            drv.sign_in()
+            drv.add_this_computer("Study")
+            wait_for(lambda: enrollment()["organization"], 5)
+            drv.save_native_screenshot("added")
+            assert str(enrollment()["id"]) == number, "Joining the account changed the number"
+            connect(owner)
+            shown(owner)
+            disconnect(owner)
+            connect(member, daily)
+            shown(member)
+            print("The account entered its machine directly, a member of its organization with the password.")
+
+            drv.toggle_sharing(pause=0)
+            expect(member.locator("#session")).to_be_hidden(timeout=5000)
+            drv.wait_aux_closed(SHARING_PILL_TITLE, timeout=4)
             assert not remembered("share")
 
+            assert not autostart.exists()
+            drv.click_setting("autostart", owned=True)
+            assert "--tray" in autostart.read_text()
+            drv.save_native_screenshot("autostart")
+            drv.click_setting("autostart", owned=True)
+            assert not autostart.exists()
+            print("The program starts with the system only while that is switched on.")
+
         # Sharing was switched off, so it stays off until someone switches it on.
-        with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as proc:
-            drv = open_sharing_page(proc)
+        with program() as proc:
+            drv = open_window(proc)
+            wait_for(drv.is_signed_in, 15)
             assert not drv.find_aux_window(SHARING_PILL_TITLE)
             drv.save_native_screenshot("remembered")
             drv.toggle_sharing(pause=0)
             drv.wait_aux_window(SHARING_PILL_TITLE, timeout=5)
+            connect(owner)
+            shown(owner)
+            drv.click_setting("belongs", owned=True)
+            time.sleep(0.4)
+            assert drv.modal_scrim_is_clear(), "Whoever is in control could take the machine away"
+            drv.save_native_screenshot("settings-controlled")
+            disconnect(owner)
             drv.toggle_sharing(pause=0)
             drv.wait_aux_closed(SHARING_PILL_TITLE, timeout=4)
-            drv.toggle_sharing(pause=0)
-            connect(owner)
-            shown(owner)
-            assert "1152x800 120fps" in host_log.read_text(), "The frame rate was not remembered"
-            disconnect(owner)
-            assert remembered("share")
-            print("The switch went on, off and on again.")
+            print("The program stayed signed in, and the switch went on and off again.")
 
-        # The program ended while sharing, so it shares again before anyone signs in.
-        with host_log.open("w") as log, process(BIN / "raydesk", env=env, stderr=log) as proc:
-            drv = GpuiDriver()
-            drv.wait_main_window(proc, timeout=20)
-            drv.wait_aux_window(SHARING_PILL_TITLE, SHARING_PILL_SIZE, timeout=5)
-            connect(owner)
-            shown(owner)
-            disconnect(owner)
-            connect(guest, PASSWORD)
-            shown(guest)
-            disconnect(guest)
-            print("The switch and the password were remembered by the program.")
-
-            drv = open_sharing_page(proc)
-            time.sleep(0.4)
-            drv.save_native_screenshot("resumed")
-            drv.set_access_password("")
-            assert remembered("password") is None
-            refused(guest, PASSWORD)
-            print("The removed password let nobody in.")
-
-            stop(drv)
-            time.sleep(0.3)
-            drv.unlink_host()
-            drv.save_native_screenshot("unpair")
-            drv.confirm_host_unlink()
-            wait_for(lambda: not machine.exists(), 4)
+            drv.leave_organization()
+            drv.save_native_screenshot("leave")
+            drv.confirm_removal()
+            wait_for(lambda: machine.exists() and str(enrollment()["id"]) != number, 8)
+            assert enrollment()["organization"] == ""
+            assert drv.own_number() == str(enrollment()["id"])
             expect(owner.get_by_text("Study", exact=True)).to_have_count(0, timeout=8000)
-            print("Unpair removed the device from the server and local disk.")
+            print("Leaving the organization removed the device there and gave this machine a new number.")
+
+            drv.toggle_sharing(pause=0)
+            drv.wait_aux_window(SHARING_PILL_TITLE, timeout=5)
+            assert remembered("login")
+            (work / "other").mkdir()
+            with server(work / "other") as other:
+                drv.click_setting("server", owned=True)
+                drv.xdo("key", "ctrl+a")
+                drv.xdo("type", other)
+                time.sleep(0.4)
+                drv.save_native_screenshot("other-server")
+                drv.xdo("key", "Return")
+                wait_for(lambda: machine.exists() and json.loads(machine.read_text())["server"] == other, 8)
+                drv.wait_aux_closed(SHARING_PILL_TITLE, timeout=4)
+                assert remembered("server") == other
+                assert not remembered("share") and remembered("login") is None
+            print("Another server got a new number, but neither the login nor a shared machine.")
         browser.close()

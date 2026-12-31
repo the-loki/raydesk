@@ -46,7 +46,7 @@ def save(page, note, text):
 
 
 def control(page, wid, note):
-    connect = page.get_by_role("button",name="连接",exact=True).first
+    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=12000)
     connect.click()
     page.wait_for_function("() => document.querySelector('video').videoWidth === 1280",timeout=14000)

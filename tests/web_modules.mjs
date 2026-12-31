@@ -1,11 +1,12 @@
 // Runs the module tests. Each imported file registers its own.
 import {tests} from './web_modules_support.mjs'
+import './web_modules_connect.mjs'
 import './web_modules_workbench.mjs'
 import './web_modules_session.mjs'
 import './web_modules_input.mjs'
 import './web_modules_transfer.mjs'
 
-const EXPECTED_TESTS = 24
+const EXPECTED_TESTS = 29
 
 if (tests.length !== EXPECTED_TESTS) {
     throw new Error(

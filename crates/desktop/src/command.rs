@@ -1,17 +1,20 @@
 //! Sharing this machine from a terminal or a script, without any window.
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use raydesk_client::{
-    access::Access,
-    api::{Machine, Server, machine_path},
+    access::{Access, ROTATION_CHECK, hash_password},
+    api::{Machine, Refused, Server, StatusCode, machine_path},
     host::{self, HostEvent, HostOptions},
     settings::{Settings, settings_path},
 };
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 use tokio::{
     sync::mpsc,
-    time::{Duration, sleep},
+    time::{Duration, interval, sleep},
 };
 
 #[derive(Parser)]
@@ -42,8 +45,16 @@ enum Action {
         #[arg(long)]
         local: bool,
     },
+    #[command(about = t!("cli.password"))]
+    Password,
     #[command(about = t!("cli.run"))]
     Run {
+        #[arg(help = t!("cli.server"))]
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(help = t!("cli.single_use"))]
+        #[arg(long)]
+        single_use: bool,
         /// Earlier versions needed it to run without anyone at the terminal.
         #[arg(long, hide = true)]
         unattended: bool,
@@ -100,27 +111,39 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
                 machine.unpair(&path).await?;
                 println!("{}", t!("cli.unpaired"));
             }
-            // The password was meant for the accounts of that organization.
-            let path = settings_path()?;
-            let mut settings = Settings::load(&path)?;
-            if settings.password.take().is_some() {
-                settings.save(&path)?;
+        }
+        Action::Password => {
+            eprintln!("{}", t!("cli.enter_password"));
+            let mut typed = String::new();
+            std::io::stdin().read_line(&mut typed)?;
+            let settings_file = settings_path()?;
+            let mut settings = Settings::load(&settings_file)?;
+            settings.password_on = !typed.trim().is_empty();
+            if settings.password_on {
+                settings.password = Some(hash_password(&typed)?);
+            }
+            settings.save(&settings_file)?;
+            if settings.password_on {
+                println!("{}", t!("cli.password_set"));
+            } else {
+                println!("{}", t!("cli.password_removed"));
             }
         }
         Action::Run {
+            server,
+            single_use,
             unattended: _,
             inbox,
             fps,
             mbps,
             cpu,
         } => {
-            let machine = Machine::load(&path)?;
-            let password = settings_path()
-                .and_then(|path| Settings::load(&path))
-                .map(|settings| settings.password)
-                .unwrap_or_default();
+            let mut settings = Settings::load(&settings_path()?)?;
+            settings.single_use |= single_use;
+            let access = Access::new(&settings);
+            remember_random(&access)?;
             let mut options = HostOptions {
-                access: Access::new(password),
+                access,
                 fps,
                 mbps,
                 cpu,
@@ -129,60 +152,124 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
             if let Some(inbox) = inbox {
                 options.inbox = inbox
             }
-            eprintln!(
-                "{}",
-                t!(
-                    "cli.sharing",
-                    organization = machine.enrollment.organization
-                )
-            );
-            eprintln!(
-                "{}",
-                if machine.enrollment.account.is_empty() {
-                    t!("cli.direct_unknown")
-                } else {
-                    t!("cli.direct", account = machine.enrollment.account)
-                }
-            );
+            let address = server
+                .or_else(|| std::env::var("RAYDESK_SERVER").ok())
+                .unwrap_or(settings.server);
             tokio::select! {
                 result = tokio::signal::ctrl_c() => result?,
-                _ = share(&machine, options) => {},
+                result = serve(&path, address, &settings.key, options) => result?,
             }
         }
     }
     Ok(())
 }
 
-async fn share(machine: &Machine, options: HostOptions) {
+/// Keeps the random password for the next run, unless each is good for one caller only.
+fn remember_random(access: &Access) -> Result<()> {
+    let path = settings_path()?;
+    let mut settings = Settings::load(&path)?;
+    if let Some(random) = access.lasting()
+        && settings.random.as_ref() != Some(&random)
+    {
+        settings.random = Some(random);
+        settings.save(&path)?;
+    }
+    Ok(())
+}
+
+/// Shares this machine, which gets a number first when the server does not know it.
+async fn serve(path: &Path, address: String, key: &str, options: HostOptions) -> Result<()> {
+    let mut address = address;
+    eprintln!("{}", t!("cli.sharing"));
+    loop {
+        let machine = if path.try_exists()? {
+            Machine::load(path)?
+        } else {
+            ensure!(!address.is_empty(), t!("cli.no_server"));
+            Server::new(&address)?.join(key, path).await?.1
+        };
+        let removed = share(machine, path, &options).await;
+        removed.clear_local(path)?;
+        address = removed.server;
+    }
+}
+
+/// Runs until the server no longer knows the machine, which it returns then unless it belongs to
+/// an organization.
+async fn share(mut machine: Machine, path: &Path, options: &HostOptions) -> Machine {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut shown = String::new();
+    let mut check = interval(ROTATION_CHECK);
     loop {
-        let session = host::serve_once(machine, options.clone(), tx.clone());
+        // `raydesk pair` may have put this machine into an organization meanwhile.
+        if let Ok(known) = Machine::load(path)
+            && known.enrollment.token == machine.enrollment.token
+        {
+            machine = known;
+        }
+        let current = machine.clone();
+        let session = host::serve_once(&current, options.clone(), tx.clone());
         tokio::pin!(session);
+        let mut waiting = false;
         let result = loop {
             tokio::select! {
                 result=&mut session=>break result,
-                Some(event)=rx.recv()=>match event {
-                    HostEvent::Ready=>{
-                        eprintln!("{}", t!("cli.online"));
-                        let code = options.access.code();
-                        if code != shown {
-                            eprintln!("{}", t!("cli.code", code = code));
-                            shown = code;
+                // Whoever is in control must not read the next password in the terminal.
+                _=check.tick(), if waiting=>{
+                    if options.access.rotate(SystemTime::now()) {
+                        if let Err(e) = remember_random(&options.access) {
+                            eprintln!("{e:#}");
                         }
+                        announce(&machine, &options.access, &mut shown);
                     }
-                    HostEvent::Active(user)=>eprintln!("{}", t!("cli.active", user = user)),
+                }
+                Some(event)=rx.recv()=>match event {
+                    HostEvent::Ready(news)=>{
+                        if let Some(news) = news {
+                            if let Err(e) = news.store(path) {
+                                eprintln!("{e:#}");
+                            }
+                            machine = news;
+                        }
+                        eprintln!("{}", t!("cli.online"));
+                        announce(&machine, &options.access, &mut shown);
+                        waiting = true;
+                    }
+                    HostEvent::Active(user)=>{
+                        eprintln!("{}", t!("cli.active", user = user));
+                        waiting = false;
+                    }
                     HostEvent::FileReceived{name,..}=>eprintln!("{}", t!("cli.received", name = name)),
                 },
             }
         };
-        if let Err(err) = result {
-            eprintln!("{}", t!("cli.connection_ended", reason = err : {:#}));
-            sleep(Duration::from_secs(3)).await;
-        } else {
-            eprintln!("{}", t!("cli.disconnected"));
-            sleep(Duration::from_millis(250)).await;
+        match result {
+            // A machine leaves its organization only when its user says so.
+            Err(e) if machine.is_free() && Refused::is(&e, StatusCode::UNAUTHORIZED) => {
+                return machine;
+            }
+            Err(e) => {
+                eprintln!("{}", t!("cli.connection_ended", reason = e : {:#}));
+                sleep(Duration::from_secs(3)).await;
+            }
+            Ok(()) => {
+                eprintln!("{}", t!("cli.disconnected"));
+                sleep(Duration::from_millis(250)).await;
+            }
         }
+    }
+}
+
+/// Prints how to reach this machine when that is new.
+fn announce(machine: &Machine, access: &Access, shown: &mut String) {
+    let known = &machine.enrollment;
+    let mut text = t!("cli.number", number = known.id, password = access.random()).into_owned();
+    if !known.account.is_empty() {
+        text = format!("{text}\n{}", t!("cli.owned", account = known.account));
+    }
+    if text != *shown {
+        eprintln!("{text}");
+        *shown = text;
     }
 }
 
@@ -206,5 +293,7 @@ mod tests {
             })
         ));
         assert!(Args::try_parse_from(["raydesk", "run", "--fps", "0"]).is_err());
+        let args = Args::parse_from(["raydesk", "password"]);
+        assert!(matches!(args.action, Some(Action::Password)));
     }
 }

@@ -1,9 +1,10 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use raydesk_shared::{
-    CreatedEntity, Credentials, Enrollment, IssuedCode, Named, PairRequest, PasswordChange,
-    Profile, RedeemCode,
+    CreatedEntity, Credentials, Enrollment, Guest, IssuedCode, Named, PairRequest, PasswordChange,
+    Profile, RedeemCode, validate_label,
 };
-use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, header};
+pub use reqwest::StatusCode;
+use reqwest::{Client, Method, RequestBuilder, Response, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -25,7 +26,7 @@ pub struct User {
     pub(crate) cookie: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     pub server: String,
     pub enrollment: Enrollment,
@@ -49,7 +50,19 @@ pub fn default_inbox_dir() -> PathBuf {
         .join("Raydesk")
 }
 
+/// Whether two addresses lead to the same server.
+pub fn is_same_server(one: &str, other: &str) -> bool {
+    let origin = |address: &str| Url::parse(address.trim()).map(|url| url.origin());
+    origin(one).is_ok_and(|one| origin(other).is_ok_and(|other| one == other))
+}
+
 impl Machine {
+    /// Whether it belongs to nobody. Only its user changes that, so the record on this computer
+    /// decides and not what a server says.
+    pub fn is_free(&self) -> bool {
+        self.enrollment.organization.is_empty()
+    }
+
     pub async fn unpair(&self, path: &Path) -> Result<()> {
         let server = Server::new(&self.server)?;
         checked(
@@ -74,6 +87,14 @@ impl Machine {
         Ok(())
     }
 
+    pub fn store(&self, path: &Path) -> Result<()> {
+        let parent = path.parent().context(t!("error.config.directory"))?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(&mut file, self)?;
+        file.persist(path)?;
+        Ok(())
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let m: Self = serde_json::from_slice(
             &fs::read(path).with_context(|| t!("error.config.device", path = path.display()))?,
@@ -83,28 +104,62 @@ impl Machine {
     }
 }
 
-/// The server only talks to clients that know its key, and this one did not send it.
+/// The answer of a server that does not do what it was asked for, in its own words.
 #[derive(Debug)]
-pub struct ServerKeyRefused(String);
+pub struct Refused {
+    pub status: StatusCode,
+    text: String,
+}
 
-impl std::fmt::Display for ServerKeyRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+impl Refused {
+    pub(crate) fn new(status: StatusCode, body: &[u8]) -> Self {
+        let answer: Value = serde_json::from_slice(body).unwrap_or_default();
+        let text = answer["error"].as_str().map(str::to_owned);
+        Self {
+            status,
+            text: text.unwrap_or_else(|| t!("error.server.request").into()),
+        }
+    }
+
+    /// Whether an error is this answer of a server.
+    pub fn is(error: &anyhow::Error, status: StatusCode) -> bool {
+        error
+            .downcast_ref()
+            .is_some_and(|e: &Self| e.status == status)
     }
 }
 
-impl std::error::Error for ServerKeyRefused {}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 async fn checked(response: Response) -> Result<Response> {
     let status = response.status();
     if !status.is_success() {
-        let msg = response.json::<Value>().await.unwrap_or_default();
-        match msg["error"].as_str() {
-            Some(text) => bail!("{text}"),
-            None => bail!(t!("error.server.request")),
-        }
+        let body = response.bytes().await.unwrap_or_default();
+        return Err(Refused::new(status, &body).into());
     }
     Ok(response)
+}
+
+/// What this computer calls itself.
+pub fn computer_name() -> String {
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(not(windows))]
+    let name = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    match validate_label(&name) {
+        Ok(name) => name.to_owned(),
+        Err(_) => "Raydesk".into(),
+    }
+}
+
+fn given(key: &str) -> Option<String> {
+    Some(key.trim().to_owned()).filter(|k| !k.is_empty())
 }
 
 impl Server {
@@ -149,21 +204,57 @@ impl Server {
         let payload = Credentials {
             name: name.to_owned(),
             password: password.to_owned(),
-            server_key: Some(key.trim().to_owned()).filter(|k| !k.is_empty()),
+            server_key: given(key),
+            remember: true,
         };
+        self.enter(action, &payload).await
+    }
+
+    /// Lets this program reach machines by their number, without an account.
+    pub async fn guest(&self, key: &str) -> Result<User> {
+        let payload = Guest {
+            server_key: given(key),
+        };
+        let guest = self.enter("guest", &payload).await;
+        guest.map_err(|e| match Refused::is(&e, StatusCode::NOT_FOUND) {
+            true => anyhow!(t!("error.server.old")),
+            false => e,
+        })
+    }
+
+    /// Lets this program call machines by their number, and gives this machine a number unless it
+    /// has one.
+    pub async fn join(&self, key: &str, path: &Path) -> Result<(User, Machine)> {
+        let guest = self.guest(key).await?;
+        if path.try_exists()? {
+            let machine = Machine::load(path)?;
+            // A machine leaves an organization elsewhere only when its user says so.
+            if machine.server == self.origin || !machine.is_free() {
+                return Ok((guest, machine));
+            }
+            if machine.unpair(path).await.is_err() {
+                machine.clear_local(path)?;
+            }
+        }
+        let machine = guest.register_machine(&computer_name(), path).await?;
+        Ok((guest, machine))
+    }
+
+    /// Goes on with a login that `User::login` gave away.
+    pub fn resume(&self, login: String) -> User {
+        User {
+            server: self.clone(),
+            cookie: login,
+        }
+    }
+
+    async fn enter(&self, action: &str, payload: &impl Serialize) -> Result<User> {
         let resp = self
             .request(Method::POST, &format!("/api/{action}"))
-            .json(&payload)
+            .json(payload)
             .send()
             .await?;
-        let key_refused = resp.status() == StatusCode::FORBIDDEN;
-        let resp = checked(resp).await.map_err(|e| {
-            if key_refused {
-                ServerKeyRefused(e.to_string()).into()
-            } else {
-                e
-            }
-        })?;
+        let resp = checked(resp).await?;
         let cookie = resp
             .headers()
             .get(header::SET_COOKIE)
@@ -174,7 +265,7 @@ impl Server {
             .context(t!("error.server.bad_session"))?
             .to_owned();
         ensure!(
-            cookie.starts_with("raydesk="),
+            cookie.starts_with("raydesk"),
             t!("error.server.bad_session")
         );
         Ok(User {
@@ -189,6 +280,7 @@ impl Server {
             .await
     }
 
+    /// A machine that this server knows joins with its number.
     async fn enroll(
         &self,
         request: RequestBuilder,
@@ -196,25 +288,43 @@ impl Server {
         code: &str,
         path: &Path,
     ) -> Result<Machine> {
-        ensure!(!path.try_exists()?, t!("error.config.already_paired"));
+        let payload = PairRequest {
+            name: name.to_owned(),
+            code: code.trim().to_owned(),
+        };
+        let request = request.json(&payload);
+        if !path.try_exists()? {
+            return self.keep(request, path, false).await;
+        }
+        let known = Machine::load(path)?;
+        ensure!(
+            known.server == self.origin,
+            t!("error.config.already_paired")
+        );
+        self.keep(request.bearer_auth(known.enrollment.token), path, true)
+            .await
+    }
+
+    /// Keeps the answer in a file that could be written before the server was asked.
+    async fn keep(&self, request: RequestBuilder, path: &Path, replace: bool) -> Result<Machine> {
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        let payload = PairRequest {
-            name: name.to_owned(),
-            code: code.trim().to_owned(),
-        };
-        let response = checked(request.json(&payload).send().await?).await?;
+        let response = checked(request.send().await?).await?;
         let m = Machine {
             server: self.origin.clone(),
             enrollment: response.json().await?,
         };
         serde_json::to_writer(&mut file, &m)?;
         file.as_file().sync_all()?;
-        file.persist_noclobber(path)?;
+        if replace {
+            file.persist(path)?;
+        } else {
+            file.persist_noclobber(path)?;
+        }
         Ok(m)
     }
 }
@@ -223,6 +333,25 @@ impl User {
     /// The server that this account signed in to.
     pub fn server(&self) -> &Server {
         &self.server
+    }
+
+    /// What `Server::resume` needs to go on with this login.
+    pub fn login(&self) -> String {
+        self.cookie.clone()
+    }
+
+    /// Gets a number for this machine, which belongs to nobody.
+    pub async fn register_machine(&self, name: &str, path: &Path) -> Result<Machine> {
+        ensure!(!path.try_exists()?, t!("error.config.already_paired"));
+        let body = Named {
+            name: name.to_owned(),
+        };
+        let request = self
+            .server
+            .request(Method::POST, "/api/host")
+            .header(header::COOKIE, &self.cookie)
+            .json(&body);
+        self.server.keep(request, path, false).await
     }
 
     /// Enrolls this machine for this account.

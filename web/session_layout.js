@@ -1,59 +1,51 @@
 export const FAB_SIZE = 36
 export const EDGE_MARGIN = 8
-const OVERLAY_GAP = 8
-export const DEFAULT_FAB_POS = {x: 12, y: 12}
+const MENU_GAP = 8
+const POPOVER_GAP = 6
+export const DEFAULT_FAB_POS = {x: 14, y: 14}
 
-export const DEFAULT_MENU_SIZE = {width: 188, height: 244}
-export const POPOVER_FALLBACK_SIZES = {
-    keys: {width: 216, height: 106},
-    clipboard: {width: 232, height: 88},
-    files: {width: 256, height: 168},
-}
+const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high))
 
 export function clampFabPos(x, y, vw, vh) {
-    const maxX = Math.max(EDGE_MARGIN, vw - FAB_SIZE - EDGE_MARGIN)
-    const maxY = Math.max(EDGE_MARGIN, vh - FAB_SIZE - EDGE_MARGIN)
     return {
-        x: Math.round(Math.min(Math.max(x, EDGE_MARGIN), maxX)),
-        y: Math.round(Math.min(Math.max(y, EDGE_MARGIN), maxY)),
+        x: Math.round(clamp(x, EDGE_MARGIN, vw - FAB_SIZE - EDGE_MARGIN)),
+        y: Math.round(clamp(y, EDGE_MARGIN, vh - FAB_SIZE - EDGE_MARGIN)),
     }
 }
 
-export function computeOverlayLayout(rawFab, viewport, menuSize = DEFAULT_MENU_SIZE, popSize = {width: 0, height: 0}) {
-    const {width: vw, height: vh} = viewport
-    const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi))
+/** Places the menu beside the logo, tops aligned, and a popover beside the row that opened it. */
+export function computeOverlayLayout(
+    rawFab,
+    {width: vw, height: vh},
+    menuSize = {width: 0, height: 0},
+    popSize = {width: 0, height: 0},
+    row = {top: 0, height: 0}
+) {
     const fab = clampFabPos(rawFab.x, rawFab.y, vw, vh)
+    const inside = (x, y, size) => ({
+        x: Math.round(clamp(x, EDGE_MARGIN, vw - size.width - EDGE_MARGIN)),
+        y: Math.round(clamp(y, EDGE_MARGIN, vh - size.height - EDGE_MARGIN)),
+    })
+    const fits = (x, size) => x >= EDGE_MARGIN && x + size.width + EDGE_MARGIN <= vw
 
-    const menuRawX =
-        fab.x + menuSize.width + EDGE_MARGIN <= vw ? fab.x : fab.x + FAB_SIZE - menuSize.width
-    const menuX = Math.round(clamp(menuRawX, EDGE_MARGIN, vw - menuSize.width - EDGE_MARGIN))
+    const menuRight = fab.x + FAB_SIZE + MENU_GAP
+    const menuLeft = fab.x - MENU_GAP - menuSize.width
+    let menu
+    if (fits(menuRight, menuSize)) menu = inside(menuRight, fab.y, menuSize)
+    else if (fits(menuLeft, menuSize)) menu = inside(menuLeft, fab.y, menuSize)
+    else menu = inside(fab.x, fab.y + FAB_SIZE + MENU_GAP, menuSize)
 
-    const menuRawY =
-        fab.y + FAB_SIZE + OVERLAY_GAP + menuSize.height + EDGE_MARGIN <= vh
-            ? fab.y + FAB_SIZE + OVERLAY_GAP
-            : fab.y - OVERLAY_GAP - menuSize.height
-    const menuY = Math.round(clamp(menuRawY, EDGE_MARGIN, vh - menuSize.height - EDGE_MARGIN))
-
-    let popRawX
-    let popRawY = menuY
-    if (menuX + menuSize.width + OVERLAY_GAP + popSize.width + EDGE_MARGIN <= vw) {
-        popRawX = menuX + menuSize.width + OVERLAY_GAP
-    } else if (menuX - OVERLAY_GAP - popSize.width >= EDGE_MARGIN) {
-        popRawX = menuX - OVERLAY_GAP - popSize.width
-    } else {
-        popRawX = clamp(fab.x, EDGE_MARGIN, vw - popSize.width - EDGE_MARGIN)
-        popRawY =
-            fab.y + FAB_SIZE + OVERLAY_GAP + popSize.height + EDGE_MARGIN <= vh
-                ? fab.y + FAB_SIZE + OVERLAY_GAP
-                : fab.y - OVERLAY_GAP - popSize.height
-    }
-    const popX = Math.round(clamp(popRawX, EDGE_MARGIN, vw - popSize.width - EDGE_MARGIN))
-    const popY = Math.round(clamp(popRawY, EDGE_MARGIN, vh - popSize.height - EDGE_MARGIN))
+    const popRight = menu.x + menuSize.width + POPOVER_GAP
+    const popLeft = menu.x - POPOVER_GAP - popSize.width
+    let popover
+    if (fits(popRight, popSize)) popover = inside(popRight, menu.y + row.top, popSize)
+    else if (fits(popLeft, popSize)) popover = inside(popLeft, menu.y + row.top, popSize)
+    else popover = inside(menu.x, menu.y + row.top + row.height, popSize)
 
     return {
         fab,
-        menu: {x: menuX, y: menuY},
-        popover: {x: popX, y: popY},
+        menu,
+        popover,
         toastSide: fab.x > vw - 280 && fab.y > vh - 120 ? 'left' : 'right',
     }
 }
@@ -67,7 +59,7 @@ function ensureLayoutVars() {
     if (typeof CSSStyleSheet !== 'undefined' && 'adoptedStyleSheets' in document) {
         const sheet = new CSSStyleSheet()
         sheet.replaceSync(
-            ':root { --fab-x: 12px; --fab-y: 12px; --menu-x: 12px; --menu-y: 56px; --sub-x: 208px; --sub-y: 56px; }'
+            ':root { --fab-x: 14px; --fab-y: 14px; --menu-x: 62px; --menu-y: 14px; --sub-x: 320px; --sub-y: 14px; }'
         )
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
         layoutVars = sheet.cssRules[0].style

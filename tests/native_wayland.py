@@ -155,6 +155,7 @@ def exercise(app, drv, work):
         drv.xdo("key", "Escape")
     time.sleep(3)
     assert app.poll() is None
+    drv.switch_rail_tab("login")
     drv.capture(ART / f"{prefix}-login.png")
     drv.login_keyboard()
     if desktop == "sway":
@@ -163,7 +164,7 @@ def exercise(app, drv, work):
     else:
         time.sleep(1.2)
     drv.capture(ART / f"{prefix}-home.png")
-    drv.connect_first_keyboard()
+    drv.connect_first()
     wait_for(lambda: drv.canvas_has_channel(2), 12)
     drv.click_canvas()
     wait_for(lambda: drv.canvas_has_channel(1), 5)
@@ -188,7 +189,7 @@ def exercise(app, drv, work):
     cycles = int(os.getenv("CYCLES", "3"))
     for n in range(cycles):
         if n:
-            drv.connect_first_keyboard()
+            drv.connect_first()
             wait_for(lambda: drv.canvas_has_channel(0), 10)
             drv.click_canvas()
             wait_for(lambda: drv.canvas_has_channel(1))

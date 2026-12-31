@@ -6,13 +6,19 @@ extern crate rust_i18n;
 i18n!("../../locales", fallback = "en");
 
 mod command;
+mod computers;
 mod desk;
+mod dialog;
 mod field;
+mod home;
 mod hub;
 mod instance;
+mod invitation;
 mod login;
-mod management;
+mod organization;
+mod preferences;
 mod presence;
+mod rail;
 mod remote;
 mod sharing;
 mod surface;
@@ -31,8 +37,8 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = theme::svg_asset(path) {
-            return Ok(Some(Cow::Borrowed(bytes)));
+        if let Some(svg) = theme::svg_asset(path) {
+            return Ok(Some(svg.into_bytes().into()));
         }
         let bytes: &[u8] = match path {
             "logo.png" => include_bytes!("../../../web/logo.png"),

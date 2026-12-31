@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+import json
 import os
 import signal
 import subprocess as sp
@@ -13,12 +14,13 @@ from gpui_driver import GpuiDriver, launch_gpui
 from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
 from harness import (
     AccountClient,
+    BIN,
     check_drag,
     check_wheel,
-    connection_code,
     host,
     network,
     process,
+    random_password,
     register_host_code,
     server,
     wait_for,
@@ -133,7 +135,7 @@ def clipboard(drv, work, endpoint):
     print("Native text, PNG and batch clipboard between isolated desktops passed.")
     drv.open_session_inbox(pause=0.5)
     drv.save_native_screenshot("files")
-    drv.download_inbox_row(0)
+    drv.download_inbox_row(0, files=len(list((work / "inbox").iterdir())))
     downloaded = wait_for(lambda: next((work / "Raydesk").glob("*.txt"), None))
     assert downloaded.read_bytes() == (work / "inbox" / downloaded.name).read_bytes()
     drv.close_session_menu(pause=0.2)
@@ -353,28 +355,55 @@ def fullscreen(work, url):
 
 
 def other_account(work, url, log):
-    """A caller from another account types the code of the machine before the session."""
+    """A caller from another account types the password of the machine before the session."""
     member = AccountClient.register(url, "bobby")
     member.join_org(AccountClient.login(url).issue_invite())
     home = work / "bobby"
     home.mkdir()
     with launch_gpui(home, url, user="bobby") as drv:
-        drv.wait_modal_open()
+        time.sleep(0.4)
         drv.save_native_screenshot("other-account")
-        drv.xdo("type", "00000000")
-        drv.xdo("key", "Return")
-        drv.wait_modal_closed()
-        time.sleep(1)
+        drv.retry_password("00000000")
+        time.sleep(1.5)
         drv.save_native_screenshot("other-account-refused")
-        assert not drv.canvas_has_channel(1), "A wrong code opened the machine"
-        drv.wait_connect_ready()
-        drv.connect_first_keyboard()
-        drv.wait_modal_open()
-        drv.xdo("type", connection_code(log))
-        drv.xdo("key", "Return")
+        assert not drv.canvas_has_channel(1), "A wrong password opened the machine"
+        drv.retry_password(random_password(log))
         wait_for(lambda: drv.canvas_has_channel(1), 15)
         drv.disconnect_shortcut()
-    print("Another account entered with the code of the machine only.")
+    print("Another account entered with the password of the machine only.")
+
+
+def without_account(work, url, log):
+    """Someone types the number and the password of the machine, and only clicks it the next time."""
+    number = json.loads((work / "machine.json").read_text())["enrollment"]["id"]
+    home = work / "stranger"
+    home.mkdir()
+    env = {"RAYDESK_SERVER": url, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    with process(BIN / "raydesk", env=env) as app:
+        drv = GpuiDriver()
+        drv.wait_main_window(app)
+        wait_for(drv.is_ready, 15)
+        drv.dial(number, "00000000")
+        time.sleep(1.5)
+        drv.save_native_screenshot("dial-refused")
+        assert not drv.canvas_has_channel(1), "A wrong password opened the machine"
+        drv.retry_password(random_password(log))
+        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.disconnect_shortcut()
+        wait_for(lambda: drv.hub_is_visible(), 5)
+    with process(BIN / "raydesk", env=env) as app:
+        drv = GpuiDriver()
+        drv.wait_main_window(app)
+        wait_for(drv.is_ready, 15)
+        time.sleep(1)
+        drv.save_native_screenshot("recent")
+        drv.connect_first()
+        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.disconnect_shortcut()
+        wait_for(lambda: drv.hub_is_visible(), 5)
+        time.sleep(0.4)
+        drv.save_native_screenshot("recent-again")
+    print("Without an account, the number and the password opened the machine, and then one click did.")
 
 
 def main():
@@ -399,6 +428,7 @@ def main():
                         if full:
                             fullscreen(work, url)
                             other_account(work, url, log)
+                            without_account(work, url, log)
                         else:
                             app(work, url, endpoint)
 

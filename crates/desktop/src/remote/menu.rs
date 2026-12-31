@@ -1,304 +1,294 @@
+//! The menu of a session, next to its button, and the two lists that open beside a line of it.
+
 use super::{
     Remote,
-    core::{MENU_WIDTH, OverlayLayout, SessionPopover, Viewport},
+    core::{
+        INBOX_ROWS, INBOX_WIDTH, KEYS_WIDTH, MENU_FOOT, MENU_WIDTH, OverlayLayout, SessionPopover,
+    },
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
-use raydesk_client::viewer::Transfer;
+use raydesk_client::{
+    api::default_inbox_dir,
+    viewer::{FileInfo, Transfer},
+};
 use std::{borrow::Cow, time::Instant};
 
+const SECURE_KEYS: (&str, &[&str]) = ("Ctrl+Alt+Del", &["ControlLeft", "AltLeft", "Delete"]);
+/// Shortcuts that the own desktop would take before they reach the other one.
+const OTHER_KEYS: [(&str, &str, &[&str]); 3] = [
+    ("key-win", "Win / Super", &["MetaLeft"]),
+    ("key-alttab", "Alt + Tab", &["AltLeft", "Tab"]),
+    ("key-prtsc", "PrintScreen", &["PrintScreen"]),
+];
+
+fn hint(text_of: impl Into<SharedString>) -> Div {
+    text(11., palette().ink_faint, text_of)
+        .pb(px(2.))
+        .flex_none()
+}
+
+fn sheet(id: &'static str, label: Cow<'static, str>, at: Point<f32>, width: f32) -> Stateful<Div> {
+    floating(id)
+        .aria_label(label)
+        .absolute()
+        .left(px(at.x))
+        .top(px(at.y))
+        .w(px(width))
+        .p(px(MENU_PADDING))
+}
+
+/// A line that does something in the session.
+fn line(
+    id: impl Into<ElementId>,
+    glyph: Option<&'static str>,
+    label: impl Into<SharedString>,
+    cx: &Context<Desk>,
+    action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+) -> Stateful<Div> {
+    menu_row(id, Role::MenuItem, glyph, label, palette().ink).on_click(cx.listener(
+        move |s, _, w, cx| {
+            action(s, w, cx);
+            cx.notify();
+        },
+    ))
+}
+
 impl Remote {
-    pub(super) fn render_popup_menu(
+    pub(super) fn render_menu(
         &self,
-        viewport: Viewport,
+        fullscreen: bool,
         layout: OverlayLayout,
-        pal: &Palette,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
-        let inbox_count = self.core.inbox().len();
-        let files_label: SharedString = if inbox_count > 0 {
-            t!("session.files_count", count = inbox_count).into()
-        } else {
-            t!("session.files").into()
-        };
-
-        col()
-            .id("session-menu")
-            .role(Role::Menu)
-            .aria_label(t!("session.control_menu"))
-            .occlude()
-            .absolute()
-            .left(px(layout.menu.x))
-            .top(px(layout.menu.y))
-            .w(px(MENU_WIDTH))
-            .p(px(6.))
-            .gap(px(2.))
-            .rounded(px(11.))
-            .bg(rgba(pal.bg_hud_glass))
-            .border_1()
-            .border_color(rgba(pal.border_strong))
-            .shadow(hud_shadow())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.render_menu_header(pal))
-            .child(menu_divider(pal))
-            .child(self.render_perf_switch(pal, cx))
-            .child(self.render_submenu_row(
-                "menu-keys",
-                "icon/keyboard.svg",
-                t!("session.shortcuts").into(),
-                SessionPopover::Keys,
-                pal,
-                cx,
-            ))
-            .child(self.render_submenu_row(
-                "menu-clipboard",
-                "icon/clipboard.svg",
-                t!("session.clipboard").into(),
-                SessionPopover::Clipboard,
-                pal,
-                cx,
-            ))
-            .child(self.render_submenu_row(
-                "menu-files",
-                "icon/folder.svg",
-                files_label,
-                SessionPopover::Files,
-                pal,
-                cx,
-            ))
-            .child(Self::render_fullscreen_row(viewport.fullscreen, pal, cx))
-            .child(menu_divider(pal))
-            .child(Self::render_disconnect_row(pal, cx))
-    }
-
-    fn route(&self) -> (Cow<'static, str>, Tone) {
         let pal = palette();
-        if !self.core.is_ready() {
-            let connecting = Tone {
-                border: rgb(pal.ring_focus),
-                ..Tone::accent()
-            };
-            (t!("session.connecting"), connecting)
-        } else if self.core.is_relayed() {
-            (t!("session.route_relay"), Tone::warn())
+        let (full_glyph, full_label) = if fullscreen {
+            ("minimize", t!("session.exit_full_screen"))
         } else {
-            (t!("session.route_direct"), Tone::online())
-        }
-    }
-
-    fn render_menu_header(&self, pal: &Palette) -> Div {
-        let (route_label, route) = self.route();
-        row()
-            .w_full()
-            .h(px(30.))
-            .px(px(8.))
-            .justify_between()
-            .gap(px(6.))
-            .child(
-                row()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(6.))
-                    .child(dot(6.5, route.fg))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(pal.text_primary))
-                            .truncate()
-                            .child(self.core.name().to_owned()),
-                    ),
-            )
-            .child(
-                pill(18., 5., route)
-                    .flex_none()
-                    .font_family(FONT_MONO)
-                    .text_size(px(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(route_label),
-            )
-    }
-
-    fn render_perf_switch(&self, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let perf_on = self.core.is_perf_bar_visible();
-        let row_hover = pal.bg_surface_2_hover;
-        menu_row("perf-toggle", Role::Switch, t!("session.performance"), 30.)
-            .justify_between()
-            .hover(move |s| s.bg(rgb(row_hover)))
-            .on_click(cx.listener(|s, _, _, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.core.toggle_perf_bar();
-                }
-                cx.notify();
-            }))
-            .child(
-                row()
-                    .gap(px(7.))
-                    .child(icon("icon/activity.svg", 13., pal.text_secondary))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(pal.text_primary))
-                            .child(t!("session.performance_bar")),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(28.))
-                    .h(px(16.))
-                    .rounded_full()
-                    .p(px(2.))
-                    .flex()
-                    .bg(if perf_on {
-                        rgb(pal.accent_primary)
-                    } else {
-                        rgba(pal.border_strong)
-                    })
-                    .when(perf_on, |el| el.justify_end())
-                    .child(dot(12., pal.text_on_accent)),
-            )
-    }
-
-    fn render_submenu_row(
-        &self,
-        id: &'static str,
-        ic: &'static str,
-        label: SharedString,
-        target: SessionPopover,
-        pal: &Palette,
-        cx: &Context<Desk>,
-    ) -> Stateful<Div> {
-        let is_open = self.core.active_popover() == Some(target);
-        let active_bg = pal.bg_surface_3;
-        let hover_bg = pal.bg_surface_2_hover;
-        menu_row(id, Role::MenuItem, label.clone(), 30.)
-            .justify_between()
-            .gap(px(6.))
-            .when(is_open, |el| el.bg(rgb(active_bg)))
-            .hover(move |s| s.bg(rgb(if is_open { active_bg } else { hover_bg })))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if let Some(r) = &mut s.remote
-                    && r.core.toggle_popover(target)
-                {
-                    r.request(Transfer::List, Instant::now(), cx);
-                }
-                cx.notify();
-            }))
-            .child(
-                row()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(7.))
-                    .child(icon(
-                        ic,
-                        13.,
-                        if is_open {
-                            pal.accent_text
-                        } else {
-                            pal.text_secondary
-                        },
-                    ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if is_open {
-                                pal.accent_text
-                            } else {
-                                pal.text_primary
-                            }))
-                            .truncate()
-                            .child(label),
-                    ),
-            )
-            .child(icon(
-                "icon/chevron-right.svg",
-                11.,
-                if is_open {
-                    pal.accent_text
-                } else {
-                    pal.text_muted
-                },
-            ))
-    }
-
-    fn render_fullscreen_row(full: bool, pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let label = if full {
-            t!("session.exit_full_screen")
-        } else {
-            t!("session.full_screen")
+            ("maximize", t!("session.full_screen"))
         };
-        let row_hover = pal.bg_surface_2_hover;
-        menu_row("full", Role::MenuItem, label.clone(), 30.)
-            .gap(px(7.))
-            .hover(move |s| s.bg(rgb(row_hover)))
-            .child(icon(
-                if full {
-                    "icon/minimize.svg"
-                } else {
-                    "icon/maximize.svg"
-                },
-                13.,
-                pal.text_secondary,
-            ))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(pal.text_primary))
-                    .child(label),
-            )
-            .on_click(cx.listener(|s, _, w, cx| {
+        let (secure, codes) = SECURE_KEYS;
+        let waiting = self.core.inbox().len();
+        let informed = self.core.is_perf_bar_visible();
+        sheet("session-menu", t!("session.menu"), layout.menu, MENU_WIDTH)
+            .role(Role::Menu)
+            .child(line("full", Some(full_glyph), full_label, cx, |s, w, _| {
                 if let Some(r) = &mut s.remote {
                     r.core.dismiss_all();
                 }
                 w.toggle_fullscreen();
-                cx.notify();
             }))
-    }
-
-    fn render_disconnect_row(pal: &Palette, cx: &Context<Desk>) -> Stateful<Div> {
-        let danger_bg = pal.danger_ghost_bg;
-        let danger_hover_fg = pal.danger_ghost_hover_fg;
-        menu_row("close", Role::MenuItem, t!("session.disconnect"), 30.)
-            .justify_between()
-            .text_color(rgb(pal.danger_ghost_fg))
-            .hover(move |s| s.bg(rgb(danger_bg)).text_color(rgb(danger_hover_fg)))
             .child(
-                row()
-                    .gap(px(7.))
-                    .child(icon("icon/power.svg", 13., pal.danger_ghost_fg))
+                line(
+                    "perf-toggle",
+                    Some("activity"),
+                    t!("session.info"),
+                    cx,
+                    |s, _, _| {
+                        if let Some(r) = &mut s.remote {
+                            r.core.toggle_perf_bar();
+                        }
+                    },
+                )
+                .aria_toggled(if informed {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .when(informed, |el| el.child(icon("check", 13., pal.ink))),
+            )
+            .child(menu_line())
+            .child(line(
+                "upload",
+                Some("upload"),
+                t!("session.send_files"),
+                cx,
+                Desk::upload,
+            ))
+            .child(self.opener(
+                "inbox",
+                "folder",
+                t!("session.inbox"),
+                (waiting > 0).then(|| waiting.to_string()),
+                SessionPopover::Files,
+                cx,
+            ))
+            .child(line(
+                "push",
+                Some("clipboard-send"),
+                t!("session.send_clipboard"),
+                cx,
+                |s, _, cx| s.push_clipboard(false, cx),
+            ))
+            .child(line(
+                "pull",
+                Some("clipboard-get"),
+                t!("session.fetch_clipboard"),
+                cx,
+                |s, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.dismiss_all();
+                        r.request(Transfer::Pull, Instant::now(), cx);
+                    }
+                },
+            ))
+            .child(menu_line())
+            .child(line(
+                "key-cad",
+                Some("secure"),
+                t!("session.send_keys", keys = secure),
+                cx,
+                move |s, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.send_combo(codes, secure, cx);
+                    }
+                },
+            ))
+            .child(self.opener(
+                "keys",
+                "keyboard",
+                t!("session.other_keys"),
+                None,
+                SessionPopover::Keys,
+                cx,
+            ))
+            .child(menu_line())
+            .child(
+                menu_row(
+                    "close",
+                    Role::MenuItem,
+                    Some("disconnect"),
+                    t!("session.disconnect"),
+                    pal.danger_ink,
+                )
+                .child(hint("Ctrl+Alt+Esc"))
+                .on_click(cx.listener(|s, _, w, cx| s.disconnect(w, cx))),
+            )
+            .child(menu_line())
+            .child(
+                col()
+                    .h(px(MENU_FOOT))
+                    .px(px(8.))
+                    .justify_center()
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t!("session.end")),
-                    ),
+                        medium(13., self.core.name().to_owned())
+                            .line_height(px(18.))
+                            .truncate(),
+                    )
+                    .child(text(11., pal.ink_faint, self.route()).line_height(px(16.))),
             )
-            .child(
-                div()
-                    .font_family(FONT_MONO)
-                    .text_size(px(9.5))
-                    .text_color(rgb(pal.text_muted))
-                    .child("Ctrl+Alt+Esc"),
-            )
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.disconnect(w, cx);
-            }))
     }
-}
 
-fn menu_divider(pal: &Palette) -> Div {
-    div()
-        .w_full()
-        .h(px(5.))
-        .px(px(4.))
-        .flex()
-        .items_center()
-        .child(div().w_full().h(px(1.)).bg(rgba(pal.border_subtle)))
+    /// A line that opens a list beside the menu.
+    fn opener(
+        &self,
+        id: &'static str,
+        glyph: &'static str,
+        label: Cow<'static, str>,
+        count: Option<String>,
+        target: SessionPopover,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        let open = self.core.active_popover() == Some(target);
+        line(id, Some(glyph), label, cx, move |s, _, cx| {
+            if let Some(r) = &mut s.remote
+                && r.core.toggle_popover(target)
+            {
+                r.request(Transfer::List, Instant::now(), cx);
+            }
+        })
+        .aria_expanded(open)
+        .when(open, |el| el.bg(rgba(palette().fill)))
+        .children(count.map(hint))
+        .child(icon("chevron", 10., palette().ink_faint))
+    }
+
+    fn route(&self) -> Cow<'static, str> {
+        let route = self.route_name();
+        match self.core.stats().rtt_ms {
+            Some(delay) => t!(
+                "session.latency",
+                route = route,
+                delay = format!("{delay:.0}")
+            ),
+            None => route,
+        }
+    }
+
+    pub(super) fn route_name(&self) -> Cow<'static, str> {
+        if self.core.is_relayed() {
+            t!("session.route_relay")
+        } else {
+            t!("session.route_direct")
+        }
+    }
+
+    pub(super) fn render_popover(
+        &self,
+        popover: SessionPopover,
+        layout: OverlayLayout,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        match popover {
+            SessionPopover::Keys => sheet(
+                "popover-keys",
+                t!("session.other_keys"),
+                layout.popover,
+                KEYS_WIDTH,
+            )
+            .role(Role::Menu)
+            .children(OTHER_KEYS.map(|(id, name, codes)| {
+                line(id, None, name, cx, move |s, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.send_combo(codes, name, cx);
+                    }
+                })
+            })),
+            SessionPopover::Files => self.render_inbox(layout.popover, cx),
+        }
+    }
+
+    fn render_inbox(&self, at: Point<f32>, cx: &Context<Desk>) -> Stateful<Div> {
+        let files = self.core.inbox();
+        let list = sheet("popover-files", t!("session.inbox"), at, INBOX_WIDTH);
+        let list = if files.is_empty() {
+            list.child(
+                row()
+                    .h(px(MENU_ROW))
+                    .px(px(8.))
+                    .child(hint(t!("session.inbox_empty"))),
+            )
+        } else {
+            let rows = files
+                .iter()
+                .enumerate()
+                .map(|(i, file)| Self::inbox_row(i, file, cx));
+            list.child(
+                col()
+                    .id("inbox-files")
+                    .max_h(px(INBOX_ROWS as f32 * MENU_ROW))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+        };
+        list.child(menu_line()).child(line(
+            "open-local-inbox",
+            Some("folder"),
+            t!("session.open_folder"),
+            cx,
+            |_, _, cx| cx.reveal_path(&default_inbox_dir()),
+        ))
+    }
+
+    fn inbox_row(i: usize, file: &FileInfo, cx: &Context<Desk>) -> Stateful<Div> {
+        let name = file.name.clone();
+        line(("download", i), None, name.clone(), cx, move |s, _, cx| {
+            if let Some(r) = &mut s.remote {
+                r.request(Transfer::Download(name.clone()), Instant::now(), cx);
+            }
+        })
+        .aria_label(t!("session.download", name = file.name))
+        .child(hint(format_bytes(file.size)))
+        .child(icon("download", 13., palette().ink_faint))
+    }
 }

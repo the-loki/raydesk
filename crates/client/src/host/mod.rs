@@ -9,11 +9,13 @@ use crate::{
     native::{self, HostControls, HostNativeHooks},
     platform::{self, Capture, Controls},
     rate::Rate,
+    settings::Settings,
     signal::{Signal, StartNative, StartSession},
     transfer::wire::Wire,
 };
 use anyhow::{Context, Result};
 use encode::produce;
+use raydesk_shared::Enrollment;
 use std::{
     path::PathBuf,
     sync::{
@@ -37,7 +39,7 @@ pub struct HostOptions {
 impl Default for HostOptions {
     fn default() -> Self {
         Self {
-            access: Access::new(None),
+            access: Access::new(&Settings::default()),
             fps: 60,
             mbps: 15,
             cpu: false,
@@ -54,7 +56,8 @@ impl HostOptions {
 
 #[derive(Debug)]
 pub enum HostEvent {
-    Ready,
+    /// Waiting for a caller, with what the server knows about this machine when that is new.
+    Ready(Option<Machine>),
     Active(String),
     FileReceived {
         name: String,
@@ -70,19 +73,45 @@ pub async fn serve_once(
 ) -> Result<()> {
     let server = Server::new(&machine.server)?;
     let mut link = Signal::connect_host(&server, &machine.enrollment.token).await?;
-    link.wait_host_ready().await?;
+    let news = link
+        .wait_host_ready()
+        .await?
+        .map(|(id, organization, account)| Machine {
+            server: machine.server.clone(),
+            enrollment: Enrollment {
+                id,
+                token: machine.enrollment.token.clone(),
+                organization,
+                account,
+            },
+        });
     // By the time we re-register, both the capture worker and the previous
     // media connection have had a chance to release their large buffers.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     tokio::task::spawn_blocking(raydesk_shared::release_idle_memory).await?;
     events
-        .send(HostEvent::Ready)
+        .send(HostEvent::Ready(news.filter(|news| {
+            news != machine && (news.is_free() || !machine.is_free())
+        })))
         .ok()
         .context(t!("error.session.window_closed"))?;
     let (user, own) = link.wait_host_request().await?;
-    if !own && !may_enter(&mut link, &options.access).await? {
-        return link.refuse().await;
+    let welcome = if own {
+        !machine.is_free()
+    } else {
+        let secret = link.wait_secret().await;
+        secret.is_some_and(|secret| options.access.admit(&secret, Instant::now()))
+    };
+    if !welcome {
+        // Callers who are already gone must not make this look like a broken connection, which
+        // would keep the machine away for a while.
+        let _ = link.refuse().await;
+        return Ok(());
     }
+    let user = match user.as_str() {
+        "" => t!("access.guest").into(),
+        _ => user,
+    };
     let start = link.accept().await?;
     let host = Host {
         machine,
@@ -94,19 +123,6 @@ pub async fn serve_once(
         StartSession::Native(start) => host.serve_native(link, start).await,
         StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
     }
-}
-
-async fn may_enter(link: &mut Signal, access: &Access) -> Result<bool> {
-    let Some(secret) = link.wait_secret().await else {
-        return Ok(false);
-    };
-    let access = access.clone();
-    Ok(tokio::task::spawn_blocking(move || {
-        let admitted = access.admit(&secret, Instant::now());
-        raydesk_shared::release_idle_memory();
-        admitted
-    })
-    .await?)
 }
 
 /// An accepted session on this machine.

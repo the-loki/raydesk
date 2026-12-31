@@ -7,12 +7,12 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from browser_input import delayed_drag, delayed_wheel, letterbox
-from browser_page import enroll, exchange_files, open_session_popover, pixel
+from browser_page import enroll, exchange_files, open_session_menu, pixel
 from harness import ART, host, network, process, server
 
 
 def control(page, work):
-    connect = page.get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
     expect(connect).to_be_enabled(timeout=8000)
     connect.click()
     pixel(page, 2)
@@ -28,15 +28,22 @@ def control(page, work):
     letterbox(page,work)
     delayed_wheel(page,work)
     exchange_files(page,work)
-    open_session_popover(page, "clipboard")
-    page.locator("#toggle-manual-clip").click()
+    # Firefox asks before it opens the clipboard, and nobody answers here.
+    page.evaluate("""() => {
+        for (const name of ['read', 'readText']) {
+            navigator.clipboard[name] = () => Promise.reject(new DOMException('denied', 'NotAllowedError'))
+        }
+    }""")
+    open_session_menu(page)
+    page.get_by_role("button", name="发送剪贴板", exact=True).click()
     text = "火狐测试 • Firefox"
     page.locator("#clip-text").fill(text)
     page.locator("#send-text").click()
     expect(page.locator("#file-status")).to_have_text("已更新远端剪贴板")
     assert sp.check_output(["xclip","-selection","clipboard","-out","-t","UTF8_STRING"]).decode() == text
+    open_session_menu(page)
     page.get_by_role("button", name="断开", exact=True).click()
-    expect(page.get_by_role("heading",name="我的设备")).to_be_visible()
+    expect(page.get_by_role("heading",name="电脑",exact=True)).to_be_visible()
 
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:

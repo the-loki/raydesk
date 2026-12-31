@@ -157,8 +157,8 @@ async fn browser_can_bootstrap_without_spurious_login_errors() {
 #[tokio::test]
 async fn answers_and_a_first_organization_come_in_the_language_that_the_request_asks_for() {
     let s = Server::start(Path::new(":memory:")).await;
-    let chinese = ("请重新登录", "zh", "alice 的设备");
-    let english = ("Sign in again", "en", "alice's devices");
+    let chinese = ("请重新登录", "zh", "alice 的电脑");
+    let english = ("Sign in again", "en", "alice's computers");
     for (n, (wanted, (refusal, locale, organization))) in [
         (Some("en-US,en;q=0.9,zh;q=0.8"), english),
         (Some("ZH-Hans-CN,en;q=0.8"), chinese),

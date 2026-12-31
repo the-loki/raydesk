@@ -1,14 +1,22 @@
-use crate::theme::{FONT_MONO, palette};
+use crate::theme::{FONT_MONO, FONT_UI, palette};
 use gpui::{prelude::*, *};
 use std::ops::Range;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    /// Codes and addresses, whose characters are easy to mistake.
+    Code,
+    Secret,
+}
 
 pub struct Field {
     focus: FocusHandle,
     label: &'static str,
     placeholder: &'static str,
-    secret: bool,
-    monospace: bool,
-    compact: bool,
+    kind: Kind,
+    /// Whether the label stands above the box. Otherwise the placeholder has to say enough.
+    labeled: bool,
     pub value: String,
     anchor: usize,
     caret: usize,
@@ -17,22 +25,39 @@ pub struct Field {
 }
 
 impl Field {
-    pub fn new_styled(
+    pub fn new(
         label: &'static str,
         placeholder: &'static str,
         value: String,
-        secret: bool,
-        monospace: bool,
-        compact: bool,
+        kind: Kind,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        Self::build(label, placeholder, value, kind, true, cx)
+    }
+
+    pub fn bare(
+        label: &'static str,
+        placeholder: &'static str,
+        kind: Kind,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        Self::build(label, placeholder, String::new(), kind, false, cx)
+    }
+
+    fn build(
+        label: &'static str,
+        placeholder: &'static str,
+        value: String,
+        kind: Kind,
+        labeled: bool,
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| Self {
             focus: cx.focus_handle(),
             label,
             placeholder,
-            secret,
-            monospace,
-            compact,
+            kind,
+            labeled,
             anchor: value.len(),
             caret: value.len(),
             value,
@@ -42,10 +67,14 @@ impl Field {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.value.clear();
+        self.set(String::new(), cx);
+    }
+
+    pub fn set(&mut self, value: String, cx: &mut Context<Self>) {
         self.marked = None;
-        self.caret = 0;
-        self.anchor = 0;
+        self.caret = value.len();
+        self.anchor = value.len();
+        self.value = value;
         self.layout = None;
         cx.notify();
     }
@@ -82,8 +111,8 @@ impl Field {
     }
 
     fn index(&self, i: usize) -> usize {
-        if self.secret {
-            self.value[..i].chars().count() * '•'.len_utf8()
+        if self.kind == Kind::Secret {
+            self.value[..i].chars().count() * '●'.len_utf8()
         } else {
             i
         }
@@ -97,10 +126,10 @@ impl Field {
             return self.value.len();
         };
         let b = line.closest_index_for_x(x - *left);
-        if self.secret {
+        if self.kind == Kind::Secret {
             self.value
                 .char_indices()
-                .nth(b / '•'.len_utf8())
+                .nth(b / '●'.len_utf8())
                 .map(|(i, _)| i)
                 .unwrap_or(self.value.len())
         } else {
@@ -130,7 +159,7 @@ impl Field {
                     self.paste(item, w, cx)
                 }
             }
-            (true, "c" | "x") if !self.secret && self.anchor != self.caret => {
+            (true, "c" | "x") if self.kind != Kind::Secret && self.anchor != self.caret => {
                 cx.write_to_clipboard(ClipboardItem::new_string(
                     self.value[self.range()].to_owned(),
                 ));
@@ -195,8 +224,8 @@ impl EntityInputHandler for Field {
     ) -> Option<String> {
         let bytes = self.byte(r.start)..self.byte(r.end);
         *actual = Some(self.utf16(bytes.clone()));
-        if self.secret {
-            return Some("•".repeat(actual.as_ref()?.len()));
+        if self.kind == Kind::Secret {
+            return Some("●".repeat(actual.as_ref()?.len()));
         }
         self.value.get(bytes).map(String::from)
     }
@@ -285,13 +314,11 @@ impl Render for Field {
         let entity = cx.entity();
         let active = self.active(window);
         let is_empty = self.value.is_empty();
-        let placeholder = t!(self.placeholder);
-        let mono = self.monospace;
-        let font_size = if self.compact { px(11.5) } else { px(12.5) };
+        let mono = self.kind == Kind::Code && !is_empty;
         let content: SharedString = if is_empty {
-            placeholder.into()
-        } else if self.secret {
-            "•".repeat(self.value.chars().count()).into()
+            t!(self.placeholder).into()
+        } else if self.kind == Kind::Secret {
+            "●".repeat(self.value.chars().count()).into()
         } else {
             self.value.clone().into()
         };
@@ -301,66 +328,63 @@ impl Render for Field {
         } else {
             (self.index(selection.start), self.index(selection.end))
         };
-        let text_muted = pal.text_muted;
-        let text_primary = pal.text_primary;
-        let caret_color = (pal.ring_focus << 8) | 0xff;
-        let select_fill = pal.ring_focus_alpha;
-        let field = canvas(
+        // The dots of a font are as wide as its characters, which is too much for a password.
+        let text_size = if self.kind == Kind::Secret && !is_empty {
+            px(9.)
+        } else {
+            px(13.)
+        };
+        let color = if is_empty { pal.ink_faint } else { pal.ink };
+        let line_box = canvas(
             |_, _, _| (),
             move |bounds, _, w, cx| {
                 let focus = entity.read(cx).focus.clone();
                 w.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-                let style = w.text_style();
-                let mut font = style.font();
-                if mono {
-                    font.family = FONT_MONO.into();
-                }
-                let color = if is_empty {
-                    rgb(text_muted).into()
-                } else {
-                    rgb(text_primary).into()
-                };
+                let mut font = w.text_style().font();
+                // What floats over the page is painted without the font of the page.
+                font.family = if mono { FONT_MONO } else { FONT_UI }.into();
                 let run = TextRun {
                     len: content.len(),
                     font,
-                    color,
+                    color: rgb(color).into(),
                     background_color: None,
                     underline: None,
                     strikethrough: None,
                 };
-                let line = w.text_system().shape_line(content, font_size, &[run], None);
+                let line = w.text_system().shape_line(content, text_size, &[run], None);
                 let left = if is_empty {
                     bounds.left()
                 } else {
                     bounds.left() - (line.x_for_index(b) + px(3.) - bounds.size.width).max(px(0.))
                 };
-                if active {
-                    let x = left + line.x_for_index(a);
-                    let width = (line.x_for_index(b) - line.x_for_index(a)).max(px(1.5));
-                    w.paint_quad(fill(
-                        Bounds::new(point(x, bounds.top()), size(width, bounds.size.height)),
-                        if a == b {
-                            rgba(caret_color)
-                        } else {
-                            rgba(select_fill)
-                        },
-                    ));
+                let start = left + line.x_for_index(a);
+                let width = line.x_for_index(b) - line.x_for_index(a);
+                let bar = |width| {
+                    Bounds::new(point(start, bounds.top()), size(width, bounds.size.height))
+                };
+                if active && a != b {
+                    w.paint_quad(fill(bar(width), rgba(palette().selection)));
                 }
+                // Leaves the caret in front of a placeholder free.
+                let text_left = if is_empty { left + px(3.) } else { left };
                 let _ = line.paint(
-                    point(left, bounds.top()),
+                    point(text_left, bounds.top()),
                     bounds.size.height,
                     TextAlign::Left,
                     None,
                     w,
                     cx,
                 );
+                if active && a == b {
+                    w.paint_quad(fill(bar(px(1.)), rgb(palette().ink)));
+                }
                 entity.update(cx, |s, _| s.layout = Some((left, line)));
             },
         )
         .w_full()
-        .h(if self.compact { px(16.) } else { px(18.) });
+        .h(px(20.));
 
-        let box_el = div()
+        let input = div()
             .id(self.label)
             .role(Role::TextInput)
             .aria_label(t!(self.label))
@@ -368,24 +392,15 @@ impl Render for Field {
             .flex()
             .items_center()
             .w_full()
-            .px(if self.compact { px(9.) } else { px(11.) })
-            .h(if self.compact { px(28.) } else { px(34.) })
+            .px(px(10.))
+            .pb(px(2.))
+            .h(px(32.))
+            .rounded(px(6.))
+            .bg(rgb(pal.well))
             .border_1()
-            .border_color(if active {
-                rgb(pal.ring_focus)
-            } else {
-                rgba(pal.border_strong)
-            })
-            .rounded(px(if self.compact { 7. } else { 8. }))
-            .bg(rgb(pal.bg_input))
-            .when(active, |el| {
-                el.shadow(vec![BoxShadow {
-                    color: rgba(pal.ring_focus_alpha).into(),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.5),
-                    inset: false,
-                }])
+            .border_color(rgba(if active { pal.line_focus } else { pal.line }))
+            .when(!active, |el| {
+                el.hover(|s| s.border_color(rgba(palette().line_strong)))
             })
             .cursor_text()
             .overflow_hidden()
@@ -409,24 +424,22 @@ impl Render for Field {
                     cx.notify()
                 }
             }))
-            .child(field);
+            .child(line_box);
 
-        if self.compact {
-            div().w_full().child(box_el)
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .w_full()
-                .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .w_full()
+            .when(self.labeled, |el| {
+                el.child(
                     div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(pal.text_secondary))
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(rgb(pal.ink_soft))
                         .child(t!(self.label)),
                 )
-                .child(box_el)
-        }
+            })
+            .child(input)
     }
 }

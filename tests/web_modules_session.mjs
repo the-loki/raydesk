@@ -1,11 +1,6 @@
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
-import {
-    decodeHealth,
-    parseCodecName,
-    rttHealth,
-    summarizeTelemetry,
-} from '../web/session_telemetry.js'
+import {summarizeTelemetry} from '../web/session_telemetry.js'
 import {assert, test} from './web_modules_support.mjs'
 
 const WINDOW = {width: 1280, height: 800}
@@ -15,7 +10,6 @@ test('session overlay opens one popover at a time and closes them together with 
     assert.deepEqual(overlay.snapshot(), {
         menuOpen: false,
         popover: 'none',
-        manualClip: false,
         perfVisible: false,
     })
 
@@ -28,16 +22,15 @@ test('session overlay opens one popover at a time and closes them together with 
     assert.equal(overlay.snapshot().popover, 'none')
     assert.equal(overlay.snapshot().menuOpen, true)
 
-    overlay.togglePopover('clipboard')
+    overlay.togglePopover('keys')
     overlay.toggleMenu()
     assert.equal(overlay.snapshot().menuOpen, false)
     assert.equal(overlay.snapshot().popover, 'none')
 
     // A clipboard the browser refuses to write is offered as text, wherever the user was.
-    overlay.showManualClipboard()
+    overlay.showClipboardText()
     assert.equal(overlay.snapshot().menuOpen, true)
     assert.equal(overlay.snapshot().popover, 'clipboard')
-    assert.equal(overlay.snapshot().manualClip, true)
 })
 
 test('session overlay takes one step back for each press of Escape', () => {
@@ -102,7 +95,7 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
     assert.equal(overlay.dragMove({x: 34, y: 30}), false)
     assert.equal(overlay.dragEnd({x: 34, y: 30}), false)
     assert.equal(overlay.snapshot().menuOpen, true)
-    assert.deepEqual(place(), {x: 12, y: 12})
+    assert.deepEqual(place(), {x: 14, y: 14})
 
     // The menu closes as soon as the drag begins, and the release does not open it again.
     overlay.dragStart({x: 30, y: 30})
@@ -111,7 +104,7 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
     assert.equal(overlay.dragMove({x: 31, y: 31}), true, 'A drag stays a drag near its origin')
     assert.equal(overlay.dragEnd({x: 838, y: 478}), true)
     assert.equal(overlay.snapshot().menuOpen, false)
-    assert.deepEqual(place(), {x: 820, y: 460})
+    assert.deepEqual(place(), {x: 822, y: 462})
 
     // The next drag starts from where the window edge stopped the previous one.
     overlay.dragStart({x: 0, y: 0})
@@ -129,7 +122,7 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
 test('session overlay starts every session from the same state', () => {
     const overlay = createSessionOverlay()
     const fresh = overlay.snapshot()
-    overlay.showManualClipboard()
+    overlay.showClipboardText()
     overlay.togglePerf()
     overlay.dragStart({x: 0, y: 0})
     overlay.dragMove({x: 300, y: 300})
@@ -137,193 +130,135 @@ test('session overlay starts every session from the same state', () => {
 
     overlay.reset()
     assert.deepEqual(overlay.snapshot(), fresh)
-    assert.deepEqual(overlay.layout(WINDOW).fab, {x: 12, y: 12})
+    assert.deepEqual(overlay.layout(WINDOW).fab, {x: 14, y: 14})
     assert.equal(overlay.dragMove({x: 600, y: 600}), false)
     assert.equal(overlay.keyup('KeyM'), false)
 })
 
-test('session layout clamps the logo and keeps menu and popovers inside the viewport', () => {
-    // Clamping preserves interior coordinates and restricts out-of-bounds or resized positions.
+test('session layout clamps the logo and keeps menu and popovers inside the window', () => {
     assert.deepEqual(clampFabPos(820, 460, 1280, 800), {x: 820, y: 460})
     assert.deepEqual(clampFabPos(-40, -10, 1280, 800), {x: 8, y: 8})
     assert.deepEqual(clampFabPos(2000, 1500, 1280, 800), {x: 1236, y: 756})
-    // Viewport shrink clamps previously parked bottom-right position cleanly inside 8px margin.
     assert.deepEqual(clampFabPos(1236, 756, 800, 600), {x: 756, y: 556})
 
-    const menuSize = {width: 188, height: 244}
-    const popoverSizes = [
-        {width: 216, height: 106},
-        {width: 232, height: 168},
-        {width: 256, height: 236},
-    ]
-    const viewports = [
+    const menuSize = {width: 220, height: 336}
+    const popSize = {width: 288, height: 236}
+    for (const viewport of [
         {width: 1280, height: 800},
         {width: 640, height: 480},
-        {width: 420, height: 380},
-    ]
-    const rawPoints = [
-        {x: 12, y: 12},
-        {x: 620, y: 12},
-        {x: 1230, y: 12},
-        {x: 12, y: 400},
-        {x: 820, y: 460},
-        {x: 1230, y: 400},
-        {x: 12, y: 760},
-        {x: 620, y: 760},
-        {x: 1230, y: 760},
-        {x: -50, y: -50},
-        {x: 5000, y: 5000},
-    ]
-
-    for (const vp of viewports) {
-        for (const popSize of popoverSizes) {
-            for (const raw of rawPoints) {
-                const {fab, menu, popover} = computeOverlayLayout(raw, vp, menuSize, popSize)
-                assert.ok(fab.x >= EDGE_MARGIN && fab.x + FAB_SIZE <= vp.width - EDGE_MARGIN)
-                assert.ok(fab.y >= EDGE_MARGIN && fab.y + FAB_SIZE <= vp.height - EDGE_MARGIN)
-                assert.ok(menu.x >= EDGE_MARGIN && menu.x + menuSize.width <= vp.width - EDGE_MARGIN)
-                assert.ok(menu.y >= EDGE_MARGIN && menu.y + menuSize.height <= vp.height - EDGE_MARGIN)
-                assert.ok(
-                    popover.x >= EDGE_MARGIN && popover.x + popSize.width <= vp.width - EDGE_MARGIN
+        {width: 390, height: 844},
+        {width: 320, height: 568},
+    ]) {
+        for (const x of [-50, 14, 160, 620, 820, 5000]) {
+            for (const y of [-50, 14, 400, 5000]) {
+                const {fab, menu, popover} = computeOverlayLayout(
+                    {x, y},
+                    viewport,
+                    menuSize,
+                    popSize,
+                    {top: 74, height: 28}
                 )
-                assert.ok(
-                    popover.y >= EDGE_MARGIN && popover.y + popSize.height <= vp.height - EDGE_MARGIN
-                )
+                for (const [box, size] of [
+                    [fab, {width: FAB_SIZE, height: FAB_SIZE}],
+                    [menu, menuSize],
+                    [popover, popSize],
+                ]) {
+                    assert.ok(
+                        box.x >= EDGE_MARGIN && box.x + size.width <= viewport.width - EDGE_MARGIN
+                    )
+                    assert.ok(
+                        box.y >= EDGE_MARGIN && box.y + size.height <= viewport.height - EDGE_MARGIN
+                    )
+                }
             }
         }
     }
-
-    // Specific quadrant flipping checks at 1280x800:
-    // Top-left -> menu below FAB, popover to the right of menu.
-    const tl = computeOverlayLayout({x: 12, y: 12}, {width: 1280, height: 800}, menuSize, {
-        width: 256,
-        height: 180,
-    })
-    assert.equal(tl.toastSide, 'right')
-    assert.deepEqual(tl.menu, {x: 12, y: 56})
-    assert.deepEqual(tl.popover, {x: 208, y: 56})
-
-    // Bottom-right -> menu flips above & right-aligned with FAB, popover flips left of menu.
-    const br = computeOverlayLayout({x: 1236, y: 756}, {width: 1280, height: 800}, menuSize, {
-        width: 256,
-        height: 180,
-    })
-    assert.equal(br.toastSide, 'left', 'The transfer toast makes room for the logo')
-    assert.equal(br.menu.x + menuSize.width, 1236 + FAB_SIZE)
-    assert.equal(br.menu.y + menuSize.height, 756 - 8)
-    assert.equal(br.popover.x + 256, br.menu.x - 8)
-    assert.equal(br.popover.y, br.menu.y)
-
-    // Center-right near right edge -> menu below FAB, popover flips to left of menu.
-    const cr = computeOverlayLayout({x: 1050, y: 120}, {width: 1280, height: 800}, menuSize, {
-        width: 256,
-        height: 180,
-    })
-    assert.equal(cr.menu.x, 1050)
-    assert.equal(cr.popover.x + 256, cr.menu.x - 8)
 })
 
-test('session telemetry names codec, route and health without inventing missing values', () => {
-    assert.equal(parseCodecName('video/H264'), 'H.264')
-    assert.equal(parseCodecName('video/VP8'), 'VP8')
-    assert.equal(parseCodecName('video/AV1'), 'AV1')
-    assert.equal(parseCodecName(''), null)
+test('session layout opens the menu beside the logo and a second level beside its row', () => {
+    const menuSize = {width: 220, height: 336}
+    const popSize = {width: 288, height: 120}
+    const at = (x, y, viewport = WINDOW) =>
+        computeOverlayLayout({x, y}, viewport, menuSize, popSize, {top: 74, height: 28})
 
-    assert.equal(decodeHealth(null), 'neutral')
-    assert.equal(decodeHealth(1.4), 'good')
-    assert.equal(decodeHealth(8), 'good')
-    assert.equal(decodeHealth(10.0), 'warn')
-    assert.equal(decodeHealth(16), 'warn')
-    assert.equal(decodeHealth(18.5), 'bad')
-    assert.equal(rttHealth(null), 'neutral')
-    assert.equal(rttHealth(6), 'good')
-    assert.equal(rttHealth(40), 'warn')
-    assert.equal(rttHealth(85), 'bad')
+    const left = at(14, 14)
+    assert.deepEqual(left.menu, {x: 58, y: 14})
+    assert.deepEqual(left.popover, {x: 284, y: 88})
+    assert.equal(left.toastSide, 'right')
 
-    const prevInbound = {
+    const right = at(1236, 756)
+    assert.equal(right.menu.x + menuSize.width, 1236 - 8)
+    assert.equal(right.menu.y + menuSize.height, 800 - EDGE_MARGIN)
+    assert.equal(right.popover.x + popSize.width, right.menu.x - 6)
+    assert.equal(right.toastSide, 'left', 'The transfer toast makes room for the logo')
+
+    // A phone has no room at either side of the menu, so the second level opens below its row.
+    const phone = at(14, 14, {width: 390, height: 844})
+    assert.deepEqual(phone.menu, {x: 58, y: 14})
+    assert.deepEqual(phone.popover, {x: 58, y: 14 + 74 + 28})
+})
+
+test('session telemetry names route and values without inventing missing ones', () => {
+    assert.deepEqual(summarizeTelemetry(null, null, 0, 0), {
+        inbound: null,
+        route: '正在连接',
+        line: '正在连接',
+        frameRate: '—',
+        network: '—',
+        decode: '—',
+        bitrate: '—',
+        size: '—',
+    })
+
+    const before = {
         timestamp: 1000,
         framesDecoded: 100,
         totalDecodeTime: 0.2,
         bytesReceived: 1_000_000,
     }
-    const directStats = new Map([
-        ['t1', {type: 'transport', selectedCandidatePairId: 'cp1'}],
-        [
-            'cp1',
-            {
-                type: 'candidate-pair',
-                selected: true,
-                localCandidateId: 'lc1',
-                remoteCandidateId: 'rc1',
-                currentRoundTripTime: 0.006,
-            },
-        ],
-        ['lc1', {type: 'local-candidate', candidateType: 'host'}],
-        ['rc1', {type: 'remote-candidate', candidateType: 'srflx'}],
-        ['codec1', {type: 'codec', mimeType: 'video/H264'}],
-        [
-            'in1',
-            {
-                type: 'inbound-rtp',
-                kind: 'video',
-                codecId: 'codec1',
-                decoderImplementation: 'FFmpeg',
-                timestamp: 2000,
-                framesDecoded: 160,
-                totalDecodeTime: 0.284,
-                framesPerSecond: 60,
-                bytesReceived: 2_775_000,
-            },
-        ],
-    ])
-    const direct = summarizeTelemetry(directStats, prevInbound, 1920, 1080)
-    assert.equal(direct.routeKind, 'direct')
-    assert.equal(direct.routeLabel, 'ICE 直连')
-    assert.equal(direct.routeHealth, 'good')
-    assert.equal(direct.codecLabel, 'H.264 · FFmpeg')
-    assert.equal(direct.decodeText, '1.4ms')
-    assert.equal(direct.decodeHealth, 'good')
-    assert.equal(direct.rttText, '6ms')
-    assert.equal(direct.rttHealth, 'good')
-    assert.equal(direct.resText, '1920×1080')
-    assert.equal(direct.fpsText, '60 FPS')
-    assert.equal(direct.bitrateText, '14.2 Mbps')
+    const measured = (types, pair, inbound) =>
+        new Map([
+            ['t1', {type: 'transport', selectedCandidatePairId: 'cp1'}],
+            ['cp1', {type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r', ...pair}],
+            ['l', {type: 'local-candidate', candidateType: types[0]}],
+            ['r', {type: 'remote-candidate', candidateType: types[1]}],
+            ['in', {type: 'inbound-rtp', kind: 'video', timestamp: 2000, ...inbound}],
+        ])
+    const {inbound, ...direct} = summarizeTelemetry(
+        measured(['host', 'srflx'], {currentRoundTripTime: 0.012}, {
+            framesDecoded: 160,
+            totalDecodeTime: 0.23,
+            framesPerSecond: 60,
+            bytesReceived: 2_850_000,
+        }),
+        before,
+        1920,
+        1080
+    )
+    assert.equal(inbound.framesDecoded, 160)
+    assert.deepEqual(direct, {
+        route: '直连',
+        line: '直连，延迟 12 毫秒',
+        frameRate: '60',
+        network: '12 毫秒',
+        decode: '0.5 毫秒',
+        bitrate: '14.8 Mbps',
+        size: '1920×1080',
+    })
 
-    // When decoderImplementation is absent and relay is active, never fabricate decoder string.
-    const relayStats = new Map([
-        [
-            'cp2',
-            {
-                type: 'candidate-pair',
-                selected: true,
-                localCandidateId: 'lc2',
-                remoteCandidateId: 'rc2',
-                currentRoundTripTime: 0.042,
-            },
-        ],
-        ['lc2', {type: 'local-candidate', candidateType: 'relay'}],
-        ['rc2', {type: 'remote-candidate', candidateType: 'host'}],
-        ['codec2', {type: 'codec', mimeType: 'video/VP8'}],
-        [
-            'in2',
-            {
-                type: 'inbound-rtp',
-                kind: 'video',
-                codecId: 'codec2',
-                timestamp: 2000,
-                framesDecoded: 100,
-                totalDecodeTime: 0.2,
-                bytesReceived: 1_062_500,
-            },
-        ],
-    ])
-    const relay = summarizeTelemetry(relayStats, prevInbound, 1280, 800)
-    assert.equal(relay.routeKind, 'relay')
-    assert.equal(relay.routeLabel, 'TURN 中继')
-    assert.equal(relay.routeHealth, 'warn')
-    assert.equal(relay.codecLabel, 'VP8')
-    assert.equal(relay.rttText, '42ms')
-    assert.equal(relay.rttHealth, 'warn')
-    assert.equal(relay.fpsText, '静止')
-    assert.equal(relay.bitrateText, '500 kbps')
+    const relay = summarizeTelemetry(
+        measured(['relay', 'host'], {}, {
+            framesDecoded: 100,
+            totalDecodeTime: 0.2,
+            bytesReceived: 1_062_500,
+        }),
+        before,
+        1280,
+        800
+    )
+    assert.equal(relay.route, '中继')
+    assert.equal(relay.line, '中继', 'A delay that is not measured is not shown')
+    assert.equal(relay.frameRate, '静止')
+    assert.equal(relay.decode, '—')
+    assert.equal(relay.bitrate, '500 kbps')
 })

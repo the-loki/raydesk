@@ -82,12 +82,21 @@ pub struct Member {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Enrollment {
+    /// What others type to reach the machine.
     pub id: i64,
     pub token: String,
+    /// Empty for a machine that belongs to nobody.
     pub organization: String,
     /// The account that may connect without a secret. Older servers do not tell.
     #[serde(default)]
     pub account: String,
+}
+
+/// Shows that a caller without an account knows the key of the server.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Guest {
+    #[serde(rename = "serverKey", default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -96,6 +105,9 @@ pub struct Credentials {
     pub password: String,
     #[serde(rename = "serverKey", default, skip_serializing_if = "Option::is_none")]
     pub server_key: Option<String>,
+    /// Asks for a login that outlives the day.
+    #[serde(default)]
+    pub remember: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

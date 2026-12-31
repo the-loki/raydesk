@@ -2,7 +2,7 @@
 
 use crate::{
     surface::{CanvasArea, FabOverlay, SurfacePlacement},
-    theme::PALETTE,
+    ui::{MENU_PADDING, MENU_ROW},
 };
 use gpui::{Modifiers, MouseButton, Point, Window, point};
 use raydesk_client::{
@@ -15,24 +15,38 @@ use std::{
 };
 
 pub(crate) const FAB_SIZE: f32 = 36.0;
-pub(crate) const FAB_RADIUS: f32 = 10.0;
+/// Follows the corners of the logo.
+pub(crate) const FAB_RADIUS: f32 = FAB_SIZE * 9.0 / 64.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
 pub(crate) const OVERLAY_GAP: f32 = 8.0;
-pub(crate) const MENU_WIDTH: f32 = 188.0;
-pub(crate) const MENU_EST_HEIGHT: f32 = 250.0;
-pub(crate) const POPOVER_KEYS_SIZE: (f32, f32) = (216.0, 106.0);
-pub(crate) const POPOVER_CLIP_SIZE: (f32, f32) = (232.0, 82.0);
-pub(crate) const POPOVER_FILES_WIDTH: f32 = 256.0;
+pub(crate) const MENU_WIDTH: f32 = 220.0;
+/// The border and the padding of a menu, above and below its lines.
+const MENU_FRAME: f32 = 2.0 * (1.0 + MENU_PADDING);
+const MENU_LINE: f32 = 9.0;
+pub(crate) const MENU_FOOT: f32 = 40.0;
+pub(crate) const MENU_HEIGHT: f32 = MENU_FRAME + 9.0 * MENU_ROW + 4.0 * MENU_LINE + MENU_FOOT;
+pub(crate) const KEYS_WIDTH: f32 = 176.0;
+pub(crate) const INBOX_WIDTH: f32 = 264.0;
+/// How many files of the inbox are in sight before it scrolls.
+pub(crate) const INBOX_ROWS: usize = 5;
 const TOAST_TTL: Duration = Duration::from_millis(3500);
-const PASTE_PULSE_TTL: Duration = Duration::from_millis(1500);
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionPopover {
     Keys,
-    Clipboard,
     Files,
+}
+
+impl SessionPopover {
+    /// How far down the menu the line is that opens it.
+    fn offset(self) -> f32 {
+        match self {
+            Self::Files => 3.0 * MENU_ROW + MENU_LINE,
+            Self::Keys => 7.0 * MENU_ROW + 2.0 * MENU_LINE,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,7 +60,6 @@ pub(crate) enum SessionOverlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OverlayLayout {
-    pub fab: Point<f32>,
     pub menu: Point<f32>,
     pub popover: Point<f32>,
 }
@@ -164,7 +177,6 @@ pub(crate) struct SessionCore {
     fab_hovered: bool,
     fab_drag_origin: Option<(Point<f32>, Point<f32>)>,
     fab_dragging: bool,
-    fab_pulse_until: Option<Instant>,
     progress: Option<TransferProgress>,
     toast: Option<(String, bool, Instant)>,
     overlay: SessionOverlay,
@@ -194,7 +206,6 @@ impl SessionCore {
             fab_hovered: false,
             fab_drag_origin: None,
             fab_dragging: false,
-            fab_pulse_until: None,
             progress: None,
             toast: None,
             overlay: SessionOverlay::None,
@@ -264,8 +275,14 @@ impl SessionCore {
         self.fab_dragging
     }
 
-    pub(crate) fn is_fab_hovered(&self) -> bool {
-        self.fab_hovered
+    /// The button steps back in full screen until someone reaches for it.
+    pub(crate) fn fab_opacity(&self, viewport: Viewport) -> f32 {
+        let wanted = self.is_menu_open() || self.fab_hovered || self.fab_dragging;
+        if viewport.fullscreen && !wanted {
+            0.42
+        } else {
+            1.0
+        }
     }
 
     pub(crate) fn set_fab_hovered(&mut self, hovered: bool) -> bool {
@@ -295,10 +312,6 @@ impl SessionCore {
         }
     }
 
-    pub(crate) fn pulse_fab_dot(&mut self, now: Instant) {
-        self.fab_pulse_until = Some(now + PASTE_PULSE_TTL);
-    }
-
     pub(crate) fn show_toast(&mut self, text: impl Into<String>, error: bool, now: Instant) {
         self.toast = Some((text.into(), error, now + TOAST_TTL));
     }
@@ -313,39 +326,14 @@ impl SessionCore {
     }
 
     pub(crate) fn next_wake_at(&self, now: Instant) -> Option<Instant> {
-        let mut earliest: Option<Instant> = None;
-        for candidate in [
-            self.toast.as_ref().map(|(_, _, exp)| *exp),
-            self.fab_pulse_until,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if now < candidate {
-                earliest = Some(match earliest {
-                    Some(prev) => prev.min(candidate),
-                    None => candidate,
-                });
-            }
-        }
-        earliest
+        let (_, _, expires_at) = self.toast.as_ref()?;
+        (now < *expires_at).then_some(*expires_at)
     }
 
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        let mut changed = false;
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|(_, _, expires_at)| now >= *expires_at)
-        {
-            self.toast = None;
-            changed = true;
-        }
-        if self.fab_pulse_until.is_some_and(|exp| now >= exp) {
-            self.fab_pulse_until = None;
-            changed = true;
-        }
-        changed
+        self.toast
+            .take_if(|(_, _, expires_at)| now >= *expires_at)
+            .is_some()
     }
 
     pub(crate) fn on_transfer_progress(
@@ -354,10 +342,8 @@ impl SessionCore {
         transferred: u64,
         total: u64,
         upload: bool,
-        now: Instant,
     ) {
         if self.silent_paste_pending && upload && total <= 256 * 1024 {
-            self.pulse_fab_dot(now);
             return;
         }
         self.progress = Some(TransferProgress {
@@ -374,16 +360,10 @@ impl SessionCore {
         self.progress.as_ref().filter(|_| !failed)
     }
 
-    pub(crate) fn on_clipboard_ready(
-        &mut self,
-        id: u64,
-        window_active: bool,
-        now: Instant,
-    ) -> bool {
+    pub(crate) fn on_clipboard_ready(&mut self, id: u64, window_active: bool) -> bool {
         self.silent_paste_pending = false;
         self.progress = None;
         self.toast = None;
-        self.pulse_fab_dot(now);
         self.should_synthesize_paste(id, window_active)
     }
 
@@ -427,15 +407,6 @@ impl SessionCore {
                 };
                 target == SessionPopover::Files
             }
-        }
-    }
-
-    pub(crate) fn close_popover(&mut self) -> bool {
-        if matches!(self.overlay, SessionOverlay::Menu { popover: Some(_) }) {
-            self.overlay = SessionOverlay::Menu { popover: None };
-            true
-        } else {
-            false
         }
     }
 
@@ -513,86 +484,57 @@ impl SessionCore {
         true
     }
 
-    pub(crate) fn popover_estimated_size(&self, popover: Option<SessionPopover>) -> (f32, f32) {
+    pub(crate) fn popover_size(&self, popover: SessionPopover) -> (f32, f32) {
         match popover {
-            Some(SessionPopover::Keys) | None => POPOVER_KEYS_SIZE,
-            Some(SessionPopover::Clipboard) => POPOVER_CLIP_SIZE,
-            Some(SessionPopover::Files) => {
-                let rows = self.items.len().clamp(1, 4) as f32;
-                let height = (106.0 + rows * 29.0).clamp(148.0, 236.0);
-                (POPOVER_FILES_WIDTH, height)
+            SessionPopover::Keys => (KEYS_WIDTH, MENU_FRAME + 3.0 * MENU_ROW),
+            SessionPopover::Files => {
+                let rows = self.items.len().clamp(1, INBOX_ROWS) + 1;
+                let height = MENU_FRAME + rows as f32 * MENU_ROW + MENU_LINE;
+                (INBOX_WIDTH, height)
             }
         }
     }
 
+    /// Puts the menu beside its button and a list beside the line that opened it, on the right
+    /// while there is room.
     pub(crate) fn compute_overlay_layout(&self, viewport: Viewport) -> OverlayLayout {
-        let vw = viewport.width.max(1.0);
-        let vh = viewport.height.max(1.0);
-        let clamp = |v: f32, lo: f32, hi: f32| v.clamp(lo, hi.max(lo));
-        let fab = self.fab_origin(viewport);
-        let (pop_w, pop_h) = self.popover_estimated_size(self.active_popover());
-
-        let menu_raw_x = if fab.x + MENU_WIDTH + EDGE_MARGIN <= vw {
-            fab.x
-        } else {
-            fab.x + FAB_SIZE - MENU_WIDTH
-        };
-        let menu_x = clamp(menu_raw_x, EDGE_MARGIN, vw - MENU_WIDTH - EDGE_MARGIN).round();
-
-        let menu_raw_y = if fab.y + FAB_SIZE + OVERLAY_GAP + MENU_EST_HEIGHT + EDGE_MARGIN <= vh {
-            fab.y + FAB_SIZE + OVERLAY_GAP
-        } else {
-            fab.y - OVERLAY_GAP - MENU_EST_HEIGHT
-        };
-        let menu_y = clamp(menu_raw_y, EDGE_MARGIN, vh - MENU_EST_HEIGHT - EDGE_MARGIN).round();
-
-        let (pop_raw_x, pop_raw_y) =
-            if menu_x + MENU_WIDTH + OVERLAY_GAP + pop_w + EDGE_MARGIN <= vw {
-                (menu_x + MENU_WIDTH + OVERLAY_GAP, menu_y)
-            } else if menu_x - OVERLAY_GAP - pop_w >= EDGE_MARGIN {
-                (menu_x - OVERLAY_GAP - pop_w, menu_y)
+        let beside = |left: f32, width: f32, needed: f32| {
+            let right = left + width + OVERLAY_GAP;
+            let furthest = viewport.width - needed - EDGE_MARGIN;
+            let x = if right <= furthest {
+                right
             } else {
-                let fx = clamp(fab.x, EDGE_MARGIN, vw - pop_w - EDGE_MARGIN);
-                let fy = if fab.y + FAB_SIZE + OVERLAY_GAP + pop_h + EDGE_MARGIN <= vh {
-                    fab.y + FAB_SIZE + OVERLAY_GAP
-                } else {
-                    fab.y - OVERLAY_GAP - pop_h
-                };
-                (fx, fy)
+                left - OVERLAY_GAP - needed
             };
-        let pop_x = clamp(pop_raw_x, EDGE_MARGIN, vw - pop_w - EDGE_MARGIN).round();
-        let pop_y = clamp(pop_raw_y, EDGE_MARGIN, vh - pop_h - EDGE_MARGIN).round();
-
-        OverlayLayout {
-            fab,
-            menu: point(menu_x, menu_y),
-            popover: point(pop_x, pop_y),
-        }
+            x.clamp(EDGE_MARGIN, furthest.max(EDGE_MARGIN)).round()
+        };
+        let level = |top: f32, height: f32| {
+            let lowest = viewport.height - height - EDGE_MARGIN;
+            top.clamp(EDGE_MARGIN, lowest.max(EDGE_MARGIN)).round()
+        };
+        let fab = self.fab_origin(viewport);
+        let menu = point(
+            beside(fab.x, FAB_SIZE, MENU_WIDTH),
+            level(fab.y, MENU_HEIGHT),
+        );
+        let popover = self.active_popover().map_or(menu, |popover| {
+            let (width, height) = self.popover_size(popover);
+            point(
+                beside(menu.x, MENU_WIDTH, width),
+                level(menu.y + popover.offset(), height),
+            )
+        });
+        OverlayLayout { menu, popover }
     }
 
-    pub(crate) fn fab_status_rgb(&self, now: Instant) -> u32 {
-        if self.fab_pulse_until.is_some_and(|exp| now < exp) {
-            return PALETTE.status_online_fg;
-        }
-        if !self.ready || self.progress.is_some() {
-            PALETTE.ring_focus
-        } else if self.relay {
-            PALETTE.status_warn_fg
-        } else {
-            PALETTE.status_online_fg
-        }
-    }
-
-    pub(crate) fn fab_overlay(&self, viewport: Viewport, now: Instant) -> FabOverlay {
+    pub(crate) fn fab_overlay(&self, viewport: Viewport) -> FabOverlay {
         let fab = self.fab_origin(viewport);
         FabOverlay {
             x: fab.x,
             y: fab.y,
             size: FAB_SIZE,
             radius: FAB_RADIUS,
-            status_rgb: self.fab_status_rgb(now),
-            hovered: self.fab_hovered || self.is_menu_open(),
-            fullscreen_quiet: viewport.fullscreen && !self.is_menu_open() && !self.fab_hovered,
+            opacity: self.fab_opacity(viewport),
         }
     }
 
@@ -662,7 +604,7 @@ impl SessionCore {
             area: self.canvas_area(viewport),
             scale_factor: viewport.scale_factor,
             source: self.dimensions,
-            fab_overlay: Some(self.fab_overlay(viewport, now)),
+            fab_overlay: Some(self.fab_overlay(viewport)),
         })
     }
 

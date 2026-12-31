@@ -1,36 +1,45 @@
 //! Sharing this machine: pairing, the host connection, and the windows around it.
 
+mod card;
 mod core;
 mod floating;
-mod page;
 mod pill;
-mod studio;
+
+pub(crate) use self::{card::half, core::MachineView};
 
 use self::{
-    core::{HostSharingCore, RailDotTone},
+    core::HostSharingCore,
     floating::{WindowSlot, close_floating, close_window_handle, open_floating_window_async},
     pill::SharingPillWindow,
 };
-use crate::{desk::Desk, field::Field, theme::Palette, tray::TrayState};
+use crate::{desk::Desk, hub::Action, invitation::Invitation, tray::TrayState};
 use gpui::{prelude::*, *};
 use raydesk_client::{
-    access::hash_password,
-    api::{Machine, machine_path},
+    access::{ROTATION_CHECK, RandomPassword, hash_password},
+    api::{Machine, Refused, StatusCode, machine_path},
     host::{HostEvent, serve_once},
     settings::Settings,
 };
 use raydesk_shared::Org;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
 use tokio::sync::mpsc;
 
 const PILL_REQUEST: u64 = 0;
+/// How long a button says that it copied something.
+const COPIED: Duration = Duration::from_secs(4);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Copied {
+    Number,
+    Invitation,
+}
 
 pub(crate) struct Sharing {
-    name: Entity<Field>,
-    code: Entity<Field>,
     core: HostSharingCore,
-    /// The code that was last copied, to say so while it is shown.
-    copied: Option<String>,
+    copied: Option<(Copied, Task<()>)>,
     task: Option<Task<()>>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
@@ -38,25 +47,7 @@ pub(crate) struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(settings: &Settings, cx: &mut Context<Desk>) -> Self {
-        let name = Field::new_styled(
-            "sharing.name",
-            "sharing.name_example",
-            String::new(),
-            false,
-            false,
-            false,
-            cx,
-        );
-        let code = Field::new_styled(
-            "code.pairing",
-            "code.pairing_hint",
-            String::new(),
-            false,
-            true,
-            false,
-            cx,
-        );
+    pub fn new(settings: &Settings) -> Self {
         let result = machine_path().and_then(|path| {
             if path.try_exists()? {
                 Ok(Some(Arc::new(Machine::load(&path)?)))
@@ -69,8 +60,6 @@ impl Sharing {
             Err(e) => (None, e.to_string()),
         };
         Self {
-            name,
-            code,
             core: HostSharingCore::new(machine, status, settings),
             copied: None,
             task: None,
@@ -84,16 +73,25 @@ impl Sharing {
         self.core.is_active()
     }
 
+    /// Whether a server knows this machine, which belongs to nobody.
+    pub fn is_free(&self) -> bool {
+        self.core.machine().is_some_and(|machine| machine.is_free())
+    }
+
+    pub fn number(&self) -> Option<i64> {
+        self.core.machine().map(|machine| machine.enrollment.id)
+    }
+
+    fn lasting_password(&self) -> Option<RandomPassword> {
+        self.core.options().access.lasting()
+    }
+
     pub fn tray_state(&self) -> TrayState {
         self.core.tray_state()
     }
 
-    pub fn rail_dot(&self, pal: &Palette) -> Option<u32> {
-        match self.core.projection(Instant::now()).rail_dot {
-            Some(RailDotTone::SharingOnline) => Some(pal.status_online_fg),
-            Some(RailDotTone::Enrolled) => Some(pal.ring_focus),
-            None => None,
-        }
+    pub fn view(&self) -> MachineView {
+        self.core.view()
     }
 }
 
@@ -102,87 +100,51 @@ impl Desk {
         self.sync_sharing_windows(Instant::now(), cx);
     }
 
-    pub(super) fn open_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() {
-            return;
-        }
-        self.close_overlay();
-        if self.sharing.core.machine().is_none() && !self.sharing.is_active() {
-            let loaded = machine_path().and_then(|path| {
-                if path.try_exists()? {
-                    Ok(Some(Arc::new(Machine::load(&path)?)))
-                } else {
-                    Ok(None)
-                }
-            });
-            if let Ok(Some(m)) = loaded {
-                self.sharing.core.set_machine(Some(m));
-            }
-        }
-        self.view_sharing = true;
-        if self.sharing.core.machine().is_none() {
-            self.sharing.name.read(cx).focus_handle().focus(w, cx);
-        } else {
-            self.focus.focus(w, cx);
-        }
-        if let Some(&pill) = self.sharing.pill_window.window() {
-            let _ = cx.update_window(pill, |_, pw, _| pw.activate_window());
-        }
+    /// A machine that has just got a number, or one that the server knows better.
+    pub(crate) fn adopt_machine(&mut self, machine: Machine) {
+        self.sharing.core.set_machine(Some(Arc::new(machine)));
+        self.sharing.core.clear_status();
     }
 
-    fn leave_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() {
-            return;
-        }
-        self.view_sharing = false;
-        self.focus.focus(w, cx);
+    pub(crate) fn report_sharing(&mut self, problem: String) {
+        self.sharing.core.set_status(problem);
     }
 
-    pub(super) fn sharing_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() {
-            return;
+    /// Whoever is in control must not arrange their own return.
+    pub(crate) fn is_locked(&mut self) -> bool {
+        let locked = self.sharing.view().controller.is_some();
+        if locked {
+            self.hub.set_status(t!("error.access.in_control"));
         }
-        match k.key.as_str() {
-            "escape" if self.sharing.is_active() => self.stop_sharing(w, cx),
-            "escape" if self.sharing.core.is_confirming_remove() => {
-                self.sharing.core.set_confirm_remove(false);
-            }
-            "escape" => self.leave_sharing(w, cx),
-            "tab" if self.sharing.core.machine().is_none() => {
-                let mut fields = vec![&self.sharing.name];
-                if self.owned_org().is_none() {
-                    fields.push(&self.sharing.code);
-                }
-                Self::tab(&fields, k.modifiers.shift, w, cx);
-            }
-            "enter" if self.sharing.core.machine().is_none() => self.pair(w, cx),
-            "enter" if !self.sharing.is_active() && !self.sharing.core.is_confirming_remove() => {
-                self.start_sharing(w, cx)
-            }
-            _ => return,
-        }
-        cx.notify();
+        locked
     }
 
-    fn pair(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() || self.sharing.core.machine().is_some() {
-            return;
-        }
-        let Some(user) = self.hub.client().cloned() else {
+    /// Whether the account can take this machine in.
+    pub(crate) fn can_adopt(&self) -> bool {
+        self.hub.is_authenticated() && self.sharing.is_free()
+    }
+
+    /// Adds this machine to the computers of the account. Only members need a code from an owner.
+    pub(crate) fn pair(
+        &mut self,
+        name: &str,
+        code: Option<&str>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(user), false) = (self.hub.client().cloned(), self.hub.is_busy()) else {
             return;
         };
-        let owned = self.owned_org().map(|org| org.id);
-        let name = self.sharing.name.read(cx).value.trim().to_owned();
-        let code = self.sharing.code.read(cx).value.trim().to_owned();
-        if name.is_empty() || owned.is_none() && code.is_empty() {
-            self.sharing.core.set_status(if owned.is_some() {
-                t!("sharing.name_missing")
-            } else {
-                t!("sharing.name_or_code_missing")
-            });
+        if self.is_locked() {
             return;
         }
-        self.focus.focus(w, cx);
+        let owned = self.owned_org().map(|org| org.id);
+        let (name, code) = (name.trim().to_owned(), code.unwrap_or_default().trim());
+        if name.is_empty() || owned.is_none() && code.is_empty() {
+            return self.hub.set_status(t!("dialog.incomplete"));
+        }
+        let code = code.to_owned();
+        self.hub.clear_status();
         self.hub.set_busy(true);
         let pair = tokio::spawn(async move {
             let code = match owned {
@@ -197,20 +159,12 @@ impl Desk {
                 s.hub.set_busy(false);
                 match result {
                     Ok(machine) => {
-                        s.sharing.code.update(cx, |f, cx| f.clear(cx));
-                        s.sharing.core.set_machine(Some(Arc::new(machine)));
-                        s.sharing.core.clear_status();
-                        s.focus.focus(w, cx);
+                        s.adopt_machine(machine);
+                        // The server has ended the connection that the machine had before.
+                        s.share_anew(cx);
+                        s.dismiss(w, cx);
                     }
-                    Err(e) => {
-                        s.sharing.core.set_status(e.to_string());
-                        let field = if owned.is_some() {
-                            &s.sharing.name
-                        } else {
-                            &s.sharing.code
-                        };
-                        field.read(cx).focus_handle().focus(w, cx);
-                    }
+                    Err(e) => s.hub.set_status(e.to_string()),
                 }
                 cx.notify()
             });
@@ -219,14 +173,10 @@ impl Desk {
     }
 
     fn sync_sharing_windows(&mut self, now: Instant, cx: &mut Context<Self>) {
-        let proj = self.sharing.core.projection(now);
-
         // The icon in the tray already shows sharing that nobody uses.
         let tray_shown = self.tray_shown;
-        if let Some(pill) = proj
-            .pill_window
-            .filter(|pill| !tray_shown || !pill.is_idle())
-        {
+        let pill = self.sharing.core.pill(now);
+        if let Some(pill) = pill.filter(|pill| !tray_shown || !pill.is_idle()) {
             if !self.sharing.pill_window.is_claimed_by(PILL_REQUEST) {
                 self.sharing.pill_window.claim(PILL_REQUEST);
                 let entity = cx.entity();
@@ -289,15 +239,6 @@ impl Desk {
         }
     }
 
-    fn start_sharing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.hub.is_busy() {
-            return;
-        }
-        self.focus.focus(w, cx);
-        self.share(cx);
-        self.remember_sharing();
-    }
-
     pub(crate) fn toggle_sharing(&mut self, cx: &mut Context<Self>) {
         if self.sharing.is_active() {
             self.stop_sharing_any(cx);
@@ -307,29 +248,80 @@ impl Desk {
         }
     }
 
-    fn remember_sharing(&mut self) {
-        let core = &self.sharing.core;
-        core.store(&mut self.settings);
-        if let Err(e) = self.save_settings() {
+    /// Connects again under what changed while this machine is shared.
+    fn share_anew(&mut self, cx: &mut Context<Self>) {
+        if self.sharing.is_active() {
+            self.sharing.core.stop_sharing();
+            self.share(cx);
+        }
+    }
+
+    pub(crate) fn choose_video(&mut self, fps: u32, mbps: u32, cx: &mut Context<Self>) {
+        if self.sharing.core.choose_video(fps, mbps) {
+            self.share_anew(cx);
+        }
+        self.remember_sharing();
+    }
+
+    pub(crate) fn choose_single_use(&mut self, on: bool) {
+        self.sharing.core.set_single_use(on);
+        self.remember_sharing();
+    }
+
+    pub(crate) fn remember_sharing(&mut self) {
+        let saved = self.settings.clone();
+        self.sharing.core.store(&mut self.settings);
+        if saved != self.settings
+            && let Err(e) = self.save_settings()
+        {
             self.sharing
                 .core
                 .set_status(t!("sharing.save_failed", reason = e : {:#}));
         }
     }
 
+    /// Keeps the random password for the next start, and nothing else.
+    pub(crate) fn remember_random(&mut self) {
+        let random = self.sharing.lasting_password();
+        if self.settings.random != random {
+            self.settings.random = random;
+            self.keep_settings();
+        }
+    }
+
+    /// Changes the random password every day, also while no window is open.
+    pub(crate) fn rotate_random(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ROTATION_CHECK).await;
+                let rotated = this.update(cx, |s, cx| {
+                    if s.sharing.core.rotate_random(SystemTime::now()) {
+                        s.remember_random();
+                        cx.notify();
+                    }
+                });
+                if rotated.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn share(&mut self, cx: &mut Context<Self>) {
         if !self.sharing.core.start_sharing() {
             return;
         }
-        let Some(machine) = self.sharing.core.machine().cloned() else {
-            return;
-        };
         let options = self.sharing.core.options().clone();
         self.sync_sharing_windows(Instant::now(), cx);
         // Sharing goes on while no window is open, so nothing here may depend on one.
         self.sharing.task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (tx, mut rx) = mpsc::unbounded_channel();
+                let machine = this.update(cx, |s, _| s.sharing.core.machine().cloned());
+                let Ok(Some(machine)) = machine else {
+                    return;
+                };
                 let m = machine.clone();
                 let opt = options.clone();
                 let connection = tokio::spawn(async move {
@@ -344,8 +336,11 @@ impl Desk {
                         .update(cx, |s, cx| {
                             let now = Instant::now();
                             match event {
-                                HostEvent::Ready => {
+                                HostEvent::Ready(news) => {
                                     s.sharing.core.on_host_ready();
+                                    if let Some(machine) = news {
+                                        s.learn_machine(machine);
+                                    }
                                 }
                                 HostEvent::Active(user) => {
                                     s.sharing.core.on_session_active(user);
@@ -363,8 +358,17 @@ impl Desk {
                     }
                 }
                 let result = connection.await.unwrap_or_else(|e| Err(e.into()));
+                // A server that has lost its data may get it back, so a machine leaves its
+                // organization only when its user says so.
+                let removed = |e: &anyhow::Error| Refused::is(e, StatusCode::UNAUTHORIZED);
+                if machine.is_free() && result.as_ref().is_err_and(removed) {
+                    let _ = this.update(cx, |s, cx| s.replace_machine(&machine, cx));
+                    return;
+                }
                 let Ok(retry) = this.update(cx, |s, cx| {
                     let now = Instant::now();
+                    // Single-use passwords change with every caller.
+                    s.remember_sharing();
                     let delay = s
                         .sharing
                         .core
@@ -380,6 +384,27 @@ impl Desk {
         }));
     }
 
+    fn learn_machine(&mut self, machine: Machine) {
+        if let Err(e) = machine_path().and_then(|path| machine.store(&path)) {
+            self.sharing
+                .core
+                .set_status(t!("sharing.save_failed", reason = e : {:#}));
+        }
+        self.sharing.core.set_machine(Some(Arc::new(machine)));
+    }
+
+    /// The server has forgotten this machine, which goes on under a new number.
+    fn replace_machine(&mut self, removed: &Machine, cx: &mut Context<Self>) {
+        self.sharing.core.stop_sharing();
+        self.sharing.core.set_machine(None);
+        if let Err(e) = machine_path().and_then(|path| removed.clear_local(&path)) {
+            self.sharing.core.set_status(e.to_string());
+        }
+        self.sync_sharing_windows(Instant::now(), cx);
+        self.join_server(cx);
+        cx.notify();
+    }
+
     pub(crate) fn stop_sharing_any(&mut self, cx: &mut Context<Self>) {
         self.sharing.core.stop_sharing();
         self.sharing.task = None;
@@ -389,62 +414,84 @@ impl Desk {
         cx.notify();
     }
 
-    fn stop_sharing(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.stop_sharing_any(cx);
+    fn copy(&mut self, what: Copied, cx: &mut Context<Self>) {
+        let view = self.sharing.core.view();
+        let (Some(number), Some(machine)) = (view.number, self.sharing.core.machine()) else {
+            return;
+        };
+        let text = match (what, view.random) {
+            (Copied::Number, _) => number.to_string(),
+            (Copied::Invitation, Some(password)) => {
+                // A machine in an organization stays with its server when this program moves on.
+                Invitation { number, password }.text(&machine.server)
+            }
+            (Copied::Invitation, None) => return,
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let forget = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED).await;
+            let _ = this.update(cx, |s, cx| {
+                s.sharing.copied = None;
+                cx.notify();
+            });
+        });
+        self.sharing.copied = Some((what, forget));
     }
 
-    fn copy_connection_code(&mut self, code: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-        self.sharing.copied = Some(code);
+    /// Switches the password that the user chose, who has to choose one first.
+    pub(crate) fn toggle_password(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sharing.core.toggle_password() {
+            self.remember_sharing();
+        } else {
+            self.edit(Action::AccessPassword, w, cx);
+        }
     }
 
-    /// Takes a new password for callers from other accounts. An empty one ends that way in.
-    pub(crate) fn set_access_password(
+    /// Takes a new password for callers and switches it on.
+    pub(crate) fn choose_access_password(
         &mut self,
         typed: &str,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hash = match typed {
-            "" => Ok(None),
-            typed => hash_password(typed).map(Some),
-        };
-        match hash.map(|hash| self.sharing.core.set_password(hash)) {
+        match hash_password(typed).map(|hash| self.sharing.core.choose_password(hash)) {
             Ok(true) => {
                 self.remember_sharing();
-                self.close_overlay();
-                self.focus.focus(w, cx);
+                self.dismiss(w, cx);
             }
             Ok(false) => self.hub.set_status(t!("error.access.in_control")),
             Err(e) => self.hub.set_status(e.to_string()),
         }
-        cx.notify();
     }
 
-    fn remove_pairing(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.sharing.is_active() || self.hub.is_busy() {
-            return;
-        }
-        if !self.sharing.core.is_confirming_remove() {
-            self.sharing.core.set_confirm_remove(true);
-            return;
-        }
-        let Some(machine) = self.sharing.core.machine().cloned() else {
+    /// Takes this machine out of its organization. It goes on under a new number.
+    pub(crate) fn leave_organization(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let (Some(machine), false) = (self.sharing.core.machine().cloned(), self.hub.is_busy())
+        else {
             return;
         };
+        if self.is_locked() {
+            return;
+        }
+        self.sharing.core.stop_sharing();
+        self.sharing.task = None;
+        self.sync_sharing_windows(Instant::now(), cx);
         self.hub.set_busy(true);
-        self.sharing.core.clear_status();
         let task = tokio::spawn(async move { machine.unpair(&machine_path()?).await });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
             let _ = this.update_in(cx, |s, w, cx| {
                 s.hub.set_busy(false);
-                let err = result.err().map(|e| e.to_string());
-                let unpaired = err.is_none();
-                s.sharing.core.finish_unpair(err);
-                s.remember_sharing();
-                if unpaired {
-                    s.sharing.name.read(cx).focus_handle().focus(w, cx);
+                match result {
+                    Ok(()) => {
+                        s.sharing.core.set_machine(None);
+                        s.dismiss(w, cx);
+                        s.join_server(cx);
+                    }
+                    Err(e) => {
+                        s.hub.set_status(t!("sharing.unpair_failed", reason = e));
+                        s.resume_sharing(cx);
+                    }
                 }
                 cx.notify();
             });

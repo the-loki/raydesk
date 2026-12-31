@@ -43,10 +43,6 @@ impl<H> WindowSlot<H> {
         None
     }
 
-    pub(super) fn window(&self) -> Option<&H> {
-        self.window.as_ref()
-    }
-
     pub(super) fn release(&mut self) -> Option<H> {
         self.request = None;
         self.window.take()
@@ -185,8 +181,6 @@ mod tests {
             "a second window would open while the first one is still opening"
         );
         assert_eq!(slot.opened(7, Some("card")), None);
-        assert_eq!(slot.window(), Some(&"card"));
-
         assert_eq!(slot.release(), Some("card"));
 
         // A window that finishes opening after its request ended is handed back for closing.

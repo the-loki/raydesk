@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager, nullcontext
 from io import BytesIO
 from pathlib import Path
 import os
+import re
 import subprocess as sp
 import time
 
@@ -11,37 +12,34 @@ from gpui_geometry import (
     FAB_DEFAULT_ORIGIN,
     FULLSCREEN_TOP_PROBE,
     LAUNCHER_SIZE,
-    add_device_point,
+    account_menu_point,
     canvas_point,
     clamp_fab_pos,
     compute_overlay_layout,
-    device_action_point,
+    computer_point,
+    elsewhere_point,
+    empty_add_point,
+    home_point,
+    hub_surface_probe_point,
     inbox_download_point,
-    member_remove_point,
-    modal_confirm_point,
     modal_scrim_probe_point,
-    org_header_action_point,
-    org_invite_point,
+    org_point,
     rail_tab_point,
+    removal_confirm_point,
     session_fab_point,
     session_menu_point,
     session_popover_point,
     session_release_point,
-    sharing_access_point,
-    sharing_confirm_unlink_point,
-    sharing_fps_point,
+    settings_point,
     sharing_pill_button_point,
-    sharing_switch_point,
-    sharing_unlink_point,
 )
 from gpui_probes import (
-    bgrx_has_primary_accent,
-    is_brand_blue,
+    is_controlled_card,
     is_dominant_channel,
+    is_floating_surface,
+    is_green,
     is_hub_background,
-    is_modal_scrim_clear,
-    is_primary_accent,
-    is_twilight_slate,
+    is_yellow,
 )
 from harness import ART, BIN, DEFAULT_PASSWORD, process, wait_for
 
@@ -224,66 +222,64 @@ class GpuiDriver:
         else:
             self.xdo("mousemove", x, y)
 
+    def open_login(self, timeout=15):
+        """Nothing asks for an account before someone wants to use one."""
+        wait_for(self.is_ready, timeout)
+        time.sleep(0.2)
+        self.switch_rail_tab("login", pause=0.2)
+
+    def sign_in(self, user="alice", password=DEFAULT_PASSWORD, timeout=15):
+        self.open_login(timeout)
+        self.login_keyboard(user, password)
+        wait_for(self.is_signed_in, timeout)
+
     def login_keyboard(self, user="alice", password=DEFAULT_PASSWORD):
         """Types the credentials. Keys pressed before the server has answered are lost."""
+        self.xdo("key", "ctrl+a")
         self.xdo("type", user)
         self.xdo("key", "Tab")
         self.xdo("type", password)
         self.xdo("key", "Return")
 
-    def connect_first_keyboard(self):
-        self.xdo("key", "Return")
+    def connect_first(self, index=0, pause=0.0):
+        self.click_computer("connect", index, pause=pause)
 
-    def wait_connect_ready(self, row=0, timeout=15):
-        from Xlib import X, display as xdisplay
-
-        target_display = self.display or os.environ.get("DISPLAY")
-        ox, oy = self.screen_origin()
-        x, y = device_action_point("connect", row=row, width=self.size[0])
-        x, y = ox + x, oy + y
-        d = xdisplay.Display(target_display)
-        try:
-            def ready():
-                bgrx = d.screen().root.get_image(
-                    max(0, x - 10), max(0, y - 7), 21, 15, X.ZPixmap, 0xFFFFFFFF
-                ).data
-                return bgrx_has_primary_accent(bgrx)
-
-            wait_for(ready, timeout)
-        finally:
-            d.close()
+    def wait_connect_ready(self, index=0, timeout=15):
+        """Waits for the green light of a computer on the first page."""
+        light = computer_point("light", index, self.size[0])
+        wait_for(lambda: is_green(self.window_pixel(*light)), timeout)
 
     def switch_rail_tab(self, tab, pause=0.35):
-        x, y = rail_tab_point(tab, height=self.size[1])
-        self.click_point(x, y, pause=pause)
+        signed_in = self.is_signed_in()
+        self.click_point(*rail_tab_point(tab, self.size[1], signed_in), pause=pause)
 
-    def click_add_device(self, pause=0.35):
-        x, y = add_device_point(width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def click_computer(self, action, index=0, pause=0.35, sync=False):
+        self.click_point(*computer_point(action, index, self.size[0]), pause=pause, sync=sync)
 
-    def click_device_action(self, action, row=0, pause=0.35, sync=False):
-        x, y = device_action_point(action, row=row, width=self.size[0])
-        self.click_point(x, y, pause=pause, sync=sync)
+    def choose_for_computer(self, action, index=0, pause=0.35):
+        """Open the menu of a computer and take one of its entries."""
+        self.click_computer("more", index, pause=0.3)
+        self.click_computer(action, index, pause=pause)
 
-    def click_org_header_action(self, action, pause=0.35, owner=True):
-        x, y = org_header_action_point(action, width=self.size[0], owner=owner)
-        self.click_point(x, y, pause=pause)
+    def click_org(self, control, pause=0.35, **where):
+        self.click_point(*org_point(control, width=self.size[0], **where), pause=pause)
 
-    def click_org_invite(self, pause=0.35):
-        x, y = org_invite_point(width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def add_by_code(self, pause=0.4):
+        """Ask for the code that takes in a computer without a desktop."""
+        self.click_point(*empty_add_point(self.size[0]), pause=0.1)
+        self.wait_modal_open()
+        self.save_native_screenshot("add-computer")
+        self.click_point(*elsewhere_point(*self.size), pause=pause)
 
-    def click_member_remove(self, row=1, pause=0.35):
-        x, y = member_remove_point(row=row, width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def choose_for_account(self, action, pause=0.35):
+        self.switch_rail_tab("account", pause=0.3)
+        self.click_point(*account_menu_point(action, self.size[1]), pause=pause)
 
-    def confirm_modal(self, pause=0.35):
-        x, y = modal_confirm_point(width=self.size[0], height=self.size[1])
-        self.click_point(x, y, pause=pause)
+    def confirm_removal(self, pause=0.35):
+        self.click_point(*removal_confirm_point(*self.size), pause=pause)
 
     def modal_scrim_is_clear(self):
-        px, py = modal_scrim_probe_point(*self.size)
-        return is_modal_scrim_clear(self.window_pixel(px, py))
+        return is_hub_background(self.window_pixel(*modal_scrim_probe_point(*self.size)))
 
     def wait_modal_open(self, timeout=4):
         wait_for(lambda: not self.modal_scrim_is_clear(), timeout)
@@ -292,12 +288,12 @@ class GpuiDriver:
         wait_for(self.modal_scrim_is_clear, timeout)
 
     def copy_dialog_code(self):
-        code = self.copy_code(lambda: self.xdo("key", "ctrl+c"), 43)
+        code = self.copy_code(lambda: self.xdo("key", "ctrl+c"), r"[\w-]{43}")
         self.xdo("key", "Escape")
         return code
 
-    def copy_code(self, copy, expected_len, timeout=4):
-        """Copies until the clipboard holds a code of this length."""
+    def copy_code(self, copy, pattern, timeout=4):
+        """Copies until the clipboard holds a text like this, and returns its last group."""
         env = os.environ if self.display is None else {**os.environ, "DISPLAY": self.display}
         sp.run(
             ["xclip", "-selection", "clipboard", "-in"],
@@ -316,28 +312,44 @@ class GpuiDriver:
                 timeout=2,
                 env=env,
             )
-            text = r.stdout.decode("utf-8", "ignore").strip()
-            return text if len(text) == expected_len else None
+            found = re.search(pattern, r.stdout.decode("utf-8", "ignore"))
+            return found and found[found.re.groups]
 
         return wait_for(read_clipboard, timeout, interval=0.08)
 
+    def is_ready(self):
+        """Whether the rail stands beside a page, with the logo at its top."""
+        return is_yellow(self.window_pixel(26, 27))
+
     def is_signed_in(self):
-        # Signed-in Hub always paints the 30x30 sapphire-iris brand squircle at (12..42, 12..42).
-        return is_brand_blue(self.window_pixel(18, 16))
-
-    def is_signed_out(self):
-        if self.is_signed_in():
-            return False
-        wx, wy = self.screen_origin()
-        cx = wx + self.size[0] // 2
+        """Whether the rail has the page that only accounts have."""
+        x, y = rail_tab_point("org")
         snap = self.capture()
-        for dy in range(280, 440, 4):
-            if is_primary_accent(snap.getpixel((cx, wy + dy))[:3]):
-                return True
-        return False
+        ox, oy = self.screen_origin()
+        icon = snap.crop((ox + x - 12, oy + y + 30, ox + x + 12, oy + y + 53)).convert("L")
+        return self.is_ready() and icon.getextrema()[1] > 60
 
-    def enroll_local_host(self, name, code=None, pause=0.6):
-        """Enroll this machine. Only members need a code from an owner of the organization."""
+    def is_shared(self):
+        return is_green(self.window_pixel(*home_point("unshare", self.size[0])))
+
+    def is_controlled(self):
+        return is_controlled_card(self.window_pixel(*home_point("edge", self.size[0])))
+
+    def click_home(self, control, pause=0.3):
+        self.click_point(*home_point(control, self.size[0]), pause=pause)
+
+    def click_setting(self, control, pause=0.3, **where):
+        self.switch_rail_tab("settings", pause=0.3)
+        self.click_point(*settings_point(control, self.size[0], **where), pause=pause)
+
+    def setting_is_on(self, control, **where):
+        return is_green(self.window_pixel(*settings_point(control, self.size[0], **where)))
+
+    def add_this_computer(self, name, code=None, pause=0.6):
+        """Add this machine to the account. Only members need a code from an owner."""
+        self.click_setting("belongs")
+        self.wait_modal_open()
+        self.xdo("key", "ctrl+a")
         self.xdo("type", name)
         if code is not None:
             self.xdo("key", "Tab")
@@ -346,44 +358,56 @@ class GpuiDriver:
         if pause > 0:
             time.sleep(pause)
 
+    def leave_organization(self, pause=0.35):
+        self.click_setting("belongs", pause=pause)
+        self.wait_modal_open()
+
     def select_sharing_fps(self, fps=120, pause=0.3):
-        x, y = sharing_fps_point(fps, width=self.size[0])
-        self.click_point(x, y, pause=pause)
+        self.click_setting(f"fps-{fps}", pause=pause)
 
-    def click_access(self, action, pause=0.3):
-        x, y = sharing_access_point(action, width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def own_number(self):
+        """The number of this machine on the first page, by which others call it."""
+        self.switch_rail_tab("home")
+        return self.copy_code(lambda: self.click_home("copy-number", pause=0.1), r"^\d{9}$")
 
-    def copy_connection_code(self):
-        """The code on the sharing page that lets one caller from another account in."""
-        return self.copy_code(lambda: self.click_access("copy-code", pause=0.1), 8)
+    def random_password(self):
+        """The digits in the text for callers, which exists while this machine is shared."""
+        self.switch_rail_tab("home")
+        wait_for(lambda: self.is_shared() and not self.is_controlled(), 8)
+        copy = lambda: self.click_home("copy-invitation", pause=0.1)
+        return self.copy_code(copy, r"/#\d{9}\.(\d{8})\b")
 
-    def set_access_password(self, password):
-        self.click_access("password")
+    def choose_password(self, password, control="password"):
+        """Switch the permanent password on for the first time, or change it later."""
+        self.click_setting(control)
         self.wait_modal_open()
         self.xdo("type", password)
         self.xdo("key", "Return")
-        self.wait_modal_closed()
 
     def toggle_sharing(self, pause=0.5):
-        x, y = sharing_switch_point(width=self.size[0])
-        self.click_point(x, y, pause=pause)
-
-    def start_host_sharing(self, via_click=False, pause=0.5):
-        if via_click:
-            self.toggle_sharing(pause=pause)
+        self.switch_rail_tab("home", pause=0.3)
+        if self.is_controlled():
+            control = "stop"
         else:
-            self.xdo("key", "Return")
-            if pause > 0:
-                time.sleep(pause)
+            control = "unshare" if self.is_shared() else "share"
+        self.click_home(control, pause=pause)
 
-    def unlink_host(self, pause=0.35):
-        x, y = sharing_unlink_point(width=self.size[0])
-        self.click_point(x, y, pause=pause)
+    def dial(self, number, password=""):
+        """Call another machine by its number. A wrong password brings the page back."""
+        self.switch_rail_tab("home")
+        self.click_home("number", pause=0.1)
+        self.xdo("key", "ctrl+a")
+        self.xdo("type", str(number))
+        self.xdo("key", "Tab")
+        self.xdo("key", "ctrl+a", "BackSpace")
+        if password:
+            self.xdo("type", password)
+        self.xdo("key", "Return")
 
-    def confirm_host_unlink(self, pause=0.35):
-        cx, cy = sharing_confirm_unlink_point(width=self.size[0])
-        self.click_point(cx, cy, pause=pause)
+    def retry_password(self, password):
+        """Type another password where the page asks for it again."""
+        self.xdo("type", password)
+        self.xdo("key", "Return")
 
     def find_aux_window(self, title, expected_size=None):
         return find_aux_window(title, expected_size=expected_size, display=self.display)
@@ -459,9 +483,9 @@ class GpuiDriver:
         mx, my = session_menu_point(
             control, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
         )
-        if control in ("keys", "clipboard", "files"):
+        if control in ("keys", "files"):
             self._popover_open = True
-        elif control in ("fullscreen", "disconnect"):
+        elif control != "perf":
             self._popover_open = False
         if fullscreen:
             self.click_screen(mx, my, pause=pause)
@@ -472,8 +496,7 @@ class GpuiDriver:
         px, py = session_popover_point(
             control, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
         )
-        if control in ("key-cad", "key-win", "key-alttab", "key-prtsc", "push", "pull", "upload"):
-            self._popover_open = False
+        self._popover_open = False
         self.click_point(px, py, pause=pause)
 
     def toggle_perf_bar(self, pause=0.25):
@@ -485,21 +508,19 @@ class GpuiDriver:
         self.toggle_session_menu(pause=0.2)
         self.click_session_menu("files", pause=pause)
 
-    def download_inbox_row(self, row=0, pause=0.0):
+    def download_inbox_row(self, row=0, files=1, pause=0.0):
         x, y = inbox_download_point(
-            row=row, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
+            row=row, files=files, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
         )
         self.click_point(x, y, pause=pause)
 
     def push_clipboard(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
-        self.click_session_menu("clipboard", pause=0.2)
-        self.click_session_popover("push", pause=pause)
+        self.click_session_menu("push", pause=pause)
 
     def pull_clipboard(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
-        self.click_session_menu("clipboard", pause=0.2)
-        self.click_session_popover("pull", pause=pause)
+        self.click_session_menu("pull", pause=pause)
 
     def toggle_fullscreen(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
@@ -581,8 +602,8 @@ class GpuiDriver:
     def canvas_has_channel(self, index, xy=DEFAULT_SCREEN_CANVAS_PROBE):
         return is_dominant_channel(self.screen_pixel(xy), index)
 
-    def hub_is_visible(self, xy=DEFAULT_SCREEN_CANVAS_PROBE):
-        return is_hub_background(self.screen_pixel(xy))
+    def hub_is_visible(self):
+        return is_hub_background(self.window_pixel(*hub_surface_probe_point(*self.size)))
 
     def release_outside_video(self):
         rx, ry = session_release_point(height=self.size[1])
@@ -595,9 +616,13 @@ class GpuiDriver:
 
     def menu_overlay_is_visible(self, fullscreen=False):
         mx, my = compute_overlay_layout(self.fab_pos, self.size)["menu"]
-        probe = (mx + 148, my + 189)
+        probe = (mx + 3, my + 100)
         rgb = self.screen_pixel(probe) if fullscreen else self.window_pixel(*probe)
-        return is_twilight_slate(rgb)
+        return is_floating_surface(rgb)
+
+    def popover_is_visible(self, popover):
+        x, y = compute_overlay_layout(self.fab_pos, self.size, popover)["popover"]
+        return is_floating_surface(self.window_pixel(x + 3, y + 20))
 
     def save_native_screenshot(self, name):
         return self.capture(ART / f"native-{name}.png")
@@ -614,7 +639,13 @@ def launch_gpui(
     env=None,
 ):
     work_dir = Path(work)
-    app_env = {"RAYDESK_SERVER": url, "HOME": str(work_dir), **(env or {})}
+    app_env = {
+        "RAYDESK_SERVER": url,
+        "HOME": str(work_dir),
+        # The points to click count pixels, which some desktops scale.
+        "GPUI_X11_SCALE_FACTOR": "1",
+        **(env or {}),
+    }
     if display is not None:
         app_env["DISPLAY"] = display
     output = nullcontext()
@@ -625,7 +656,7 @@ def launch_gpui(
         drv = GpuiDriver(display=display)
         wid = drv.wait_main_window(app_proc, timeout=20)
         print(drv.xdo("getwindowgeometry", wid))
-        wait_for(drv.is_signed_out, 15)
+        drv.open_login()
         drv.save_native_screenshot("login")
         drv.login_keyboard(user=user, password=password)
         wait_for(drv.is_signed_in, 15)
@@ -633,6 +664,6 @@ def launch_gpui(
             drv.wait_connect_ready()
         drv.save_native_screenshot("devices")
         if connect:
-            drv.connect_first_keyboard()
+            drv.connect_first()
         yield drv
 

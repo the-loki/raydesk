@@ -51,12 +51,12 @@ test('transfer protocol formats bytes up to GiB and rejects oversized >8 GiB upl
 
     const clock = createFakeClock()
     const fake = createFakeTransferChannel()
-    const notices = []
+    const shown = []
     const tp = createTransferProtocol({
         channel: fake.channel,
         now: clock.now,
         schedule: clock.schedule,
-        onNotice: msg => notices.push(msg),
+        onProgress: text => shown.push(text),
     })
 
     const hugeFile = {
@@ -67,7 +67,7 @@ test('transfer protocol formats bytes up to GiB and rejects oversized >8 GiB upl
         },
     }
     await tp.uploadFiles([hugeFile], {refreshAfter: false})
-    assert.equal(notices.at(-1), '单个文件不能超过 8 GiB')
+    assert.equal(shown.at(-1), '单个文件不能超过 8 GiB')
     assert.equal(fake.outgoing.length, 0)
 })
 
@@ -241,7 +241,7 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
     const fake = createFakeTransferChannel()
     const savedFiles = []
     const injectedInputs = []
-    const notices = []
+    const shown = []
     let pullCount = 32
     let offeredIdx = 0
     let tp
@@ -277,7 +277,7 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
         channel: fake.channel,
         now: clock.now,
         schedule: clock.schedule,
-        onNotice: msg => notices.push(msg),
+        onProgress: text => shown.push(text),
         saveBlob: (_blob, name) => savedFiles.push(name),
         sendInput: ev => injectedInputs.push(ev),
     })
@@ -289,7 +289,7 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
     savedFiles.length = 0
     pullCount = 33
     await tp.pullClipboard()
-    assert.equal(notices.at(-1), '文件数量超出限制')
+    assert.equal(shown.at(-1), '文件数量超出限制')
 
     // Paste cancellation: cancelling paste mid-upload prevents automatic Ctrl+V key injection, whereas clean paste injects Ctrl+V.
     let pendingReady = null
@@ -360,7 +360,7 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
 test('transfer protocol rejects mismatched written progress, unsolicited frames, and >512 frame floods', async () => {
     const clock = createFakeClock()
     const fake = createFakeTransferChannel()
-    const notices = []
+    const shown = []
     let tp
 
     fake.setOnSend(payload => {
@@ -376,7 +376,7 @@ test('transfer protocol rejects mismatched written progress, unsolicited frames,
         channel: fake.channel,
         now: clock.now,
         schedule: clock.schedule,
-        onNotice: msg => notices.push(msg),
+        onProgress: text => shown.push(text),
     })
 
     const file = new File([new Uint8Array(64 * 1024)], 'mismatch.bin')
@@ -385,7 +385,7 @@ test('transfer protocol rejects mismatched written progress, unsolicited frames,
     // Reply with corrupted written byte offset -> sender sends error and rejects.
     tp.handleMessage(JSON.stringify({type: 'written', bytes: 999}))
     await uploading
-    assert.equal(notices.at(-1), '接收进度不符')
+    assert.equal(shown.at(-1), '接收进度不符')
     assert.ok(fake.outgoing.some(p => typeof p === 'string' && JSON.parse(p).type === 'error'))
 
     // Unsolicited frame while idle closes channel immediately.

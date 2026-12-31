@@ -1,4 +1,4 @@
-use crate::common::Server;
+use crate::common::{Server, cookie};
 use raydesk_server::{Config, ManualClock};
 use reqwest::{StatusCode, header};
 use serde_json::{Value, json};
@@ -220,7 +220,7 @@ async fn a_machine_belongs_to_the_account_that_enrolled_it() {
     let alice = s.register("alice").await;
     let bob = s.register("bob").await;
     s.join(&alice, 1, &bob).await;
-    let enroll = async |cookie: &str| {
+    let enroll = async |cookie: &str, name: &str| {
         let code = s
             .post("/api/orgs/1/pairings", &alice, json!({}))
             .await
@@ -228,7 +228,7 @@ async fn a_machine_belongs_to_the_account_that_enrolled_it() {
             .await
             .unwrap()["code"]
             .clone();
-        s.post("/api/pair", cookie, json!({"code":code,"name":"Desk"}))
+        s.post("/api/pair", cookie, json!({"code":code,"name":name}))
             .await
     };
     let own = async |cookie: &str| -> Vec<bool> {
@@ -243,47 +243,64 @@ async fn a_machine_belongs_to_the_account_that_enrolled_it() {
     };
 
     // Without a login the code speaks for the owner who issued it.
-    let first = enroll("").await.json::<Value>().await.unwrap();
+    let first = enroll("", "A").await.json::<Value>().await.unwrap();
     assert_eq!(first["account"], "alice");
-    let second = enroll(&bob).await.json::<Value>().await.unwrap();
+    let second = enroll(&bob, "B").await.json::<Value>().await.unwrap();
     assert_eq!(second["account"], "bob");
     assert_eq!(own(&alice).await, [true, false]);
     assert_eq!(own(&bob).await, [false, true]);
 
     // A login that ended must not hand the machine to someone else.
     s.post("/api/logout", &bob, json!({})).await;
-    assert_eq!(enroll(&bob).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(enroll(&bob, "C").await.status(), StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
-async fn an_older_database_gives_direct_access_only_where_one_person_can_have_enrolled() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("old.db");
-    {
-        let s = Server::start(&path).await;
-        let alice = s.register("alice").await;
-        let bob = s.register("bob").await;
-        s.pair(&alice, 1).await;
-        s.pair(&bob, 2).await;
-        s.join(&alice, 1, &bob).await;
-    }
-    let old = rusqlite::Connection::open(&path).unwrap();
-    old.execute_batch("ALTER TABLE devices DROP COLUMN account")
-        .unwrap();
-    drop(old);
+/// The table of machines as the first releases created it, and as 0.1.3 extended it.
+const OLD_DEVICES: &str = "DROP TABLE devices;
+    CREATE TABLE devices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, org INTEGER NOT NULL REFERENCES orgs,
+        name TEXT NOT NULL, token BLOB UNIQUE NOT NULL
+    );
+    CREATE INDEX device_organization ON devices(org);
+    INSERT INTO devices(org,name,token) VALUES (1,'Shared',x'01'), (2,'Alone',x'02');";
+const DEVICE_ACCOUNTS: &str = "ALTER TABLE devices ADD COLUMN account INTEGER REFERENCES accounts;
+    UPDATE devices SET account=2 WHERE id=1;";
 
-    for _ in 0..2 {
-        let s = Server::start(&path).await;
-        let login = s
-            .post(
-                "/api/login",
-                "",
-                json!({"name":"bob","password":"test-passphrase-long"}),
-            )
-            .await;
-        let bob = login.headers()[header::SET_COOKIE].to_str().unwrap();
-        let profile = s.me(bob.split(';').next().unwrap()).await;
-        assert_eq!(profile["orgs"][0]["devices"][0]["own"], false);
-        assert_eq!(profile["orgs"][1]["devices"][0]["own"], true);
+#[tokio::test]
+async fn an_older_database_gets_numbers_and_gives_direct_access_only_to_a_known_account() {
+    for (extension, own) in [("", [false, true]), (DEVICE_ACCOUNTS, [true, false])] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let s = Server::start(&path).await;
+            let alice = s.register("alice").await;
+            let bob = s.register("bob").await;
+            s.join(&alice, 1, &bob).await;
+        }
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(OLD_DEVICES).unwrap();
+        old.execute_batch(extension).unwrap();
+        drop(old);
+
+        let mut numbers = Vec::new();
+        for _ in 0..2 {
+            let s = Server::start(&path).await;
+            let login = json!({"name":"bob","password":"test-passphrase-long"});
+            let bob = cookie(&s.post("/api/login", "", login).await);
+            let profile = s.me(&bob).await;
+            let devices = [0, 1].map(|org| profile["orgs"][org]["devices"][0].clone());
+            assert_eq!(
+                devices.clone().map(|d| d["name"].clone()),
+                ["Shared", "Alone"]
+            );
+            assert_eq!(devices.clone().map(|d| d["own"].clone()), own);
+            numbers.push(devices.map(|d| d["id"].as_i64().unwrap()));
+        }
+        assert_eq!(numbers[0], numbers[1]);
+        assert!(
+            numbers[0]
+                .iter()
+                .all(|id| (100_000_000..1_000_000_000).contains(id))
+        );
     }
 }

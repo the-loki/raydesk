@@ -1,6 +1,6 @@
 use raydesk_client::{
-    api::{Machine, Server, ServerKeyRefused, default_inbox_dir},
-    settings::Settings,
+    api::{Machine, Refused, Server, computer_name, default_inbox_dir},
+    settings::{Recent, Settings},
 };
 use raydesk_server::{Config, router};
 use raydesk_shared::Role;
@@ -37,6 +37,35 @@ fn a_server_address_is_plain_http_or_https_without_a_path_or_account() {
     }
 }
 
+#[test]
+fn a_computer_that_goes_to_another_server_takes_nothing_along() {
+    let used = || Settings {
+        server: "https://desk.example".into(),
+        key: "server-key".into(),
+        login: Some("raydesk=secret".into()),
+        share: true,
+        recent: vec![Recent {
+            id: 384_272_776,
+            name: "Studio".into(),
+            password: "02946855".into(),
+        }],
+        ..Settings::default()
+    };
+    let mut same = used();
+    same.choose_server("https://DESK.example:443/".into());
+    assert_eq!(same.server, "https://DESK.example:443/");
+    assert_eq!((same.login, same.share), (used().login, true));
+    for address in ["http://desk.example", "https://desk.example:8443", "other"] {
+        let mut moved = used();
+        moved.choose_server(address.into());
+        let fresh = Settings {
+            server: address.into(),
+            ..Settings::default()
+        };
+        assert_eq!(moved, fresh);
+    }
+}
+
 #[tokio::test]
 async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     let s = server().await;
@@ -49,8 +78,7 @@ async fn native_account_enrolls_a_machine_and_keeps_its_local_secret_private() {
     let path = dir.path().join("machine.json");
     s.pair("Studio", &invite.code, &path).await.unwrap();
     let d = Machine::load(&path).unwrap();
-    assert_eq!(d.enrollment.id, 1);
-    assert_eq!(d.enrollment.organization, "alice's devices");
+    assert_eq!(d.enrollment.organization, "alice's computers");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -168,7 +196,7 @@ async fn typed_user_client_manages_organizations_members_devices_and_passwords()
 
 use futures_util::{SinkExt, StreamExt};
 use raydesk_client::{
-    access::{Access, hash_password},
+    access::{Access, RandomPassword},
     host::{HostEvent, HostOptions, serve_once},
 };
 use serde_json::Value;
@@ -198,6 +226,7 @@ async fn call(access: &Access, caller: &str, secret: Option<&str>) -> Value {
     assert_eq!(machine.enrollment.account, "alice");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let url = machine.server.clone();
+    let id = machine.enrollment.id;
     let options = HostOptions {
         access: access.clone(),
         ..Default::default()
@@ -205,7 +234,7 @@ async fn call(access: &Access, caller: &str, secret: Option<&str>) -> Value {
     let _host = AbortOnDropHandle::new(tokio::spawn(async move {
         serve_once(&machine, options, tx).await
     }));
-    assert!(matches!(rx.recv().await, Some(HostEvent::Ready)));
+    assert!(matches!(rx.recv().await, Some(HostEvent::Ready(None))));
     let resp = reqwest::Client::new()
         .post(format!("{url}/api/login"))
         .json(&json!({"name":caller,"password":"test-passphrase-long"}))
@@ -214,7 +243,7 @@ async fn call(access: &Access, caller: &str, secret: Option<&str>) -> Value {
         .unwrap();
     let cookie = resp.headers()["set-cookie"].to_str().unwrap();
     let cookie = cookie.split(';').next().unwrap();
-    let mut req = format!("{}/api/control/1", url.replace("http", "ws"))
+    let mut req = format!("{}/api/control/{id}", url.replace("http", "ws"))
         .into_client_request()
         .unwrap();
     req.headers_mut().insert("cookie", cookie.parse().unwrap());
@@ -242,15 +271,107 @@ async fn call(access: &Access, caller: &str, secret: Option<&str>) -> Value {
 }
 
 #[tokio::test]
-async fn a_machine_opens_to_its_own_account_and_to_others_only_with_a_code_or_the_password() {
-    let access = Access::new(Some(hash_password("correct horse").unwrap()));
-    let code = access.code();
+async fn a_machine_opens_to_its_own_account_and_to_others_only_with_the_password() {
+    let access = Access::new(&Settings::default());
+    access.set_single_use(true);
+    let random = access.random();
     assert_eq!(call(&access, "alice", None).await, "start");
-    assert_eq!(access.code(), code, "the own account used up the code");
+    assert_eq!(
+        access.random(),
+        random,
+        "the own account used up the password"
+    );
     assert_eq!(call(&access, "bob", Some("wrong")).await, "refused");
-    assert_eq!(call(&access, "bob", Some(&code)).await, "start");
-    assert_eq!(call(&access, "bob", Some(&code)).await, "refused");
-    assert_eq!(call(&access, "bob", Some("correct horse")).await, "start");
+    assert_eq!(call(&access, "bob", Some(&random)).await, "start");
+    assert_eq!(call(&access, "bob", Some(&random)).await, "refused");
+}
+
+/// Two programs that nobody signed in to: one shares its machine, the other calls its number.
+#[tokio::test]
+async fn a_machine_without_an_account_answers_to_its_number_and_password() {
+    use raydesk_client::viewer::{Event, connect};
+    let mut config = Config::local(Path::new(":memory:"));
+    config.server_key = Some("test-server-key".into());
+    let s = configured(config).await;
+    let guest = s.guest("test-server-key").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("machine.json");
+    let name = computer_name();
+    let machine = guest.register_machine(&name, &path).await.unwrap();
+    assert!(guest.register_machine(&name, &path).await.is_err());
+    let id = machine.enrollment.id;
+    let access = Access::new(&Settings::default());
+    let share = async |machine: Machine| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let options = HostOptions {
+            access: access.clone(),
+            ..Default::default()
+        };
+        let host = AbortOnDropHandle::new(tokio::spawn(async move {
+            serve_once(&machine, options, tx).await
+        }));
+        let Some(HostEvent::Ready(news)) = rx.recv().await else {
+            panic!("the machine is not online");
+        };
+        (host, rx, news)
+    };
+    let outcome = async |secret: &str| {
+        let inbox = dir.path().to_owned();
+        let mut view = connect(guest.clone(), id, Some(secret.into()), inbox);
+        view.events.recv().await.unwrap()
+    };
+
+    let offline = outcome(&access.random()).await;
+    assert!(matches!(offline, Event::Closed(reason) if reason == t("error.device.offline")));
+    let (host, _events, news) = share(machine.clone()).await;
+    assert!(news.is_none());
+    assert!(matches!(outcome("wrong").await, Event::Refused));
+    drop(host);
+    let (host, _events, _) = share(machine.clone()).await;
+    let accepted = outcome(&access.random()).await;
+    assert!(matches!(accepted, Event::Accepted(called) if called == name));
+    drop(host);
+
+    // An account can take the machine in, which keeps its number.
+    let password = "test-passphrase-long";
+    let alice = s
+        .register("alice", password, "test-server-key")
+        .await
+        .unwrap();
+    let alice = s.resume(alice.login());
+    let code = alice.issue_pairing(1).await.unwrap().code;
+    let joined = alice.pair("Studio", &code, &path).await.unwrap();
+    assert_eq!(
+        (joined.enrollment.id, joined.enrollment.account.as_str()),
+        (id, "alice")
+    );
+    assert_eq!(Machine::load(&path).unwrap(), joined);
+    let direct = async |machine: &Machine| {
+        let (_host, _events, news) = share(machine.clone()).await;
+        assert!(news.is_none());
+        let mut view = connect(alice.clone(), id, None, dir.path().to_owned());
+        view.events.recv().await.unwrap()
+    };
+    assert!(matches!(direct(&joined).await, Event::Accepted(_)));
+    // Someone who has taken the secret of a machine could take it in elsewhere.
+    assert!(matches!(direct(&machine).await, Event::Refused));
+
+    alice.forget_device(id).await.unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let gone = serve_once(&joined, HostOptions::default(), tx)
+        .await
+        .unwrap_err();
+    assert!(
+        Refused::is(&gone, reqwest::StatusCode::UNAUTHORIZED),
+        "{gone:#}"
+    );
+}
+
+fn t(key: &str) -> String {
+    let texts = std::fs::read_to_string("../../locales/en.json").unwrap();
+    let texts: Value = serde_json::from_str(&texts).unwrap();
+    let text = key.split('.').fold(&texts, |texts, part| &texts[part]);
+    text.as_str().unwrap().to_owned()
 }
 
 #[cfg(target_os = "linux")]
@@ -288,14 +409,15 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
             .await
             .unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let id = machine.enrollment.id;
         let options = HostOptions {
             cpu: true,
             inbox: dir.path().join("host"),
             ..Default::default()
         };
         let host = tokio::spawn(async move { serve_once(&machine, options, tx).await });
-        assert!(matches!(rx.recv().await, Some(HostEvent::Ready)));
-        let mut view = viewer::connect(user.clone(), 1, None, dir.path().join("viewer"));
+        assert!(matches!(rx.recv().await, Some(HostEvent::Ready(None))));
+        let mut view = viewer::connect(user.clone(), id, None, dir.path().join("viewer"));
         let mut connected = false;
         let mut frame_count = 0;
         let mut first_picture = None;
@@ -343,6 +465,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                     assert_eq!((pos.root_x, pos.root_y), (799, 0));
                     break;
                 }
+                Event::Accepted(name) => assert_eq!(name, "Studio"),
                 Event::Progress { .. } | Event::Stats { .. } => {}
                 event => panic!("unexpected {event:?}"),
             }
@@ -388,14 +511,17 @@ async fn a_refused_server_key_is_told_apart_from_a_wrong_password() {
         .await
         .unwrap();
     s.login("alice", password, "test-server-key").await.unwrap();
+    const FORBIDDEN: reqwest::StatusCode = reqwest::StatusCode::FORBIDDEN;
+    let refused = s.guest("guess").await.err().unwrap();
+    assert!(Refused::is(&refused, FORBIDDEN), "{refused:#}");
     let refused = s.login("alice", password, "").await.err().unwrap();
-    assert!(refused.is::<ServerKeyRefused>(), "{refused:#}");
+    assert!(Refused::is(&refused, FORBIDDEN), "{refused:#}");
     let wrong = s
         .login("alice", "another-passphrase", "test-server-key")
         .await
         .err()
         .unwrap();
-    assert!(!wrong.is::<ServerKeyRefused>(), "{wrong:#}");
+    assert!(!Refused::is(&wrong, FORBIDDEN), "{wrong:#}");
 }
 
 #[test]
@@ -403,13 +529,26 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("raydesk").join("settings.json");
     assert_eq!(Settings::load(&path).unwrap(), Settings::default());
-    assert!(!Settings::default().share && Settings::default().password.is_none());
+    assert!(!Settings::default().share && !Settings::default().password_on);
+    let recent = |id| Recent {
+        id,
+        name: format!("Desk {id}"),
+        password: "12345678".into(),
+    };
     let saved = Settings {
         server: "https://desk.example".into(),
         key: "test-server-key".into(),
         language: Some("en".into()),
         share: true,
+        random: Some(RandomPassword {
+            digits: "12345678".into(),
+            since: std::time::SystemTime::now(),
+        }),
+        single_use: true,
         password: Some("hash".into()),
+        password_on: true,
+        login: Some("raydesk=token".into()),
+        recent: (0..8).map(recent).collect(),
         fps: 120,
         mbps: 30,
     };
@@ -425,9 +564,15 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
         );
     }
 
+    let mut used = saved;
+    used.remember_recent(recent(5));
+    used.remember_recent(recent(9));
+    let order: Vec<_> = used.recent.iter().map(|computer| computer.id).collect();
+    assert_eq!(order, [9, 5, 0, 1, 2, 3, 4, 6]);
+
     std::fs::write(&path, r#"{"share":true,"fps":100000,"mbps":0,"later":1}"#).unwrap();
     let edited = Settings::load(&path).unwrap();
-    assert!(edited.share && edited.password.is_none());
+    assert!(edited.share && edited.random.is_none());
     assert_eq!((edited.fps, edited.mbps), (120, 1));
     std::fs::write(&path, "{").unwrap();
     assert!(Settings::load(&path).is_err());

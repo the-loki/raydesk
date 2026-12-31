@@ -1,145 +1,80 @@
-import {mountAuth} from './auth.js'
-import {mountDevices} from './devices_view.js'
+import {mountAccount} from './account.js'
+import {api} from './api.js'
+import {mountComputers} from './computers_view.js'
+import {mountConnectForm} from './connect_form.js'
 import {mountDialogs} from './dialogs.js'
-import {$, element, notice} from './dom.js'
-import {locale, otherLanguages, switchLanguage, t, translatePage} from './i18n.js'
-import {mountOrgs, setOrgPopoverOpen} from './org_view.js'
-import {mountPalette} from './palette_view.js'
+import {$, notice} from './dom.js'
+import {t, translatePage} from './i18n.js'
+import {opened, takeInvitation} from './opened.js'
+import {mountOrganization} from './organization_view.js'
+import {createRecent} from './recent.js'
 import {connect} from './session.js'
 import {createWorkbench} from './workbench.js'
 
-async function api(path, data, method = data ? 'POST' : 'GET') {
-    const response = await fetch('/api/' + path, {
-        method,
-        headers: {'Content-Type': 'application/json', 'Accept-Language': locale},
-        body: data ? JSON.stringify(data) : undefined,
-        // Refreshes wait for one another, so one that the network swallowed has to end.
-        signal: path === 'session' ? AbortSignal.timeout(15000) : undefined,
-    }).catch(error => {
-        throw error.name === 'TimeoutError' ? new Error(t('error.server.no_response')) : error
-    })
-    if (response.status === 204) return
-    const result = await response.json().catch(error => {
-        // Only an error page may lack JSON; half an answer must not pass for an empty profile.
-        if (response.ok) throw error
-        return {}
-    })
-    if (!response.ok) {
-        const error = new Error(
-            response.status === 401 && path === 'login'
-                ? t('error.account.credentials')
-                : result.error || t('error.server.retry')
-        )
-        error.status = response.status
-        throw error
-    }
-    return result
-}
-
 translatePage()
-for (const language of otherLanguages) {
-    const link = element('button', language.name, 'text-link')
-    link.type = 'button'
-    link.lang = language.locale
-    link.onclick = () => switchLanguage(language.locale)
-    $('languages').append(link)
-}
 const workbench = createWorkbench({request: api})
-const dialogs = mountDialogs({workbench, refresh})
-const orgs = mountOrgs({workbench, switchOrg, edit: dialogs.edit})
-const devices = mountDevices({workbench, startSession, edit: dialogs.edit})
-const palette = mountPalette({workbench, startSession, switchOrg, showView, dialogs})
-mountAuth({workbench, refresh})
+const recent = createRecent(localStorage)
+// How the desktops looked at the end of their last session. Nothing of them is stored.
+const pictures = new Map()
+let signedIn = false
 
-function switchOrg(orgId) {
-    if (!workbench.selectOrg(orgId)) return
-    $('device-filter').value = ''
-    renderWorkbench()
-}
+const {edit} = mountDialogs({workbench, refresh, showView})
+const form = mountConnectForm({workbench, request: api, call: startSession})
+const computers = mountComputers({
+    workbench,
+    recent,
+    pictures,
+    edit,
+    connect: device => (device.own ? startSession(device) : form.askPassword(device)),
+})
+const organization = mountOrganization({workbench, edit, render})
+const account = mountAccount({workbench, refresh, showView})
 
-function startSession(device, orgId) {
-    if (!device?.online || device.busy) return
-    setOrgPopoverOpen(false)
-    if (orgId !== undefined) {
-        switchOrg(orgId)
-        if (workbench.snapshot().activeView === 'team') showView('devices')
-    }
-    if (device.own) return openSession(device)
-    dialogs.edit({
-        title: t('devices.connect_named', {name: device.name}),
-        note: t('access.secret_help'),
-        label: t('access.secret'),
-        secret: true,
-        submit: t('devices.connect'),
-        apply(secret) {
-            // Closing moves the focus, so it comes before the session takes it.
-            $('edit').close()
-            openSession(device, secret)
-        },
+function startSession(device, secret) {
+    $('app').hidden = true
+    connect(device, secret, notice, ({message, wrongPassword, picture}) => {
+        $('app').hidden = false
+        if (picture) {
+            pictures.set(device.id, picture)
+            if (!workbench.computer(device.id)) recent.add(device.id)
+            form.clear()
+        }
+        render()
+        if (message && !picture && !device.own) form.fail(device, message, wrongPassword)
+        else if (message) notice(message)
+        refresh().catch(e => notice(e.message))
     })
 }
 
-function openSession(device, secret) {
-    $('desk').hidden = true
-    connect(
-        device,
-        secret,
-        () => {
-            $('desk').hidden = false
-            renderPending()
-            refresh().catch(e => notice(e.message))
-        },
-        notice
-    )
-}
-
-function renderWorkbench() {
-    const snap = workbench.snapshot()
+function render() {
     workbench.markRendered()
-    $('entry').hidden = snap.authenticated
-    $('desk').hidden = !snap.authenticated
-    if (!snap.authenticated) {
-        setOrgPopoverOpen(false)
+    const snap = workbench.snapshot()
+    if (signedIn && !snap.account) {
         document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close())
-        $('devices').replaceChildren()
-        $('org-options').replaceChildren()
-        $('people').replaceChildren()
-        $('palette-list').replaceChildren()
-        return
+        pictures.clear()
     }
+    signedIn = Boolean(snap.account)
 
-    $('account').textContent = snap.account.name
-    $('avatar').textContent = snap.account.initial
-
-    const inTeam = snap.activeView === 'team'
-    $('fleet').hidden = inTeam
-    $('team').hidden = !inTeam
-    $('fleet-title').hidden = inTeam
-    $('team-title').hidden = !inTeam
-    $('fleet-controls').hidden = inTeam
-    $('team-role-badge').hidden = !inTeam
-    $('fleet-actions').hidden = inTeam
-    $('team-actions').hidden = !inTeam
-    for (const [id, selected] of [
-        ['devices-tab', !inTeam],
-        ['org-tab', inTeam],
-    ]) {
-        $(id).classList.toggle('is-active', selected)
-        $(id).setAttribute('aria-pressed', String(selected))
+    for (const item of document.querySelectorAll('.rail-item[data-view]')) {
+        const {view} = item.dataset
+        item.hidden = (view === 'organization' && !signedIn) || (view === 'sign-in' && signedIn)
+        if (view === snap.view) item.setAttribute('aria-current', 'page')
+        else item.removeAttribute('aria-current')
+        $(view).hidden = view !== snap.view
     }
-
-    if (!snap.activeOrg) return
-    $('account-role').textContent = snap.activeOrg.roleLabel
-    $('avatar-badge').title = `${snap.account.name} · ${snap.activeOrg.roleLabel}`
-
-    orgs.renderPopover(snap)
-    if (inTeam) orgs.renderMembers(snap)
-    else devices.render(snap)
+    $('account').hidden = !signedIn
+    $('account-name').textContent = snap.account?.name || ''
+    computers.render(snap)
+    organization.render(snap)
+    account.render(snap)
 }
 
 // A profile that arrives during a control session is drawn when the session ends.
 function renderPending() {
-    if (workbench.needsRender() && $('session').hidden) renderWorkbench()
+    if (!workbench.needsRender() || !$('session').hidden) return
+    const expired = signedIn && !workbench.snapshot().account
+    render()
+    if (expired) notice(t('auth.expired'))
 }
 
 async function refresh(select) {
@@ -148,60 +83,36 @@ async function refresh(select) {
 }
 
 function showView(view) {
-    setOrgPopoverOpen(false)
     workbench.setView(view)
-    renderWorkbench()
+    render()
+    if (view === 'sign-in') $($('username').value ? 'password' : 'username').focus()
 }
 
-$('devices-tab').onclick = () => showView('devices')
-$('org-tab').onclick = () => showView('team')
+for (const item of document.querySelectorAll('.rail-item[data-view]')) {
+    item.onclick = () => showView(item.dataset.view)
+}
+$('account').onclick = () => showView('settings')
 
-document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && $('org-picker').dataset.open === 'true') {
-        setOrgPopoverOpen(false)
-        return
-    }
-    const snap = workbench.snapshot()
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        if (snap.authenticated && $('session').hidden) {
-            event.preventDefault()
-            palette.open()
-        }
-        return
-    }
-    if (
-        !snap.authenticated ||
-        !$('session').hidden ||
-        $('desk').hidden ||
-        snap.activeView === 'team'
-    ) {
-        return
-    }
-    if (document.querySelector('dialog[open]')) return
-    const target = event.target
-    if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target instanceof HTMLButtonElement
-    ) {
-        return
-    }
-    devices.onKey(event)
-})
-
-for (const button of document.querySelectorAll('dialog .dismiss')) {
-    button.addEventListener('click', () => button.closest('dialog').close())
+// The link of an invitation fills in the number and password.
+function openInvitation(invitation) {
+    if (!invitation) return
+    showView('computers')
+    form.accept(invitation)
 }
 
-refresh().catch(error => {
-    $('entry').hidden = false
+await refresh().catch(error => {
+    render()
     notice(error.message)
 })
+$('app').hidden = false
+// On a phone the focus would open the keyboard over the page.
+if (matchMedia('(pointer: fine)').matches) form.focus()
+openInvitation(opened)
+window.addEventListener('hashchange', () => openInvitation(takeInvitation()))
 
 setInterval(() => {
     if (
-        workbench.snapshot().authenticated &&
+        signedIn &&
         $('session').hidden &&
         !document.hidden &&
         !document.querySelector('dialog[open]')

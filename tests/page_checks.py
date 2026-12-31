@@ -1,8 +1,7 @@
 """Visual and layout assertions shared by the web interface tests."""
 from playwright.sync_api import expect
 
-TWILIGHT_APP_BG = "rgb(44, 52, 72)"
-TWILIGHT_CANVAS_BG = "rgb(30, 36, 51)"
+PAGE_BG = "rgb(27, 27, 30)"
 
 
 def check_no_inline_styles(page):
@@ -17,34 +16,20 @@ def check_no_horizontal_overflow(page, label):
     assert overflow <= 0, f"Horizontal overflow ({overflow}px) on {label}"
 
 
-def body_bg(page):
-    return page.evaluate("() => getComputedStyle(document.body).backgroundColor")
-
-
-def assert_theme(page, surface_label):
-    assert body_bg(page) == TWILIGHT_APP_BG, (
-        f"Expected background {TWILIGHT_APP_BG} on {surface_label}, got {body_bg(page)}"
-    )
+def check_look(page, label):
+    """The page is dark and flat, fits its window and shows its pictures."""
+    background = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+    assert background == PAGE_BG, f"Expected {PAGE_BG} on {label}, got {background}"
+    gradients = page.evaluate("""() => [...document.querySelectorAll('*')].filter(node => {
+        const style = getComputedStyle(node)
+        return style.backgroundImage.includes('gradient') || style.backdropFilter !== 'none'
+    }).length""")
+    assert gradients == 0, f"{gradients} elements with a gradient or blur on {label}"
+    missing = page.evaluate("""() => [...document.images]
+        .filter(image => image.checkVisibility() && !image.naturalWidth).map(image => image.src)""")
+    assert not missing, f"Missing pictures on {label}: {missing}"
     check_no_inline_styles(page)
-
-
-def assert_logo_image(page, selector, expected_px):
-    loc = page.locator(selector)
-    expect(loc).to_be_visible()
-    info = loc.evaluate(
-        "img => ({src: img.getAttribute('src'), draggable: img.getAttribute('draggable'), complete: img.complete, nw: img.naturalWidth, nh: img.naturalHeight})"
-    )
-    assert info == {
-        "src": "/logo.png",
-        "draggable": "false",
-        "complete": True,
-        "nw": 128,
-        "nh": 128,
-    }, f"Unexpected logo image state for {selector}: {info}"
-    box = loc.bounding_box()
-    assert round(box["width"]) == expected_px and round(box["height"]) == expected_px, (
-        f"Expected {expected_px}x{expected_px} logo for {selector}, got {box}"
-    )
+    check_no_horizontal_overflow(page, label)
 
 
 def assert_inside_viewport(box, viewport, label, margin=8):
@@ -74,8 +59,9 @@ def drag_fab_to(page, target_x, target_y, steps=6):
 
 def register_account(page, url, username, password="test-passphrase-long"):
     page.goto(url, wait_until="networkidle")
+    page.get_by_role("button", name="登录或注册", exact=True).click()
     page.get_by_role("button", name="注册账号", exact=True).click()
     page.get_by_label("用户名", exact=True).fill(username)
     page.get_by_label("密码", exact=True).fill(password)
-    page.get_by_role("button", name="创建账号", exact=True).click()
-    expect(page.get_by_role("heading", name="我的设备")).to_be_visible()
+    page.locator("#auth").get_by_role("button", name="创建账号", exact=True).click()
+    expect(page.get_by_role("button", name="添加电脑", exact=True)).to_be_visible()

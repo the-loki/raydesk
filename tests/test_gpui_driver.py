@@ -44,28 +44,20 @@ class GeometryTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
-    def test_surfaces_accents_and_scrims_are_told_apart(self):
-        for slate in [(44, 52, 72), (53, 63, 87), (43, 52, 74)]:
-            self.assertTrue(probes.is_twilight_slate(slate))
-        for other in [(13, 16, 24), (242, 244, 248), (229, 47, 47)]:
+    def test_surfaces_lights_and_pictures_are_told_apart(self):
+        self.assertTrue(probes.is_hub_background((27, 27, 30)))
+        for other in [(12, 12, 13), (34, 34, 38), (229, 47, 47)]:
             self.assertFalse(probes.is_hub_background(other))
-        self.assertTrue(probes.is_primary_accent((65, 108, 227)))
-        self.assertFalse(probes.is_primary_accent((220, 220, 220)))
-        self.assertTrue(probes.is_brand_blue((47, 143, 230)))
+        self.assertTrue(probes.is_floating_surface((37, 37, 41)))
+        self.assertFalse(probes.is_floating_surface((34, 34, 38)))
+        self.assertFalse(probes.is_controlled_card((34, 34, 38)))
+        self.assertTrue(probes.is_controlled_card((46, 35, 38)))
+        self.assertTrue(probes.is_yellow((244, 196, 48)))
+        self.assertFalse(probes.is_yellow((220, 220, 220)))
+        self.assertTrue(probes.is_green((88, 194, 107)))
+        self.assertFalse(probes.is_green((160, 160, 160)))
         self.assertTrue(probes.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(probes.is_dominant_channel((140, 140, 140), 1))
-        self.assertTrue(probes.is_modal_scrim_clear((44, 52, 72)))
-        self.assertFalse(probes.is_modal_scrim_clear((29, 36, 51)))
-
-    def test_connect_button_patch_tolerates_center_glyph_pixels(self):
-        # 21x15 pill patch filled with primary accent blue, with an antialiased text stroke at center.
-        accent = bytes([230, 120, 68, 255])
-        glyph = bytes([245, 187, 124, 255])
-        patch = bytearray(accent * (21 * 15))
-        for idx in range(140, 175):
-            patch[idx * 4 : idx * 4 + 4] = glyph
-        self.assertTrue(probes.bgrx_has_primary_accent(bytes(patch)))
-        self.assertFalse(probes.bgrx_has_primary_accent(glyph * (21 * 15)))
 
 
 class DriverTests(unittest.TestCase):

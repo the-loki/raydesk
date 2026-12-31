@@ -9,7 +9,7 @@ use crate::{
     signal::Signal,
     transfer::{TransferEvent, wire::Wire},
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, atomic::AtomicU64},
@@ -23,6 +23,10 @@ pub enum Event {
     Ready {
         relay: bool,
     },
+    /// The machine accepted, which has this name.
+    Accepted(String),
+    /// The machine did not take the secret.
+    Refused,
     Frame,
     Stats {
         decoder: &'static str,
@@ -103,7 +107,11 @@ pub fn connect(user: User, device: i64, secret: Option<String>, inbox: PathBuf) 
             result = session.run(user, device, secret, inbox) => result,
         };
         let message = match outcome {
-            Ok(()) => t!("status.session.ended").into(),
+            Ok(false) => {
+                let _ = tx.send(Event::Refused);
+                return;
+            }
+            Ok(true) => t!("status.session.ended").into(),
             Err(err) => err.to_string(),
         };
         let _ = tx.send(Event::Closed(message));
@@ -117,17 +125,19 @@ pub fn connect(user: User, device: i64, secret: Option<String>, inbox: PathBuf) 
 }
 
 impl Session {
+    /// Whether the machine let the caller in.
     async fn run(
         self,
         user: User,
         device: i64,
         secret: Option<String>,
         inbox: PathBuf,
-    ) -> Result<()> {
-        let mut signal = Signal::connect_viewer(&user, device, secret)
-            .await
-            .context(t!("error.session.unavailable"))?;
-        let start = signal.wait_viewer_start().await?;
+    ) -> Result<bool> {
+        let mut signal = Signal::connect_viewer(&user, device, secret).await?;
+        let Some((start, name)) = signal.wait_viewer_start().await? else {
+            return Ok(false);
+        };
+        let _ = self.events.send(Event::Accepted(name));
 
         let (stream_channel, stream_engine) = native::stream_pair();
         let wire = Wire::from_channel(stream_channel);
@@ -186,6 +196,6 @@ impl Session {
         };
         drop(files);
         let _ = tokio::time::timeout(Duration::from_millis(200), decoder.worker).await;
-        result
+        result.map(|()| true)
     }
 }

@@ -45,7 +45,7 @@ elf libxcb.so X11 window
 elf libxkbcommon.so keyboard layouts
 elf libxkbcommon-x11.so keyboard layouts
 
-pe advapi32.dll security and random numbers
+pe advapi32.dll security, random numbers and the switch for starting with the system
 pe api-ms-win-core-path-l1-1-0.dll path functions
 pe api-ms-win-core-synch-l1-2-0.dll thread synchronisation
 pe api-ms-win-core-winrt-*.dll Windows Runtime activation

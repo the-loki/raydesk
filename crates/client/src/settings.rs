@@ -1,5 +1,6 @@
 //! What this computer remembers between two starts of the program.
 
+use crate::{access::RandomPassword, api::is_same_server};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,11 +20,29 @@ pub struct Settings {
     pub language: Option<String>,
     /// Share this computer whenever the program runs.
     pub share: bool,
-    /// The hash of the password that lets callers from other accounts in.
+    /// The random password of this computer, unless each is good for one caller only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub random: Option<RandomPassword>,
+    pub single_use: bool,
+    /// The hash of the password that the user chose. It lets callers in only while it is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    pub password_on: bool,
+    /// The login that the program goes on with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    /// Computers that were reached by their number, the latest first.
+    pub recent: Vec<Recent>,
     pub fps: u32,
     pub mbps: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recent {
+    pub id: i64,
+    pub name: String,
+    /// The one that opened the computer the last time.
+    pub password: String,
 }
 
 impl Default for Settings {
@@ -33,7 +52,12 @@ impl Default for Settings {
             key: String::new(),
             language: None,
             share: false,
+            random: None,
+            single_use: false,
             password: None,
+            password_on: false,
+            login: None,
+            recent: Vec::new(),
             fps: 60,
             mbps: 15,
         }
@@ -53,15 +77,39 @@ pub fn use_saved_language() {
     rust_i18n::set_locale(&chosen.or_else(sys_locale::get_locale).unwrap_or_default());
 }
 
-/// The locales of the languages that the program does not show now.
-pub fn other_languages() -> Vec<Cow<'static, str>> {
+/// The locales that the program speaks, and whether each is the one shown now.
+pub fn languages() -> Vec<(Cow<'static, str>, bool)> {
     let shown = t!("language.name");
-    let mut locales = rust_i18n::available_locales!();
-    locales.retain(|locale| t!("language.name", locale = locale) != shown);
-    locales
+    rust_i18n::available_locales!()
+        .into_iter()
+        .map(|locale| {
+            let holds = t!("language.name", locale = locale) == shown;
+            (locale, holds)
+        })
+        .collect()
 }
 
+const RECENT: usize = 8;
+
 impl Settings {
+    /// Another server gets nothing that belonged to the one before, and does not find this computer
+    /// shared until its user shares it there.
+    pub fn choose_server(&mut self, address: String) {
+        if !self.server.is_empty() && !is_same_server(&self.server, &address) {
+            self.key.clear();
+            self.login = None;
+            self.recent.clear();
+            self.share = false;
+        }
+        self.server = address;
+    }
+
+    pub fn remember_recent(&mut self, computer: Recent) {
+        self.recent.retain(|known| known.id != computer.id);
+        self.recent.insert(0, computer);
+        self.recent.truncate(RECENT);
+    }
+
     /// Reads the saved settings. A computer without any gets the defaults, which share nothing.
     pub fn load(path: &Path) -> Result<Self> {
         let data = match fs::read(path) {

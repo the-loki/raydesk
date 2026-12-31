@@ -3,7 +3,11 @@ use axum::extract::{
     Path, Query, WebSocketUpgrade,
     ws::{Message, WebSocket},
 };
-use raydesk_shared::signal::{SignalMessage, TransportMode};
+use raydesk_shared::{
+    Enrollment, Named,
+    signal::{SignalMessage, TransportMode},
+    validate_label,
+};
 use serde::Deserialize;
 use std::collections::{HashMap, hash_map::Entry};
 use tokio::{
@@ -11,7 +15,11 @@ use tokio::{
     time::{Duration, Instant, interval, timeout},
 };
 
-const RECONNECT_WAIT: Duration = Duration::from_secs(1);
+/// Covers a machine that turns a caller away and returns.
+const RECONNECT_WAIT: Duration = Duration::from_secs(2);
+const OWNER_LEAD: Duration = Duration::from_millis(100);
+const SECRET_WAIT: Duration = Duration::from_secs(10);
+const REGISTRATIONS_PER_MINUTE: u32 = 60;
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const ACTIVE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -20,10 +28,25 @@ const MAX_RELAY_MESSAGES: usize = 256;
 
 pub(super) struct Call {
     socket: WebSocket,
-    session: [u8; 32],
-    name: String,
-    own: bool,
+    session: Option<[u8; 32]>,
+    caller: Caller,
+    secret: Option<String>,
     transport: TransportMode,
+}
+
+#[derive(Clone, PartialEq)]
+struct Caller {
+    name: String,
+    /// Belongs to the organization of the machine.
+    member: bool,
+    /// Enrolled the machine.
+    own: bool,
+}
+
+#[derive(Deserialize)]
+struct HostQuery {
+    #[serde(default)]
+    guests: bool,
 }
 
 #[derive(Deserialize)]
@@ -47,11 +70,16 @@ pub(super) struct HostRegistry {
 struct RegistryInner {
     next_generation: u64,
     entries: HashMap<i64, HostEntry>,
+    /// When the machines whose call is over left. They register again in a moment.
+    returning: HashMap<i64, Instant>,
 }
 
 struct HostEntry {
     generation: u64,
     slot: Option<oneshot::Sender<Call>>,
+    /// Whether it takes callers from outside its organization. Earlier versions do not expect them.
+    guests: bool,
+    controlled: bool,
     evict: Option<oneshot::Sender<()>>,
 }
 
@@ -75,13 +103,22 @@ impl Drop for RegistrationGuard {
             .get(&self.device)
             .is_some_and(|entry| entry.generation == self.generation)
         {
-            inner.entries.remove(&self.device);
+            let called = inner
+                .entries
+                .remove(&self.device)
+                .is_some_and(|entry| entry.slot.is_none());
+            inner
+                .returning
+                .retain(|_, left| left.elapsed() < RECONNECT_WAIT);
+            if called {
+                inner.returning.insert(self.device, Instant::now());
+            }
         }
     }
 }
 
 impl HostRegistry {
-    pub(super) fn register(&self, device: i64) -> Option<RegisteredHost> {
+    pub(super) fn register(&self, device: i64, guests: bool) -> Option<RegisteredHost> {
         let (call_tx, calls) = oneshot::channel();
         let (evict_tx, evicted) = oneshot::channel();
         let generation = {
@@ -93,6 +130,8 @@ impl HostRegistry {
                     entry.insert(HostEntry {
                         generation: next_gen,
                         slot: Some(call_tx),
+                        guests,
+                        controlled: false,
                         evict: Some(evict_tx),
                     });
                 }
@@ -116,43 +155,70 @@ impl HostRegistry {
         let inner = self.inner.lock().unwrap();
         ids.into_iter()
             .filter_map(|id| {
-                let entry = inner.entries.get(&id)?;
-                Some((
-                    id,
-                    HostStatus {
-                        online: true,
-                        busy: entry.slot.is_none(),
-                    },
-                ))
+                let busy = match inner.entries.get(&id) {
+                    Some(entry) => entry.controlled,
+                    None if inner.returning.get(&id)?.elapsed() < RECONNECT_WAIT => false,
+                    None => return None,
+                };
+                Some((id, HostStatus { online: true, busy }))
             })
             .collect()
     }
 
-    pub(super) async fn claim(
+    /// Waits for a machine that nobody controls. Each connection consumes a registration, so there
+    /// is a brief gap while the host releases the desktop or turns someone away.
+    async fn reach<T>(
         &self,
         device: i64,
-        wait: Duration,
-    ) -> std::result::Result<oneshot::Sender<Call>, Error> {
-        // Each connection consumes a registration. Allow a brief gap while the
-        // host releases the previous desktop and opens a new signaling socket.
-        timeout(wait, async {
+        caller: &Caller,
+        take: impl Fn(&mut HostEntry) -> Option<T>,
+    ) -> Result<T> {
+        const BUSY: Error = Error(StatusCode::CONFLICT, "error.device.busy");
+        let attempt = async {
             loop {
                 let notified = self.ready.notified();
                 if let Some(entry) = self.inner.lock().unwrap().entries.get_mut(&device) {
-                    return entry
-                        .slot
-                        .take()
-                        .ok_or(Error(StatusCode::CONFLICT, "error.device.busy"));
+                    if !entry.guests && !caller.member {
+                        return Err(OFFLINE);
+                    }
+                    if entry.controlled {
+                        return Err(BUSY);
+                    }
+                    if let Some(taken) = take(entry) {
+                        return Ok(taken);
+                    }
                 }
                 notified.await;
+                if !caller.own {
+                    // Whoever keeps trying secrets must not keep the owner out.
+                    tokio::time::sleep(OWNER_LEAD).await;
+                }
             }
-        })
-        .await
-        .map_err(|_| Error(StatusCode::NOT_FOUND, "error.device.offline"))?
+        };
+        match timeout(RECONNECT_WAIT, attempt).await {
+            Ok(result) => result,
+            Err(_) if self.inner.lock().unwrap().entries.contains_key(&device) => Err(BUSY),
+            Err(_) => Err(OFFLINE),
+        }
+    }
+
+    async fn claim(&self, device: i64, caller: &Caller) -> Result<oneshot::Sender<Call>> {
+        self.reach(device, caller, |entry| entry.slot.take()).await
+    }
+
+    fn mark_controlled(&self, device: i64) {
+        if let Some(entry) = self.inner.lock().unwrap().entries.get_mut(&device) {
+            entry.controlled = true;
+        }
+        self.ready.notify_waiters();
     }
 
     pub(super) fn evict(&self, device: i64) -> bool {
-        let removed = self.inner.lock().unwrap().entries.remove(&device);
+        let removed = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.returning.remove(&device);
+            inner.entries.remove(&device)
+        };
         if let Some(mut entry) = removed {
             if let Some(evict) = entry.evict.take() {
                 let _ = evict.send(());
@@ -189,7 +255,6 @@ struct SignalRelay {
     start: Instant,
     last_seen: [Instant; 2],
     transport: TransportMode,
-    unlock_seen: bool,
     accepted: bool,
     offer_seen: bool,
     answer_seen: bool,
@@ -203,7 +268,6 @@ impl SignalRelay {
             start: now,
             last_seen: [now; 2],
             transport,
-            unlock_seen: false,
             accepted: false,
             offer_seen: false,
             answer_seen: false,
@@ -238,10 +302,6 @@ impl SignalRelay {
                 (PeerSide::Host, SignalMessage::Accept) => {
                     self.accepted = true;
                     Some(RelayStep::Approved)
-                }
-                (PeerSide::Viewer, msg @ SignalMessage::Unlock { .. }) if !self.unlock_seen => {
-                    self.unlock_seen = true;
-                    Some(RelayStep::Forward(PeerSide::Host, msg))
                 }
                 (PeerSide::Host, SignalMessage::Refused) => {
                     self.terminated = true;
@@ -309,7 +369,7 @@ impl SignalRelay {
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .route("/api/host", get(host).delete(unpair))
+        .route("/api/host", get(host).post(register).delete(unpair))
         .route("/api/control/{device}", get(control))
 }
 
@@ -317,13 +377,51 @@ fn upgrade(ws: WebSocketUpgrade) -> WebSocketUpgrade {
     ws.max_message_size(65536).max_frame_size(65536)
 }
 
-fn host_key(headers: &HeaderMap) -> Result<&str> {
+pub(super) fn host_key(headers: &HeaderMap) -> Result<&str> {
     headers
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .filter(|s| !s.is_empty())
         .ok_or(AUTH)
+}
+
+/// Gives a machine a number without asking for an account.
+async fn register(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<Named>,
+) -> Result<Json<Enrollment>> {
+    let now = app.now();
+    let name = validate_label(&input.name).map_err(bad_request)?;
+    let db = app.db.lock().map_err(|_| INTERNAL)?;
+    if account(&db, &headers, now).is_err() {
+        app.check_pass(&headers)?;
+    }
+    {
+        let mut registered = app.registered.lock().map_err(|_| INTERNAL)?;
+        if registered.0 != now / 60 {
+            *registered = (now / 60, 0);
+        }
+        if registered.1 == REGISTRATIONS_PER_MINUTE {
+            return Err(Error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "error.server.attempts",
+            ));
+        }
+        registered.1 += 1;
+    }
+    db.execute(
+        "DELETE FROM devices WHERE org IS NULL AND seen<?",
+        [now - 365 * DAY],
+    )?;
+    let (id, token) = orgs::add_device(&db, None, name, None, now)?;
+    Ok(Json(Enrollment {
+        id,
+        token,
+        organization: String::new(),
+        account: String::new(),
+    }))
 }
 
 async fn unpair(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
@@ -346,27 +444,36 @@ async fn unpair(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode
 
 async fn host(
     State(app): State<App>,
+    Query(query): Query<HostQuery>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
     let key = host_key(&headers)?;
-    let device = app
-        .db
-        .lock()
-        .map_err(|_| INTERNAL)?
-        .query_row("SELECT id FROM devices WHERE token=?", [digest(key)], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .ok_or(AUTH)?;
+    let now = app.now();
+    let (device, organization, account) = {
+        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let known = db
+            .query_row(
+                "UPDATE devices SET seen=? WHERE token=? RETURNING id,
+                coalesce((SELECT name FROM orgs WHERE id=org),''),
+                coalesce((SELECT name FROM accounts WHERE id=account),'')",
+                params![now, digest(key)],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        known.ok_or(Error(StatusCode::UNAUTHORIZED, "error.device.unknown"))?
+    };
     Ok(upgrade(ws).on_upgrade(move |mut socket| async move {
-        let Some(mut registration) = app.hosts.register(device) else {
+        let Some(mut registration) = app.hosts.register(device, query.guests) else {
             return;
         };
         let session = HostSession { app, device };
-        if send_signal(&mut socket, &SignalMessage::Ready)
-            .await
-            .is_some()
+        let ready = SignalMessage::Ready {
+            id: device,
+            organization,
+            account,
+        };
+        if send_signal(&mut socket, &ready).await.is_some()
             && let Some(mut call) = session
                 .wait_for_viewer(
                     &mut socket,
@@ -394,17 +501,54 @@ struct HostSession {
     device: i64,
 }
 
-/// The name of a caller who may see this machine, and whether they enrolled it.
-fn viewer(db: &Connection, device: i64, session: [u8; 32], now: i64) -> Result<(String, bool)> {
-    db.query_row(
-        "SELECT a.name, d.account IS a.id FROM devices d JOIN members m ON m.org=d.org
-        JOIN sessions s ON s.account=m.account JOIN accounts a ON a.id=s.account
-        WHERE d.id=? AND s.token=? AND s.expires>?",
-        params![device, session, now],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()?
-    .ok_or(Error(StatusCode::FORBIDDEN, "error.device.denied"))
+const OFFLINE: Error = Error(StatusCode::NOT_FOUND, "error.device.offline");
+
+/// How someone with this login stands to a machine. Without a login they are a stranger to it.
+fn caller(
+    db: &Connection,
+    device: i64,
+    session: Option<[u8; 32]>,
+    now: i64,
+) -> Result<Option<Caller>> {
+    let Some(session) = session else {
+        return Ok(Some(Caller {
+            name: String::new(),
+            member: false,
+            own: false,
+        }));
+    };
+    let caller = db
+        .query_row(
+            "SELECT a.name, m.account IS NOT NULL, m.account IS NOT NULL AND d.account IS a.id
+            FROM sessions s JOIN accounts a ON a.id=s.account LEFT JOIN devices d ON d.id=?
+            LEFT JOIN members m ON m.org=d.org AND m.account=a.id
+            WHERE s.token=? AND s.expires>?",
+            params![device, session, now],
+            |r| {
+                Ok(Caller {
+                    name: r.get(0)?,
+                    member: r.get(1)?,
+                    own: r.get(2)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(caller)
+}
+
+/// What a caller sends first to a machine that does not know them.
+async fn secret(socket: &mut WebSocket) -> Option<String> {
+    timeout(SECRET_WAIT, async {
+        loop {
+            match decode_frame(socket.recv().await)? {
+                Some(SignalMessage::Unlock { secret }) => return Some(secret),
+                Some(_) => return None,
+                None => {}
+            }
+        }
+    })
+    .await
+    .ok()?
 }
 
 async fn control(
@@ -421,21 +565,38 @@ async fn control(
             return Err(bad_request("error.device.transport"));
         }
     };
-    let session = session(&headers)?;
-    let now = app.now();
-    let (name, own) = {
+    let (session, caller) = {
         let db = app.db.lock().map_err(|_| INTERNAL)?;
-        viewer(&db, device, session, now)?
+        let session = session(&headers).ok();
+        match caller(&db, device, session, app.now())? {
+            Some(caller) if session.is_some() => (session, caller),
+            _ => {
+                app.check_pass(&headers)?;
+                (None, caller(&db, device, None, 0)?.ok_or(AUTH)?)
+            }
+        }
     };
-    let tx = app.hosts.claim(device, RECONNECT_WAIT).await?;
-    Ok(upgrade(ws).on_upgrade(move |socket| async move {
-        let _ = tx.send(Call {
-            socket,
-            session,
-            name,
-            own,
-            transport,
-        });
+    let call = move |socket, caller, secret| Call {
+        socket,
+        session,
+        caller,
+        secret,
+        transport,
+    };
+    if caller.own {
+        let host = app.hosts.claim(device, &caller).await?;
+        return Ok(upgrade(ws).on_upgrade(async move |socket| {
+            let _ = host.send(call(socket, caller, None));
+        }));
+    }
+    app.hosts.reach(device, &caller, |_| Some(())).await?;
+    Ok(upgrade(ws).on_upgrade(async move |mut socket| {
+        // The machine is not kept waiting for callers who offer nothing.
+        if let Some(secret) = secret(&mut socket).await
+            && let Ok(host) = app.hosts.claim(device, &caller).await
+        {
+            let _ = host.send(call(socket, caller, Some(secret)));
+        }
     }))
 }
 
@@ -478,7 +639,7 @@ impl HostSession {
                     }
                 }
                 _ = ticks.tick() => {
-                    self.device_exists()?;
+                    self.device_name()?;
                     if last.elapsed() > HEARTBEAT_TIMEOUT {
                         return None;
                     }
@@ -488,23 +649,19 @@ impl HostSession {
         }
     }
 
-    fn device_exists(&self) -> Option<()> {
-        self.app
-            .db
-            .lock()
-            .ok()?
-            .query_row(
-                "SELECT 1 FROM devices WHERE id=?",
-                [self.device],
-                |_| Ok(()),
-            )
-            .ok()
+    fn device_name(&self) -> Option<String> {
+        let db = self.app.db.lock().ok()?;
+        db.query_row("SELECT name FROM devices WHERE id=?", [self.device], |r| {
+            r.get(0)
+        })
+        .ok()
     }
 
     fn allowed(&self, call: &Call) -> Option<()> {
         let now = self.app.now();
         let db = self.app.db.lock().ok()?;
-        viewer(&db, self.device, call.session, now).ok().map(|_| ())
+        let caller = caller(&db, self.device, call.session, now).ok()??;
+        (caller == call.caller).then_some(())
     }
 
     async fn connect(
@@ -518,11 +675,14 @@ impl HostSession {
         send_signal(
             host,
             &SignalMessage::Request {
-                user: call.name.clone(),
-                own: call.own,
+                user: call.caller.name.clone(),
+                own: call.caller.own,
             },
         )
         .await?;
+        if let Some(secret) = call.secret.take() {
+            send_signal(host, &SignalMessage::Unlock { secret }).await?;
+        }
         let mut ticks = interval(ACTIVE_CHECK_INTERVAL);
         let mut relay = SignalRelay::new(Instant::now(), call.transport);
         let mut _relay_guard: Option<relay::RelaySessionGuard> = None;
@@ -550,10 +710,17 @@ impl HostSession {
             let Some(signal) = decode_frame(msg)? else {
                 continue;
             };
+            if side == PeerSide::Viewer && matches!(signal, SignalMessage::Unlock { .. }) {
+                // The machine opened by itself, or judges the first secret.
+                continue;
+            }
             match relay.handle(side, signal)? {
                 RelayStep::Approved => {
                     self.allowed(call)?;
-                    let (host_start, viewer_start, guard) = self.open_transport(call.transport);
+                    self.app.hosts.mark_controlled(self.device);
+                    let name = self.device_name()?;
+                    let (host_start, viewer_start, guard) =
+                        self.open_transport(call.transport, name);
                     _relay_guard = guard;
                     send_signal(host, &host_start).await?;
                     send_signal(&mut call.socket, &viewer_start).await?;
@@ -571,6 +738,7 @@ impl HostSession {
     fn open_transport(
         &self,
         transport: TransportMode,
+        name: String,
     ) -> (
         SignalMessage,
         SignalMessage,
@@ -609,12 +777,14 @@ impl HostSession {
                     let relay_addr = Some(hub.public_addr());
                     (
                         SignalMessage::StartNative {
+                            name: String::new(),
                             session_id: session_id.clone(),
                             relay_addr: relay_addr.clone(),
                             relay_token: Some(URL_SAFE_NO_PAD.encode(ticket.host_token)),
                             relay: relay_only,
                         },
                         SignalMessage::StartNative {
+                            name,
                             session_id,
                             relay_addr,
                             relay_token: Some(URL_SAFE_NO_PAD.encode(ticket.viewer_token)),
@@ -626,6 +796,7 @@ impl HostSession {
                     let mut session_id = [0u8; 16];
                     OsRng.fill_bytes(&mut session_id);
                     let msg = SignalMessage::StartNative {
+                        name,
                         session_id: URL_SAFE_NO_PAD.encode(session_id),
                         relay_addr: None,
                         relay_token: None,
@@ -778,7 +949,7 @@ mod tests {
     #[tokio::test]
     async fn registry_eviction_does_not_clobber_a_subsequent_reregistration() {
         let registry = HostRegistry::default();
-        let mut first = registry.register(7).expect("initial registration");
+        let mut first = registry.register(7, true).expect("initial registration");
         assert_eq!(
             registry.snapshot([7, 9]).get(&7).copied(),
             Some(HostStatus {
@@ -791,7 +962,7 @@ mod tests {
         assert!(registry.snapshot([7]).is_empty());
 
         let _second = registry
-            .register(7)
+            .register(7, true)
             .expect("re-registration after eviction");
         drop(first);
         assert_eq!(
@@ -801,5 +972,34 @@ mod tests {
                 busy: false,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_machine_stays_online_while_it_returns_from_a_session() {
+        let online = |registry: &HostRegistry| {
+            registry
+                .snapshot([7])
+                .get(&7)
+                .is_some_and(|status| !status.busy)
+        };
+        let registry = HostRegistry::default();
+        drop(registry.register(7, true).unwrap());
+        assert!(!online(&registry), "nobody called it, so it left");
+
+        let host = registry.register(7, true).unwrap();
+        let owner = Caller {
+            name: "alice".into(),
+            member: true,
+            own: true,
+        };
+        assert!(registry.claim(7, &owner).await.is_ok());
+        registry.mark_controlled(7);
+        assert!(!online(&registry), "it is busy");
+        drop(host);
+        assert!(online(&registry));
+        for at in registry.inner.lock().unwrap().returning.values_mut() {
+            *at -= RECONNECT_WAIT;
+        }
+        assert!(!online(&registry), "it did not return");
     }
 }

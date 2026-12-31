@@ -51,11 +51,12 @@ fn management_payloads_match_camel_case_and_optional_field_wire_contracts() {
         name: "alice".into(),
         password: "test-passphrase-long".into(),
         server_key: None,
+        remember: false,
     };
     let login_json = serde_json::to_value(&login).unwrap();
     assert_eq!(
         login_json,
-        json!({"name": "alice", "password": "test-passphrase-long"})
+        json!({"name": "alice", "password": "test-passphrase-long", "remember": false})
     );
 
     let signup: Credentials = serde_json::from_value(
@@ -133,7 +134,14 @@ fn domain_validators_enforce_account_password_and_label_bounds() {
 #[test]
 fn signaling_messages_round_trip_wire_json_with_capabilities_and_candidates() {
     for (msg, expected) in [
-        (SignalMessage::Ready, json!({"type": "ready"})),
+        (
+            SignalMessage::Ready {
+                id: 123_456_789,
+                organization: "Lab".into(),
+                account: "alice".into(),
+            },
+            json!({"type": "ready", "id": 123_456_789, "organization": "Lab", "account": "alice"}),
+        ),
         (
             SignalMessage::Request {
                 user: "alice".into(),
@@ -276,6 +284,7 @@ fn native_signaling_messages_and_transport_mode_round_trip_wire_json() {
     );
 
     let start_native = SignalMessage::StartNative {
+        name: String::new(),
         session_id: "abc123session".into(),
         relay_addr: Some("203.0.113.5:3478".into()),
         relay_token: Some("secret-token".into()),
@@ -298,6 +307,7 @@ fn native_signaling_messages_and_transport_mode_round_trip_wire_json() {
     );
 
     let start_direct = SignalMessage::StartNative {
+        name: String::new(),
         session_id: "direct-only".into(),
         relay_addr: None,
         relay_token: None,

@@ -64,14 +64,23 @@ pub enum TransportMode {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SignalMessage {
-    Ready,
+    /// Tells a machine what the server knows it as. Older servers send no details.
+    Ready {
+        #[serde(default)]
+        id: i64,
+        #[serde(default)]
+        organization: String,
+        #[serde(default)]
+        account: String,
+    },
     Request {
+        /// Empty when the caller has no account.
         user: String,
         /// The caller's account enrolled this machine.
         #[serde(default)]
         own: bool,
     },
-    /// What a caller from another account offers before the machine accepts.
+    /// What a caller offers to a machine of someone else, before anything else.
     Unlock {
         secret: String,
     },
@@ -100,6 +109,9 @@ pub enum SignalMessage {
     StartNative {
         #[serde(rename = "sessionId")]
         session_id: String,
+        /// The name of the machine, for the caller.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         #[serde(rename = "relayAddr", default, skip_serializing_if = "Option::is_none")]
         relay_addr: Option<String>,
         #[serde(

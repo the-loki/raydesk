@@ -234,7 +234,7 @@ TARGET = re.compile(r"""sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(A
 SERVER = "192.0.2.10:443"
 OBSERVED = {"server": (None, False), "server-configured": (None, False), "host": (None, False), "host-configured": (SERVER, True),
             "desktop": (None, False), "desktop-configured": (SERVER, False)}
-STATE = re.compile(r"\./(\.cache/.*|\.config/raydesk/machine\.json|(\.config|unpaired)/raydesk/raydesk\.lock|(raydesk|configured)\.db(-shm|-wal)?|run/.*)")
+STATE = re.compile(r"\./(\.cache/.*|\.config/raydesk/machine\.json|(\.config|unpaired)/raydesk/(raydesk\.lock|settings\.json)|(raydesk|configured)\.db(-shm|-wal)?|run/.*)")
 
 
 def trace(log, server, required):

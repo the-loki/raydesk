@@ -1,8 +1,8 @@
-import {$, icon} from './dom.js'
+import {$, element, icon} from './dom.js'
 import {t} from './i18n.js'
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
 
-export function transfers(dc, on, notice, input, session, hooks = {}) {
+export function transfers(dc, on, notice, input, session, overlay) {
     const view = $('session')
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = CHUNK_BYTES
@@ -75,6 +75,14 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         setTimeout(() => URL.revokeObjectURL(link.href), 30000)
     }
 
+    // The text of a clipboard that the browser does not open is moved by hand.
+    function offerText(note, text) {
+        overlay.showClipboardText()
+        $('clip-note').textContent = note
+        $('clip-text').value = text
+        $('clip-text').select()
+    }
+
     const protocol = createTransferProtocol({
         channel: {
             isOpen: () => dc.readyState === 'open',
@@ -92,34 +100,25 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         onNotice: notice,
         onError: err => console.error(t('error.transfer.exchange'), err.message),
         onInbox(files) {
-            $('inbox-toggle-label').textContent = files.length
-                ? t('session.files_count', {count: files.length})
-                : t('session.files')
+            $('inbox-count').textContent = files.length || ''
             $('inbox').replaceChildren(
                 ...files.map(file => {
-                    const row = document.createElement('li')
-                    row.className = 'inbox-row'
-                    const name = document.createElement('span')
-                    name.className = 'inbox-file-name'
-                    name.textContent = file.name
-                    name.title = file.name
-                    const size = document.createElement('span')
-                    size.className = 'inbox-file-size mono'
-                    size.textContent = prettyBytes(file.size)
-
-                    const button = document.createElement('button')
-                    button.type = 'button'
-                    button.className = 'inbox-dl-btn'
-                    button.setAttribute('aria-label', t('session.download', {name: file.name}))
-                    button.title = t('session.download', {name: file.name})
-                    button.append(icon('download', 'icon-xs'))
-                    button.onclick = () => protocol.download(file)
-                    row.append(name, size, button)
-                    return row
+                    const row = element('button', '', 'menu-row')
+                    row.type = 'button'
+                    row.setAttribute('aria-label', t('session.download', {name: file.name}))
+                    row.append(
+                        element('span', file.name),
+                        element('small', prettyBytes(file.size)),
+                        icon('download')
+                    )
+                    row.onclick = () => protocol.download(file)
+                    const item = element('li')
+                    item.append(row)
+                    return item
                 })
             )
-            $('inbox-empty').hidden = Boolean(files.length)
-            hooks.relayout?.()
+            $('inbox-empty').hidden = files.length > 0
+            overlay.relayout()
         },
         async openWriter(file) {
             if (!window.showSaveFilePicker) {
@@ -130,8 +129,16 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
         },
         saveBlob,
         async readClipboard() {
-            if (!navigator.clipboard) throw new Error(t('error.clipboard.https_manual'))
-            const items = navigator.clipboard.read ? await navigator.clipboard.read() : []
+            let items, text
+            try {
+                items = navigator.clipboard.read ? await navigator.clipboard.read() : []
+                if (!items.length) text = await navigator.clipboard.readText()
+            } catch {
+                // Without HTTPS or the consent of the user, the clipboard stays closed.
+                session.throwIfAborted()
+                offerText(t('session.paste_text'), '')
+                return null
+            }
             for (const type of ['image/png', 'text/plain']) {
                 const item = items.find(value => value.types.includes(type))
                 if (item) {
@@ -141,7 +148,6 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
                     }
                 }
             }
-            const text = await navigator.clipboard.readText()
             if (!text) throw new Error(t('error.clipboard.paste_files'))
             return {blob: new Blob([text]), kind: 'text'}
         },
@@ -150,9 +156,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
             else await navigator.clipboard.write([new ClipboardItem({'image/png': blob})])
         },
         onClipboardFallback({text}) {
-            hooks.openClipboardFallback?.()
-            $('clip-text').value = text
-            $('clip-text').select()
+            offerText(t('transfer.copy_by_hand'), text)
         },
         sendInput: input,
         isPasteTargetFocused: () => document.activeElement === $('screen'),
@@ -174,7 +178,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
     dc.onmessage = ({data}) => protocol.handleMessage(data)
 
     function refresh() {
-        if (protocol.isBusy() || protocol.isListing()) return
+        if (dc.readyState !== 'open' || protocol.isBusy() || protocol.isListing()) return
         $('inbox-empty').hidden = true
         protocol.refreshInbox()
     }
@@ -183,7 +187,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
     on($('pull-clip'), 'click', () => protocol.pullClipboard())
     on($('send-text'), 'click', async () => {
         const ok = await protocol.sendText($('clip-text').value)
-        if (ok && !session.aborted) $('clip-text').value = ''
+        if (ok && !session.aborted) overlay.closeMenu()
     })
 
     const cancelPaste = () => protocol.cancelPaste()
@@ -203,9 +207,7 @@ export function transfers(dc, on, notice, input, session, hooks = {}) {
             const files = [...e.clipboardData.files]
             const text = e.clipboardData.getData('text/plain')
             e.preventDefault()
-            protocol.paste({files, text}).then(ok => {
-                if (ok && !session.aborted) hooks.pulsePaste?.()
-            })
+            protocol.paste({files, text})
         },
         {capture: true, signal: session}
     )

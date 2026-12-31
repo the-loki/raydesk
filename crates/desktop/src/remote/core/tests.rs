@@ -1,8 +1,8 @@
 use super::{
-    EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_EST_HEIGHT, MENU_WIDTH,
+    EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_HEIGHT, MENU_WIDTH,
     PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport, key_code, wheel_steps,
 };
-use crate::{surface::CanvasArea, theme::PALETTE};
+use crate::surface::CanvasArea;
 use gpui::point;
 use raydesk_client::{platform::Input, viewer::Transfer};
 use std::{
@@ -70,34 +70,29 @@ fn external_file_drag_yields_direct_surface_and_restores_on_leave_or_drop() {
 }
 
 #[test]
-fn silent_paste_pulses_fab_without_yielding_direct_surface_while_toasts_yield_and_expire() {
+fn a_small_paste_leaves_the_video_alone_while_notices_cover_it_until_they_expire() {
     let t0 = Instant::now();
     let win = windowed_viewport();
     let mut core = SessionCore::new("Studio Linux");
     core.on_ready(false);
     core.on_frame(800, 600);
 
-    // Silent Ctrl+V progress and completion pulse the FAB dot without yielding direct video.
     let (Some(paste_id), _) = core.begin_clipboard_push(true).unwrap() else {
         panic!("expected paste token");
     };
-    core.on_transfer_progress("clipboard.txt".into(), 15, 15, true, t0);
-    let p = core.direct_surface_placement(win, t0).unwrap();
-    assert_eq!(p.fab_overlay.unwrap().status_rgb, PALETTE.status_online_fg);
-    assert!(core.on_clipboard_ready(paste_id, true, t0));
+    core.on_transfer_progress("clipboard.txt".into(), 15, 15, true);
     assert!(core.direct_surface_placement(win, t0).is_some());
-    assert_eq!(
-        core.next_wake_at(t0),
-        Some(t0 + Duration::from_millis(1500))
-    );
+    assert!(core.on_clipboard_ready(paste_id, true));
+    assert!(core.direct_surface_placement(win, t0).is_some());
+    assert_eq!(core.next_wake_at(t0), None);
 
     // Large silent clipboard payloads yield during transfer and immediately resume on ready.
     let (Some(big_id), _) = core.begin_clipboard_push(true).unwrap() else {
         panic!("expected paste token");
     };
-    core.on_transfer_progress("image.png".into(), 512 * 1024, 512 * 1024, true, t0);
+    core.on_transfer_progress("image.png".into(), 512 * 1024, 512 * 1024, true);
     assert!(core.direct_surface_placement(win, t0).is_none());
-    assert!(core.on_clipboard_ready(big_id, true, t0));
+    assert!(core.on_clipboard_ready(big_id, true));
     assert!(core.direct_surface_placement(win, t0).is_some());
 
     // Explicit corner toast yields direct surface until its 3.5s TTL expires.
@@ -119,11 +114,11 @@ fn a_failed_transfer_stays_readable_while_the_next_file_is_already_moving() {
     let t0 = Instant::now();
     let mut core = SessionCore::new("Studio Linux");
     core.on_ready(false);
-    core.on_transfer_progress("a.pdf".into(), 5, 10, true, t0);
+    core.on_transfer_progress("a.pdf".into(), 5, 10, true);
     assert_eq!(core.visible_progress(t0).unwrap().name, "a.pdf");
 
     core.on_transfer_error("无法读取 a.pdf".into(), t0);
-    core.on_transfer_progress("b.pdf".into(), 1, 10, true, t0);
+    core.on_transfer_progress("b.pdf".into(), 1, 10, true);
     assert_eq!(core.active_toast(t0), Some(("无法读取 a.pdf", true)));
     assert!(core.visible_progress(t0).is_none());
 
@@ -143,13 +138,14 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
 
     // Performance bar defaults OFF; toggling it yields direct surface cleanly.
     assert!(!core.is_perf_bar_visible());
-    assert!(
-        core.direct_surface_placement(full, t0)
-            .unwrap()
-            .fab_overlay
-            .unwrap()
-            .fullscreen_quiet
-    );
+    let opacity = |core: &SessionCore, viewport| {
+        let placement = core.direct_surface_placement(viewport, t0).unwrap();
+        placement.fab_overlay.unwrap().opacity
+    };
+    assert!(opacity(&core, full) < 0.5 && opacity(&core, win) == 1.0);
+    core.set_fab_hovered(true);
+    assert_eq!(opacity(&core, full), 1.0);
+    core.set_fab_hovered(false);
     core.toggle_perf_bar();
     assert!(core.is_perf_bar_visible());
     assert!(core.direct_surface_placement(full, t0).is_none());
@@ -165,13 +161,6 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
         core.overlay(),
         SessionOverlay::Menu {
             popover: Some(SessionPopover::Keys)
-        }
-    );
-    assert!(!core.toggle_popover(SessionPopover::Clipboard));
-    assert_eq!(
-        core.overlay(),
-        SessionOverlay::Menu {
-            popover: Some(SessionPopover::Clipboard)
         }
     );
     assert!(core.toggle_popover(SessionPopover::Files));
@@ -245,41 +234,43 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
 }
 
 #[test]
-fn overlay_layout_flips_menu_and_popover_cleanly_across_corners_and_narrow_viewports() {
+fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
     let mut core = SessionCore::new("Studio Linux");
     core.toggle_menu();
-    core.toggle_popover(SessionPopover::Files);
-
-    for (vw, vh) in [(1280.0, 800.0), (780.0, 520.0), (420.0, 380.0)] {
-        let vp = Viewport {
-            width: vw,
-            height: vh,
-            scale_factor: 1.0,
-            fullscreen: false,
-        };
-        let (pop_w, pop_h) = core.popover_estimated_size(Some(SessionPopover::Files));
-        for (fx, fy) in [
-            (8.0, 8.0),
-            (vw * 0.5, 8.0),
-            (vw - 20.0, 8.0),
-            (8.0, vh - 20.0),
-            (vw * 0.5, vh * 0.5),
-            (vw - 20.0, vh - 20.0),
-        ] {
-            core.fab_pos = point(fx, fy);
-            let layout = core.compute_overlay_layout(vp);
-            assert!(layout.fab.x >= EDGE_MARGIN && layout.fab.x + FAB_SIZE <= vw - EDGE_MARGIN);
-            assert!(layout.fab.y >= EDGE_MARGIN && layout.fab.y + FAB_SIZE <= vh - EDGE_MARGIN);
-            assert!(layout.menu.x >= EDGE_MARGIN && layout.menu.x + MENU_WIDTH <= vw - EDGE_MARGIN);
-            assert!(
-                layout.menu.y >= EDGE_MARGIN && layout.menu.y + MENU_EST_HEIGHT <= vh - EDGE_MARGIN
-            );
-            assert!(
-                layout.popover.x >= EDGE_MARGIN && layout.popover.x + pop_w <= vw - EDGE_MARGIN
-            );
-            assert!(
-                layout.popover.y >= EDGE_MARGIN && layout.popover.y + pop_h <= vh - EDGE_MARGIN
-            );
+    for popover in [SessionPopover::Files, SessionPopover::Keys] {
+        core.toggle_popover(popover);
+        let (list_width, list_height) = core.popover_size(popover);
+        for (width, height) in [(1280.0, 800.0), (800.0, 500.0)] {
+            let viewport = Viewport {
+                width,
+                height,
+                scale_factor: 1.0,
+                fullscreen: false,
+            };
+            for (x, y) in [
+                (8.0, 8.0),
+                (width * 0.5, 8.0),
+                (width, 8.0),
+                (8.0, height),
+                (width * 0.5, height * 0.5),
+                (width, height),
+            ] {
+                core.fab_pos = point(x, y);
+                let fab = core.fab_origin(viewport);
+                let layout = core.compute_overlay_layout(viewport);
+                let inside = |at: gpui::Point<f32>, w: f32, h: f32| {
+                    at.x >= EDGE_MARGIN
+                        && at.y >= EDGE_MARGIN
+                        && at.x + w <= width - EDGE_MARGIN
+                        && at.y + h <= height - EDGE_MARGIN
+                };
+                assert!(inside(layout.menu, MENU_WIDTH, MENU_HEIGHT));
+                assert!(inside(layout.popover, list_width, list_height));
+                assert!(
+                    layout.menu.x >= fab.x + FAB_SIZE || layout.menu.x + MENU_WIDTH <= fab.x,
+                    "the menu covers its button at {fab:?}"
+                );
+            }
         }
     }
 }

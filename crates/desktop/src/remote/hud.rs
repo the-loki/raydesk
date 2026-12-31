@@ -1,3 +1,5 @@
+//! What floats over the remote picture: the button, the performance bar and notices.
+
 use super::{
     Remote,
     core::{FAB_RADIUS, FAB_SIZE, Viewport},
@@ -6,87 +8,47 @@ use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use std::{borrow::Cow, time::Instant};
 
+const PERF_BAR_HEIGHT: f32 = 24.;
+
 fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
 }
 
-fn decode_health_color(decode_ms: f32) -> u32 {
-    if decode_ms <= 8.0 {
-        PALETTE.status_online_fg
-    } else if decode_ms <= 16.0 {
-        PALETTE.status_warn_fg
+/// Short delays with a digit more, because there it counts.
+fn format_delay(ms: f32) -> Cow<'static, str> {
+    let count = if ms < 10. {
+        format!("{ms:.1}")
     } else {
-        PALETTE.danger_ghost_fg
-    }
-}
-
-fn rtt_health_color(rtt_ms: Option<f32>) -> u32 {
-    match rtt_ms {
-        None => PALETTE.text_muted,
-        Some(ms) if ms < 25.0 => PALETTE.status_online_fg,
-        Some(ms) if ms <= 60.0 => PALETTE.status_warn_fg,
-        Some(_) => PALETTE.danger_ghost_fg,
-    }
+        format!("{ms:.0}")
+    };
+    t!("session.milliseconds", count = count)
 }
 
 impl Remote {
-    pub(super) fn render_perf_bar(&self, pal: &Palette) -> Stateful<Div> {
-        let route_label = if self.core.is_relayed() {
-            t!("session.route_relay")
-        } else {
-            t!("session.route_direct")
-        };
-        let route_col = if self.core.is_relayed() {
-            pal.status_warn_fg
-        } else {
-            pal.status_online_fg
-        };
+    /// One translucent line at the top of the picture. Clicks go through it to the other side.
+    pub(super) fn render_perf_bar(&self, viewport: Viewport) -> Div {
+        let pal = palette();
         let stats = self.core.stats();
-        let codec_label = if stats.decoder.is_empty() {
-            "H.264".to_owned()
-        } else {
-            format!("H.264 · {}", stats.decoder)
-        };
-        let decode_text = format!("{:.1}ms", stats.decode_ms);
-        let decode_col = decode_health_color(stats.decode_ms);
-        let rtt_text = match stats.rtt_ms {
-            Some(ms) if ms >= 10.0 => format!("{:.0}ms", ms),
-            Some(ms) => format!("{:.1}ms", ms),
-            None => "—".into(),
-        };
-        let rtt_col = rtt_health_color(stats.rtt_ms);
-        let (w, h) = self.core.dimensions();
-        let res_text = if w > 0 && h > 0 {
-            format!("{w}×{h}")
-        } else {
-            "—".into()
-        };
-
-        let sep = || div().w(px(1.)).h(px(11.)).bg(rgba(0xffffff24));
-        let seg = |label: Cow<'static, str>, value: String, color: u32| {
-            row()
-                .gap(px(4.))
-                .when(!label.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .font_family(FONT_MONO)
-                            .text_size(px(11.))
-                            .text_color(rgb(pal.text_muted))
-                            .child(label),
-                    )
-                })
-                .child(
-                    div()
-                        .font_family(FONT_MONO)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(color))
-                        .child(value),
-                )
-        };
-
+        let (width, height) = self.core.dimensions();
+        let network = stats.rtt_ms.map_or_else(|| "—".into(), format_delay);
+        let decode = format!("{} {}", format_delay(stats.decode_ms), stats.decoder);
+        // The widths keep the bar still while the digits change.
+        let mut values: Vec<(Cow<str>, f32, Cow<str>)> = vec![
+            (t!("session.route"), 0., self.route_name()),
+            (t!("session.frame_rate"), 20., stats.fps.to_string().into()),
+            (t!("session.network"), 50., network),
+            (t!("session.decode"), 96., decode.into()),
+            (
+                t!("session.bitrate"),
+                59.,
+                format_mbps(stats.bitrate_kbps).into(),
+            ),
+            (t!("session.size"), 0., format!("{width}×{height}").into()),
+        ];
+        if viewport.width < 720. {
+            values.truncate(4);
+        }
         div()
-            .id("session-perf-wrap")
             .absolute()
             .top(px(10.))
             .left_0()
@@ -95,65 +57,30 @@ impl Remote {
             .justify_center()
             .child(
                 row()
-                    .id("session-perf-bar")
-                    .h(px(26.))
+                    .h(px(PERF_BAR_HEIGHT))
                     .px(px(12.))
-                    .gap(px(8.))
-                    .rounded_full()
-                    .bg(rgba(pal.bg_hud_glass))
-                    .border_1()
-                    .border_color(rgba(pal.border_strong))
-                    .shadow(hud_shadow())
-                    .child(
-                        row().gap(px(5.)).child(dot(5.5, route_col)).child(
-                            div()
-                                .font_family(FONT_MONO)
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(route_col))
-                                .child(route_label),
-                        ),
-                    )
-                    .child(sep())
-                    .child(seg("".into(), codec_label, pal.text_primary))
-                    .child(sep())
-                    .child(seg(t!("session.decode"), decode_text, decode_col))
-                    .child(sep())
-                    .child(seg(t!("session.network"), rtt_text, rtt_col))
-                    .child(sep())
-                    .child(seg("".into(), res_text, pal.text_primary))
-                    .child(sep())
-                    .child(seg(
-                        "".into(),
-                        format!("{} FPS", stats.fps),
-                        pal.text_primary,
-                    ))
-                    .child(sep())
-                    .child(seg(
-                        "".into(),
-                        format_mbps(stats.bitrate_kbps),
-                        pal.text_primary,
-                    )),
+                    .gap(px(16.))
+                    .rounded(px(6.))
+                    .bg(rgba(VEIL))
+                    .text_size(px(11.))
+                    .whitespace_nowrap()
+                    .children(values.into_iter().map(|(label, width, value)| {
+                        row()
+                            .gap(px(5.))
+                            .child(div().text_color(rgb(pal.ink_soft)).child(label))
+                            .child(div().min_w(px(width)).text_color(rgb(pal.ink)).child(value))
+                    })),
             )
     }
 
     pub(super) fn render_fab(
         &self,
         viewport: Viewport,
-        now: Instant,
         direct: bool,
-        pal: &Palette,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
         let fab = self.core.fab_origin(viewport);
-        let open = self.core.is_menu_open();
-        let hovered = self.core.is_fab_hovered();
-        let dragging = self.core.is_dragging_fab();
-        let quiet = viewport.fullscreen && !open && !hovered && !dragging;
-        let status_rgb = self.core.fab_status_rgb(now);
-        let active_ring = open || hovered || dragging;
-
-        let mut btn = div()
+        div()
             .id("session-fab")
             .role(Role::Button)
             .aria_label(t!("session.menu"))
@@ -163,220 +90,122 @@ impl Remote {
             .top(px(fab.y))
             .size(px(FAB_SIZE))
             .rounded(px(FAB_RADIUS))
-            .border_1()
-            .border_color(if active_ring {
-                rgb(pal.ring_focus)
-            } else {
-                rgba(0xffffff38)
+            .cursor_pointer()
+            .opacity(self.core.fab_opacity(viewport))
+            // The video lies over the window there, and the menu beside the button.
+            .when(!direct && !self.core.is_menu_open(), |el| {
+                el.shadow(floating_shadow())
             })
-            .when(quiet, |el| el.opacity(0.42))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer();
-
-        // When X11 direct surface punches a rounded cutout for the FAB, paint opaque
-        // Twilight Slate inside the hole so there is zero translucent border fringe.
-        btn = if direct {
-            btn.bg(rgb(pal.bg_hud_solid))
-        } else {
-            btn.bg(rgba(if active_ring {
-                pal.bg_hud_glass
-            } else {
-                pal.bg_fab_glass
-            }))
-            .shadow(fab_shadow())
-        };
-
-        btn.on_hover(cx.listener(|s, over: &bool, _, cx| {
-            if let Some(r) = &mut s.remote
-                && r.core.set_fab_hovered(*over)
-            {
-                cx.notify();
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|s, e: &MouseDownEvent, w, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.core.begin_fab_press(
-                        point(f32::from(e.position.x), f32::from(e.position.y)),
-                        Viewport::from_window(w),
-                    );
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|s, e: &MouseUpEvent, w, cx| {
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
                 if let Some(r) = &mut s.remote
-                    && r.core.end_fab_press(
-                        point(f32::from(e.position.x), f32::from(e.position.y)),
-                        Viewport::from_window(w),
-                    )
+                    && r.core.set_fab_hovered(*over)
                 {
-                    cx.stop_propagation();
                     cx.notify();
                 }
-            }),
-        )
-        .child(
-            img("logo.png")
-                .size(px(30.))
-                .rounded(px(7.))
-                .object_fit(ObjectFit::Contain),
-        )
-        .child(
-            div()
-                .absolute()
-                .right(px(3.))
-                .bottom(px(3.))
-                .size(px(6.5))
-                .rounded_full()
-                .bg(rgb(status_rgb))
-                .border_1()
-                .border_color(rgb(pal.bg_hud_solid)),
-        )
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.begin_fab_press(
+                            point(f32::from(e.position.x), f32::from(e.position.y)),
+                            Viewport::from_window(w),
+                        );
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseUpEvent, w, cx| {
+                    if let Some(r) = &mut s.remote
+                        && r.core.end_fab_press(
+                            point(f32::from(e.position.x), f32::from(e.position.y)),
+                            Viewport::from_window(w),
+                        )
+                    {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(logo(FAB_SIZE))
     }
 
-    pub(super) fn render_transfer_toast(
-        &self,
-        viewport: Viewport,
-        now: Instant,
-        pal: &Palette,
-    ) -> Option<Stateful<Div>> {
+    pub(super) fn render_notice(&self, viewport: Viewport, now: Instant) -> Option<Stateful<Div>> {
+        let pal = palette();
         let fab = self.core.fab_origin(viewport);
-        let anchor_left = fab.x > viewport.width - 280.0 && fab.y > viewport.height - 120.0;
-
-        if let Some(prog) = self.core.visible_progress(now) {
-            let ratio = (prog.transferred as f32 / prog.total.max(1) as f32).clamp(0.0, 1.0);
-            let pct = (ratio * 100.0).round() as u32;
-            let mut card = col()
-                .id("transfer-toast")
-                .occlude()
-                .absolute()
-                .bottom(px(14.))
-                .w(px(248.))
-                .p(px(10.))
-                .gap(px(6.))
-                .rounded(px(10.))
-                .bg(rgba(pal.bg_hud_glass))
-                .border_1()
-                .border_color(rgba(pal.border_strong))
-                .shadow(hud_shadow());
-            card = if anchor_left {
-                card.left(px(14.))
-            } else {
-                card.right(px(14.))
-            };
-            return Some(
-                card.child(
+        let in_the_way = fab.x > viewport.width - 300.0 && fab.y > viewport.height - 120.0;
+        let content = if let Some(progress) = self.core.visible_progress(now) {
+            let ratio = (progress.transferred as f32 / progress.total.max(1) as f32).clamp(0., 1.);
+            col()
+                .w(px(232.))
+                .gap(px(8.))
+                .child(
                     row()
-                        .justify_between()
-                        .gap(px(8.))
+                        .gap(px(10.))
+                        .child(icon(
+                            if progress.upload {
+                                "upload"
+                            } else {
+                                "download"
+                            },
+                            15.,
+                            pal.ink_soft,
+                        ))
                         .child(
-                            row()
-                                .min_w_0()
+                            text(12., pal.ink, progress.name.clone())
                                 .flex_1()
-                                .gap(px(5.))
-                                .child(icon(
-                                    if prog.upload {
-                                        "icon/upload.svg"
-                                    } else {
-                                        "icon/download.svg"
-                                    },
-                                    11.5,
-                                    pal.accent_text,
-                                ))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(pal.text_primary))
-                                        .truncate()
-                                        .child(prog.name.clone()),
-                                ),
+                                .min_w_0()
+                                .truncate(),
                         )
-                        .child(
-                            div()
-                                .font_family(FONT_MONO)
-                                .text_size(px(11.))
-                                .text_color(rgb(pal.text_secondary))
-                                .child(format!("{pct}%")),
-                        ),
+                        .child(text(11., pal.ink_soft, format!("{:.0}%", ratio * 100.))),
                 )
                 .child(
                     div()
                         .w_full()
-                        .h(px(3.))
+                        .h(px(2.))
                         .rounded_full()
-                        .bg(rgb(pal.bg_surface_2))
-                        .overflow_hidden()
-                        .child(div().w(relative(ratio)).h_full().bg(brand_gradient())),
-                ),
-            );
-        }
-        let (text, is_error) = self.core.active_toast(now)?;
-        let mut toast = row()
-            .id("transfer-toast")
-            .occlude()
-            .absolute()
-            .bottom(px(14.))
-            .max_w(px(264.))
-            .h(px(34.))
-            .px(px(12.))
-            .gap(px(7.))
-            .rounded(px(9.))
-            .bg(rgba(pal.bg_hud_glass))
-            .border_1()
-            .border_color(if is_error {
-                rgb(pal.danger_ghost_border)
-            } else {
-                rgba(pal.border_strong)
-            })
-            .shadow(hud_shadow())
-            .child(dot(
-                6.,
-                if is_error {
-                    pal.danger_solid
-                } else {
-                    pal.status_online_fg
-                },
-            ))
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(pal.text_primary))
-                    .truncate()
-                    .child(text.to_owned()),
-            );
-        toast = if anchor_left {
-            toast.left(px(14.))
+                        .bg(rgba(pal.fill_strong))
+                        .child(
+                            div()
+                                .w(relative(ratio))
+                                .h_full()
+                                .rounded_full()
+                                .bg(rgb(pal.action)),
+                        ),
+                )
         } else {
-            toast.right(px(14.))
+            let (message, is_error) = self.core.active_toast(now)?;
+            let color = if is_error { pal.danger_ink } else { pal.ink };
+            row()
+                .max_w(px(300.))
+                .child(text(12., color, message.to_owned()).min_w_0().truncate())
         };
-        Some(toast)
+        let notice = floating("transfer-notice")
+            .role(Role::Status)
+            .absolute()
+            .bottom(px(16.))
+            .px(px(12.))
+            .py(px(9.))
+            .child(content);
+        Some(if in_the_way {
+            notice.left(px(16.))
+        } else {
+            notice.right(px(16.))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_health_color, format_mbps, rtt_health_color};
-    use crate::theme::PALETTE;
+    use super::{format_delay, format_mbps};
 
     #[test]
-    fn telemetry_colors_follow_health_thresholds_and_bitrate_reads_in_megabits() {
+    fn measurements_read_in_the_units_people_know() {
         assert_eq!(format_mbps(14_800), "14.8 Mbps");
-        assert_eq!(decode_health_color(2.5), PALETTE.status_online_fg);
-        assert_eq!(decode_health_color(12.0), PALETTE.status_warn_fg);
-        assert_eq!(decode_health_color(22.0), PALETTE.danger_ghost_fg);
-        assert_eq!(rtt_health_color(None), PALETTE.text_muted);
-        assert_eq!(rtt_health_color(Some(8.0)), PALETTE.status_online_fg);
-        assert_eq!(rtt_health_color(Some(42.0)), PALETTE.status_warn_fg);
-        assert_eq!(rtt_health_color(Some(90.0)), PALETTE.danger_ghost_fg);
+        assert_eq!(format_delay(0.46), "0.5 ms");
+        assert_eq!(format_delay(12.4), "12 ms");
     }
 }
