@@ -44,8 +44,8 @@ pub(crate) struct Wire {
     copies: Option<watch::Receiver<()>>,
     /// Whether the host has something newer that is not here.
     is_behind: bool,
-    /// How many of the commands that still wait are older than the last news.
-    late: usize,
+    /// What came here from the host at last.
+    brought: Option<Mark>,
 }
 
 struct Receiver {
@@ -95,6 +95,11 @@ impl Receiver {
         let (contents, secret) = (Contents::Other, false);
         let unreadable = Some(Copied { contents, secret });
         self.clipboard.read().await.unwrap_or(unreadable)
+    }
+
+    /// Whether the same contents are a new copy, and not an echo of the last exchange.
+    fn is_settled(&self) -> bool {
+        self.exchanged.is_none_or(|at| at.elapsed() >= SETTLED)
     }
 
     async fn mark(&mut self) -> Option<Mark> {
@@ -155,7 +160,7 @@ impl Wire {
             here: None,
             copies: None,
             is_behind: false,
-            late: 0,
+            brought: None,
         }
     }
 
@@ -338,8 +343,7 @@ impl Wire {
     async fn announce(&mut self, receiver: &mut Receiver) -> Result<()> {
         let copied = receiver.look().await;
         let mark = copied.as_ref().map(|copied| copied.contents.mark());
-        let settled = receiver.exchanged.is_none_or(|at| at.elapsed() >= SETTLED);
-        if mark.is_some() && mark == receiver.seen && !settled {
+        if mark.is_some() && mark == receiver.seen && !receiver.is_settled() {
             return Ok(());
         }
         receiver.seen = mark;

@@ -52,8 +52,9 @@ impl Copied {
         let brought = |path: &PathBuf| {
             path.parent().is_some_and(|place| {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
-                let outside = place.parent().and_then(|dir| dir.canonicalize().ok());
-                name.starts_with(PLACE) && outside == std::env::temp_dir().canonicalize().ok()
+                let real = |dir: &Path| dir.canonicalize().ok();
+                name.starts_with(PLACE)
+                    && place.parent().and_then(real) == real(&std::env::temp_dir())
             })
         };
         !self.secret

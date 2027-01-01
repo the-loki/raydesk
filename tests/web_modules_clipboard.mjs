@@ -57,7 +57,7 @@ function connect({tells = true, mayRead = true, mayWrite = true} = {}) {
         schedule: clock.schedule,
         onProgress: text => page.shown.push(text),
         onNotice: text => page.shown.push(text),
-        onRemoteCopied: () => page.newer++,
+        onRemoteCopied: has => (page.newer = has ? page.newer + 1 : 0),
         async peekClipboard() {
             page.reads++
             return mayRead ? page.here : null
@@ -255,7 +255,20 @@ test('contents that gave way there or are gone are sent with the next paste', as
     await s.settle()
     await s.tp.paste({text: 'mine'})
     assert.equal(s.host.received.length, 3)
-    assert.equal(s.page.newer, 0)
+})
+
+test('what was cleared there only returns with a paste', async () => {
+    const s = connect()
+    await s.tp.watchClipboard()
+    s.copyThere('password')
+    await s.settle()
+    s.say({type: 'changed', empty: true})
+    await s.settle()
+    s.tp.sendNewClipboard()
+    await s.settle()
+    assert.deepEqual([s.host.received, s.page.newer], [[], 0])
+    await s.tp.paste({text: 'password'})
+    assert.deepEqual(s.host.received, [['text', 'password']])
 })
 
 test('an older host and a browser that keeps its clipboard closed change nothing', async () => {

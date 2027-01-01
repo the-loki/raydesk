@@ -174,10 +174,16 @@ pub(crate) async fn asked_to_stop() -> std::io::Result<()> {
     };
     #[cfg(not(unix))]
     let system = std::future::pending();
-    tokio::select! {
+    let asked = tokio::select! {
         result = tokio::signal::ctrl_c() => result,
         result = system => result,
-    }
+    };
+    std::thread::spawn(|| {
+        // Something that does not answer must not keep the program alive.
+        std::thread::sleep(Duration::from_secs(4));
+        std::process::exit(1);
+    });
+    asked
 }
 
 /// Keeps the random password for the next run, unless each is good for one caller only.

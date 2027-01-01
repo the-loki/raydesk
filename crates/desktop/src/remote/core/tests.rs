@@ -471,6 +471,9 @@ fn a_copy_by_mouse_there_is_pasted_there_until_the_focus_was_elsewhere() {
     core.on_remote_copied(true);
     assert_eq!(press(&mut core, "v", CTRL), "+ControlLeft +KeyV");
     core.reset_inputs();
+    // Nothing is left to paste there.
+    core.on_remote_copied(true);
+    core.on_remote_emptied();
     // Whoever is elsewhere may copy something there before coming back.
     core.on_remote_copied(false);
     start_paste(&mut core, now);

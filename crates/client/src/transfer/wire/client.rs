@@ -1,6 +1,7 @@
 use super::{Cancelled, PLACE, Receiver, Wire};
 use crate::transfer::*;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use tokio::sync::mpsc;
 
 struct Progress {
@@ -62,31 +63,70 @@ impl Wire {
         if self.watched {
             self.copies = receiver.clipboard.watch().ok();
         }
+        let mut waiting = VecDeque::new();
         loop {
             if let Some(news) = self.news.take() {
                 if news["empty"] == true {
                     receiver.seen = None;
-                    self.late = 0;
+                    if !on_event(TransferEvent::RemoteEmptied) {
+                        break;
+                    }
                     continue;
-                }
-                self.late = commands.len();
-                self.is_behind = true;
-                if let Some(copies) = &mut self.copies {
-                    copies.mark_unchanged();
                 }
                 if !on_event(TransferEvent::RemoteCopied) {
                     break;
                 }
+                // Whoever came back before the news is heard had the older copy.
+                let all = waiting
+                    .drain(..)
+                    .chain(std::iter::from_fn(|| commands.try_recv().ok()));
+                let (mut returns, others): (VecDeque<_>, _) =
+                    all.partition(|cmd: &Transfer| cmd.cause() == Some(Cause::Return));
+                waiting = others;
+                match returns.pop_back() {
+                    #[cfg(target_os = "linux")]
+                    Some(Transfer::Selection { kind, fd, .. }) => {
+                        let copied = Clipboard::receive(kind, fd).await;
+                        self.here = copied.ok().map(|contents| contents.mark());
+                    }
+                    Some(_) if receiver.clipboard.is_quiet() => self.here = receiver.mark().await,
+                    _ => {}
+                }
                 // Even if it stays there, it is newer than what was here at the last look.
                 receiver.seen = self.here;
+                self.is_behind = true;
+                if let Some(copies) = &mut self.copies {
+                    copies.mark_unchanged();
+                }
                 // Nobody asked for the contents, so nobody has to know if they do not arrive.
                 if let Err(err) = self.follow(&mut receiver, news).await {
                     self.give_up(&mut receiver, &err).await;
                 }
                 continue;
             }
+            let copied = async {
+                match &mut self.copies {
+                    Some(copies) => copies.changed().await.is_ok(),
+                    None => false,
+                }
+            };
+            let next = async {
+                match waiting.pop_front() {
+                    Some(cmd) => Some(cmd),
+                    None => commands.recv().await,
+                }
+            };
             let cmd = tokio::select! {
-                cmd = commands.recv() => cmd,
+                biased;
+                true = copied => {
+                    // What is here now is newer than what is there, even if it is the same again.
+                    if self.is_behind && receiver.is_settled() {
+                        receiver.seen = None;
+                        self.brought = None;
+                    }
+                    continue;
+                }
+                cmd = next => cmd,
                 packet = self.channel.recv(), if self.watched => {
                     match packet {
                         Some(packet) => _ = self.is_news(&packet),
@@ -97,12 +137,7 @@ impl Wire {
                 }
             };
             let Some(cmd) = cmd else { break };
-            let cause = match &cmd {
-                Transfer::Push(cause) => Some(*cause),
-                #[cfg(target_os = "linux")]
-                Transfer::Selection { cause, .. } => Some(*cause),
-                _ => None,
-            };
+            let cause = cmd.cause();
             let event = match self.run(&mut receiver, cmd, &mut on_event).await {
                 Ok(event) => event,
                 Err(err) => {
@@ -113,7 +148,6 @@ impl Wire {
                     (cause != Some(Cause::Return)).then(|| TransferEvent::Error(err.to_string()))
                 }
             };
-            self.late = self.late.saturating_sub(1);
             if let Some(event) = event
                 && !on_event(event)
             {
@@ -158,11 +192,17 @@ impl Wire {
         let inbox = std::mem::replace(&mut receiver.inbox, Inbox::new(place.path()));
         let fetched = self.pull(receiver, &mut |_| true, true).await;
         receiver.inbox = inbox;
-        fetched?;
-        self.here = receiver.seen;
-        self.is_behind = false;
-        receiver.copied = Some(place);
+        if fetched? {
+            self.arrived(receiver);
+            receiver.copied = Some(place);
+        }
         Ok(())
+    }
+
+    /// Both clipboards have the same now.
+    fn arrived(&mut self, receiver: &Receiver) {
+        (self.here, self.brought) = (receiver.seen, receiver.seen);
+        self.is_behind = false;
     }
 
     async fn run(
@@ -231,6 +271,7 @@ impl Wire {
             }
             Transfer::Pull => {
                 self.pull(receiver, on_event, false).await?;
+                self.arrived(receiver);
                 t!("transfer.copied_here")
             }
             Transfer::Push(cause) => {
@@ -253,12 +294,13 @@ impl Wire {
         Ok(Some(TransferEvent::Complete(result.into())))
     }
 
+    /// Returns whether the clipboard here has the contents now.
     async fn pull(
         &mut self,
         receiver: &mut Receiver,
         on_event: &mut impl FnMut(TransferEvent) -> bool,
         unasked: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut request = json!({"type":"pull"});
         // The host may send something else than it told, and even far more.
         let mut left = u64::MAX;
@@ -279,14 +321,15 @@ impl Wire {
                 .context(t!("error.transfer.too_large"))?;
             let more = offer.more;
             let mut progress = Progress::new(offer.name.clone(), false);
-            self.receive(receiver, offer, |received, total| {
-                if let Some(ev) = progress.step(received, total) {
-                    let _ = on_event(ev);
-                }
-            })
-            .await?;
+            let done = self
+                .receive(receiver, offer, |received, total| {
+                    if let Some(ev) = progress.step(received, total) {
+                        let _ = on_event(ev);
+                    }
+                })
+                .await?;
             if !more {
-                return Ok(());
+                return Ok(!done.kept);
             }
         }
     }
@@ -300,27 +343,17 @@ impl Wire {
     ) -> Result<Option<TransferEvent>> {
         let copied = copied.filter(|copied| !matches!(copied.contents, Contents::Other));
         let mark = copied.as_ref().map(|copied| copied.contents.mark());
-        // The same contents are newer than something else there when someone copies them again.
-        let again = self.is_behind
-            && self
-                .copies
-                .as_ref()
-                .is_some_and(|copies| copies.has_changed().unwrap_or(false));
-        let is_there = self.watched && (mark.is_none() || mark == receiver.seen && !again);
+        let is_there = self.watched && (mark.is_none() || mark == receiver.seen);
         self.here = mark;
         match cause {
             Cause::Paste(id) if is_there => return Ok(Some(TransferEvent::ClipboardReady(id))),
-            // Someone came back before the last news, so what was here then is the older copy.
-            Cause::Return if self.late > 0 => {
-                receiver.seen = mark;
-                return Ok(None);
-            }
             Cause::Return => {
                 // Files go with a paste only, because each time leaves a copy in the inbox there.
                 let goes = copied.as_ref().is_some_and(|copied| {
                     copied.spreads() && !matches!(copied.contents, Contents::Files(_))
                 });
-                if is_there || !self.watched || !goes {
+                // What came from there may have been cleared there on purpose.
+                if is_there || !self.watched || !goes || mark == self.brought {
                     return Ok(None);
                 }
             }

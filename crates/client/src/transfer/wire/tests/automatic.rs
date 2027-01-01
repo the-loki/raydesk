@@ -521,8 +521,99 @@ async fn an_emptied_clipboard_gets_the_contents_here_again() {
         pair.events().await;
         assert_eq!(read_text(pair.there.read().await.unwrap()), "mine");
         pair.there.empty();
-        assert_eq!(pair.events().await, []);
+        assert_eq!(pair.events().await, [TransferEvent::RemoteEmptied]);
         assert_eq!(read_text(pair.here.read().await.unwrap()), "mine");
+    }
+}
+
+#[tokio::test]
+async fn what_was_cleared_there_only_returns_with_a_paste() {
+    let mut pair = Pair::connect();
+    pair.events().await;
+    pair.there.set(text("password")).await.unwrap();
+    pair.events().await;
+    pair.there.empty();
+    pair.events().await;
+    pair.push(Cause::Return).await;
+    pair.events().await;
+    assert!(pair.there.read().await.unwrap().is_none());
+    pair.push(Cause::Paste(1)).await;
+    pair.events().await;
+    assert_eq!(read_text(pair.there.read().await.unwrap()), "password");
+}
+
+#[tokio::test]
+async fn what_is_copied_during_a_long_transfer_is_not_taken_for_an_older_copy() {
+    let mut viewer = Viewer::connect("watching").await;
+    viewer.here.set(text("before")).await.unwrap();
+    for name in ["one", "two"] {
+        let path = viewer.dir.path().join(name);
+        fs::write(&path, name).unwrap();
+        viewer.commands.send(Transfer::Upload(path)).await.unwrap();
+    }
+    viewer.push(Cause::Return).await;
+    assert_eq!(next(&mut viewer.peer).await["name"], "one");
+    say(
+        &mut viewer.peer,
+        json!({"type":"changed","kind":"text","size":5}),
+    )
+    .await;
+    viewer.take(json!({"type":"saved"})).await;
+    assert_eq!(next(&mut viewer.peer).await["type"], "pull");
+    say(
+        &mut viewer.peer,
+        json!({"type":"send","kind":"text","size":5}),
+    )
+    .await;
+    assert_eq!(next(&mut viewer.peer).await["type"], "ready");
+    let there = Bytes::from_static(b"there");
+    viewer.peer.send_binary(there).await.unwrap();
+    say(&mut viewer.peer, json!({"type":"end"})).await;
+    assert_eq!(next(&mut viewer.peer).await["type"], "saved");
+
+    assert_eq!(next(&mut viewer.peer).await["name"], "two");
+    assert_eq!(read_text(viewer.here.read().await.unwrap()), "there");
+    viewer.here.set(text("newest")).await.unwrap();
+    viewer.push(Cause::Return).await;
+    viewer.take(json!({"type":"saved"})).await;
+    let offer = next(&mut viewer.peer).await;
+    assert_eq!(
+        (&offer["kind"], &offer["size"]),
+        (&json!("text"), &json!(6))
+    );
+    assert_eq!(viewer.take(json!({"type":"saved"})).await, b"newest");
+}
+
+#[tokio::test]
+async fn files_fetched_in_the_menu_do_not_go_back() {
+    let mut pair = Pair::connect();
+    pair.events().await;
+    let large = pair.file("large.bin", PNG_MAX as usize + 1);
+    pair.there.set(large).await.unwrap();
+    pair.events().await;
+    pair.commands.send(Transfer::Pull).await.unwrap();
+    pair.events().await;
+    assert_eq!(read_files(pair.here.read().await.unwrap()).len(), 1);
+    pair.push(Cause::Paste(1)).await;
+    assert_eq!(pair.events().await, [TransferEvent::ClipboardReady(1)]);
+    assert!(!pair.dir.path().join("there").exists());
+}
+
+#[tokio::test]
+async fn a_clipboard_manager_that_takes_over_what_arrived_copies_nothing() {
+    let mut pair = Pair::connect();
+    pair.events().await;
+    pair.there.set(text("name")).await.unwrap();
+    pair.events().await;
+    pair.there.set_secret(text("password"));
+    pair.events().await;
+    for (pause, last) in [(Duration::ZERO, "password"), (SETTLED, "name")] {
+        tokio::time::sleep(pause).await;
+        pair.here.set(text("name")).await.unwrap();
+        tokio::time::sleep(QUIET).await;
+        pair.push(Cause::Paste(1)).await;
+        pair.events().await;
+        assert_eq!(read_text(pair.there.read().await.unwrap()), last);
     }
 }
 

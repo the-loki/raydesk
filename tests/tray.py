@@ -106,7 +106,7 @@ def check_stop(work, url):
     with process(BIN / "raydesk", "--tray", env=env) as app:
         time.sleep(1)
         app.terminate()
-        assert app.wait(4) == 0
+        assert app.wait(5) == 0
         print("The program ended in good order when the system asked it to.")
 
 

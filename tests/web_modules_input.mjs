@@ -105,6 +105,12 @@ test('input channel accumulates 3-mode wheel ticks and guards smart remote copy 
         channel.key('keydown', {code: 'KeyV', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, repeat: false}).handled,
         true
     )
+    // Unless nothing is left there.
+    channel.remoteCopied(false)
+    assert.equal(
+        channel.key('keydown', {code: 'KeyV', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, repeat: false}).handled,
+        false
+    )
     channel.close()
 })
 

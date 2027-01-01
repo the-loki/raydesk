@@ -99,9 +99,6 @@ fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         if command::asked_to_stop().await.is_ok() {
             let _ = quit.send(tray::Request::Quit);
-            // The windows may not answer any more.
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            std::process::exit(1);
         }
     });
     let platform = gpui_platform::current_platform(false);

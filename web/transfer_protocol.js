@@ -80,6 +80,8 @@ export function createTransferProtocol({
     // What the clipboard here had at the last look, and both clipboards after the last exchange.
     let here = null
     let seen = null
+    // What came here from there at last.
+    let brought = null
     // What the clipboard here had when contents set out that nobody asked for.
     let before = null
     const queue = []
@@ -219,7 +221,9 @@ export function createTransferProtocol({
                 } else {
                     returned = false
                     const content = await peekClipboard()
-                    if (content) await sendIfNew(content)
+                    // What came from there may have been cleared there on purpose.
+                    if (content && (await sameContent(content, brought))) here = content
+                    else if (content) await sendIfNew(content)
                 }
             }
         })
@@ -230,7 +234,7 @@ export function createTransferProtocol({
         const message = JSON.parse(data)
         if (message.type !== 'changed') return false
         news = message
-        if (!message.empty) onRemoteCopied()
+        onRemoteCopied(!message.empty)
         catchUp()
         return true
     }
@@ -421,7 +425,7 @@ export function createTransferProtocol({
                 if (now && !(await sameContent(now, before))) return
                 // What is here already may come in more formats than those that arrive.
                 if (now && (await sameContent(now, text === null ? {picture: data} : {text}))) {
-                    here = seen = now
+                    here = seen = brought = now
                     return
                 }
                 throwIfAborted()
@@ -429,7 +433,7 @@ export function createTransferProtocol({
                     if (!writeClipboard) throw new Error('clipboard unavailable')
                     await writeClipboard({kind: offer.kind, blob: data, text})
                     // The browser may write a picture in its own way.
-                    here = seen = text === null ? await peekClipboard() : {text}
+                    here = seen = brought = text === null ? await peekClipboard() : {text}
                     progress(t('transfer.copied_to_computer'))
                 } catch {
                     throwIfAborted()

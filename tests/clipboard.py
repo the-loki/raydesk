@@ -229,11 +229,12 @@ def passwords_stay_where_they_are(s):
 
 
 def an_emptied_clipboard_gets_the_contents_here(s):
+    s.start_over()
     on_both_sides(b"old")
     with application(s.work, THERE, {TEXT: b"its owner quits"}):
         wait_for(lambda: get(HERE, TEXT) == b"its owner quits", 3)
+    time.sleep(0.3)
     assert not get(THERE, TEXT)
-    s.start_over()
     s.paste()
     wait_for(lambda: s.text() == b"its owner quits", 3)
 

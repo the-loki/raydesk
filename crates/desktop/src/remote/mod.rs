@@ -138,6 +138,7 @@ impl Desk {
                             Event::RemoteCopied => {
                                 r.core.on_remote_copied(w.is_window_active());
                             }
+                            Event::RemoteEmptied => r.core.on_remote_emptied(),
                             Event::Progress {
                                 name,
                                 transferred,

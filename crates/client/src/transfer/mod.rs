@@ -55,6 +55,18 @@ pub enum Transfer {
     Pull,
 }
 
+impl Transfer {
+    /// Why it sends the clipboard, if it does.
+    fn cause(&self) -> Option<Cause> {
+        match self {
+            Self::Push(cause) => Some(*cause),
+            #[cfg(target_os = "linux")]
+            Self::Selection { cause, .. } => Some(*cause),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransferEvent {
     Progress {
@@ -67,6 +79,8 @@ pub enum TransferEvent {
     ClipboardReady(u64),
     /// The clipboard of the other computer is the newer one now.
     RemoteCopied,
+    /// It has nothing any more.
+    RemoteEmptied,
     Items(Vec<FileInfo>),
     Error(String),
 }

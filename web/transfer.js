@@ -172,8 +172,8 @@ export function transfers(dc, on, notice, inputChannel, session, overlay) {
         onClipboardFallback({text}) {
             offerText(t('transfer.copy_by_hand'), text)
         },
-        onRemoteCopied() {
-            if (hasFocus()) inputChannel.remoteCopied()
+        onRemoteCopied(has) {
+            if (hasFocus() || !has) inputChannel.remoteCopied(has)
         },
         startPaste: inputChannel.startPaste,
     })

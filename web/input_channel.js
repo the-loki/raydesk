@@ -346,8 +346,8 @@ export function createInputChannel({
         },
         startPaste,
         // What was copied there is newer than what is here, until the focus was elsewhere.
-        remoteCopied() {
-            remoteCopy = true
+        remoteCopied(has = true) {
+            remoteCopy = has
         },
         reset,
         close() {

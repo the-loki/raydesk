@@ -467,6 +467,10 @@ impl SessionCore {
         self.remote_copy |= window_active;
     }
 
+    pub(crate) fn on_remote_emptied(&mut self) {
+        self.remote_copy = false;
+    }
+
     pub(crate) fn on_transfer_complete(&mut self, msg: String, now: Instant) -> bool {
         self.silent_paste_pending = false;
         self.progress = None;

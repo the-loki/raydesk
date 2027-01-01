@@ -51,6 +51,7 @@ pub enum Event {
     Complete(String),
     ClipboardReady(u64),
     RemoteCopied,
+    RemoteEmptied,
     Items(Vec<FileInfo>),
     Error(String),
     Closed(String),
@@ -185,6 +186,7 @@ impl Session {
                     TransferEvent::Complete(msg) => Event::Complete(msg),
                     TransferEvent::ClipboardReady(id) => Event::ClipboardReady(id),
                     TransferEvent::RemoteCopied => Event::RemoteCopied,
+                    TransferEvent::RemoteEmptied => Event::RemoteEmptied,
                     TransferEvent::Items(items) => Event::Items(items),
                     TransferEvent::Error(err) => Event::Error(err),
                 };
