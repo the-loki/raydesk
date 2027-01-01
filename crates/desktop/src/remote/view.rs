@@ -20,6 +20,9 @@ impl Remote {
     ) -> Div {
         let now = Instant::now();
         let viewport = Viewport::from_window(w);
+        if !w.is_window_hovered() {
+            surface.hide_pointer(false);
+        }
         if self.core.is_drag_active() && !cx.has_active_drag() {
             self.core.on_file_drag_leave();
         }
@@ -145,8 +148,16 @@ impl Remote {
     }
 
     /// The remote picture and the mouse input it takes.
-    fn render_picture(&self, area: CanvasArea, cx: &Context<Desk>) -> Div {
+    fn render_picture(&self, area: CanvasArea, cx: &Context<Desk>) -> Stateful<Div> {
         div()
+            .id("remote-picture")
+            // It shows the remote pointer already.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|s, over: &bool, w, _| {
+                // The last known position stays inside after the pointer has left the window.
+                let hidden = *over && w.is_window_hovered() && s.remote.is_some();
+                s.surface.hide_pointer(hidden);
+            }))
             .w(px(area.width))
             .h(px(area.height))
             .when_some(self.image.clone(), |el, pic| {
@@ -197,6 +208,7 @@ impl Remote {
                     ) {
                         r.send(ev);
                     }
+                    s.surface.hide_pointer(true);
                 }
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {

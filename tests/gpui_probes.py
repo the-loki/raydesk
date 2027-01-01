@@ -1,4 +1,10 @@
-"""Recognizes Raydesk's own surfaces and test pictures by color."""
+"""Recognizes Raydesk's own surfaces and test pictures by color, and the pointer over them."""
+from pathlib import Path
+import os
+import struct
+import time
+
+from PIL import Image, ImageChops, ImageGrab
 
 PAGE = (27, 27, 30)
 FLOATING = (37, 37, 41)
@@ -39,3 +45,50 @@ def is_dominant_channel(rgb, index, high=150, low=115):
         and rgb[(index + 1) % 3] < low
         and rgb[(index + 2) % 3] < low
     )
+
+
+def framebuffer(directory):
+    """The whole screen of an Xvfb with -fbdir. Unlike a screenshot, it contains the pointer."""
+    raw = (Path(directory) / "Xvfb_screen0").read_bytes()
+    header = struct.unpack(">25I", raw[:100])
+    size, stride, start = header[4:6], header[12], header[0] + header[19] * 12
+    return Image.frombuffer("RGB", size, raw[start:], "raw", "BGRX", stride, 1)
+
+
+def check_pointer(drv, directory):
+    """The picture shows the remote pointer, so the local one hides there and only there."""
+
+    display = drv.display or os.environ["DISPLAY"]
+
+    def drawn():
+        where = drv.xdo("getmouselocation", "--shell").splitlines()
+        x, y = (int(line.split("=")[1]) for line in where[:2])
+        area = (max(x - 2, 0), max(y - 2, 0), x + 12, y + 16)
+        content = ImageGrab.grab(xdisplay=display).convert("RGB")
+        changed = ImageChops.difference(framebuffer(directory).crop(area), content.crop(area))
+        return changed.getbbox() is not None
+
+    middle = drv.canvas_point(0.3, 0.3)
+    for name, point, expected in (
+        ("picture", middle, False),
+        ("edge", (3, drv.size[1] // 2), True),
+        ("picture", middle, False),
+        ("logo", (32, 32), True),
+        ("picture", middle, False),
+    ):
+        drv.move_point(*point)
+        time.sleep(0.3)
+        assert drawn() == expected, f"Pointer on the {name}: expected drawn={expected}"
+    drv.xdo("key", "a")
+    time.sleep(0.3)
+    assert not drawn(), "Typing brought the pointer back"
+    # Straight from the picture to another window, without touching an edge of this one.
+    width, height = ImageGrab.grab(xdisplay=display).size
+    drv.xdo("mousemove", width - 20, height - 20)
+    for _ in range(4):
+        time.sleep(0.3)
+        assert drawn(), "The pointer stayed hidden outside the window"
+    drv.move_point(*middle)
+    time.sleep(0.3)
+    assert not drawn(), "The pointer did not hide again"
+    print("The local pointer hides over the picture only.")

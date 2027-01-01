@@ -1,6 +1,6 @@
 import {$} from './dom.js'
 import {t} from './i18n.js'
-import {createInputChannel} from './input_channel.js'
+import {createInputChannel, mapViewportPoint} from './input_channel.js'
 import {mountOverlay} from './session_controls.js'
 import {createPeer} from './session_peer.js'
 import {showTelemetry, summarizeTelemetry} from './session_telemetry.js'
@@ -8,6 +8,12 @@ import {transfers} from './transfer.js'
 
 function wireInput({video, on, overlay, inputChannel}) {
     on(video, 'contextmenu', e => e.preventDefault())
+    // The picture shows the remote pointer already, but not the edges beside it.
+    on(video, 'pointermove', e => {
+        const area = video.getBoundingClientRect()
+        const inside = mapViewportPoint(e, area, video.videoWidth, video.videoHeight) !== null
+        video.toggleAttribute('data-over-picture', inside)
+    })
     for (const name of ['pointerdown', 'pointermove', 'pointerup']) {
         on(video, name, e => {
             if (!e.isPrimary) return
@@ -148,6 +154,7 @@ export function connect(device, secret, notice, finish) {
         showTelemetry(summarizeTelemetry(null, null, 0, 0))
         view.dataset.toast = 'hidden'
         delete $('stage').dataset.drop
+        video.removeAttribute('data-over-picture')
         for (const id of ['device-title', 'file-status', 'transfer-meta', 'inbox-count']) {
             $(id).textContent = ''
         }

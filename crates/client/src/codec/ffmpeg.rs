@@ -1,6 +1,7 @@
 use super::*;
 use std::{
-    ffi::{CString, c_char, c_void},
+    ffi::{CString, c_char, c_int, c_void},
+    os::fd::AsRawFd,
     ptr,
 };
 
@@ -23,6 +24,12 @@ unsafe extern "C" {
         keyframe: i32,
         out: *mut *const u8,
     ) -> i32;
+    fn rd_encode_card(
+        c: *mut c_void,
+        picture: *const CardBuffers,
+        keyframe: i32,
+        out: *mut *const u8,
+    ) -> i32;
     fn rd_decoder() -> *mut c_void;
     fn rd_decode(
         c: *mut c_void,
@@ -33,6 +40,21 @@ unsafe extern "C" {
     ) -> i32;
     fn rd_pixels(c: *mut c_void, out: *mut u8, width: u32, height: u32) -> i32;
     fn rd_video_free(c: *mut c_void);
+}
+
+const PLANES: usize = 4;
+
+// The layout of `CardBuffers` in av.c.
+#[repr(C)]
+struct CardBuffers {
+    device: u64,
+    modifier: u64,
+    width: u32,
+    height: u32,
+    count: u32,
+    fds: [c_int; PLANES],
+    offsets: [u32; PLANES],
+    strides: [u32; PLANES],
 }
 
 // The borrowed owner is valid for the call. FFmpeg may keep the read-only
@@ -124,12 +146,38 @@ impl Codec {
                 &mut out,
             )
         };
-        ensure!(n > 0 && !out.is_null(), "video encoder returned {n}");
-        // The packet remains owned by the codec until its next call.
-        Ok(Bytes::copy_from_slice(unsafe {
-            std::slice::from_raw_parts(out, n as usize)
-        }))
+        packet(out, n)
     }
+
+    pub(super) fn encode_card(&mut self, card: &Card, keyframe: bool) -> Result<Bytes> {
+        ensure!(card.planes.len() <= PLANES, "unsupported picture layout");
+        let mut buffers = CardBuffers {
+            device: card.device,
+            modifier: card.modifier,
+            width: card.width,
+            height: card.height,
+            count: card.planes.len() as u32,
+            fds: [-1; PLANES],
+            offsets: [0; PLANES],
+            strides: [0; PLANES],
+        };
+        for (i, plane) in card.planes.iter().enumerate() {
+            buffers.fds[i] = plane.fd.as_raw_fd();
+            buffers.offsets[i] = plane.offset;
+            buffers.strides[i] = plane.stride;
+        }
+        let mut out = ptr::null();
+        let n = unsafe { rd_encode_card(self.0, &buffers, keyframe.into(), &mut out) };
+        packet(out, n)
+    }
+}
+
+fn packet(data: *const u8, len: i32) -> Result<Bytes> {
+    ensure!(len > 0 && !data.is_null(), "video encoder returned {len}");
+    // The packet remains owned by the codec until its next call.
+    Ok(Bytes::copy_from_slice(unsafe {
+        std::slice::from_raw_parts(data, len as usize)
+    }))
 }
 
 pub struct Decoder(Codec);

@@ -1,10 +1,26 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/opt.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_vaapi.h>
 #include <libswscale/swscale.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <va/va_drmcommon.h>
+#include <va/va_vpp.h>
+
+#define PLANES 4
+#define DRM_XRGB8888 0x34325258
+
+// A BGRX picture in the memory of the graphics card.
+typedef struct {
+    uint64_t device, modifier;
+    uint32_t width, height, count;
+    int fds[PLANES];
+    uint32_t offsets[PLANES], strides[PLANES];
+} CardBuffers;
 
 typedef struct {
     AVCodecContext *ctx;
@@ -13,10 +29,17 @@ typedef struct {
     AVPacket *packet;
     struct SwsContext *converter;
     int64_t pts;
+    // Converts pictures on the card that the encoder runs on.
+    VADisplay display;
+    VAConfigID config;
+    VAContextID drawing;
+    uint64_t device;
 } Video;
 
 void rd_video_free(Video *v) {
     if (!v) return;
+    if (v->drawing != VA_INVALID_ID) vaDestroyContext(v->display, v->drawing);
+    if (v->config != VA_INVALID_ID) vaDestroyConfig(v->display, v->config);
     sws_freeContext(v->converter);
     av_packet_free(&v->packet);
     av_frame_free(&v->hardware);
@@ -29,6 +52,7 @@ static Video *allocate(const AVCodec *codec) {
     if (!codec) return NULL;
     Video *v = calloc(1, sizeof(*v));
     if (!v) return NULL;
+    v->config = v->drawing = VA_INVALID_ID;
     v->ctx = avcodec_alloc_context3(codec);
     v->frame = av_frame_alloc();
     v->packet = av_packet_alloc();
@@ -42,7 +66,10 @@ static Video *allocate(const AVCodec *codec) {
 
 static int setup_vaapi(Video *v, const char *path) {
     AVBufferRef *device = NULL;
+    struct stat node;
     if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, path, NULL, 0) < 0) return -1;
+    v->display = ((AVVAAPIDeviceContext *)((AVHWDeviceContext *)device->data)->hwctx)->display;
+    if (!stat(path, &node)) v->device = node.st_rdev;
     AVCodecContext *c = v->ctx;
     c->hw_frames_ctx = av_hwframe_ctx_alloc(device);
     av_buffer_unref(&device);
@@ -56,6 +83,8 @@ static int setup_vaapi(Video *v, const char *path) {
     frames->initial_pool_size = 4;
     av_opt_set(c->priv_data, "async_depth", "1", 0);
     av_opt_set(c->priv_data, "idr_interval", "0", 0);
+    // A constant bitrate would fill up the pictures of a still screen.
+    av_opt_set(c->priv_data, "rc_mode", "VBR", 0);
     return av_hwframe_ctx_init(c->hw_frames_ctx);
 }
 
@@ -136,6 +165,90 @@ int rd_bitrate(Video *v, int bitrate) {
     return 1;
 }
 
+static int submit(Video *v, AVFrame *f, int keyframe, const uint8_t **out) {
+    f->pts = v->pts++;
+    f->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+    av_packet_unref(v->packet);
+    int ret = avcodec_send_frame(v->ctx, f);
+    if (ret < 0) return ret;
+    ret = avcodec_receive_packet(v->ctx, v->packet);
+    if (ret < 0) return ret;
+    *out = v->packet->data;
+    return v->packet->size;
+}
+
+// Scale a picture to the target and convert it to NV12, both on the card.
+static int draw(Video *v, const CardBuffers *picture, VASurfaceID target) {
+    VADisplay d = v->display;
+    if (v->drawing == VA_INVALID_ID) {
+        if (v->config == VA_INVALID_ID &&
+            vaCreateConfig(d, VAProfileNone, VAEntrypointVideoProc, NULL, 0, &v->config)) return -1;
+        if (vaCreateContext(d, v->config, v->ctx->width, v->ctx->height, VA_PROGRESSIVE,
+                            NULL, 0, &v->drawing)) return -1;
+    }
+    VADRMPRIMESurfaceDescriptor layout = {
+        .fourcc = VA_FOURCC_BGRX,
+        .width = picture->width,
+        .height = picture->height,
+        .num_objects = picture->count,
+        .num_layers = 1,
+        .layers[0] = {.drm_format = DRM_XRGB8888, .num_planes = picture->count},
+    };
+    for (uint32_t i = 0; i < picture->count; i++) {
+        off_t size = lseek(picture->fds[i], 0, SEEK_END);
+        if (size <= 0 || size > UINT32_MAX) return -1;
+        layout.objects[i].fd = picture->fds[i];
+        layout.objects[i].size = size;
+        layout.objects[i].drm_format_modifier = picture->modifier;
+        layout.layers[0].object_index[i] = i;
+        layout.layers[0].offset[i] = picture->offsets[i];
+        layout.layers[0].pitch[i] = picture->strides[i];
+    }
+    VASurfaceAttrib attributes[] = {
+        {VASurfaceAttribMemoryType, VA_SURFACE_ATTRIB_SETTABLE,
+         {VAGenericValueTypeInteger, {.i = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2}}},
+        {VASurfaceAttribExternalBufferDescriptor, VA_SURFACE_ATTRIB_SETTABLE,
+         {VAGenericValueTypePointer, {.p = &layout}}},
+    };
+    VASurfaceID source;
+    if (vaCreateSurfaces(d, VA_RT_FORMAT_RGB32, picture->width, picture->height,
+                         &source, 1, attributes, 2)) return -1;
+    VAProcPipelineParameterBuffer step = {
+        .surface = source,
+        // Equal standards keep the card from also converting gamma and primaries.
+        .surface_color_standard = VAProcColorStandardBT601,
+        .output_color_standard = VAProcColorStandardBT601,
+    };
+    VABufferID buffer;
+    int failed = vaCreateBuffer(d, v->drawing, VAProcPipelineParameterBufferType,
+                                sizeof(step), 1, &step, &buffer);
+    if (!failed) {
+        failed = vaBeginPicture(d, v->drawing, target);
+        if (!failed) {
+            failed = vaRenderPicture(d, v->drawing, &buffer, 1);
+            // Ends the picture in any case, the context is unusable otherwise.
+            failed |= vaEndPicture(d, v->drawing);
+        }
+        vaDestroyBuffer(d, buffer);
+    }
+    vaDestroySurfaces(d, &source, 1);
+    return failed ? -1 : 0;
+}
+
+int rd_encode_card(Video *v, const CardBuffers *picture, int keyframe, const uint8_t **out) {
+    if (!v->hardware || !v->device || v->device != picture->device) return -1;
+    AVFrame *next = av_frame_alloc();
+    if (!next || av_hwframe_get_buffer(v->ctx->hw_frames_ctx, next, 0) < 0 ||
+        draw(v, picture, (VASurfaceID)(uintptr_t)next->data[3]) < 0) {
+        av_frame_free(&next);
+        return -1;
+    }
+    av_frame_unref(v->hardware);
+    av_frame_move_ref(v->hardware, next);
+    av_frame_free(&next);
+    return submit(v, v->hardware, keyframe, out);
+}
+
 int rd_encode(Video *v, const uint8_t *pixels, const void *owner,
               void *(*retain)(const void *), void (*release)(void *, uint8_t *),
               int keyframe, const uint8_t **out) {
@@ -164,20 +277,14 @@ int rd_encode(Video *v, const uint8_t *pixels, const void *owner,
         f->linesize[0] = stride;
     }
     if (v->hardware) {
+        // An idle screen is still on the card.
+        if (!pixels) return submit(v, v->hardware, keyframe, out);
         av_frame_unref(v->hardware);
         if (av_hwframe_get_buffer(v->ctx->hw_frames_ctx, v->hardware, 0) < 0 ||
             av_hwframe_transfer_data(v->hardware, f, 0) < 0) return -1;
         f = v->hardware;
     }
-    f->pts = v->pts++;
-    f->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
-    av_packet_unref(v->packet);
-    int ret = avcodec_send_frame(v->ctx, f);
-    if (ret < 0) return ret;
-    ret = avcodec_receive_packet(v->ctx, v->packet);
-    if (ret < 0) return ret;
-    *out = v->packet->data;
-    return v->packet->size;
+    return submit(v, f, keyframe, out);
 }
 
 Video *rd_decoder(void) {

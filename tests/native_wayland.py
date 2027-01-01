@@ -11,6 +11,7 @@ import time
 
 from gpui_driver import GpuiDriver
 from gpui_geometry import LAUNCHER_SIZE
+from gpui_probes import check_pointer
 from harness import (
     ART,
     BIN,
@@ -166,6 +167,8 @@ def exercise(app, drv, work):
     drv.capture(ART / f"{prefix}-home.png")
     drv.connect_first()
     wait_for(lambda: drv.canvas_has_channel(2), 12)
+    if directory := os.getenv("FRAMEBUFFER"):
+        check_pointer(drv, directory)
     drv.click_canvas()
     wait_for(lambda: drv.canvas_has_channel(1), 5)
     drv.xdo("key", "x")

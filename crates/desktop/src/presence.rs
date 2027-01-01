@@ -99,10 +99,12 @@ impl Desk {
         (self.surface, self.clipboard) = surface::connect_platform(w, self.platform.clone());
         self.page_focus(cx).focus(w, cx);
         cx.observe_window_activation(w, |s, w, cx| {
-            if !w.is_window_active()
-                && let Some(remote) = &mut s.remote
-            {
-                remote.reset()
+            if !w.is_window_active() {
+                // Another program may hold the pointer without moving it out of this window.
+                s.surface.hide_pointer(false);
+                if let Some(remote) = &mut s.remote {
+                    remote.reset()
+                }
             }
             cx.notify()
         })
@@ -132,6 +134,7 @@ impl Desk {
         if let Some(mut remote) = self.remote.take() {
             remote.reset();
         }
+        self.surface.hide();
         self.surface = Default::default();
         self.clipboard = Default::default();
         self.close_overlay();

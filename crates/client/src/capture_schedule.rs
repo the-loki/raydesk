@@ -1,21 +1,27 @@
-use crate::codec::Captured;
+use crate::codec::Picture;
 use anyhow::{Result, ensure};
 use std::time::{Duration, Instant};
 
 // A sparse comparison decides whether to spend extra frames on fine detail.
-// Never suppress an update based on this estimate.
-fn large_change(frame: &Captured, previous: &Captured) -> bool {
+// Never suppress an update based on this estimate. Nothing is known about
+// pictures that stay on the graphics card.
+fn large_change(frame: &Picture, previous: &Picture) -> Option<bool> {
     const STEP: usize = 4 * 997;
-    let samples = frame.bgra.chunks(STEP).zip(previous.bgra.chunks(STEP));
-    let count = samples.len();
-    samples.filter(|(a, b)| a[..3] != b[..3]).count() * 64 > count
+    match (frame, previous) {
+        (Picture::Memory(frame), Picture::Memory(previous)) => {
+            let samples = frame.bgra.chunks(STEP).zip(previous.bgra.chunks(STEP));
+            let count = samples.len();
+            Some(samples.filter(|(a, b)| a[..3] != b[..3]).count() * 64 > count)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) struct FrameTicket {
     pub changed: bool,
-    repaint: bool,
+    repaint: Option<bool>,
     full_size: Option<(u32, u32)>,
-    pending_previous: Option<Captured>,
+    pending_previous: Option<Picture>,
 }
 
 pub(crate) enum CapturePlan {
@@ -26,7 +32,7 @@ pub(crate) enum CapturePlan {
         ticket: FrameTicket,
     },
     Encode {
-        picture: Captured,
+        picture: Picture,
         bitrate: u32,
         bitrate_changed: bool,
         keyframe: bool,
@@ -52,7 +58,7 @@ pub(crate) struct CaptureScheduler {
     initial_rate: u32,
     probe_until: Instant,
     last_change: Instant,
-    previous: Option<Captured>,
+    previous: Option<Picture>,
     refine: u32,
 }
 
@@ -112,18 +118,18 @@ impl CaptureScheduler {
     pub fn plan(
         &mut self,
         now: Instant,
-        captured: Option<Captured>,
+        captured: Option<Picture>,
         desired_bitrate: u32,
         forced_keyframe: bool,
     ) -> CapturePlan {
-        let frame = captured.filter(|f| Some(f) != self.previous.as_ref());
+        let frame = captured.filter(|f| !self.previous.as_ref().is_some_and(|p| f.same(p)));
         if frame.is_none() && self.previous.is_none() {
             return CapturePlan::WaitInitialPicture;
         }
         let repaint = frame
             .as_ref()
             .zip(self.previous.as_ref())
-            .is_some_and(|(new, old)| large_change(new, old));
+            .map_or(Some(false), |(new, old)| large_change(new, old));
         let idle = now.saturating_duration_since(self.last_change);
         let restore = self.scale.restore(idle, desired_bitrate);
         let moving = idle < (self.period * 2).max(Duration::from_millis(125));
@@ -145,20 +151,17 @@ impl CaptureScheduler {
             None
         });
         let picture = source.map(|src| {
-            if self.scale.reduced() && src.width.min(src.height) >= 540 {
-                Captured::half(src)
+            let (width, height) = src.size();
+            if self.scale.reduced() && width.min(height) >= 540 {
+                src.half()
             } else {
-                Captured {
-                    width: src.width,
-                    height: src.height,
-                    bgra: src.bgra.clone(),
-                }
+                src.full()
             }
         });
         let ticket = FrameTicket {
             changed: frame.is_some(),
             repaint,
-            full_size: frame.as_ref().map(|f| (f.width, f.height)),
+            full_size: frame.as_ref().map(Picture::size),
             pending_previous: frame,
         };
         if let Some(picture) = picture {
@@ -190,6 +193,9 @@ impl CaptureScheduler {
         keyframe: bool,
         encoded_bytes: usize,
     ) -> EncodeOutcome {
+        let budget = (self.bitrate / (8 * self.fps)) as usize;
+        // A picture that uses much of its share of the bitrate shows much that is new.
+        let repaint = ticket.repaint.unwrap_or(encoded_bytes > budget / 2);
         let probing = now < self.probe_until
             && self.bitrate == self.initial_rate
             && self.initial_rate < self.limit;
@@ -198,7 +204,7 @@ impl CaptureScheduler {
             && !probing
             && w.min(h) >= 540
         {
-            let pixels = if ticket.repaint { w * h } else { 0 };
+            let pixels = if repaint { w * h } else { 0 };
             self.scale
                 .observe(encoded_bytes, self.bitrate, self.fps, pixels);
         }
@@ -215,12 +221,11 @@ impl CaptureScheduler {
         }
         // A single low-delay keyframe cannot carry a full desktop of small text.
         // Reuse the last input briefly, then return to the one-second heartbeat.
-        let budget = (self.bitrate / (8 * self.fps)) as usize;
         self.refine = if keyframe && encoded_bytes < budget / 2 {
             1
-        } else if (keyframe || ticket.repaint) && self.bitrate < 2_000_000 {
+        } else if (keyframe || repaint) && self.bitrate < 2_000_000 {
             self.fps * 4
-        } else if keyframe || ticket.repaint {
+        } else if keyframe || repaint {
             self.fps * 3 / 2
         } else if ticket.changed {
             self.refine.saturating_sub(1).max(2)
@@ -309,6 +314,7 @@ impl PictureScale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::Captured;
 
     #[test]
     fn temporary_reduction_needs_repeated_pressure_and_restores_on_recovery() {
@@ -374,12 +380,12 @@ mod tests {
         assert!(budget.after_frame(now, 1 << 20, 500_000) <= now + Duration::from_millis(150));
     }
 
-    fn solid_frame(width: u32, height: u32, fill: u8) -> Captured {
-        Captured {
+    fn solid_frame(width: u32, height: u32, fill: u8) -> Picture {
+        Picture::Memory(Captured {
             width,
             height,
             bgra: vec![fill; width as usize * height as usize * 4].into(),
-        }
+        })
     }
 
     #[test]
@@ -401,7 +407,7 @@ mod tests {
             panic!("expected initial encode");
         };
         assert!(keyframe);
-        assert_eq!((picture.width, picture.height), (800, 600));
+        assert_eq!(picture.size(), (800, 600));
         assert_eq!(
             sched.complete_encode(at(0), ticket, true, 40_000),
             EncodeOutcome::Ready {
@@ -423,7 +429,7 @@ mod tests {
             else {
                 panic!("expected full-size frame during probe grace");
             };
-            assert_eq!((picture.width, picture.height), (800, 600));
+            assert_eq!(picture.size(), (800, 600));
             let _ = sched.complete_encode(now, ticket, false, 30_000);
         }
 
@@ -460,9 +466,9 @@ mod tests {
                 else {
                     panic!("expected half-resolution picture");
                 };
-                assert_eq!((halved.width, halved.height), (400, 300));
+                assert_eq!(halved.size(), (400, 300));
                 let _ = sched.complete_encode(next_now, ht, false, 4_000);
-                assert_eq!((picture.width, picture.height), (800, 600));
+                assert_eq!(picture.size(), (800, 600));
             }
         }
 
@@ -478,7 +484,7 @@ mod tests {
         else {
             panic!("expected full-resolution restore from cached frame");
         };
-        assert_eq!((restored.width, restored.height), (800, 600));
+        assert_eq!(restored.size(), (800, 600));
         let _ = sched.complete_encode(idle_at, rt, true, 25_000);
 
         // 2) Short edge < 540px (e.g. 800x480) never downscales even after probe grace expires.
@@ -500,7 +506,7 @@ mod tests {
             else {
                 panic!("expected encode for 800x480");
             };
-            assert_eq!((picture.width, picture.height), (800, 480));
+            assert_eq!(picture.size(), (800, 480));
             let _ = small.complete_encode(now, ticket, keyframe, 30_000);
         }
     }
@@ -596,5 +602,55 @@ mod tests {
         };
         assert!(!up_changed);
         let _ = sched.complete_encode(at(600), ut, false, 1_500);
+    }
+
+    #[cfg(ffmpeg)]
+    #[test]
+    fn pictures_on_the_card_are_always_sent_and_judged_by_their_encoded_size() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let card = std::sync::Arc::new(crate::codec::Card {
+            width: 800,
+            height: 600,
+            device: 0,
+            modifier: 0,
+            planes: vec![],
+        });
+        let screen = || {
+            Some(Picture::Card {
+                width: 800,
+                height: 600,
+                card: card.clone(),
+            })
+        };
+        let mut sched = CaptureScheduler::new(start, 50, 2, 2_000_000).unwrap();
+        let mut send = |ms, captured: Option<Picture>, bytes| {
+            let now = at(ms);
+            sched.begin_capture(now);
+            match sched.plan(now, captured, 2_000_000, false) {
+                CapturePlan::Encode {
+                    picture, ticket, ..
+                } => {
+                    sched.complete_encode(now, ticket, false, bytes);
+                    Some(picture.size())
+                }
+                CapturePlan::Refresh { ticket, .. } => {
+                    sched.complete_encode(now, ticket, false, 100);
+                    None
+                }
+                _ => None,
+            }
+        };
+        // The same buffer holds every picture, so it never counts as unchanged.
+        for n in 0..30 {
+            assert_eq!(send(n * 20, screen(), 300), Some((800, 600)));
+        }
+        // Each frame may take 5000 bytes. More than that again and again is motion.
+        for n in 30..35 {
+            assert_eq!(send(n * 20, screen(), 20_000), Some((800, 600)));
+        }
+        assert_eq!(send(700, screen(), 4_000), Some((400, 300)));
+        // The still screen gets its detail back without another capture.
+        assert_eq!(send(1100, None, 4_000), Some((800, 600)));
     }
 }

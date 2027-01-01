@@ -20,6 +20,11 @@ mod yuv;
 mod decoder;
 pub use decoder::Decoder;
 
+mod picture;
+#[cfg(ffmpeg)]
+pub use picture::Plane;
+pub use picture::{Card, Picture};
+
 #[cfg(all(test, any(ffmpeg, direct_nvenc)))]
 mod interop;
 
@@ -226,6 +231,24 @@ impl Encoder {
         let bytes = self.inner.encode(Some(&frame.bgra), keyframe)?;
         self.has_picture = true;
         Ok(bytes)
+    }
+
+    pub fn encode_picture(&mut self, picture: &Picture, keyframe: bool) -> Result<Bytes> {
+        match picture {
+            Picture::Memory(frame) => self.encode(frame, keyframe),
+            #[cfg(ffmpeg)]
+            Picture::Card { card, .. } => {
+                ensure!(
+                    picture.size() == self.size(),
+                    "picture does not match encoder"
+                );
+                let bytes = self.inner.encode_card(card, keyframe)?;
+                self.has_picture = true;
+                Ok(bytes)
+            }
+            #[cfg(not(ffmpeg))]
+            Picture::Card { card, .. } => match **card {},
+        }
     }
 
     pub fn refresh(&mut self, keyframe: bool) -> Result<Bytes> {

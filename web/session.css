@@ -21,6 +21,10 @@
   outline: none;
 }
 
+#screen[data-over-picture] {
+  cursor: none;
+}
+
 .connecting {
   position: absolute;
   inset: 0;

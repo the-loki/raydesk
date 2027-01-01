@@ -12,6 +12,7 @@ use x11rb::{
     protocol::{
         shape::{ConnectionExt as _, SK, SO},
         shm::ConnectionExt as _,
+        xfixes::ConnectionExt as _,
         xproto::{self, ConnectionExt as _, *},
     },
     rust_connection::RustConnection,
@@ -34,6 +35,7 @@ pub(crate) struct Output {
     window: xproto::Window,
     allow_shared: bool,
     surface: Option<ActivePresenter>,
+    pointer_hidden: bool,
 }
 
 fn fab_cutout_for(
@@ -66,7 +68,19 @@ impl Output {
             window: handle.window.get(),
             allow_shared: std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("0"),
             surface: None,
+            pointer_hidden: false,
         })
+    }
+
+    fn try_hide_pointer(&self, hidden: bool) -> Result<()> {
+        // The server expects to learn the version that a client uses first.
+        self.display.xfixes_query_version(4, 0)?.reply()?;
+        if hidden {
+            self.display.xfixes_hide_cursor(self.window)?.check()?;
+        } else {
+            self.display.xfixes_show_cursor(self.window)?.check()?;
+        }
+        Ok(())
     }
 
     fn active(&mut self, bounds: Option<SurfaceRect>) -> Option<&mut ActivePresenter> {
@@ -82,6 +96,15 @@ impl Output {
 }
 
 impl Presenter for Output {
+    fn hide_pointer(&mut self, hidden: bool) {
+        if self.pointer_hidden != hidden {
+            self.pointer_hidden = hidden;
+            if let Err(error) = self.try_hide_pointer(hidden) {
+                log::warn!("The pointer stays as it is: {error:#}");
+            }
+        }
+    }
+
     fn targets(&self) -> Option<[DisplayBuffer; 2]> {
         let surface = self.surface.as_ref()?;
         let targets = &surface.targets;

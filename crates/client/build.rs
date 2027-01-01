@@ -24,7 +24,7 @@ fn main() {
         cc::Build::new()
             .file("src/codec/av.c")
             .compile("raydesk_video");
-        for name in ["avcodec", "avutil", "swscale"] {
+        for name in ["avcodec", "avutil", "swscale", "va"] {
             println!("cargo:rustc-link-lib={name}");
         }
     }

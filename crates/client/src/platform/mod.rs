@@ -1,4 +1,4 @@
-use crate::codec::Captured;
+use crate::codec::{Captured, Picture};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -42,6 +42,14 @@ pub trait Capture: Send {
     fn frame_timeout(&mut self, _wait: std::time::Duration) -> Result<Option<Captured>> {
         self.frame()
     }
+
+    /// Like `frame_timeout`, but may leave the pixels on the graphics card.
+    fn picture(&mut self, wait: std::time::Duration) -> Result<Option<Picture>> {
+        Ok(self.frame_timeout(wait)?.map(Picture::Memory))
+    }
+
+    /// Whether `picture` should leave pixels on the card, if this desktop can do that.
+    fn keep_on_card(&mut self, _on: bool) {}
 
     // Frames replaced by a newer buffer before the capture worker read them.
     fn take_overwritten(&mut self) -> u32 {

@@ -160,8 +160,8 @@ xcb 1.7.1 build never compiled for the Linux or Windows targets
 yeslogic-fontconfig-sys 6.0.2 build links a system library through pkg-config
 yoke-derive 0.8.4 macro token transformation without file, network or process access
 zbus-lockstep-macros 0.5.2 macro token transformation, reads D-Bus XML inside the calling crate
-zbus_macros 5.19.2 macro token transformation without file, network or process access
-zbus_macros 6.10.0 macro token transformation without file, network or process access
+zbus_macros 5.19.3 macro token transformation without file, network or process access
+zbus_macros 6.12.0 macro token transformation without file, network or process access
 zed-font-kit 0.3.0 build sets cfg flags from cargo variables only
 zed-xim-parser 0.3.0 build build script does nothing without the unused bootstrap feature
 zerocopy 0.8.66 build compiler version probe, sets cfg flags
@@ -169,6 +169,6 @@ zerocopy-derive 0.8.66 macro token transformation without file, network or proce
 zerofrom-derive 0.1.8 macro token transformation without file, network or process access
 zeroize_derive 1.5.0 macro token transformation without file, network or process access
 zerovec-derive 0.11.7 macro token transformation without file, network or process access
-zgvariant_derive 2.0.0 macro token transformation without file, network or process access
+zgvariant_derive 2.1.0 macro token transformation without file, network or process access
 zmij 1.0.23 build compiler version probe, sets cfg flags
 zvariant_derive 5.15.1 macro token transformation without file, network or process access
