@@ -1,8 +1,8 @@
-export const FAB_SIZE = 36
+export const FAB_SIZE = 30
 export const EDGE_MARGIN = 8
 const MENU_GAP = 8
-const POPOVER_GAP = 6
-export const DEFAULT_FAB_POS = {x: 14, y: 14}
+const POPOVER_GAP = 8
+export const DEFAULT_FAB_POS = {x: 12, y: 12}
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), Math.max(low, high))
 
@@ -59,7 +59,7 @@ function ensureLayoutVars() {
     if (typeof CSSStyleSheet !== 'undefined' && 'adoptedStyleSheets' in document) {
         const sheet = new CSSStyleSheet()
         sheet.replaceSync(
-            ':root { --fab-x: 14px; --fab-y: 14px; --menu-x: 62px; --menu-y: 14px; --sub-x: 320px; --sub-y: 14px; }'
+            ':root { --fab-x: 12px; --fab-y: 12px; --menu-x: 50px; --menu-y: 12px; --sub-x: 270px; --sub-y: 12px; }'
         )
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
         layoutVars = sheet.cssRules[0].style

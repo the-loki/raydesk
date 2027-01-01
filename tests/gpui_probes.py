@@ -8,9 +8,11 @@ from PIL import Image, ImageChops, ImageGrab
 
 from harness import wait_for
 
-PAGE = (27, 27, 30)
-FLOATING = (37, 37, 41)
-CONTROLLED = (46, 35, 38)
+PAGE = (21, 21, 23)
+FLOATING = (33, 33, 37)
+CONTROLLED = (42, 28, 30)
+# The round button of the account, left of its letter. It darkens a little under the pointer.
+ACCOUNT = (56, 56, 61)
 
 
 def is_close(rgb, wanted, tolerance=3):
@@ -27,8 +29,13 @@ def is_floating_surface(rgb):
     return is_close(rgb, FLOATING, 1)
 
 
-def is_controlled_card(rgb):
+def is_controlled(rgb):
+    """The bar about this computer while someone controls it."""
     return is_close(rgb, CONTROLLED)
+
+
+def is_account(rgb):
+    return is_close(rgb, ACCOUNT, 7)
 
 
 def is_yellow(rgb):
@@ -75,7 +82,7 @@ def check_pointer(drv, directory):
         ("picture", middle, False),
         ("edge", (3, drv.size[1] // 2), True),
         ("picture", middle, False),
-        ("logo", (32, 32), True),
+        ("logo", (27, 27), True),
         ("picture", middle, False),
     ):
         drv.move_point(*point)

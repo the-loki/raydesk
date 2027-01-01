@@ -2,7 +2,7 @@ import {$, action, button} from './dom.js'
 import {onSubmit} from './forms.js'
 import {languages, locale, switchLanguage, t} from './i18n.js'
 
-/** The sign-in page and the settings. */
+/** Who is signed in, or the form to do that, and the language. */
 export function mountAccount({workbench, refresh, showView}) {
     let registration = false
 
@@ -37,17 +37,16 @@ export function mountAccount({workbench, refresh, showView}) {
                 name: $('username').value,
                 password: $('password').value,
                 serverKey,
+                remember: $('remember').checked,
             })
             keepKey()
             $('username').value = $('password').value = ''
             setMode(false)
             await refresh()
+            showView('computers')
         }
     )
 
-    for (const id of ['empty-sign-in', 'settings-sign-in']) {
-        $(id).onclick = () => showView('sign-in')
-    }
     action('logout', async () => {
         await workbench.logout()
         location.reload()
@@ -63,11 +62,12 @@ export function mountAccount({workbench, refresh, showView}) {
 
     return {
         render({account}) {
-            $('settings-account').textContent = account
-                ? t('account.signed_in', {name: account.name})
-                : t('account.signed_out')
-            $('signed-in-actions').hidden = !account
-            $('settings-sign-in').hidden = Boolean(account)
+            const name = account?.name || ''
+            $('account-name').textContent = name
+            $('account').textContent = [...name.toUpperCase()][0] || ''
+            $('account').setAttribute('aria-label', name)
+            $('account').hidden = $('signed-in').hidden = !account
+            $('open-sign-in').hidden = $('auth').hidden = Boolean(account)
         },
     }
 }

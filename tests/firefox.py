@@ -7,12 +7,12 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from browser_input import delayed_drag, delayed_wheel, letterbox
-from browser_page import enroll, exchange_files, open_session_menu, pixel
+from browser_page import enroll, exchange_files, open_session_menu, open_session_popover, pixel
 from harness import ART, host, network, process, server
 
 
 def control(page, work):
-    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").locator("button.tile-picture").first
     expect(connect).to_be_enabled(timeout=8000)
     connect.click()
     pixel(page, 2)
@@ -34,16 +34,16 @@ def control(page, work):
             navigator.clipboard[name] = () => Promise.reject(new DOMException('denied', 'NotAllowedError'))
         }
     }""")
-    open_session_menu(page)
-    page.get_by_role("button", name="发送剪贴板", exact=True).click()
+    open_session_popover(page, "clipboard")
+    page.get_by_role("button", name="发送到对方", exact=True).click()
     text = "火狐测试 • Firefox"
     page.locator("#clip-text").fill(text)
     page.locator("#send-text").click()
     expect(page.locator("#file-status")).to_have_text("已更新远端剪贴板")
     assert sp.check_output(["xclip","-selection","clipboard","-out","-t","UTF8_STRING"]).decode() == text
     open_session_menu(page)
-    page.get_by_role("button", name="断开", exact=True).click()
-    expect(page.get_by_role("heading",name="电脑",exact=True)).to_be_visible()
+    page.get_by_role("button", name="断开连接", exact=True).click()
+    expect(page.locator("#dial")).to_be_visible()
 
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:

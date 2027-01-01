@@ -1,11 +1,12 @@
-//! The first page: how others reach this computer, how to reach another one, and those known.
+//! The first page: an address bar for any computer, the pictures of those known, and the bar
+//! about this one.
 
 use crate::{
     computers::{State, is_named, name_part},
-    desk::{Desk, Page},
+    desk::Desk,
+    hub::Action,
     invitation::Invitation,
-    sharing::half,
-    theme::*,
+    presence::MainWindow,
     ui::*,
 };
 use gpui::{prelude::*, *};
@@ -13,50 +14,12 @@ use raydesk_client::{api::is_same_server, settings::Recent};
 use raydesk_shared::Device;
 
 impl Desk {
-    pub(crate) fn home(&self, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
-        let dialing = !self.dial.read(cx).value.trim().is_empty();
-        page(
-            "home",
-            page_title(t!("home.title")),
-            self.hub.status(),
-            col()
-                .child(
-                    panel()
-                        .flex_row()
-                        .child(self.sharing.half(!dialing, cx))
-                        .child(self.other_computer(dialing, cx)),
-                )
-                .child(self.computer_section(w, cx)),
-        )
-    }
-
-    fn other_computer(&self, dialing: bool, cx: &Context<Self>) -> Div {
-        let title = if self.refusal.is_empty() {
-            section_title(t!("home.other"))
-        } else {
-            div().child(
-                section_title(self.refusal.clone())
-                    .id("refusal")
-                    .role(Role::Alert),
-            )
-        };
-        let look = if dialing { Look::Next } else { Look::Plain };
-        half()
-            .border_l_1()
-            .border_color(rgba(palette().line))
-            .child(title)
-            .child(div().mt(px(16.)).child(self.dial.clone()))
-            .child(div().flex_1().min_h(px(8.)))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(self.secret.clone()))
-                    .child(
-                        button("dial", t!("devices.connect"), look, cx, Self::dial)
-                            .h(px(32.))
-                            .px(px(16.)),
-                    ),
-            )
+    pub(crate) fn home(&self, w: &Window, cx: &Context<Self>) -> Div {
+        col()
+            .size_full()
+            .child(self.address_bar(w, cx))
+            .child(self.wall(w, cx))
+            .child(self.sharing.dock(cx))
     }
 
     /// Follows what is typed or pasted where the number belongs.
@@ -66,25 +29,44 @@ impl Desk {
             return;
         }
         self.refusal.clear();
-        match Invitation::find(&typed) {
-            // The password in it is none of the business of this server.
-            Some((_, server))
-                if !server.is_empty() && !is_same_server(server, &self.settings.server) =>
-            {
-                self.refusal = t!("home.other_server", server = server).into();
-                self.dialed = typed;
-            }
-            Some((invitation, _)) => self.accept(invitation, cx),
-            None => self.dialed = typed,
-        }
+        self.dialed.clone_from(&typed);
         cx.notify();
+        let Some((invitation, server)) = Invitation::find(&typed) else {
+            return;
+        };
+        // The password in it is none of the business of another server.
+        if !server.is_empty() && !is_same_server(server, &self.settings.server) {
+            self.refusal = t!("home.other_server", server = server).into();
+            return;
+        }
+        let MainWindow::Open(window) = self.main_window else {
+            return;
+        };
+        let desk = cx.entity();
+        cx.defer(move |cx| {
+            let _ = cx.update_window(window, |_, w, cx| {
+                desk.update(cx, |s, cx| s.accept(invitation, w, cx));
+            });
+        });
     }
 
     /// Fills in what someone sent. Connecting stays the decision of whoever reads it.
-    pub(crate) fn accept(&mut self, invitation: Invitation, cx: &mut Context<Self>) {
+    pub(crate) fn accept(
+        &mut self,
+        invitation: Invitation,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.fill_dial(spaced_number(invitation.number), cx);
-        self.secret
-            .update(cx, |f, cx| f.set(invitation.password, cx));
+        if self.sharing.number() == Some(invitation.number) {
+            self.refusal = t!("home.dial_self").into();
+            return cx.notify();
+        }
+        self.edit(Action::Call(self.device(invitation.number)), w, cx);
+        if let Some(secret) = self.overlay_fields.first() {
+            secret.update(cx, |f, cx| f.set(invitation.password, cx));
+        }
+        cx.notify();
     }
 
     fn fill_dial(&mut self, number: String, cx: &mut Context<Self>) {
@@ -92,7 +74,7 @@ impl Desk {
         self.dial.update(cx, |f, cx| f.set(number, cx));
     }
 
-    /// Connects to whatever the two fields say.
+    /// Connects to whatever the address bar says.
     pub(crate) fn dial(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let typed = self.dial.read(cx).value.clone();
         if let Some(part) = name_part(&typed) {
@@ -103,16 +85,10 @@ impl Desk {
                 return self.call(computer.device.id, w, cx);
             }
         }
-        let Ok(number) = typed.replace([' ', '-'], "").parse::<i64>() else {
-            self.refusal = t!("home.dial_missing").into();
-            return self.dial.read(cx).focus_handle().focus(w, cx);
-        };
-        let secret = self.secret.read(cx).value.trim().to_owned();
-        if secret.is_empty() || self.sharing.number() == Some(number) {
-            return self.call(number, w, cx);
+        match typed.replace([' ', '-'], "").parse() {
+            Ok(number) => self.call(number, w, cx),
+            Err(_) => self.refusal = t!("home.dial_missing").into(),
         }
-        let device = self.device(number);
-        self.open_session(device, Some(secret), w, cx);
     }
 
     /// Connects to a computer by its number, and asks for its password when none is known.
@@ -136,17 +112,8 @@ impl Desk {
                 let password = known.password.clone();
                 self.open_session(device, Some(password), w, cx);
             }
-            None => {
-                self.refusal = t!("home.ask", name = device.name).into();
-                self.ask_secret(number, w, cx);
-            }
+            None => self.edit(Action::Call(device), w, cx),
         }
-    }
-
-    fn ask_secret(&mut self, number: i64, w: &mut Window, cx: &mut Context<Self>) {
-        self.fill_dial(spaced_number(number), cx);
-        self.secret.update(cx, |f, cx| f.clear(cx));
-        self.secret.read(cx).focus_handle().focus(w, cx);
     }
 
     fn device(&self, number: i64) -> Device {
@@ -169,10 +136,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.fill_dial(String::new(), cx);
-        self.secret.update(cx, |f, cx| f.clear(cx));
-        let mut orgs = self.hub.profile().into_iter().flat_map(|p| &p.orgs);
-        let listed = orgs.any(|org| org.devices.iter().any(|known| known.id == device.id));
-        let Some(password) = password.filter(|_| !listed) else {
+        let Some(password) = password else {
             return;
         };
         let name = if name.is_empty() {
@@ -180,10 +144,13 @@ impl Desk {
         } else {
             name
         };
+        let orgs = self.hub.profile().into_iter().flat_map(|p| &p.orgs);
+        let of_account = orgs.flat_map(|org| &org.devices).any(|d| d.id == device.id);
         self.settings.remember_recent(Recent {
             id: device.id,
             name,
             password: password.clone(),
+            of_account,
         });
         self.keep_settings();
     }
@@ -196,8 +163,7 @@ impl Desk {
             }
         }
         self.keep_settings();
-        self.page = Page::Home;
-        self.ask_secret(number, w, cx);
-        self.refusal = t!("error.access.refused").into();
+        self.edit(Action::Call(self.device(number)), w, cx);
+        self.hub.set_status(t!("error.access.refused"));
     }
 }

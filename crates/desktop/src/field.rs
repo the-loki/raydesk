@@ -1,4 +1,4 @@
-use crate::theme::{FONT_MONO, FONT_UI, palette};
+use crate::theme::{FONT_MONO, FONT_UI, palette, sunken};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -15,8 +15,9 @@ pub struct Field {
     label: &'static str,
     placeholder: &'static str,
     kind: Kind,
-    /// Whether the label stands above the box. Otherwise the placeholder has to say enough.
-    labeled: bool,
+    /// Whether it stands in a box of its own, below its label. Otherwise it is a part of something
+    /// that has one, and the placeholder has to say enough.
+    boxed: bool,
     pub value: String,
     anchor: usize,
     caret: usize,
@@ -49,7 +50,7 @@ impl Field {
         placeholder: &'static str,
         value: String,
         kind: Kind,
-        labeled: bool,
+        boxed: bool,
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| Self {
@@ -57,7 +58,7 @@ impl Field {
             label,
             placeholder,
             kind,
-            labeled,
+            boxed,
             anchor: value.len(),
             caret: value.len(),
             value,
@@ -330,9 +331,9 @@ impl Render for Field {
         };
         // The dots of a font are as wide as its characters, which is too much for a password.
         let text_size = if self.kind == Kind::Secret && !is_empty {
-            px(9.)
+            px(8.)
         } else {
-            px(13.)
+            px(12.)
         };
         let color = if is_empty { pal.ink_faint } else { pal.ink };
         let line_box = canvas(
@@ -392,15 +393,18 @@ impl Render for Field {
             .flex()
             .items_center()
             .w_full()
-            .px(px(10.))
             .pb(px(2.))
-            .h(px(32.))
-            .rounded(px(6.))
-            .bg(rgb(pal.well))
-            .border_1()
-            .border_color(rgba(if active { pal.line_focus } else { pal.line }))
-            .when(!active, |el| {
-                el.hover(|s| s.border_color(rgba(palette().line_strong)))
+            .h(px(30.))
+            .when(self.boxed, |el| {
+                el.px(px(10.))
+                    .rounded(px(6.))
+                    .bg(rgb(pal.well))
+                    .shadow(sunken())
+                    .border_1()
+                    .border_color(rgba(if active { pal.line_focus } else { pal.line }))
+                    .when(!active, |el| {
+                        el.hover(|s| s.border_color(rgba(palette().line_strong)))
+                    })
             })
             .cursor_text()
             .overflow_hidden()
@@ -431,11 +435,11 @@ impl Render for Field {
             .flex_col()
             .gap(px(5.))
             .w_full()
-            .when(self.labeled, |el| {
+            .when(self.boxed, |el| {
                 el.child(
                     div()
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .text_size(px(11.))
+                        .line_height(px(15.))
                         .text_color(rgb(pal.ink_soft))
                         .child(t!(self.label)),
                 )

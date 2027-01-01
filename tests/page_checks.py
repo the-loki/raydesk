@@ -1,7 +1,14 @@
 """Visual and layout assertions shared by the web interface tests."""
 from playwright.sync_api import expect
 
-PAGE_BG = "rgb(27, 27, 30)"
+from harness import ART
+
+PAGE_BG = "rgb(21, 21, 23)"
+
+
+def picture(page, name):
+    """Hiding the caret, as screenshots do otherwise, would leave inline styles in the page."""
+    page.screenshot(path=ART / f"{name}.png", caret="initial", animations="disabled")
 
 
 def check_no_inline_styles(page):
@@ -17,17 +24,20 @@ def check_no_horizontal_overflow(page, label):
 
 
 def check_look(page, label):
-    """The page is dark and flat, fits its window and shows its pictures."""
+    """The page is dark, fits its window and shows its pictures."""
     background = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
     assert background == PAGE_BG, f"Expected {PAGE_BG} on {label}, got {background}"
-    gradients = page.evaluate("""() => [...document.querySelectorAll('*')].filter(node => {
-        const style = getComputedStyle(node)
-        return style.backgroundImage.includes('gradient') || style.backdropFilter !== 'none'
-    }).length""")
-    assert gradients == 0, f"{gradients} elements with a gradient or blur on {label}"
     missing = page.evaluate("""() => [...document.images]
         .filter(image => image.checkVisibility() && !image.naturalWidth).map(image => image.src)""")
     assert not missing, f"Missing pictures on {label}: {missing}"
+    cropped = page.evaluate("""() => [...document.images].filter(image => {
+        if (!image.checkVisibility()) return false
+        const inner = image.getBoundingClientRect()
+        const outer = image.parentElement.getBoundingClientRect()
+        return inner.left < outer.left - 1 || inner.right > outer.right + 1 ||
+            inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1
+    }).map(image => image.src)""")
+    assert not cropped, f"Cropped pictures on {label}: {cropped}"
     check_no_inline_styles(page)
     check_no_horizontal_overflow(page, label)
 

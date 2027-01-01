@@ -24,11 +24,6 @@ pub(crate) fn text(size_px: f32, color: u32, content: impl Into<SharedString>) -
         .child(content.into())
 }
 
-/// Titles and names. Nothing is bolder than this.
-pub(crate) fn medium(size_px: f32, content: impl Into<SharedString>) -> Div {
-    text(size_px, palette().ink, content).font_weight(FontWeight::MEDIUM)
-}
-
 /// A small round status light.
 pub(crate) fn dot(size_px: f32, color: u32) -> Div {
     div()
@@ -54,57 +49,21 @@ pub(crate) fn appear<E: IntoElement + Styled + 'static>(
     element.with_animation(id, motion, |el, shown| el.opacity(shown))
 }
 
-pub(crate) fn page_title(title: impl Into<SharedString>) -> Div {
-    text(18., palette().ink, title)
-        .line_height(px(30.))
-        .min_w_0()
-        .truncate()
-}
-
-/// A page of the main window. `notice` says what went wrong, if anything did.
-pub(crate) fn page(
-    id: &'static str,
-    heading: impl IntoElement,
-    notice: &str,
-    content: impl IntoElement,
-) -> Stateful<Div> {
+/// What the window shows between its bars. It scrolls when there is too little room.
+pub(crate) fn page(id: &'static str, content: impl IntoElement) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
-        .min_w_0()
-        .h_full()
+        .min_h_0()
+        .w_full()
         .overflow_y_scroll()
-        .bg(rgb(palette().page))
-        .child(
-            col()
-                .w_full()
-                .max_w(px(PAGE_MAX_WIDTH + 2. * PAGE_MARGIN))
-                .mx_auto()
-                .px(px(PAGE_MARGIN))
-                .pt(px(14.))
-                .pb(px(20.))
-                .child(heading)
-                .when(!notice.is_empty(), |el| {
-                    el.child(alert("notice", notice.to_owned()).mt(px(4.)))
-                })
-                .child(div().h(px(8.)))
-                .child(content),
-        )
+        .child(div().w_full().px(px(PAGE_MARGIN)).child(content))
 }
 
-pub(crate) fn section_title(title: impl Into<SharedString>) -> Div {
-    medium(13., title).line_height(px(18.))
-}
-
-/// The surface of what belongs together on a page.
-pub(crate) fn panel() -> Div {
-    col().rounded(px(8.)).bg(rgb(palette().card))
-}
-
-/// Lines below each other in a panel, with a hairline between them.
+/// Lines below each other, with a hairline between them.
 pub(crate) fn rows(lines: impl IntoIterator<Item = Div>) -> Div {
     let line = rgba(palette().line);
-    panel().px(px(14.)).children(
+    col().children(
         lines
             .into_iter()
             .enumerate()
@@ -114,8 +73,8 @@ pub(crate) fn rows(lines: impl IntoIterator<Item = Div>) -> Div {
 
 /// Says why something could not go on.
 pub(crate) fn alert(id: &'static str, message: impl Into<SharedString>) -> Stateful<Div> {
-    text(13., palette().danger_ink, message)
-        .line_height(px(20.))
+    text(12., palette().danger_ink, message)
+        .line_height(px(17.))
         .id(id)
         .role(Role::Alert)
 }
@@ -174,45 +133,40 @@ pub(crate) fn button_face(
         .items_center()
         .justify_center()
         .gap(px(8.))
-        .h(px(28.))
+        .h(px(26.))
         .px(px(12.))
         .pb(px(LOW_GLYPHS))
         .rounded(px(6.))
-        .text_size(px(13.))
+        .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer();
-    let solid = |el: Stateful<Div>, ink, fill, hover, pressed| {
-        el.bg(rgb(fill))
+    let solid = |el: Stateful<Div>, ink, edge, [fill, hover, pressed]: [u32; 3]| {
+        el.bg(shaded(fill, 0.93))
+            .shadow(raised(edge))
             .text_color(rgb(ink))
-            .hover(move |s| s.bg(rgb(hover)))
+            .hover(move |s| s.bg(shaded(hover, 0.93)))
             .active(move |s| s.bg(rgb(pressed)))
     };
     match look {
         Look::Next => solid(
             base,
             pal.on_action,
-            pal.action,
-            pal.action_hover,
-            pal.action_pressed,
+            0xffffff66,
+            [pal.action, pal.action_hover, pal.action_pressed],
         ),
         Look::Danger => solid(
             base,
             pal.on_danger,
-            pal.danger,
-            pal.danger_hover,
-            pal.danger_pressed,
+            0xffffff2e,
+            [pal.danger, pal.danger_hover, pal.danger_pressed],
         ),
-        Look::Plain => base
-            .bg(rgba(pal.fill))
-            .text_color(rgb(pal.ink))
-            .hover(|s| s.bg(rgba(palette().fill_strong)))
-            .active(|s| s.bg(rgba(palette().fill_pressed))),
+        Look::Plain => solid(
+            base,
+            pal.ink,
+            0xffffff17,
+            [pal.button, pal.button_hover, pal.button_pressed],
+        ),
     }
-}
-
-/// A button at the end of a line of text.
-pub(crate) fn small(button: Stateful<Div>) -> Stateful<Div> {
-    button.h(px(26.)).px(px(10.)).text_size(px(12.))
 }
 
 struct Tip(SharedString);
@@ -224,16 +178,16 @@ impl Render for Tip {
         div().pt(px(6.)).child(
             div()
                 .px(px(8.))
-                .h(px(26.))
+                .h(px(24.))
                 .flex()
                 .items_center()
-                .rounded(px(4.))
+                .rounded(px(5.))
                 .bg(rgb(pal.floating))
                 .border_1()
                 .border_color(rgba(pal.line))
                 .shadow(floating_shadow())
                 .font_family(FONT_UI)
-                .text_size(px(12.))
+                .text_size(px(11.))
                 .text_color(rgb(pal.ink_soft))
                 .child(self.0.clone()),
         )
@@ -254,9 +208,9 @@ pub(crate) fn icon_button(
         .id(id)
         .role(Role::Button)
         .aria_label(label)
-        .size(px(22.))
+        .size(px(20.))
         .flex_none()
-        .rounded(px(4.))
+        .rounded(px(5.))
         .flex()
         .items_center()
         .justify_center()
@@ -265,7 +219,7 @@ pub(crate) fn icon_button(
         .active(|s| s.bg(rgba(palette().fill_pressed)))
         .tooltip_show_delay(TIP_DELAY)
         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
-        .child(icon(glyph, 13., pal.ink_faint))
+        .child(icon(glyph, 12., pal.ink_faint))
         .on_click(cx.listener(move |s, _, w, cx| {
             action(s, w, cx);
             cx.notify()
@@ -306,7 +260,7 @@ pub(crate) fn switch(
     cx: &Context<Desk>,
     toggle: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
 ) -> Stateful<Div> {
-    const TRAVEL: f32 = 12.;
+    const TRAVEL: f32 = 10.;
     let pal = palette();
     let glide = SpringAnimation::new(SpringConfig::new(900., 60., 1.));
     div()
@@ -314,11 +268,11 @@ pub(crate) fn switch(
         .role(Role::Switch)
         .aria_label(label)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .w(px(30.))
-        .h(px(18.))
+        .w(px(26.))
+        .h(px(16.))
         .flex_none()
         .rounded_full()
-        .p(px(3.))
+        .p(px(2.))
         .bg(if on {
             rgb(pal.online)
         } else {
@@ -338,6 +292,7 @@ pub(crate) fn switch(
                 .size(px(12.))
                 .rounded_full()
                 .bg(rgb(0xffffff))
+                .shadow(raised(0xffffff00))
                 .with_spring("knob", glide.to(if on { TRAVEL } else { 0. }), |el, at| {
                     el.ml(px(at))
                 }),
@@ -362,13 +317,15 @@ pub(crate) fn segments<T: Copy + PartialEq + 'static>(
             .role(Role::RadioButton)
             .aria_label(label.clone())
             .aria_selected(holds)
-            .h(px(22.))
-            .px(px(10.))
-            .pb(px(LOW_GLYPHS))
+            .h(px(20.))
+            .px(px(9.))
+            .pb(px(1.))
             .rounded(px(4.))
-            .text_size(px(12.))
+            .text_size(px(11.))
             .text_color(rgb(if holds { pal.ink } else { pal.ink_faint }))
-            .when(holds, |el| el.bg(rgba(pal.fill_strong)))
+            .when(holds, |el| {
+                el.bg(shaded(pal.button, 0.93)).shadow(raised(0xffffff17))
+            })
             .when(!holds && !locked, |el| {
                 el.cursor_pointer()
                     .hover(|s| s.text_color(rgb(palette().ink)))
@@ -381,10 +338,13 @@ pub(crate) fn segments<T: Copy + PartialEq + 'static>(
     });
     row()
         .flex_none()
-        .p(px(2.))
-        .gap(px(2.))
+        .p(px(1.))
+        .gap(px(1.))
         .rounded(px(6.))
+        .border_1()
+        .border_color(rgba(pal.line))
         .bg(rgb(pal.well))
+        .shadow(sunken())
         .when(locked, |el| el.opacity(0.5))
         .children(parts)
 }
@@ -395,7 +355,7 @@ pub(crate) fn floating(id: &'static str) -> Stateful<Div> {
     col()
         .id(id)
         .occlude()
-        .rounded(px(8.))
+        .rounded(px(9.))
         .bg(rgb(pal.floating))
         .border_1()
         .border_color(rgba(pal.line_strong))
@@ -403,9 +363,11 @@ pub(crate) fn floating(id: &'static str) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-pub(crate) const MENU_ROW: f32 = 28.;
+pub(crate) const MENU_ROW: f32 = 26.;
 /// Between the edge of a menu and its lines.
 pub(crate) const MENU_PADDING: f32 = 4.;
+/// A hairline between two groups, with the room around it.
+pub(crate) const MENU_LINE: f32 = 9.;
 
 /// One line of a menu. The caller adds what belongs at its end and its action.
 pub(crate) fn menu_row(
@@ -424,7 +386,7 @@ pub(crate) fn menu_row(
         .h(px(MENU_ROW))
         .flex_none()
         .px(px(8.))
-        .gap(px(10.))
+        .gap(px(9.))
         .rounded(px(5.))
         .cursor_pointer()
         .hover(|s| s.bg(rgba(palette().fill)))
@@ -436,11 +398,11 @@ pub(crate) fn menu_row(
             } else {
                 color
             };
-            icon(glyph, 15., color)
+            icon(glyph, 14., color)
         }))
         .child(
-            text(13., color, label)
-                .pb(px(LOW_GLYPHS))
+            text(12., color, label)
+                .pb(px(1.))
                 .flex_1()
                 .min_w_0()
                 .truncate(),
@@ -450,7 +412,7 @@ pub(crate) fn menu_row(
 pub(crate) fn menu_line() -> Div {
     div()
         .mx(px(8.))
-        .my(px(4.))
+        .my(px((MENU_LINE - 1.) / 2.))
         .h(px(1.))
         .flex_none()
         .bg(rgba(palette().line))

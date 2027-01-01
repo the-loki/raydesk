@@ -24,6 +24,13 @@ impl Desk {
         self.hub.open_dialog(action.clone());
         let empty = String::new;
         let fields = match &action {
+            Action::Call(_) => vec![Field::new(
+                "access.secret",
+                "access.secret_hint",
+                empty(),
+                Kind::Secret,
+                cx,
+            )],
             Action::Password => [
                 ("account.current_password", "account.current_password_hint"),
                 ("account.new_password", "account.new_password_hint"),
@@ -128,8 +135,18 @@ impl Desk {
             .map(|f| f.read(cx).value.clone())
             .collect();
         self.code_copied = false;
+        let mut forgotten = None;
         if let Overlay::Dialog(dialog) = self.hub.overlay() {
-            match dialog.action {
+            match &dialog.action {
+                Action::Forget(device) => forgotten = Some(device.id),
+                Action::Call(device) => {
+                    let (device, secret) = (device.clone(), inputs[0].trim().to_owned());
+                    if secret.is_empty() {
+                        return self.hub.set_status(t!("access.missing"));
+                    }
+                    self.close_overlay();
+                    return self.open_session(device, Some(secret), w, cx);
+                }
                 Action::AccessPassword => return self.choose_access_password(&inputs[0], w, cx),
                 Action::Adopt => {
                     return self.pair(&inputs[0], inputs.get(1).map(String::as_str), w, cx);
@@ -141,15 +158,22 @@ impl Desk {
         let Some(mutation) = self.hub.prepare_submit(&inputs) else {
             return;
         };
+        let new_password = inputs.get(1).cloned().unwrap_or_default();
         self.focus.focus(w, cx);
         let task = tokio::spawn(async move { mutation.run().await });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
             let _ = this.update_in(cx, |s, w, cx| {
                 match s.hub.finish_submit(result) {
-                    SubmitEffect::SignedOut => s.ask_to_sign_in(w, cx),
+                    SubmitEffect::SignedOut => {
+                        s.password_changed(&new_password, cx);
+                        s.sign_in_again(w, cx);
+                    }
                     SubmitEffect::CodeIssued => {}
                     SubmitEffect::Completed => {
+                        if let Some(id) = forgotten {
+                            s.forget_computer(id, cx);
+                        }
                         s.close_overlay();
                         s.page_focus(cx).focus(w, cx);
                     }
@@ -179,6 +203,11 @@ impl Desk {
             look: Look::Danger,
         };
         match action {
+            Action::Call(device) => plain(
+                t!("devices.connect_named", name = device.name),
+                Some(t!("access.enter")),
+                t!("devices.connect"),
+            ),
             Action::Password => plain(
                 t!("account.change_password"),
                 Some(t!("account.change_note")),
@@ -236,23 +265,28 @@ impl Desk {
         } = self.words(&dialog.action);
         let passes_code = matches!(dialog.action, Action::Pair(_) | Action::Invite(_));
         let sheet = floating("modal-card")
-            .w(px(360.))
-            .p(px(20.))
+            .w(px(300.))
+            .p(px(18.))
             .role(Role::Dialog)
             .aria_label(title.clone())
             .child(
                 row()
                     .justify_between()
-                    .child(medium(14., title).line_height(px(20.)).min_w_0().truncate())
+                    .child(
+                        text(13., pal.ink, title)
+                            .line_height(px(20.))
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .child(
                         icon_button("dismiss-x", t!("dialog.close"), "close", cx, Self::dismiss)
                             .mr(px(-4.)),
                     ),
             )
             .children(note.map(|note| {
-                text(12., pal.ink_soft, note)
-                    .line_height(px(18.))
-                    .mt(px(4.))
+                text(11., pal.ink_faint, note)
+                    .line_height(px(16.))
+                    .mt(px(2.))
             }))
             .children(
                 self.overlay_fields
@@ -295,7 +329,7 @@ impl Desk {
             .filter(|_| dialog.action == Action::Adopt)
             .map(|org| Action::Pair(org.id));
         let footer = row()
-            .mt(px(18.))
+            .mt(px(16.))
             .gap(px(8.))
             .children(elsewhere.map(|pair| {
                 text_link("elsewhere", t!("code.elsewhere"), cx, move |s, w, cx| {
@@ -312,7 +346,7 @@ impl Desk {
                     Self::dismiss,
                 ))
             })
-            .child(button("submit", confirm, look, cx, act).min_w(px(72.)));
+            .child(button("submit", confirm, look, cx, act).min_w(px(64.)));
         div()
             .id("modal-scrim")
             .occlude()

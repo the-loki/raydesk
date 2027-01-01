@@ -1,9 +1,9 @@
 //! The state of one control session: input rules, overlay geometry, transfers and notices.
 
-use super::picture::Picture;
+use super::picture::{Picture, Setting};
 use crate::{
     surface::{CanvasArea, FabOverlay, SurfacePlacement},
-    ui::{MENU_PADDING, MENU_ROW},
+    ui::{MENU_LINE, MENU_PADDING, MENU_ROW},
 };
 use gpui::{Modifiers, MouseButton, Point, Window, point};
 use raydesk_client::{
@@ -17,48 +17,40 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const FAB_SIZE: f32 = 36.0;
+pub(crate) const FAB_SIZE: f32 = 30.0;
 /// Follows the corners of the logo.
 pub(crate) const FAB_RADIUS: f32 = FAB_SIZE * 9.0 / 64.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
 pub(crate) const PERF_BAR_TOP: f32 = 10.0;
-pub(crate) const PERF_BAR_HEIGHT: f32 = 24.0;
+pub(crate) const PERF_BAR_HEIGHT: f32 = 22.0;
 pub(crate) const OVERLAY_GAP: f32 = 8.0;
-pub(crate) const MENU_WIDTH: f32 = 220.0;
+pub(crate) const MENU_WIDTH: f32 = 212.0;
 /// The border and the padding of a menu, above and below its lines.
 const MENU_FRAME: f32 = 2.0 * (1.0 + MENU_PADDING);
-const MENU_LINE: f32 = 9.0;
-pub(crate) const MENU_FOOT: f32 = 40.0;
-pub(crate) const MENU_HEIGHT: f32 = MENU_FRAME + 10.0 * MENU_ROW + 4.0 * MENU_LINE + MENU_FOOT;
-pub(crate) const KEYS_WIDTH: f32 = 176.0;
-pub(crate) const SETTINGS_WIDTH: f32 = 304.0;
-pub(crate) const SETTINGS_LINE: f32 = 34.0;
-pub(crate) const SETTINGS_NOTE: f32 = 40.0;
-/// How many resolutions of the other screen are in sight before they scroll.
-pub(crate) const SCREEN_ROWS: usize = 5;
-pub(crate) const INBOX_WIDTH: f32 = 264.0;
-/// How many files of the inbox are in sight before it scrolls.
-pub(crate) const INBOX_ROWS: usize = 5;
+pub(crate) const MENU_FOOT: f32 = 36.0;
+/// How many lines of a list are in sight before it scrolls.
+pub(crate) const LIST_ROWS: usize = 7;
 const TOAST_TTL: Duration = Duration::from_millis(3500);
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 
+/// A list that opens beside its line of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionPopover {
-    Picture,
+    Picture(Setting),
     Files,
+    Clipboard,
     Keys,
 }
 
-impl SessionPopover {
-    /// How far down the menu the line is that opens it.
-    fn offset(self) -> f32 {
-        match self {
-            Self::Picture => 2.0 * MENU_ROW,
-            Self::Files => 4.0 * MENU_ROW + MENU_LINE,
-            Self::Keys => 8.0 * MENU_ROW + 2.0 * MENU_LINE,
-        }
-    }
+/// One line of the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Fullscreen,
+    Info,
+    SendFiles,
+    Opens(SessionPopover),
+    Disconnect,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,8 +226,6 @@ pub(crate) struct SessionCore {
     progress: Option<TransferProgress>,
     toast: Option<(String, bool, Instant)>,
     overlay: SessionOverlay,
-    /// Whether the resolutions of the other screen are listed in the picture settings.
-    screens_open: bool,
     drag_active: bool,
     items: Vec<FileInfo>,
     /// The key whose press was handled here. Its repeats stay local until it is released.
@@ -269,7 +259,6 @@ impl SessionCore {
             progress: None,
             toast: None,
             overlay: SessionOverlay::None,
-            screens_open: false,
             drag_active: false,
             items: Vec::new(),
             local_key: None,
@@ -501,16 +490,7 @@ impl SessionCore {
         };
     }
 
-    pub(crate) fn lists_screens(&self) -> bool {
-        self.screens_open
-    }
-
-    pub(crate) fn toggle_screens(&mut self) {
-        self.screens_open = !self.screens_open;
-    }
-
     pub(crate) fn toggle_popover(&mut self, target: SessionPopover) -> bool {
-        self.screens_open = false;
         match self.overlay {
             SessionOverlay::Menu { popover: Some(cur) } if cur == target => {
                 self.overlay = SessionOverlay::Menu { popover: None };
@@ -599,27 +579,64 @@ impl SessionCore {
         true
     }
 
+    /// The lines of the menu, in groups with a hairline between them.
+    pub(crate) fn menu(&self) -> [Vec<Entry>; 4] {
+        let settings = self.picture.settings().into_iter();
+        [
+            vec![Entry::Fullscreen, Entry::Info],
+            settings
+                .map(|setting| Entry::Opens(SessionPopover::Picture(setting)))
+                .collect(),
+            vec![
+                Entry::SendFiles,
+                Entry::Opens(SessionPopover::Files),
+                Entry::Opens(SessionPopover::Clipboard),
+                Entry::Opens(SessionPopover::Keys),
+            ],
+            vec![Entry::Disconnect],
+        ]
+    }
+
+    pub(crate) fn menu_height(&self) -> f32 {
+        let groups = self.menu();
+        let rows = groups.iter().map(Vec::len).sum::<usize>() as f32;
+        MENU_FRAME + rows * MENU_ROW + groups.len() as f32 * MENU_LINE + MENU_FOOT
+    }
+
+    /// How far down the menu the line is that opens a list.
+    fn offset(&self, popover: SessionPopover) -> f32 {
+        let mut above = 0.0;
+        for group in self.menu() {
+            let found = group
+                .iter()
+                .position(|entry| *entry == Entry::Opens(popover));
+            if let Some(row) = found {
+                return above + row as f32 * MENU_ROW;
+            }
+            above += group.len() as f32 * MENU_ROW + MENU_LINE;
+        }
+        above
+    }
+
     pub(crate) fn popover_size(&self, popover: SessionPopover) -> (f32, f32) {
+        let rows = |count: usize| MENU_FRAME + count.min(LIST_ROWS) as f32 * MENU_ROW;
         match popover {
-            SessionPopover::Picture => {
-                let screens = self.picture.screens().len();
-                let lines = self.picture.lines().len() + usize::from(screens > 0);
-                let more = if self.picture.report().is_none() {
-                    SETTINGS_NOTE
-                } else if self.screens_open {
-                    (screens + 1).min(SCREEN_ROWS) as f32 * MENU_ROW
+            SessionPopover::Picture(setting) => {
+                let (choices, _) = self.picture.choices(setting);
+                let width = if setting == Setting::Screen {
+                    188.0
                 } else {
-                    0.0
+                    136.0
                 };
-                let height = MENU_FRAME + lines as f32 * SETTINGS_LINE + more;
-                (SETTINGS_WIDTH, height)
+                (width, rows(choices.len()))
             }
-            SessionPopover::Keys => (KEYS_WIDTH, MENU_FRAME + 3.0 * MENU_ROW),
+            // The folder stands below the files.
             SessionPopover::Files => {
-                let rows = self.items.len().clamp(1, INBOX_ROWS) + 1;
-                let height = MENU_FRAME + rows as f32 * MENU_ROW + MENU_LINE;
-                (INBOX_WIDTH, height)
+                let height = rows(self.items.len().max(1)) + MENU_LINE + MENU_ROW;
+                (252.0, height)
             }
+            SessionPopover::Clipboard => (176.0, rows(2)),
+            SessionPopover::Keys => (152.0, rows(4)),
         }
     }
 
@@ -643,13 +660,13 @@ impl SessionCore {
         let fab = self.fab_origin(viewport);
         let menu = point(
             beside(fab.x, FAB_SIZE, MENU_WIDTH),
-            level(fab.y, MENU_HEIGHT),
+            level(fab.y, self.menu_height()),
         );
         let popover = self.active_popover().map_or(menu, |popover| {
             let (width, height) = self.popover_size(popover);
             point(
                 beside(menu.x, MENU_WIDTH, width),
-                level(menu.y + popover.offset(), height),
+                level(menu.y + self.offset(popover), height),
             )
         });
         OverlayLayout { menu, popover }

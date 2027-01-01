@@ -1,4 +1,4 @@
-import {$} from './dom.js'
+import {$, button, element, icon} from './dom.js'
 import {t} from './i18n.js'
 import {placePicture} from './session_layout.js'
 import {originalArea} from './session_picture.js'
@@ -12,16 +12,19 @@ const FITS = {
 }
 
 const LABELS = {
+    screen: size,
     lines: lines => (lines ? `${lines}p` : t('session.sent_whole')),
+    fps: fps => `${fps} FPS`,
+    mbps: mbps => `${mbps} Mbps`,
     fit: fit => t(FITS[fit]),
-    fps: String,
-    mbps: String,
 }
 
-// Draws the picture settings beside the menu, and shows the picture in the chosen way.
+// Draws what holds for the picture into the menu and its choices into a list beside it, and shows the
+// picture in the chosen way.
 export function mountPicture({view, video, on, picture}) {
     const stage = $('stage')
-    const screens = $('their-screen')
+    const list = $('popover-choices')
+    let open = 'none'
     let pointer = {x: 0, y: 0}
     let drawn
 
@@ -39,43 +42,48 @@ export function mountPicture({view, video, on, picture}) {
         place()
     }
 
-    function segment(name, value, chosen) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'segment'
-        button.textContent = LABELS[name](value)
-        button.setAttribute('aria-pressed', String(value === chosen))
-        button.onclick = () => choose(name, value)
-        return button
+    function choice(name, value, label, holds) {
+        const row = button('', 'menu-row', () => choose(name, value))
+        row.setAttribute('role', 'radio')
+        row.setAttribute('aria-checked', String(holds))
+        const mark = icon('check')
+        mark.classList.add('menu-check')
+        row.append(element('span', label), mark)
+        return row
+    }
+
+    function drawList(choices) {
+        const [values, chosen, original] = choices[open] || [[]]
+        const rows = values.map(value =>
+            choice(open, value, LABELS[open](value), String(value) === String(chosen))
+        )
+        // The other screen can also keep the resolution that it had at first.
+        if (original) {
+            const unchanged = t('session.screen_unchanged', {size: size(original)})
+            rows.unshift(choice(open, null, unchanged, chosen === null))
+        }
+        const focused = [...list.children].indexOf(document.activeElement)
+        list.replaceChildren(...rows)
+        rows[focused]?.focus()
+        if (rows.length) list.setAttribute('aria-label', $('menu-' + open).innerText.split('\n')[0])
     }
 
     function draw() {
         const choices = picture.choices()
-        const now = JSON.stringify(choices)
+        const now = JSON.stringify([open, choices])
         if (now === drawn) return
         drawn = now
-        $('picture-old').hidden = Boolean(choices.fps)
-        for (const line of view.querySelectorAll('[data-setting]')) {
-            const name = line.dataset.setting
+        for (const name of Object.keys(LABELS)) {
             const [values, chosen, original] = choices[name] || [[]]
-            line.hidden = values.length === 0
-            if (line.hidden) continue
-            if (name !== 'screen') {
-                const buttons = values.map(value => segment(name, value, chosen))
-                const focused = [...line.lastElementChild.children].indexOf(document.activeElement)
-                line.lastElementChild.replaceChildren(...buttons)
-                buttons[focused]?.focus()
-                continue
+            const row = $('menu-' + name)
+            row.hidden = values.length === 0
+            if (!row.hidden) {
+                row.querySelector('small').textContent = LABELS[name](chosen ?? original)
             }
-            const unchanged = new Option(t('session.screen_unchanged', {size: size(original)}), '')
-            screens.replaceChildren(unchanged, ...values.map(value => new Option(size(value))))
-            screens.value = chosen ? size(chosen) : ''
         }
+        drawList(choices)
     }
 
-    on(screens, 'change', () =>
-        choose('screen', screens.value ? screens.value.split('×').map(Number) : null)
-    )
     on(video, 'pointermove', e => {
         const area = stage.getBoundingClientRect()
         pointer = {x: e.clientX - area.x, y: e.clientY - area.y}
@@ -88,6 +96,10 @@ export function mountPicture({view, video, on, picture}) {
 
     return {
         draw,
+        show(popover) {
+            open = popover
+            draw()
+        },
         // The area of the picture and a size of the same shape, for the places that events report.
         area() {
             const area = video.getBoundingClientRect()

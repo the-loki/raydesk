@@ -46,7 +46,7 @@ def save(page, note, text):
 
 
 def control(page, wid, note):
-    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").locator("button.tile-picture").first
     expect(connect).to_be_enabled(timeout=12000)
     connect.click()
     page.wait_for_function("() => document.querySelector('video').videoWidth === 1280",timeout=14000)
@@ -94,7 +94,7 @@ def control(page, wid, note):
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
     open_session_popover(page, "clipboard")
-    page.get_by_role("button",name="取回剪贴板",exact=True).click()
+    page.get_by_role("button",name="从对方取回",exact=True).click()
     expect(page.locator("#file-status")).to_have_text("已复制到本机")
     assert page.evaluate("navigator.clipboard.readText()")==text
     close_session_menu(page)
@@ -103,7 +103,7 @@ def control(page, wid, note):
         from handoff import upload
         upload(page,work,note,wid,desktop)
     open_session_menu(page)
-    page.get_by_role("button",name="断开",exact=True).click()
+    page.get_by_role("button",name="断开连接",exact=True).click()
     print(desktop,wm,editor[0],"click, typing, Unicode paste, save, copy and disconnect passed.")
 
 
@@ -159,7 +159,7 @@ def native(url):
                 drv.xdo("key", "ctrl+v")
                 wait_for(lambda: (work / "paste").exists() and (work / "paste").read_bytes() == text)
                 drv.disconnect_shortcut(desktop="GNOME")
-                wait_for(lambda: not color(0), 4)
+                wait_for(drv.hub_is_visible, 4)
                 print(desktop, wm, "GPUI click, keyboard, clipboard paste and disconnect passed.")
 
 

@@ -11,7 +11,7 @@ import time
 
 from gpui_driver import GpuiDriver
 from gpui_geometry import LAUNCHER_SIZE
-from gpui_probes import check_bar, check_pointer
+from gpui_probes import check_bar, check_pointer, is_yellow
 from harness import (
     ART,
     BIN,
@@ -27,7 +27,11 @@ from harness import (
 desktop = os.environ["XDG_CURRENT_DESKTOP"]
 # Sway gives the window the whole screen, the others put it in the middle.
 WAYLAND_VIEWER_SIZE = (1040, 712) if desktop == "sway" else LAUNCHER_SIZE
-ORIGIN = {"GNOME": (200, 166), "KDE": (200, 167)}.get(desktop)
+ORIGIN = {"GNOME": (280, 210), "KDE": (280, 211)}.get(desktop)
+# Below the top bar or the title, once the window was maximized for a session.
+MAXIMIZED = {"GNOME": ((0, 32), (1200, 788)), "KDE": ((0, 36), (1200, 784))}.get(
+    desktop, (ORIGIN, WAYLAND_VIEWER_SIZE)
+)
 prefix = "wl" if desktop == "sway" else desktop.lower() + "-viewer"
 
 
@@ -157,6 +161,13 @@ def clipboard(drv, work):
     print("Wayland GPUI and X11 exchanged text, PNG and a file.")
 
 
+def connect(drv, channel):
+    """Ends when the floating logo and the picture have the whole window."""
+    drv.connect_first()
+    drv.origin, drv.size = MAXIMIZED
+    wait_for(lambda: is_yellow(drv.window_pixel(15, 27)) and drv.canvas_has_channel(channel), 12)
+
+
 def exercise(app, drv, work):
     assert desktop == "GNOME" or "DISPLAY" not in os.environ
     wid = drv.wait_main_window(compositor_min_width=LAUNCHER_SIZE[0])
@@ -168,8 +179,8 @@ def exercise(app, drv, work):
     time.sleep(3)
     assert app.poll() is None
     # Some nested shells swallow the first click into a window.
-    drv.click_point(400, 440, pause=0.5)
-    drv.switch_rail_tab("login", pause=1)
+    drv.click_point(320, 360, pause=0.5)
+    drv.open_page("account", pause=1)
     drv.capture(ART / f"{prefix}-login.png")
     drv.login_keyboard()
     if desktop == "sway":
@@ -178,8 +189,7 @@ def exercise(app, drv, work):
     else:
         time.sleep(1.2)
     drv.capture(ART / f"{prefix}-home.png")
-    drv.connect_first()
-    wait_for(lambda: drv.canvas_has_channel(2), 12)
+    connect(drv, 2)
     if directory := os.getenv("FRAMEBUFFER"):
         check_pointer(drv, directory)
     drv.click_canvas()
@@ -207,13 +217,13 @@ def exercise(app, drv, work):
     cycles = int(os.getenv("CYCLES", "3"))
     for n in range(cycles):
         if n:
-            drv.connect_first()
-            wait_for(lambda: drv.canvas_has_channel(0), 10)
+            connect(drv, 0)
             drv.click_canvas()
             wait_for(lambda: drv.canvas_has_channel(1))
             drv.xdo("key", "x")
             wait_for(lambda: drv.canvas_has_channel(0))
         drv.disconnect_shortcut(desktop=desktop)
+        drv.origin, drv.size = ORIGIN, WAYLAND_VIEWER_SIZE
         wait_for(drv.hub_is_visible, 3)
         try:
             wait_for(lambda: buffers() == 0, 3)

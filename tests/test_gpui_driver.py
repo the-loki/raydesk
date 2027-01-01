@@ -1,5 +1,6 @@
 """Unit tests for the driver of Raydesk's windows and for the test harness."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -19,19 +20,22 @@ class GeometryTests(unittest.TestCase):
         def overlaps(a, a_size, b, b_size):
             return all(a[i] < b[i] + b_size[i] and b[i] < a[i] + a_size[i] for i in (0, 1))
 
-        view = geometry.LAUNCHER_SIZE
+        # A session in a window that is too narrow for three columns may lay the list over the menu.
+        maximized = (1280, 776)
         fab_size = (geometry.FAB_SIZE, geometry.FAB_SIZE)
         menu_size = (geometry.MENU_WIDTH, geometry.MENU_HEIGHT)
-        for drag in [(12, 12), (-50, 0), (999, 0), (0, 999), (999, 999), (520, 56)]:
+        drags = [(12, 12), (-50, 0), (1999, 0), (0, 999), (1999, 999), (420, 56)]
+        for view, drag in itertools.product([geometry.LAUNCHER_SIZE, maximized], drags):
             for popover, pop_size in geometry.POPOVER_SIZES.items():
-                with self.subTest(drag=drag, popover=popover):
+                with self.subTest(view=view, drag=drag, popover=popover):
                     at = geometry.compute_overlay_layout(drag, view, popover)
                     for name, size in [("fab", fab_size), ("menu", menu_size), ("popover", pop_size)]:
                         for i in (0, 1):
                             self.assertGreaterEqual(at[name][i], geometry.EDGE_MARGIN)
                             self.assertLessEqual(at[name][i] + size[i], view[i] - geometry.EDGE_MARGIN)
                     self.assertFalse(overlaps(at["fab"], fab_size, at["menu"], menu_size))
-                    self.assertFalse(overlaps(at["menu"], menu_size, at["popover"], pop_size))
+                    if view == maximized:
+                        self.assertFalse(overlaps(at["menu"], menu_size, at["popover"], pop_size))
 
     def test_picture_points_follow_the_letterbox(self):
         self.assertEqual(geometry.canvas_point(800, 600, 0.25, 0.5), (200, 300))
@@ -45,16 +49,18 @@ class GeometryTests(unittest.TestCase):
 
 class ProbeTests(unittest.TestCase):
     def test_surfaces_lights_and_pictures_are_told_apart(self):
-        self.assertTrue(probes.is_hub_background((27, 27, 30)))
-        for other in [(12, 12, 13), (34, 34, 38), (229, 47, 47)]:
+        self.assertTrue(probes.is_hub_background((21, 21, 23)))
+        for other in [(13, 13, 15), (26, 26, 29), (229, 47, 47)]:
             self.assertFalse(probes.is_hub_background(other))
-        self.assertTrue(probes.is_floating_surface((37, 37, 41)))
-        self.assertFalse(probes.is_floating_surface((34, 34, 38)))
-        self.assertFalse(probes.is_controlled_card((34, 34, 38)))
-        self.assertTrue(probes.is_controlled_card((46, 35, 38)))
+        self.assertTrue(probes.is_floating_surface((33, 33, 37)))
+        self.assertFalse(probes.is_floating_surface((30, 30, 34)))
+        self.assertFalse(probes.is_controlled((26, 26, 29)))
+        self.assertTrue(probes.is_controlled((42, 28, 30)))
+        self.assertTrue(probes.is_account((58, 58, 64)))
+        self.assertFalse(probes.is_account((21, 21, 23)))
         self.assertTrue(probes.is_yellow((244, 196, 48)))
         self.assertFalse(probes.is_yellow((220, 220, 220)))
-        self.assertTrue(probes.is_green((88, 194, 107)))
+        self.assertTrue(probes.is_green((79, 191, 103)))
         self.assertFalse(probes.is_green((160, 160, 160)))
         self.assertTrue(probes.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(probes.is_dominant_channel((140, 140, 140), 1))

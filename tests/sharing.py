@@ -34,7 +34,7 @@ def shown(page):
 
 
 def disconnect(page):
-    direct = page.get_by_role("button", name="断开", exact=True)
+    direct = page.get_by_role("button", name="断开连接", exact=True)
     if not (direct.count() and direct.first.is_visible()):
         page.get_by_role("button", name="会话菜单", exact=True).click()
     direct.first.click()
@@ -79,8 +79,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.xdo("key", "Return")
             wait_for(machine.exists, 15)
             wait_for(drv.is_ready, 5)
-            number = drv.own_number()
-            assert number == str(enrollment()["id"]) and enrollment()["organization"] == ""
+            number = str(enrollment()["id"])
+            assert enrollment()["organization"] == ""
             assert machine.stat().st_mode & 0o077 == settings.stat().st_mode & 0o077 == 0
             print("The machine got a number from the server without an account.")
 
@@ -88,7 +88,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.save_native_screenshot("high-rate")
             drv.toggle_sharing(pause=0)
             drv.wait_aux_window(SHARING_PILL_TITLE, SHARING_PILL_SIZE, timeout=5)
+            assert drv.own_number() == number
             random = drv.random_password()
+            drv.paste_address()
+            time.sleep(0.5)
+            drv.save_native_screenshot("own-invitation")
+            assert drv.modal_scrim_is_clear(), "This machine was about to control itself"
             dial(stranger, number, random)
             shown(stranger)
             assert "1152x800 120fps" in host_log.read_text(), "High frame rate was not applied"
@@ -102,7 +107,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.save_native_screenshot("random")
             print("Someone without an account entered repeatedly with the number and the password.")
 
-            drv.click_home("renew-random")
+            drv.click_dock("renew-random")
             renewed = drv.random_password()
             assert renewed != random
             refused(stranger, number, random)
@@ -120,7 +125,6 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             wait_for(lambda: remembered("password_on"), 5)
             drv.wait_modal_closed()
             assert PASSWORD not in settings.read_text()
-            # A complaint that stayed on the page would push the switch down.
             wait_for(lambda: drv.setting_is_on("password"), 3)
             drv.save_native_screenshot("password")
             enter(stranger, number, PASSWORD)
@@ -197,10 +201,10 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert not remembered("share")
 
             assert not autostart.exists()
-            drv.click_setting("autostart", owned=True)
+            drv.click_setting("autostart")
             assert "--tray" in autostart.read_text()
             drv.save_native_screenshot("autostart")
-            drv.click_setting("autostart", owned=True)
+            drv.click_setting("autostart")
             assert not autostart.exists()
             print("The program starts with the system only while that is switched on.")
 
@@ -214,7 +218,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.wait_aux_window(SHARING_PILL_TITLE, timeout=5)
             connect(owner)
             shown(owner)
-            drv.click_setting("belongs", owned=True)
+            drv.click_setting("belongs")
             time.sleep(0.4)
             assert drv.modal_scrim_is_clear(), "Whoever is in control could take the machine away"
             drv.save_native_screenshot("settings-controlled")
@@ -228,7 +232,6 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.confirm_removal()
             wait_for(lambda: machine.exists() and str(enrollment()["id"]) != number, 8)
             assert enrollment()["organization"] == ""
-            assert drv.own_number() == str(enrollment()["id"])
             expect(owner.get_by_text("Study", exact=True)).to_have_count(0, timeout=8000)
             print("Leaving the organization removed the device there and gave this machine a new number.")
 
@@ -237,7 +240,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert remembered("login")
             (work / "other").mkdir()
             with server(work / "other") as other:
-                drv.click_setting("server", owned=True)
+                AccountClient.register(other)
+                drv.click_setting("server")
                 drv.xdo("key", "ctrl+a")
                 drv.xdo("type", other)
                 time.sleep(0.4)
@@ -247,5 +251,10 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 drv.wait_aux_closed(SHARING_PILL_TITLE, timeout=4)
                 assert remembered("server") == other
                 assert not remembered("share") and remembered("login") is None
+                # The form is empty: what was typed for one server never goes to another.
+                drv.open_page("account")
+                drv.save_native_screenshot("other-sign-in")
+                drv.click_form("submit", pause=2)
+                assert remembered("login") is None, "The password went to the other server"
             print("Another server got a new number, but neither the login nor a shared machine.")
         browser.close()

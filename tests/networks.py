@@ -135,7 +135,7 @@ def viewer(work):
             drv.save_native_screenshot(f"automatic-{transport}-failure")
             raise
         drv.disconnect_shortcut()
-        wait_for(lambda: not drv.canvas_has_channel(0))
+        wait_for(drv.hub_is_visible)
         print("GPUI automatic native-v1 relay fallback with", transport, "delivered video and input.")
 
 

@@ -1,9 +1,12 @@
 use super::{
-    EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_HEIGHT, MENU_WIDTH,
+    EDGE_MARGIN, Entry, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_WIDTH,
     PointerButton, SessionCore, SessionOverlay, SessionPopover, StreamStats, Viewport, key_code,
     wheel_steps,
 };
-use crate::{remote::picture::Choice, surface::CanvasArea};
+use crate::{
+    remote::picture::{Choice, Setting},
+    surface::CanvasArea,
+};
 use gpui::point;
 use raydesk_client::{
     platform::Input, settings::Fit, video_settings::VideoReport, viewer::Transfer,
@@ -149,8 +152,8 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     assert!(core.is_perf_bar_visible());
     // The rows under the bar are the window's, the picture below them stays direct.
     let reserved = |core: &SessionCore| core.direct_surface_placement(full, t0).unwrap().reserved;
-    assert_eq!(reserved(&core), 34.0);
-    assert_eq!(core.window_rows(full, true), 34);
+    assert_eq!(reserved(&core), 32.0);
+    assert_eq!(core.window_rows(full, true), 32);
     assert_eq!(core.window_rows(full, false), 1080);
     core.toggle_perf_bar();
     assert_eq!(reserved(&core), 0.0);
@@ -238,6 +241,26 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
 }
 
 #[test]
+fn the_menu_offers_what_the_other_computer_lets_the_user_set() {
+    let mut core = SessionCore::new("Studio Linux");
+    let older = core.menu();
+    let fit = Entry::Opens(SessionPopover::Picture(Setting::Fit));
+    assert_eq!(older[1], [fit]);
+
+    core.picture.on_report(VideoReport {
+        screens: vec![(800, 600)],
+        ..Default::default()
+    });
+    let menu = core.menu();
+    assert_eq!(menu[1].len(), 5);
+    assert_eq!(
+        menu[1][0],
+        Entry::Opens(SessionPopover::Picture(Setting::Screen))
+    );
+    assert_eq!(menu[3], [Entry::Disconnect]);
+}
+
+#[test]
 fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
     let mut core = SessionCore::new("Studio Linux");
     core.toggle_menu();
@@ -247,13 +270,14 @@ fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
     });
     for popover in [
         SessionPopover::Files,
+        SessionPopover::Clipboard,
         SessionPopover::Keys,
-        SessionPopover::Picture,
+        SessionPopover::Picture(Setting::Screen),
+        SessionPopover::Picture(Setting::Fit),
     ] {
         core.toggle_popover(popover);
-        core.toggle_screens();
         let (list_width, list_height) = core.popover_size(popover);
-        for (width, height) in [(1280.0, 800.0), (800.0, 500.0)] {
+        for (width, height) in [(1280.0, 800.0), (640.0, 432.0)] {
             let viewport = Viewport {
                 width,
                 height,
@@ -277,7 +301,7 @@ fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
                         && at.x + w <= width - EDGE_MARGIN
                         && at.y + h <= height - EDGE_MARGIN
                 };
-                assert!(inside(layout.menu, MENU_WIDTH, MENU_HEIGHT));
+                assert!(inside(layout.menu, MENU_WIDTH, core.menu_height()));
                 assert!(inside(layout.popover, list_width, list_height));
                 assert!(
                     layout.menu.x >= fab.x + FAB_SIZE || layout.menu.x + MENU_WIDTH <= fab.x,

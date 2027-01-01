@@ -51,6 +51,8 @@ pub(super) fn routes() -> Router<App> {
         "/transfer.js" => "transfer.js", JS;
         "/transfer_protocol.js" => "transfer_protocol.js", JS;
         "/workbench.js" => "workbench.js", JS;
+        "/computer-off.svg" => "computer-off.svg", SVG;
+        "/computer-on.svg" => "computer-on.svg", SVG;
         "/logo.png" => "logo.png", PNG;
         "/logo.svg" => "logo.svg", SVG;
     }

@@ -88,6 +88,8 @@ impl AccountClient for User {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    /// Asks for the password of another computer.
+    Call(Device),
     Password,
     Create,
     Join,
@@ -119,8 +121,6 @@ pub(crate) struct DialogState {
 pub(crate) enum Overlay {
     #[default]
     None,
-    /// The menu of the account.
-    Account,
     /// The menu of a computer.
     Computer(i64),
     Dialog(DialogState),
@@ -165,9 +165,11 @@ impl<C: AccountClient> DialogMutation<C> {
             return Ok(MutationOutcome::PasswordChanged);
         }
         let (code, selected_org) = match action {
-            Action::Password | Action::AccessPassword | Action::Adopt | Action::Leave => {
-                unreachable!()
-            }
+            Action::Call(_)
+            | Action::Password
+            | Action::AccessPassword
+            | Action::Adopt
+            | Action::Leave => unreachable!(),
             Action::Create => (None, Some(client.create_org(&value).await?.id)),
             Action::Join => (None, Some(client.join_org(&value).await?.id)),
             Action::Rename(device) => {
@@ -296,7 +298,6 @@ impl<C: AccountClient> DesktopHub<C> {
         self.busy = false;
         self.account = Some((client, profile));
         self.active_org = 0;
-        self.overlay = Overlay::None;
         self.status.clear();
         self.revision += 1;
     }

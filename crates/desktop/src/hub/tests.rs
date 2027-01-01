@@ -194,8 +194,8 @@ fn a_dialog_takes_the_place_of_an_open_menu() {
     assert_eq!(hub.overlay(), &Overlay::None);
 
     hub.open_menu(Overlay::Computer(11));
-    hub.open_menu(Overlay::Account);
-    assert_eq!(hub.overlay(), &Overlay::Account);
+    hub.open_menu(Overlay::Computer(7));
+    assert_eq!(hub.overlay(), &Overlay::Computer(7));
 
     hub.open_dialog(Action::Create);
     assert!(matches!(
@@ -203,6 +203,11 @@ fn a_dialog_takes_the_place_of_an_open_menu() {
         Overlay::Dialog(d) if d.action == Action::Create
     ));
     assert!(hub.begin_profile_poll(false).is_none());
+
+    // The login of an earlier run may come through while someone types already.
+    let client = MemoryAccountClient::new(sample_profile(), "secret-pass-12");
+    hub.sign_in(client, sample_profile());
+    assert!(matches!(hub.overlay(), Overlay::Dialog(_)));
 }
 
 #[tokio::test]

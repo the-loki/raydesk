@@ -28,9 +28,9 @@ impl SharingPillWindow {
             .w_full()
             .h(px(PILL_HEIGHT - 2.))
             .flex_none()
-            .pl(px(10.))
-            .pr(px(9.))
-            .gap(px(10.))
+            .pl(px(8.))
+            .pr(px(5.))
+            .gap(px(8.))
             .child(
                 div()
                     .id("pill-main")
@@ -39,7 +39,7 @@ impl SharingPillWindow {
                     .flex_none()
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
-                    .child(logo(22.))
+                    .child(logo(18.))
                     .on_click(move |_, _, cx| {
                         desk_for_open.update(cx, |d, cx| {
                             d.show_main_window(cx);
@@ -50,9 +50,12 @@ impl SharingPillWindow {
             .child(
                 drag_grip(
                     "pill-drag",
-                    row()
-                        .h_full()
-                        .child(medium(13., pill.label.clone()).min_w_0().truncate()),
+                    row().h_full().child(
+                        text(12., palette().ink, pill.label.clone())
+                            .pb(px(1.))
+                            .min_w_0()
+                            .truncate(),
+                    ),
                 )
                 .h_full()
                 .min_w_0()
@@ -60,7 +63,11 @@ impl SharingPillWindow {
             )
             .child({
                 let label: SharedString = t!("home.stop").into();
-                small(button_face("pill-stop", label.clone(), Look::Danger))
+                button_face("pill-stop", label.clone(), Look::Danger)
+                    .h(px(22.))
+                    .px(px(9.))
+                    .rounded(px(5.))
+                    .text_size(px(11.))
                     .child(label)
                     .on_click(move |_, _, cx| {
                         desk_for_stop.update(cx, |d, cx| d.stop_sharing_any(cx));
@@ -74,24 +81,27 @@ impl SharingPillWindow {
         row()
             .w_full()
             .flex_1()
-            .pl(px(15.))
+            .pl(px(10.))
             .pr(px(9.))
-            .gap(px(16.))
+            .gap(px(10.))
             .border_t_1()
             .border_color(rgba(pal.line))
-            .child(icon("folder", 15., pal.ink_soft))
-            .child(text(12., pal.ink, toast.name).flex_1().min_w_0().truncate())
-            .child(text(12., pal.ink_faint, toast.formatted_size).flex_none())
-            .child({
-                let label: SharedString = t!("sharing.open").into();
-                small(button_face(
-                    "pill-reveal",
-                    t!("sharing.open_inbox"),
-                    Look::Plain,
-                ))
-                .child(label)
-                .on_click(move |_, _, cx| cx.reveal_path(&path))
-            })
+            .child(icon("folder", 14., pal.ink_soft))
+            .child(text(11., pal.ink, toast.name).flex_1().min_w_0().truncate())
+            .child(text(11., pal.ink_faint, toast.formatted_size).flex_none())
+            .child(
+                div()
+                    .id("pill-reveal")
+                    .role(Role::Button)
+                    .aria_label(t!("sharing.open_inbox"))
+                    .flex_none()
+                    .text_size(px(11.))
+                    .text_color(rgb(pal.ink_soft))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(palette().ink)))
+                    .child(SharedString::from(t!("sharing.open")))
+                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+            )
     }
 }
 

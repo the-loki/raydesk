@@ -1,31 +1,33 @@
 use crate::{
-    computers::LastPictures,
     field::{Field, Kind},
     hub::{DesktopHub, Overlay},
     invitation::Invitation,
+    pictures::LastPictures,
     presence::MainWindow,
     remote::Remote,
     sharing::Sharing,
     surface,
     theme::*,
     tray::Tray,
+    ui::*,
 };
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{Refused, Server, StatusCode, User, is_same_server, machine_path},
-    settings::{Settings, settings_path},
+    settings::{SavedAccount, Settings, pictures_path, settings_path},
 };
 use std::{rc::Rc, time::Duration};
 
 const RETRY: Duration = Duration::from_secs(10);
 
-/// What the main window shows while no computer is controlled.
+/// What the main window shows while no computer is controlled. All but the first belong to the
+/// settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Home,
-    Organization,
-    Settings,
-    Login,
+    Sharing,
+    Account,
+    Program,
     Server,
 }
 
@@ -54,8 +56,7 @@ pub(crate) struct Desk {
     pub(crate) dial: Entity<Field>,
     /// What `dial` held when it was last looked at.
     pub(crate) dialed: String,
-    pub(crate) secret: Entity<Field>,
-    /// Why the last call went nowhere. Stands where the title of its card is otherwise.
+    /// Why the last call went nowhere.
     pub(crate) refusal: String,
     /// Came with the address of a server that is not reached yet.
     pub(crate) invited: Option<Invitation>,
@@ -78,17 +79,13 @@ impl Desk {
         if let Ok(address) = std::env::var("RAYDESK_SERVER") {
             settings.choose_server(address);
         }
-        let user = Field::new(
-            "auth.username",
-            "auth.username_hint",
-            String::new(),
-            Kind::Text,
-            cx,
-        );
+        let account = settings.account.clone();
+        let (name, secret) = account.map_or_else(Default::default, |a| (a.name, a.password));
+        let user = Field::new("auth.username", "auth.username_hint", name, Kind::Text, cx);
         let password = Field::new(
             "auth.password",
             "auth.password_hint",
-            String::new(),
+            secret,
             Kind::Secret,
             cx,
         );
@@ -107,7 +104,6 @@ impl Desk {
             cx,
         );
         let dial = Field::bare("home.dial", "home.dial_hint", Kind::Text, cx);
-        let secret = Field::bare("access.secret", "access.secret_hint", Kind::Secret, cx);
         cx.observe(&dial, |s, _, cx| s.dial_changed(cx)).detach();
         cx.observe(&server, |s, _, cx| s.server_changed(cx))
             .detach();
@@ -142,10 +138,9 @@ impl Desk {
             },
             dial,
             dialed: String::new(),
-            secret,
             refusal: String::new(),
             invited: None,
-            pictures: LastPictures::new(),
+            pictures: LastPictures::load(pictures_path().ok()),
             code_copied: false,
             guest: None,
             joining: None,
@@ -207,7 +202,7 @@ impl Desk {
         }));
     }
 
-    /// Goes on with the login of an earlier run.
+    /// Goes on with the login of an earlier run, or signs in again once it has expired.
     fn resume_login(&mut self, cx: &mut Context<Self>) {
         let (Some(login), false) = (self.settings.login.clone(), self.hub.is_authenticated())
         else {
@@ -216,24 +211,44 @@ impl Desk {
         let Ok(server) = Server::new(&self.settings.server) else {
             return;
         };
-        let user = server.resume(login);
-        let profile = tokio::spawn({
-            let user = user.clone();
-            async move { user.current_profile().await }
+        let (saved, key) = (self.settings.account.clone(), self.settings.key.clone());
+        let expected = Some(login.clone());
+        let resumed = tokio::spawn(async move {
+            let user = server.resume(login);
+            if let Some(profile) = user.current_profile().await? {
+                return Ok(Some((user, profile)));
+            }
+            let Some(saved) = saved else {
+                return Ok(None);
+            };
+            match server.login(&saved.name, &saved.password, &key).await {
+                Ok(user) => {
+                    let profile = user.profile().await?;
+                    Ok(Some((user, profile)))
+                }
+                Err(e) if Refused::is(&e, StatusCode::UNAUTHORIZED) => Ok(None),
+                Err(e) => Err(e),
+            }
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(profile)) = profile.await else {
+            let Ok(Ok::<_, anyhow::Error>(resumed)) = resumed.await else {
                 return;
             };
             let _ = this.update(cx, |s, cx| {
-                match profile {
-                    Some(profile) if !s.hub.is_authenticated() => {
+                // Someone signed in by hand or went to another server meanwhile.
+                if s.hub.is_authenticated() || s.settings.login != expected {
+                    return;
+                }
+                match resumed {
+                    Some((user, profile)) => {
                         // Whoever has to sign in again only types the password.
                         s.user.update(cx, |f, cx| f.set(profile.name.clone(), cx));
+                        s.settings.login = Some(user.login());
                         s.hub.sign_in(user, profile);
+                        s.keep_settings();
+                        s.forget_unlisted(cx);
                     }
-                    Some(_) => {}
-                    None => s.forget_login(),
+                    None => s.forget_account(cx),
                 }
                 cx.notify();
             });
@@ -241,16 +256,70 @@ impl Desk {
         .detach();
     }
 
-    pub(crate) fn forget_login(&mut self) {
-        if self.settings.login.take().is_some() {
+    /// The saved password is not wanted any more, or not good any more.
+    fn forget_password(&mut self, cx: &mut Context<Self>) {
+        if self.settings.account.take().is_some() {
+            self.password.update(cx, |f, cx| f.clear(cx));
             self.keep_settings();
         }
     }
 
-    /// Whoever signs in next must not see what was on these computers.
-    fn forget_pictures(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        for (_, picture) in self.pictures.drain() {
-            cx.drop_image(picture, Some(w));
+    /// Nobody gets in with what was saved.
+    fn forget_account(&mut self, cx: &mut Context<Self>) {
+        self.forget_password(cx);
+        self.leave_account(cx);
+    }
+
+    /// Whoever signs in next gets nothing of what this account could see and reach.
+    fn leave_account(&mut self, cx: &mut Context<Self>) {
+        self.settings.leave_account();
+        self.keep_settings();
+        self.forget_pictures(cx);
+    }
+
+    pub(crate) fn forget_computer(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.settings.recent.retain(|known| known.id != id);
+        self.keep_settings();
+        self.forget_unlisted(cx);
+    }
+
+    /// A computer that the first page does not show any more leaves nothing behind.
+    fn forget_unlisted(&mut self, cx: &mut Context<Self>) {
+        if let Some(profile) = self.hub.profile() {
+            let devices = profile.orgs.iter().flat_map(|org| &org.devices);
+            let devices: Vec<_> = devices.map(|device| device.id).collect();
+            if self.settings.keep_reachable(&devices) {
+                self.keep_settings();
+            }
+        } else if self.settings.login.is_some() {
+            // The account lists its computers once the server has answered.
+            return;
+        }
+        let listed: Vec<_> = self.computers().iter().map(|c| c.device.id).collect();
+        for picture in self.pictures.keep_only(&listed) {
+            cx.drop_image(picture, None);
+        }
+    }
+
+    pub(crate) fn toggle_keep_password(&mut self, cx: &mut Context<Self>) {
+        self.settings.keep_password = !self.settings.keep_password;
+        self.forget_password(cx);
+        self.keep_settings();
+    }
+
+    /// The account has another password from now on.
+    pub(crate) fn password_changed(&mut self, password: &str, cx: &mut Context<Self>) {
+        if let Some(account) = &mut self.settings.account {
+            password.clone_into(&mut account.password);
+            self.password
+                .update(cx, |f, cx| f.set(password.to_owned(), cx));
+            self.keep_settings();
+        }
+    }
+
+    fn forget_pictures(&mut self, cx: &mut Context<Self>) {
+        for picture in self.pictures.forget_all() {
+            cx.drop_image(picture, None);
         }
     }
 
@@ -269,8 +338,8 @@ impl Desk {
             // The server has just refused the key.
             Page::Server if !self.hub.status().is_empty() => Some(&self.server_key),
             Page::Server => Some(&self.server),
-            Page::Login => Some(&self.user),
-            Page::Organization | Page::Settings => None,
+            Page::Account if !self.hub.is_authenticated() => Some(&self.user),
+            Page::Account | Page::Sharing | Page::Program => None,
         };
         field.map_or_else(|| self.focus.clone(), |f| f.read(cx).focus_handle())
     }
@@ -294,7 +363,10 @@ impl Desk {
                         let known = &s.settings.server;
                         if !known.is_empty() && !is_same_server(known, &address) {
                             s.stop_sharing_any(cx);
-                            s.forget_pictures(w, cx);
+                            s.forget_pictures(cx);
+                            for typed in [&s.user, &s.password] {
+                                typed.update(cx, |f, cx| f.clear(cx));
+                            }
                             s.hub.sign_out("");
                             s.guest = None;
                         }
@@ -339,8 +411,9 @@ impl Desk {
             loop {
                 cx.background_executor().timer(wait).await;
                 wait = Duration::from_secs(3);
-                let Ok(poll_target) = this.update(cx, |s, _| {
+                let Ok(poll_target) = this.update(cx, |s, cx| {
                     s.clipboard.poll();
+                    s.forget_unlisted(cx);
                     s.hub.begin_profile_poll(s.remote.is_some())
                 }) else {
                     break;
@@ -353,7 +426,7 @@ impl Desk {
                         if s.hub
                             .apply_polled_profile(revision, data, s.remote.is_some())
                         {
-                            s.ask_to_sign_in(w, cx);
+                            s.sign_in_again(w, cx);
                         }
                         cx.notify();
                     });
@@ -371,6 +444,10 @@ impl Desk {
         let password = self.password.read(cx).value.clone();
         let key = self.settings.key.clone();
         let registering = self.hub.is_registering();
+        let account = SavedAccount {
+            name: name.clone(),
+            password: password.clone(),
+        };
         self.focus.focus(w, cx);
         let task = tokio::spawn(async move {
             let server = Server::new(&url)?;
@@ -387,14 +464,27 @@ impl Desk {
             let _ = this.update_in(cx, |s, w, cx| {
                 match result {
                     Ok((user, profile)) => {
+                        let saved = s.settings.account.as_ref();
+                        let goes_on = saved.is_some_and(|saved| saved.name == account.name);
+                        if s.settings.login.is_some() && !goes_on {
+                            s.leave_account(cx);
+                        }
                         s.settings.login = Some(user.login());
                         s.hub.sign_in(user, profile);
-                        s.password.update(cx, |f, cx| f.clear(cx));
+                        s.settings.account = s.settings.keep_password.then_some(account);
+                        if s.settings.account.is_none() {
+                            s.password.update(cx, |f, cx| f.clear(cx));
+                        }
                         s.show_page(Page::Home, w, cx);
                         s.keep_settings();
                     }
                     Err(e) => {
                         let key_refused = Refused::is(&e, StatusCode::FORBIDDEN);
+                        if s.settings.account.as_ref() == Some(&account)
+                            && Refused::is(&e, StatusCode::UNAUTHORIZED)
+                        {
+                            s.forget_account(cx);
+                        }
                         if key_refused {
                             s.show_page(Page::Server, w, cx);
                         }
@@ -432,18 +522,23 @@ impl Desk {
         if let Some(user) = self.hub.take_client_for_logout() {
             tokio::spawn(DesktopHub::revoke_session(user));
         }
-        self.forget_login();
-        self.forget_pictures(w, cx);
+        self.leave_account(cx);
         self.hub.sign_out("");
         self.show_page(Page::Home, w, cx);
     }
 
-    /// The account has to sign in again. The reason stays readable over the password.
-    pub(crate) fn ask_to_sign_in(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.forget_login();
-        self.forget_pictures(w, cx);
+    /// The account has to sign in again, which takes nobody when its password is saved. The reason
+    /// stays readable over the password.
+    pub(crate) fn sign_in_again(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay();
-        self.page = Page::Login;
+        self.page = Page::Account;
+        if let Some(account) = self.settings.account.clone() {
+            self.user.update(cx, |f, cx| f.set(account.name, cx));
+            self.password
+                .update(cx, |f, cx| f.set(account.password, cx));
+            return self.auth(w, cx);
+        }
+        self.forget_account(cx);
         self.password.read(cx).focus_handle().focus(w, cx);
     }
 
@@ -480,7 +575,7 @@ impl Desk {
                 }
                 return;
             }
-            Overlay::Account | Overlay::Computer(_) => {
+            Overlay::Computer(_) => {
                 if !e.is_held && k.key == "escape" {
                     self.close_overlay();
                     cx.notify();
@@ -490,18 +585,17 @@ impl Desk {
             Overlay::None => {}
         }
         let fields: &[&Entity<Field>] = match self.page {
-            Page::Home => &[&self.dial, &self.secret],
             Page::Server => &[&self.server, &self.server_key],
-            Page::Login => &[&self.user, &self.password],
-            Page::Organization | Page::Settings => &[],
+            Page::Account if !self.hub.is_authenticated() => &[&self.user, &self.password],
+            _ => &[],
         };
         match k.key.as_str() {
             "tab" if !fields.is_empty() => Self::tab(fields, k.modifiers.shift, w, cx),
             "enter" if !e.is_held => match self.page {
                 Page::Home => self.dial(w, cx),
                 Page::Server => self.choose_server(w, cx),
-                Page::Login => self.auth(w, cx),
-                Page::Organization | Page::Settings => return,
+                Page::Account if !fields.is_empty() => self.auth(w, cx),
+                _ => return,
             },
             "escape" if self.page != Page::Home && !self.settings.server.is_empty() => {
                 self.show_page(Page::Home, w, cx)
@@ -509,6 +603,55 @@ impl Desk {
             _ => return,
         }
         cx.notify()
+    }
+
+    /// What went wrong, over the page it happened on. Forms and dialogs say it themselves.
+    fn notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let in_form = match self.page {
+            Page::Account => !self.hub.is_authenticated(),
+            Page::Server => true,
+            _ => false,
+        };
+        let message = if !self.refusal.is_empty() {
+            &self.refusal
+        } else if in_form || matches!(self.hub.overlay(), Overlay::Dialog(_)) {
+            return None;
+        } else {
+            self.hub.status()
+        };
+        let above = if self.page == Page::Home {
+            DOCK_HEIGHT
+        } else {
+            0.
+        };
+        (!message.is_empty()).then(|| {
+            let bubble = floating("notice")
+                .flex_row()
+                .items_center()
+                .max_w(px(440.))
+                .gap(px(8.))
+                .py(px(7.))
+                .pl(px(12.))
+                .pr(px(6.))
+                .child(alert("notice-text", message.to_owned()).min_w_0())
+                .child(icon_button(
+                    "dismiss-notice",
+                    t!("dialog.close"),
+                    "close",
+                    cx,
+                    |s, _, _| {
+                        s.refusal.clear();
+                        s.hub.clear_status();
+                    },
+                ));
+            row()
+                .absolute()
+                .left_0()
+                .w_full()
+                .bottom(px(above + 12.))
+                .justify_center()
+                .child(bubble)
+        })
     }
 
     /// Takes the clicks beside an open menu, which only close it.
@@ -529,30 +672,33 @@ impl Render for Desk {
         let pal = palette();
         let idle = self.remote.is_none();
         let body = if let Some(remote) = &mut self.remote {
-            remote.render(w, cx, &mut self.surface).into_any_element()
+            let last = self.pictures.get(remote.device);
+            remote
+                .render(w, cx, &mut self.surface, last)
+                .into_any_element()
         } else if self.settings.server.is_empty() {
             self.server_page(cx).into_any_element()
         } else {
-            let content = match (self.page, self.hub.profile()) {
-                (Page::Organization, Some(profile)) => self.organization_page(profile, cx),
-                (Page::Home | Page::Organization, _) => self.home(w, cx),
-                (Page::Settings, _) => self.settings_page(cx),
-                (Page::Login, _) => self.login(cx),
-                (Page::Server, _) => self.server_page(cx),
+            let content = match self.page {
+                Page::Home => self.home(w, cx).into_any_element(),
+                Page::Sharing => self.sharing_page(cx).into_any_element(),
+                Page::Account => self.account_page(cx).into_any_element(),
+                Page::Program => self.program_page(cx).into_any_element(),
+                Page::Server => self.server_page(cx).into_any_element(),
             };
-            div()
+            col()
                 .size_full()
-                .flex()
-                .child(self.rail(cx))
+                .when(self.page != Page::Home, |el| {
+                    el.child(self.settings_bar(cx))
+                })
                 .child(content)
+                .children(self.notice(cx))
                 .into_any_element()
         };
         let over = match self.hub.overlay() {
             _ if !idle => None,
             Overlay::None => None,
-            Overlay::Account | Overlay::Computer(_) => {
-                Some(deferred(Self::menu_backdrop(cx)).with_priority(90))
-            }
+            Overlay::Computer(_) => Some(deferred(Self::menu_backdrop(cx)).with_priority(90)),
             Overlay::Dialog(dialog) => {
                 Some(deferred(self.render_dialog(dialog, cx)).with_priority(100))
             }
@@ -563,7 +709,7 @@ impl Render for Desk {
             .relative()
             .bg(rgb(pal.page))
             .text_color(rgb(pal.ink))
-            .text_size(px(14.))
+            .text_size(px(12.))
             .line_height(relative(1.4))
             .font_family(FONT_UI)
             .track_focus(&self.focus)
@@ -578,6 +724,15 @@ impl Render for Desk {
                     r.modifiers(e.modifiers)
                 }
             }))
+            .when(idle, |el| {
+                el.child(div().absolute().top_0().left_0().w_full().h(px(160.)).bg(
+                    linear_gradient(
+                        180.,
+                        linear_color_stop(rgba(pal.glow), 0.),
+                        linear_color_stop(rgba(pal.glow & !0xff), 1.),
+                    ),
+                ))
+            })
             .child(body)
             .children(over)
     }

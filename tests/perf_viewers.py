@@ -67,7 +67,7 @@ def browser(url,transfer):
             }""")
         page.goto(url)
         sign_in_here(page)
-        page.locator("article.machine").get_by_role("button", name="连接", exact=True).first.click(timeout=15000)
+        page.locator("article.machine").locator("button.tile-picture").first.click(timeout=15000)
         if PORTAL:
             from portal_dialog import choose
             choose(True)
@@ -154,7 +154,7 @@ def native(url, work, transfer):
                 )
                 mode = output["current_mode"]
                 assert (mode["width"], mode["height"]) == (WIDTH, HEIGHT)
-            drv.switch_rail_tab("login")
+            drv.open_page("account")
             drv.login_keyboard()
             # Wait for the actual enabled Connect button, including under delayed signaling.
             try:

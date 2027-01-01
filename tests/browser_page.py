@@ -19,7 +19,7 @@ def enroll(page, url):
     page.get_by_role("button", name="登录或注册", exact=True).click(timeout=3000)
     page.get_by_role("button", name="注册账号", exact=True).click()
     fill_account(page, "alice").get_by_role("button", name="创建账号", exact=True).click()
-    page.get_by_role("button", name="设置", exact=True).click()
+    page.get_by_role("button", name="alice", exact=True).click()
     page.get_by_role("button", name="退出登录", exact=True).click()
     page.get_by_role("button", name="登录", exact=True).click()
     fill_account(page, "alice").get_by_role("button", name="登录", exact=True).click()
@@ -45,25 +45,37 @@ def sign_in(browser, url, user="alice"):
     return page
 
 
+def enter_password(page, secret):
+    """Answers the question for the password of another computer."""
+    form = page.get_by_role("dialog")
+    expect(form.get_by_label("对方的密码", exact=True)).to_be_focused()
+    form.get_by_label("对方的密码", exact=True).fill(secret)
+    form.get_by_role("button", name="连接", exact=True).click()
+
+
+def leave_question(page):
+    """A question that is still open lies over the page."""
+    if page.locator("dialog[open]").count():
+        page.keyboard.press("Escape")
+
+
 def connect(page, secret=None, name=None):
     """Connects to a machine in the list. Machines of other accounts ask for a password first."""
+    leave_question(page)
     card = page.locator("article.machine", has_text=name)
-    start = card.get_by_role("button", name="连接", exact=True).first
-    expect(start).to_be_enabled(timeout=12000)
+    start = card.locator("button.tile-picture").first
+    expect(start).to_be_visible(timeout=12000)
     start.click()
     if secret is not None:
-        form = page.locator("#dial")
-        expect(form.get_by_label("对方的密码", exact=True)).to_be_focused()
-        form.get_by_label("对方的密码", exact=True).fill(secret)
-        form.get_by_role("button", name="连接", exact=True).click()
+        enter_password(page, secret)
 
 
 def dial(page, number, password):
-    """Calls a machine by its number, with the form that needs no account."""
-    form = page.locator("#dial")
-    form.get_by_label("对方的设备号", exact=True).fill(str(number))
-    form.get_by_label("对方的密码", exact=True).fill(password)
-    form.get_by_role("button", name="连接", exact=True).click()
+    """Calls a machine by its number, which needs no account."""
+    leave_question(page)
+    page.get_by_label("对方的设备号", exact=True).fill(str(number))
+    page.keyboard.press("Enter")
+    enter_password(page, password)
 
 
 def pixel(page, channel):
@@ -91,13 +103,12 @@ def close_session_menu(page):
 
 
 def open_session_popover(page, name):
-    """Opens a second level of the menu. The clipboard has none, its commands are in the menu."""
+    """Opens a list beside the menu. Those about the picture share one element."""
     open_session_menu(page)
-    if name == "clipboard":
-        return
     if page.locator("#session").get_attribute("data-popover") != name:
         page.locator(f"#menu-{name}").click()
-    expect(page.locator(f"#popover-{name}")).to_be_visible()
+    shared = name in ("screen", "lines", "fps", "mbps", "fit")
+    expect(page.locator("#popover-choices" if shared else f"#popover-{name}")).to_be_visible()
 
 
 def open_session_inbox(page):
@@ -125,7 +136,7 @@ def exchange_files(page, work):
     }""")
     open_session_inbox(page)
     payload=bytes(range(256))*8192+b"file-tail"
-    page.get_by_label("发送文件",exact=True).set_input_files(
+    page.get_by_label("发送文件…",exact=True).set_input_files(
         {"name":"测试包.dat","mimeType":"application/octet-stream","buffer":payload})
     target=work/"inbox"/"测试包.dat"
     page.locator("video").click()
@@ -158,8 +169,8 @@ def exchange_clipboard(page,work,wayland=False):
             return sp.run(["wl-copy","-t",mime(fmt)],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         sp.run(["xclip","-selection","clipboard","-in","-t",fmt],input=data,check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     open_session_popover(page, "clipboard")
-    send=page.get_by_role("button",name="发送剪贴板",exact=True)
-    pull=page.get_by_role("button",name="取回剪贴板",exact=True)
+    send=page.get_by_role("button",name="发送到对方",exact=True)
+    pull=page.get_by_role("button",name="从对方取回",exact=True)
     status=page.locator("#file-status")
     text="来自主控的文字 🌏\n第二行"
     page.evaluate("(t)=>navigator.clipboard.writeText(t)",text)

@@ -30,7 +30,7 @@ def start(env, *args):
 
 def check_tray(work, url, page):
     env = {"HOME": str(work), "RAYDESK_SERVER": url}
-    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").locator("button.tile-picture").first
     settings = work / ".config/raydesk/settings.json"
     with tray_host() as tray, process(BIN / "raydesk", "--tray", env=env) as app:
         wait_for(lambda: tray.items, 15)

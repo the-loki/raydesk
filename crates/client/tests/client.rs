@@ -1,6 +1,6 @@
 use raydesk_client::{
     api::{Machine, Refused, Server, computer_name, default_inbox_dir},
-    settings::{Fit, PictureSettings, Recent, Settings},
+    settings::{Fit, PictureSettings, Recent, SavedAccount, Settings},
 };
 use raydesk_server::{Config, router};
 use raydesk_shared::Role;
@@ -43,11 +43,16 @@ fn a_computer_that_goes_to_another_server_takes_nothing_along() {
         server: "https://desk.example".into(),
         key: "server-key".into(),
         login: Some("raydesk=secret".into()),
+        account: Some(SavedAccount {
+            name: "alice".into(),
+            password: "test-passphrase-long".into(),
+        }),
         share: true,
         recent: vec![Recent {
             id: 384_272_776,
             name: "Studio".into(),
             password: "02946855".into(),
+            of_account: false,
         }],
         ..Settings::default()
     };
@@ -531,6 +536,27 @@ async fn a_refused_server_key_is_told_apart_from_a_wrong_password() {
 }
 
 #[test]
+fn computers_of_an_account_are_forgotten_with_it_or_when_it_loses_them() {
+    let recent = |id, of_account| Recent {
+        id,
+        name: format!("Desk {id}"),
+        password: "12345678".into(),
+        of_account,
+    };
+    let ids = |settings: &Settings| -> Vec<_> { settings.recent.iter().map(|c| c.id).collect() };
+    let mut settings = Settings {
+        login: Some("raydesk=token".into()),
+        recent: vec![recent(1, false), recent(2, true), recent(3, true)],
+        ..Settings::default()
+    };
+    assert!(!settings.keep_reachable(&[2, 3]));
+    assert!(settings.keep_reachable(&[3, 4]));
+    assert_eq!(ids(&settings), [1, 3]);
+    settings.leave_account();
+    assert_eq!((ids(&settings), settings.login), (vec![1], None));
+}
+
+#[test]
 fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("raydesk").join("settings.json");
@@ -540,6 +566,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
         id,
         name: format!("Desk {id}"),
         password: "12345678".into(),
+        of_account: id == 3,
     };
     let saved = Settings {
         server: "https://desk.example".into(),
@@ -554,6 +581,11 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
         password: Some("hash".into()),
         password_on: true,
         login: Some("raydesk=token".into()),
+        account: Some(SavedAccount {
+            name: "alice".into(),
+            password: "test-passphrase-long".into(),
+        }),
+        keep_password: false,
         recent: (0..8).map(recent).collect(),
         fps: 120,
         mbps: 30,
@@ -563,6 +595,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
             mbps: None,
             lines: Some(720),
         },
+        fullscreen: true,
     };
     saved.save(&path).unwrap();
     saved.save(&path).unwrap();
@@ -585,6 +618,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
     std::fs::write(&path, r#"{"share":true,"fps":100000,"mbps":0,"later":1}"#).unwrap();
     let edited = Settings::load(&path).unwrap();
     assert!(edited.share && edited.random.is_none());
+    assert!(edited.keep_password && edited.account.is_none());
     assert_eq!((edited.fps, edited.mbps), (120, 1));
     std::fs::write(&path, "{").unwrap();
     assert!(Settings::load(&path).is_err());

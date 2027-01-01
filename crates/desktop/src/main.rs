@@ -5,6 +5,7 @@ extern crate rust_i18n;
 
 i18n!("../../locales", fallback = "en");
 
+mod account;
 mod command;
 mod computers;
 mod desk;
@@ -14,15 +15,15 @@ mod home;
 mod hub;
 mod instance;
 mod invitation;
-mod login;
-mod organization;
+mod pictures;
 mod preferences;
 mod presence;
-mod rail;
 mod remote;
+mod server;
 mod sharing;
 mod surface;
 mod theme;
+mod top;
 mod tray;
 mod ui;
 
@@ -42,6 +43,8 @@ impl AssetSource for Assets {
         }
         let bytes: &[u8] = match path {
             "logo.png" => include_bytes!("../../../web/logo.png"),
+            "computer-on.svg" => include_bytes!("../../../web/computer-on.svg"),
+            "computer-off.svg" => include_bytes!("../../../web/computer-off.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))

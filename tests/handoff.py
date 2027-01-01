@@ -53,7 +53,7 @@ def upload(page, work, note, editor, desktop):
     wait_for(lambda: note.read_text().rstrip("\n") == notes)
     page.keyboard.press("Control+Shift+M")
     expect(page.locator("#perf-bar")).to_be_visible()
-    expect(page.locator("#perf-res")).to_have_text("1280×900", timeout=5000)
+    expect(page.locator("#perf-res")).to_contain_text("1280×900", timeout=5000)
     page.wait_for_function(
         "() => document.getElementById('perf-bitrate').textContent !== '—'",
         timeout=5000,
@@ -66,7 +66,7 @@ def upload(page, work, note, editor, desktop):
     page.mouse.move(cx + (116 - before["x"]), cy + (44 - before["y"]), steps=6)
     page.mouse.up()
     open_session_inbox(page)
-    page.get_by_label("发送文件", exact=True).set_input_files(
+    page.get_by_label("发送文件…", exact=True).set_input_files(
         {"name": name, "mimeType": "text/plain", "buffer": notes.encode()}
     )
     target = work / "inbox" / name

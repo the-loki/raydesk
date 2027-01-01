@@ -141,19 +141,19 @@ class Web(Session):
         self.page = page
 
     def command(self, name):
-        from browser_page import close_session_menu, open_session_menu
+        from browser_page import close_session_menu, open_session_popover
 
-        open_session_menu(self.page)
+        open_session_popover(self.page, "clipboard")
         self.page.get_by_role("button", name=name, exact=True).click()
         self.page.wait_for_timeout(200)
         close_session_menu(self.page)
         self.page.locator("video").focus()
 
     def push(self):
-        self.command("发送剪贴板")
+        self.command("发送到对方")
 
     def pull(self):
-        self.command("取回剪贴板")
+        self.command("从对方取回")
 
     def refocus(self):
         self.page.locator("video").blur()
@@ -163,7 +163,7 @@ class Web(Session):
         from browser_page import open_session_menu
 
         open_session_menu(self.page)
-        self.page.get_by_role("button", name="断开", exact=True).click()
+        self.page.get_by_role("button", name="断开连接", exact=True).click()
         self.page.locator("#session").wait_for(state="hidden")
 
     def screenshot(self, path):
@@ -466,7 +466,7 @@ def web(work, url):
             page = browser.new_page(viewport={"width": 1140, "height": 700}, permissions=allowed)
             with shared_desktop(work, url, enroll(page, url)) as endpoint:
                 machine = page.locator("article.machine")
-                connect = machine.get_by_role("button", name="连接", exact=True).first
+                connect = machine.locator("button.tile-picture").first
                 expect(connect).to_be_enabled(timeout=10000)
                 connect.click()
                 pixel(page, 2)

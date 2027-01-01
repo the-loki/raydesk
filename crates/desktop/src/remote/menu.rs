@@ -1,12 +1,9 @@
-//! The menu of a session, next to its button, and what opens beside a line of it.
+//! The menu of a session, next to its button, and the list that opens beside a line of it.
 
 use super::{
     Remote,
-    core::{
-        INBOX_ROWS, INBOX_WIDTH, KEYS_WIDTH, MENU_FOOT, MENU_WIDTH, OverlayLayout, SCREEN_ROWS,
-        SETTINGS_LINE, SETTINGS_NOTE, SETTINGS_WIDTH, SessionPopover,
-    },
-    picture::{Choice, Size},
+    core::{Entry, LIST_ROWS, MENU_FOOT, MENU_WIDTH, OverlayLayout, SessionPopover},
+    picture::{Choice, Picture, Setting, Size},
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
@@ -17,61 +14,78 @@ use raydesk_client::{
 };
 use std::{borrow::Cow, time::Instant};
 
-const SECURE_KEYS: (&str, &[&str]) = ("Ctrl+Alt+Del", &["ControlLeft", "AltLeft", "Delete"]);
 /// Shortcuts that the own desktop would take before they reach the other one.
-const OTHER_KEYS: [(&str, &str, &[&str]); 3] = [
+const KEYS: [(&str, &str, &[&str]); 4] = [
+    (
+        "key-cad",
+        "Ctrl+Alt+Del",
+        &["ControlLeft", "AltLeft", "Delete"],
+    ),
     ("key-win", "Win / Super", &["MetaLeft"]),
-    ("key-alttab", "Alt + Tab", &["AltLeft", "Tab"]),
+    ("key-alttab", "Alt+Tab", &["AltLeft", "Tab"]),
     ("key-prtsc", "PrintScreen", &["PrintScreen"]),
 ];
-
-/// How a choice reads in its line of the picture settings.
-fn choice_label(choice: Choice) -> Cow<'static, str> {
-    match choice {
-        Choice::Lines(None) => t!("session.sent_whole"),
-        Choice::Lines(Some(lines)) => format!("{lines}p").into(),
-        Choice::Fit(Fit::Contain) => t!("session.fit_contain"),
-        Choice::Fit(Fit::Stretch) => t!("session.fit_stretch"),
-        Choice::Fit(Fit::Original) => t!("session.fit_original"),
-        Choice::Fps(count) | Choice::Mbps(count) => count.to_string().into(),
-    }
-}
 
 pub(super) fn resolution((width, height): Size) -> String {
     format!("{width}×{height}")
 }
 
-fn screen_label(original: Size, chosen: Option<Size>) -> Cow<'static, str> {
-    match chosen {
-        Some(size) => resolution(size).into(),
-        None => t!("session.screen_unchanged", size = resolution(original)),
+/// How a choice reads in its list.
+fn choice_label(choice: Choice, picture: &Picture) -> Cow<'static, str> {
+    match choice {
+        Choice::Screen(None) => {
+            t!(
+                "session.screen_unchanged",
+                size = resolution(picture.original())
+            )
+        }
+        _ => choice_value(choice, picture),
     }
 }
 
-fn setting_line(label: Cow<'static, str>, unit: &'static str, control: impl IntoElement) -> Div {
-    row()
-        .h(px(SETTINGS_LINE))
-        .flex_none()
-        .pl(px(8.))
-        .pr(px(4.))
-        .justify_between()
-        .child(
-            row()
-                .gap(px(5.))
-                .child(text(12., palette().ink, label).pb(px(2.)))
-                .child(hint(unit)),
-        )
-        .child(control)
+/// How a choice reads at the end of its line of the menu.
+fn choice_value(choice: Choice, picture: &Picture) -> Cow<'static, str> {
+    match choice {
+        Choice::Screen(size) => resolution(size.unwrap_or(picture.original())).into(),
+        Choice::Lines(None) => t!("session.sent_whole"),
+        Choice::Lines(Some(lines)) => format!("{lines}p").into(),
+        Choice::Fps(count) => format!("{count} FPS").into(),
+        Choice::Mbps(count) => format!("{count} Mbps").into(),
+        Choice::Fit(Fit::Contain) => t!("session.fit_contain"),
+        Choice::Fit(Fit::Stretch) => t!("session.fit_stretch"),
+        Choice::Fit(Fit::Original) => t!("session.fit_original"),
+    }
 }
 
-fn hint(text_of: impl Into<SharedString>) -> Div {
-    text(11., palette().ink_faint, text_of)
-        .pb(px(2.))
+/// What a list is called, and the icon of its line.
+fn heading(popover: SessionPopover) -> (&'static str, &'static str, Cow<'static, str>) {
+    match popover {
+        SessionPopover::Picture(Setting::Screen) => {
+            ("their-screen", "monitor", t!("session.their_screen"))
+        }
+        SessionPopover::Picture(Setting::Lines) => ("lines", "picture", t!("session.sent_size")),
+        SessionPopover::Picture(Setting::Fps) => ("fps", "clock", t!("session.frame_rate")),
+        SessionPopover::Picture(Setting::Mbps) => ("mbps", "bars", t!("session.bitrate")),
+        SessionPopover::Picture(Setting::Fit) => ("fit", "fit", t!("session.fit")),
+        SessionPopover::Files => ("inbox", "folder", t!("session.inbox")),
+        SessionPopover::Clipboard => ("clipboard", "clipboard", t!("session.clipboard")),
+        SessionPopover::Keys => ("keys", "keyboard", t!("session.keys")),
+    }
+}
+
+fn hint(content: impl Into<SharedString>) -> Div {
+    text(11., palette().ink_faint, content)
+        .pb(px(1.))
         .flex_none()
+}
+
+fn tick() -> Svg {
+    icon("check", 12., palette().ink)
 }
 
 fn sheet(id: &'static str, label: Cow<'static, str>, at: Point<f32>, width: f32) -> Stateful<Div> {
     floating(id)
+        .role(Role::Menu)
         .aria_label(label)
         .absolute()
         .left(px(at.x))
@@ -103,159 +117,108 @@ impl Remote {
         layout: OverlayLayout,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
-        let pal = palette();
-        let (full_glyph, full_label) = if fullscreen {
-            ("minimize", t!("session.exit_full_screen"))
-        } else {
-            ("maximize", t!("session.full_screen"))
-        };
-        let (secure, codes) = SECURE_KEYS;
-        let waiting = self.core.inbox().len();
-        let informed = self.core.is_perf_bar_visible();
-        sheet("session-menu", t!("session.menu"), layout.menu, MENU_WIDTH)
-            .role(Role::Menu)
-            .child(line("full", Some(full_glyph), full_label, cx, |s, w, _| {
-                if let Some(r) = &mut s.remote {
-                    r.core.dismiss_all();
-                }
-                w.toggle_fullscreen();
-            }))
-            .child(
-                line(
-                    "perf-toggle",
-                    Some("activity"),
-                    t!("session.info"),
-                    cx,
-                    |s, _, _| {
-                        if let Some(r) = &mut s.remote {
-                            r.core.toggle_perf_bar();
-                        }
-                    },
+        let mut menu = sheet("session-menu", t!("session.menu"), layout.menu, MENU_WIDTH);
+        for group in self.core.menu() {
+            for entry in group {
+                menu = menu.child(self.render_entry(entry, fullscreen, cx));
+            }
+            menu = menu.child(menu_line());
+        }
+        menu.child(
+            col()
+                .h(px(MENU_FOOT))
+                .px(px(8.))
+                .justify_center()
+                .child(
+                    text(12., palette().ink, self.core.name().to_owned())
+                        .line_height(px(16.))
+                        .truncate(),
                 )
-                .aria_toggled(if informed {
-                    Toggled::True
+                .child(text(11., palette().ink_faint, self.route()).line_height(px(15.))),
+        )
+    }
+
+    fn render_entry(&self, entry: Entry, fullscreen: bool, cx: &Context<Desk>) -> Stateful<Div> {
+        match entry {
+            Entry::Fullscreen => {
+                let (glyph, label) = if fullscreen {
+                    ("minimize", t!("session.exit_full_screen"))
                 } else {
-                    Toggled::False
+                    ("maximize", t!("session.full_screen"))
+                };
+                line("full", Some(glyph), label, cx, |s, w, _| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.dismiss_all();
+                    }
+                    w.toggle_fullscreen();
                 })
-                .when(informed, |el| el.child(icon("check", 13., pal.ink))),
-            )
-            .child(self.opener(
-                "picture",
-                "sliders",
-                t!("session.picture"),
-                None,
-                SessionPopover::Picture,
-                cx,
-            ))
-            .child(menu_line())
-            .child(line(
+            }
+            Entry::Info => {
+                let shown = self.core.is_perf_bar_visible();
+                let toggle = |s: &mut Desk, _: &mut Window, _: &mut Context<Desk>| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.toggle_perf_bar();
+                    }
+                };
+                line("info", Some("activity"), t!("session.info"), cx, toggle)
+                    .aria_toggled(if shown { Toggled::True } else { Toggled::False })
+                    .child(if shown {
+                        tick().into_any_element()
+                    } else {
+                        hint("Ctrl+Shift+M").into_any_element()
+                    })
+            }
+            Entry::SendFiles => line(
                 "upload",
                 Some("upload"),
                 t!("session.send_files"),
                 cx,
                 Desk::upload,
-            ))
-            .child(self.opener(
-                "inbox",
-                "folder",
-                t!("session.inbox"),
-                (waiting > 0).then(|| waiting.to_string()),
-                SessionPopover::Files,
-                cx,
-            ))
-            .child(line(
-                "push",
-                Some("clipboard-send"),
-                t!("session.send_clipboard"),
-                cx,
-                |s, _, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.dismiss_all();
-                        s.push_clipboard(Cause::Menu, cx);
-                    }
-                },
-            ))
-            .child(line(
-                "pull",
-                Some("clipboard-get"),
-                t!("session.fetch_clipboard"),
-                cx,
-                |s, _, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.dismiss_all();
-                        r.request(Transfer::Pull, Instant::now(), cx);
-                    }
-                },
-            ))
-            .child(menu_line())
-            .child(line(
-                "key-cad",
-                Some("secure"),
-                t!("session.send_keys", keys = secure),
-                cx,
-                move |s, _, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.send_combo(codes, secure, cx);
-                    }
-                },
-            ))
-            .child(self.opener(
-                "keys",
-                "keyboard",
-                t!("session.other_keys"),
-                None,
-                SessionPopover::Keys,
-                cx,
-            ))
-            .child(menu_line())
-            .child(
-                menu_row(
-                    "close",
-                    Role::MenuItem,
-                    Some("disconnect"),
-                    t!("session.disconnect"),
-                    pal.danger_ink,
-                )
-                .child(hint("Ctrl+Alt+Esc"))
-                .on_click(cx.listener(|s, _, w, cx| s.disconnect(w, cx))),
+            ),
+            Entry::Opens(popover) => self.opener(popover, cx),
+            Entry::Disconnect => menu_row(
+                "close",
+                Role::MenuItem,
+                Some("disconnect"),
+                t!("session.disconnect"),
+                palette().danger_ink,
             )
-            .child(menu_line())
-            .child(
-                col()
-                    .h(px(MENU_FOOT))
-                    .px(px(8.))
-                    .justify_center()
-                    .child(
-                        medium(13., self.core.name().to_owned())
-                            .line_height(px(18.))
-                            .truncate(),
-                    )
-                    .child(text(11., pal.ink_faint, self.route()).line_height(px(16.))),
-            )
+            .child(hint("Ctrl+Alt+Esc"))
+            .on_click(cx.listener(|s, _, w, cx| s.disconnect(w, cx))),
+        }
     }
 
-    /// A line that opens a list beside the menu.
-    fn opener(
-        &self,
-        id: &'static str,
-        glyph: &'static str,
-        label: Cow<'static, str>,
-        count: Option<String>,
-        target: SessionPopover,
-        cx: &Context<Desk>,
-    ) -> Stateful<Div> {
-        let open = self.core.active_popover() == Some(target);
+    /// A line that says what holds now and opens its list beside the menu.
+    fn opener(&self, popover: SessionPopover, cx: &Context<Desk>) -> Stateful<Div> {
+        let open = self.core.active_popover() == Some(popover);
+        let (id, glyph, label) = heading(popover);
+        let value = match popover {
+            SessionPopover::Picture(setting) => {
+                let picture = &self.core.picture;
+                Some(choice_value(picture.choices(setting).1, picture))
+            }
+            SessionPopover::Files => {
+                let waiting = self.core.inbox().len();
+                (waiting > 0).then(|| waiting.to_string().into())
+            }
+            SessionPopover::Clipboard | SessionPopover::Keys => None,
+        };
         line(id, Some(glyph), label, cx, move |s, _, cx| {
             if let Some(r) = &mut s.remote
-                && r.core.toggle_popover(target)
+                && r.core.toggle_popover(popover)
             {
                 r.request(Transfer::List, Instant::now(), cx);
             }
         })
         .aria_expanded(open)
-        .when(open, |el| el.bg(rgba(palette().fill)))
-        .children(count.map(hint))
-        .child(icon("chevron", 10., palette().ink_faint))
+        .when(open, |el| el.bg(rgba(palette().fill_strong)))
+        .child(
+            row()
+                .flex_none()
+                .gap(px(5.))
+                .children(value.map(hint))
+                .child(icon("chevron", 9., palette().ink_faint)),
+        )
     }
 
     fn route(&self) -> Cow<'static, str> {
@@ -284,124 +247,67 @@ impl Remote {
         layout: OverlayLayout,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
+        let (_, _, label) = heading(popover);
+        let (width, _) = self.core.popover_size(popover);
+        let list = sheet("popover", label, layout.popover, width);
         match popover {
-            SessionPopover::Keys => sheet(
-                "popover-keys",
-                t!("session.other_keys"),
-                layout.popover,
-                KEYS_WIDTH,
-            )
-            .role(Role::Menu)
-            .children(OTHER_KEYS.map(|(id, name, codes)| {
+            SessionPopover::Picture(setting) => list.child(self.render_choices(setting, cx)),
+            SessionPopover::Files => self.render_inbox(list, cx),
+            SessionPopover::Clipboard => list
+                .child(line(
+                    "push",
+                    None,
+                    t!("session.send_clipboard"),
+                    cx,
+                    |s, _, cx| {
+                        if let Some(r) = &mut s.remote {
+                            r.core.dismiss_all();
+                            s.push_clipboard(Cause::Menu, cx);
+                        }
+                    },
+                ))
+                .child(line(
+                    "pull",
+                    None,
+                    t!("session.fetch_clipboard"),
+                    cx,
+                    |s, _, cx| {
+                        if let Some(r) = &mut s.remote {
+                            r.core.dismiss_all();
+                            r.request(Transfer::Pull, Instant::now(), cx);
+                        }
+                    },
+                )),
+            SessionPopover::Keys => list.children(KEYS.map(|(id, name, codes)| {
                 line(id, None, name, cx, move |s, _, cx| {
                     if let Some(r) = &mut s.remote {
                         r.send_combo(codes, name, cx);
                     }
                 })
             })),
-            SessionPopover::Files => self.render_inbox(layout.popover, cx),
-            SessionPopover::Picture => self.render_picture_settings(layout.popover, cx),
         }
     }
 
-    fn render_picture_settings(&self, at: Point<f32>, cx: &Context<Desk>) -> Stateful<Div> {
+    fn render_choices(&self, setting: Setting, cx: &Context<Desk>) -> Stateful<Div> {
         let picture = &self.core.picture;
-        let lines = picture.lines().into_iter().map(|(choices, chosen)| {
-            let (id, label, unit) = match chosen {
-                Choice::Lines(_) => ("lines", t!("session.sent_size"), ""),
-                Choice::Fit(_) => ("fit", t!("session.fit"), ""),
-                Choice::Fps(_) => ("fps", t!("session.frame_rate"), "FPS"),
-                Choice::Mbps(_) => ("mbps", t!("session.bitrate"), "Mbps"),
-            };
-            let choices = choices.into_iter().map(|c| (choice_label(c).into(), c));
-            let choose = |s: &mut Desk, choice, _: &mut Context<Desk>| s.choose_picture(choice);
-            setting_line(
-                label,
-                unit,
-                segments(id, choices, chosen, false, cx, choose),
+        let (choices, chosen) = picture.choices(setting);
+        let rows = choices.into_iter().enumerate().map(|(i, choice)| {
+            let holds = choice == chosen;
+            line(
+                ("choice", i),
+                None,
+                choice_label(choice, picture),
+                cx,
+                move |s, _, _| s.choose_picture(choice),
             )
+            .aria_selected(holds)
+            .when(holds, |el| el.child(tick()))
         });
-        let note = text(11., palette().ink_faint, t!("session.picture_old"))
-            .h(px(SETTINGS_NOTE))
-            .px(px(8.))
-            .pt(px(3.))
-            .line_height(px(16.));
-        let sheet = sheet("popover-picture", t!("session.picture"), at, SETTINGS_WIDTH);
-        sheet
-            .children(picture.screen().map(|(original, chosen)| {
-                setting_line(
-                    t!("session.their_screen"),
-                    "",
-                    self.screen_choice(original, chosen, cx),
-                )
-            }))
-            .when(self.core.lists_screens(), |el| {
-                el.child(self.render_screens(cx))
-            })
-            .children(lines)
-            .when(picture.report().is_none(), |el| el.child(note))
+        scrolling("choices").children(rows)
     }
 
-    /// The resolution of the other screen, which opens the list of the others.
-    fn screen_choice(
-        &self,
-        original: Size,
-        chosen: Option<Size>,
-        cx: &Context<Desk>,
-    ) -> Stateful<Div> {
-        let pal = palette();
-        let shown = screen_label(original, chosen);
-        let down = Transformation::rotate(percentage(0.25));
-        row()
-            .id("their-screen")
-            .role(Role::Button)
-            .aria_label(t!("session.their_screen"))
-            .aria_expanded(self.core.lists_screens())
-            .h(px(26.))
-            .pl(px(10.))
-            .pr(px(8.))
-            .gap(px(8.))
-            .rounded(px(6.))
-            .bg(rgb(pal.well))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgba(palette().fill)))
-            .child(text(12., pal.ink, shown).pb(px(2.)))
-            .child(icon("chevron", 10., pal.ink_faint).with_transformation(down))
-            .on_click(cx.listener(|s, _, _, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.core.toggle_screens();
-                    cx.notify();
-                }
-            }))
-    }
-
-    fn render_screens(&self, cx: &Context<Desk>) -> Stateful<Div> {
-        let picture = &self.core.picture;
-        let (original, chosen) = picture.screen().unwrap_or_default();
-        let all = std::iter::once(None).chain(picture.screens().iter().copied().map(Some));
-        let rows = all.enumerate().map(|(i, size)| {
-            let label = screen_label(original, size);
-            line(("screen", i), None, label, cx, move |s, _, _| {
-                if let Some(r) = &mut s.remote {
-                    r.core.toggle_screens();
-                    r.view.ask(r.core.picture.choose_screen(size));
-                }
-            })
-            .when(size == chosen, |el| {
-                el.child(icon("check", 13., palette().ink))
-            })
-        });
-        col()
-            .id("their-screens")
-            .max_h(px(SCREEN_ROWS as f32 * MENU_ROW))
-            .flex_none()
-            .overflow_y_scroll()
-            .children(rows)
-    }
-
-    fn render_inbox(&self, at: Point<f32>, cx: &Context<Desk>) -> Stateful<Div> {
+    fn render_inbox(&self, list: Stateful<Div>, cx: &Context<Desk>) -> Stateful<Div> {
         let files = self.core.inbox();
-        let list = sheet("popover-files", t!("session.inbox"), at, INBOX_WIDTH);
         let list = if files.is_empty() {
             list.child(
                 row()
@@ -414,17 +320,11 @@ impl Remote {
                 .iter()
                 .enumerate()
                 .map(|(i, file)| Self::inbox_row(i, file, cx));
-            list.child(
-                col()
-                    .id("inbox-files")
-                    .max_h(px(INBOX_ROWS as f32 * MENU_ROW))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            list.child(scrolling("inbox-files").children(rows))
         };
         list.child(menu_line()).child(line(
             "open-local-inbox",
-            Some("folder"),
+            None,
             t!("session.open_folder"),
             cx,
             |_, _, cx| cx.reveal_path(&default_inbox_dir()),
@@ -440,6 +340,14 @@ impl Remote {
         })
         .aria_label(t!("session.download", name = file.name))
         .child(hint(format_bytes(file.size)))
-        .child(icon("download", 13., palette().ink_faint))
+        .child(icon("download", 12., palette().ink_faint))
     }
+}
+
+/// The lines of a list, as many in sight as the layout has counted.
+fn scrolling(id: &'static str) -> Stateful<Div> {
+    col()
+        .id(id)
+        .max_h(px(LIST_ROWS as f32 * MENU_ROW))
+        .overflow_y_scroll()
 }

@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             page.set_default_timeout(5000)
             code=enroll(page,url)
             with host(work,url,code):
-                button=page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+                button=page.locator("article.machine").locator("button.tile-picture").first
                 expect(button).to_be_enabled(timeout=8000)
                 button.click()
                 pixel(page,2)
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 print("Wayland video, pointer and keyboard including shift passed.",width,height)
                 exchange_clipboard(page,work,wayland=True)
                 open_session_menu(page)
-                page.get_by_role("button",name="断开",exact=True).click()
+                page.get_by_role("button",name="断开连接",exact=True).click()
         finally:
             print(events.read_text())
             page.screenshot(path=ART/"wayland.png")

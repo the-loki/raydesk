@@ -13,7 +13,7 @@ NAME = "大文件.dat"
 
 
 def exercise(page, work):
-    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").locator("button.tile-picture").first
     expect(connect).to_be_enabled(timeout=8000)
     connect.click()
     pixel(page, 2)
@@ -28,7 +28,7 @@ def exercise(page, work):
         f.write(b"tail")
 
     open_session_inbox(page)
-    page.get_by_label("发送文件", exact=True).set_input_files(source)
+    page.get_by_label("发送文件…", exact=True).set_input_files(source)
     status = page.locator("#file-status")
     expect(status).to_have_text("已发送 " + NAME, timeout=60000)
     with (work/"inbox"/NAME).open("rb") as f:
@@ -89,7 +89,7 @@ def exercise(page, work):
     with page.expect_download(timeout=3000) as event:
         small.click()
     assert event.value.path().read_bytes() == tiny.read_bytes()
-    page.get_by_role("button", name="断开", exact=True).click()
+    page.get_by_role("button", name="断开连接", exact=True).click()
     print("Chromium 65 MiB upload, slow writable stream, keyboard, content and retry checks passed.")
 
 

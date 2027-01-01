@@ -60,7 +60,7 @@ export function mountDialogs({workbench, refresh, showView}) {
                     confirmPassword: $('confirm-password').value,
                 })
                 $('username').value = name
-                showView('sign-in')
+                showView('settings')
                 notice(t('account.password_changed'))
             },
         })
@@ -102,7 +102,7 @@ export function mountDialogs({workbench, refresh, showView}) {
         })
     }
 
-    action('add-computer', async () => {
+    async function addComputer() {
         const {organizations, organization} = workbench.snapshot()
         const owned = organizations.filter(org => org.owner)
         const chosen = owned.find(org => org.id === organization.id) || owned[0]
@@ -110,8 +110,8 @@ export function mountDialogs({workbench, refresh, showView}) {
         $('code-org').replaceChildren(
             ...owned.map(({id, name}) => new Option(name, id, false, id === chosen.id))
         )
-        await issuePairing(chosen.id)
-    })
+        await issuePairing(chosen.id).catch(e => notice(e.message))
+    }
     $('code-org').onchange = event =>
         issuePairing(Number(event.target.value)).catch(e => notice(e.message))
     action('invite', async () => {
@@ -140,5 +140,5 @@ export function mountDialogs({workbench, refresh, showView}) {
         }
     }
 
-    return {edit}
+    return {edit, addComputer}
 }

@@ -6,7 +6,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 /// Around a picture that does not fill the window.
 const CANVAS: u32 = 0x0e0e10;
@@ -17,6 +17,7 @@ impl Remote {
         w: &mut Window,
         cx: &mut Context<Desk>,
         surface: &mut NativeSurface,
+        last: Option<Arc<RenderImage>>,
     ) -> Div {
         let now = Instant::now();
         let viewport = Viewport::from_window(w);
@@ -41,7 +42,7 @@ impl Remote {
             .when(picture, |el| {
                 el.child(self.render_picture(self.core.canvas_area(viewport), cx))
             })
-            .when(!picture, |el| el.child(self.render_waiting(cx)))
+            .when(!picture, |el| el.child(self.render_waiting(last, cx)))
             .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                 if let Some(r) = &mut s.remote {
                     let now = Instant::now();
@@ -235,36 +236,49 @@ impl Remote {
             }))
     }
 
-    fn render_waiting(&self, cx: &Context<Desk>) -> Div {
+    /// The last picture of the computer, dimmed, until a new one arrives.
+    fn render_waiting(&self, last: Option<Arc<RenderImage>>, cx: &Context<Desk>) -> Div {
         let pal = palette();
         let state = if self.core.is_ready() {
             t!("session.waiting_remote")
         } else {
             t!("session.waiting_host")
         };
-        col()
+        div()
+            .size_full()
+            .relative()
+            .flex()
             .items_center()
-            .child(icon("computer", 44., pal.ink_faint))
+            .justify_center()
+            .children(last.map(|last| {
+                img(last)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .opacity(0.16)
+            }))
             .child(
-                medium(14., self.core.name().to_owned())
-                    .line_height(px(20.))
-                    .mt(px(12.)),
-            )
-            .child(
-                text(12., pal.ink_faint, state)
-                    .line_height(px(18.))
-                    .mt(px(2.)),
-            )
-            .child(
-                button(
-                    "cancel-session",
-                    t!("dialog.cancel"),
-                    Look::Plain,
-                    cx,
-                    Desk::disconnect,
-                )
-                .mt(px(16.))
-                .min_w(px(72.)),
+                col()
+                    .relative()
+                    .items_center()
+                    .child(text(15., pal.ink, self.core.name().to_owned()).line_height(px(22.)))
+                    .child(
+                        text(12., pal.ink_soft, state)
+                            .line_height(px(18.))
+                            .mt(px(2.)),
+                    )
+                    .child(
+                        button(
+                            "cancel-session",
+                            t!("dialog.cancel"),
+                            Look::Plain,
+                            cx,
+                            Desk::disconnect,
+                        )
+                        .mt(px(16.))
+                        .min_w(px(64.)),
+                    ),
             )
     }
 }
@@ -284,8 +298,8 @@ fn render_drop_overlay() -> Stateful<Div> {
         .justify_center()
         .child(
             row()
-                .gap(px(10.))
-                .child(icon("upload", 17., pal.action))
-                .child(medium(13., t!("session.drop_files"))),
+                .gap(px(9.))
+                .child(icon("upload", 15., pal.action))
+                .child(text(13., pal.ink, t!("session.drop_files")).pb(px(1.))),
         )
 }

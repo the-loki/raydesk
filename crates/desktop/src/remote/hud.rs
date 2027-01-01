@@ -26,7 +26,6 @@ fn format_delay(ms: f32) -> Cow<'static, str> {
 impl Remote {
     /// One translucent line at the top of the picture. Clicks go through it to the other side.
     pub(super) fn render_perf_bar(&self, viewport: Viewport) -> Div {
-        let pal = palette();
         let stats = self.core.stats();
         let report = self.core.picture.report();
         let delay = |ms: Option<f32>| ms.map_or("—".into(), format_delay);
@@ -73,8 +72,8 @@ impl Remote {
             .child(
                 row()
                     .h(px(PERF_BAR_HEIGHT))
-                    .px(px(12.))
-                    .gap(px(16.))
+                    .px(px(11.))
+                    .gap(px(14.))
                     .rounded(px(6.))
                     .bg(rgba(VEIL))
                     .text_size(px(11.))
@@ -82,8 +81,13 @@ impl Remote {
                     .children(values.map(|(label, width, value, _)| {
                         row()
                             .gap(px(5.))
-                            .child(div().text_color(rgb(pal.ink_soft)).child(label))
-                            .child(div().min_w(px(width)).text_color(rgb(pal.ink)).child(value))
+                            .child(div().text_color(rgb(VEIL_INK_SOFT)).child(label))
+                            .child(
+                                div()
+                                    .min_w(px(width))
+                                    .text_color(rgb(VEIL_INK))
+                                    .child(value),
+                            )
                     })),
             )
     }
@@ -161,8 +165,8 @@ impl Remote {
         let content = if let Some(progress) = self.core.visible_progress(now) {
             let ratio = (progress.transferred as f32 / progress.total.max(1) as f32).clamp(0., 1.);
             col()
-                .w(px(232.))
-                .gap(px(8.))
+                .w(px(220.))
+                .gap(px(7.))
                 .child(
                     row()
                         .gap(px(10.))
@@ -172,7 +176,7 @@ impl Remote {
                             } else {
                                 "download"
                             },
-                            15.,
+                            14.,
                             pal.ink_soft,
                         ))
                         .child(
@@ -208,8 +212,8 @@ impl Remote {
             .role(Role::Status)
             .absolute()
             .bottom(px(16.))
-            .px(px(12.))
-            .py(px(9.))
+            .px(px(11.))
+            .py(px(8.))
             .child(content);
         Some(if in_the_way {
             notice.left(px(16.))

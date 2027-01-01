@@ -44,7 +44,7 @@ def web_upload_file(page, file_payload):
         files_btn = page.get_by_role("button", name="文件", exact=True)
         if files_btn.count() and files_btn.first.is_visible():
             files_btn.first.click()
-    page.get_by_label("发送文件", exact=True).set_input_files(file_payload)
+    page.get_by_label("发送文件…", exact=True).set_input_files(file_payload)
 
 
 def shared_video_buffers(pid):
@@ -66,6 +66,7 @@ def desktop_session(work, backdrop):
             size=LAUNCHER_SIZE,
             wayland_env=wl_env,
         )
+        drv.offers_screen = False
         drv.wait_main_window(compositor_min_width=SCREEN_SIZE[0])
         yield drv
 
@@ -108,20 +109,20 @@ def check_controller(work, url, index):
             ctrl.wait_connect_ready(index)
             ctrl.capture(LIVE_DIR / "02-computers.png")
 
-            ctrl.switch_rail_tab("org", pause=0.45)
-            ctrl.capture(LIVE_DIR / "03-organization.png")
-            ctrl.switch_rail_tab("settings", pause=0.45)
-            ctrl.capture(LIVE_DIR / "04-settings.png")
+            ctrl.open_page("account", pause=0.45)
+            ctrl.capture(LIVE_DIR / "03-account.png")
+            ctrl.open_page("program", pause=0.45)
+            ctrl.capture(LIVE_DIR / "04-program.png")
 
-            ctrl.switch_rail_tab("home", pause=0.35)
+            ctrl.open_page("home", pause=0.35)
             ctrl.connect_first(index)
             wait_for(lambda: "Wayland direct decode" in ctrl_log.read_text(), 12)
             time.sleep(1.2)
             wait_for(lambda: shared_video_buffers(app.pid) == 3, 4)
 
             # The button goes wherever it is dragged, and the video returns to the compositor.
-            dragged = ctrl.drag_session_fab(620, 56, pause=0.35)
-            assert dragged == (620, 56), dragged
+            dragged = ctrl.drag_session_fab(420, 56, pause=0.35)
+            assert dragged == (420, 56), dragged
             wait_for(lambda: shared_video_buffers(app.pid) == 3, 4)
             ctrl.drag_session_fab(12, 12, pause=0.35)
 

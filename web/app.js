@@ -18,14 +18,21 @@ const recent = createRecent(localStorage)
 const pictures = new Map()
 let signedIn = false
 
-const {edit} = mountDialogs({workbench, refresh, showView})
-const form = mountConnectForm({workbench, request: api, call: startSession})
+const {edit, addComputer} = mountDialogs({workbench, refresh, showView})
 const computers = mountComputers({
     workbench,
     recent,
     pictures,
     edit,
-    connect: device => (device.own ? startSession(device) : form.askPassword(device)),
+    addComputer,
+    start: device => form.start(device),
+})
+const form = mountConnectForm({
+    workbench,
+    request: api,
+    find: computers.find,
+    call: startSession,
+    onTyped: () => computers.draw(form.typed()),
 })
 const organization = mountOrganization({workbench, edit, render})
 const account = mountAccount({workbench, refresh, showView})
@@ -40,7 +47,7 @@ function startSession(device, secret) {
             form.clear()
         }
         render()
-        if (message && !picture && !device.own) form.fail(device, message, wrongPassword)
+        if (wrongPassword) form.refused(device, message)
         else if (message) notice(message)
         refresh().catch(e => notice(e.message))
     })
@@ -54,17 +61,8 @@ function render() {
         pictures.clear()
     }
     signedIn = Boolean(snap.account)
-
-    for (const item of document.querySelectorAll('.rail-item[data-view]')) {
-        const {view} = item.dataset
-        item.hidden = (view === 'organization' && !signedIn) || (view === 'sign-in' && signedIn)
-        if (view === snap.view) item.setAttribute('aria-current', 'page')
-        else item.removeAttribute('aria-current')
-        $(view).hidden = view !== snap.view
-    }
-    $('account').hidden = !signedIn
-    $('account-name').textContent = snap.account?.name || ''
-    computers.render(snap)
+    for (const view of ['computers', 'settings']) $(view).hidden = view !== snap.view
+    computers.draw(form.typed())
     organization.render(snap)
     account.render(snap)
 }
@@ -85,17 +83,28 @@ async function refresh(select) {
 function showView(view) {
     workbench.setView(view)
     render()
-    if (view === 'sign-in') $($('username').value ? 'password' : 'username').focus()
+    // The button that was pressed is hidden now, and the keyboard goes on from here.
+    if (view === 'computers') focusAddress()
+    else $(signedIn ? 'back' : $('username').value ? 'password' : 'username').focus()
 }
 
-for (const item of document.querySelectorAll('.rail-item[data-view]')) {
-    item.onclick = () => showView(item.dataset.view)
+// On a phone the focus would open the keyboard over the page.
+function focusAddress() {
+    if (matchMedia('(pointer: fine)').matches) form.focus()
 }
-$('account').onclick = () => showView('settings')
 
-// The link of an invitation fills in the number and password.
+for (const id of ['open-sign-in', 'empty-sign-in', 'account', 'open-settings']) {
+    $(id).onclick = () => showView('settings')
+}
+$('back').onclick = () => showView('computers')
+document.addEventListener('keydown', event => {
+    const isCovered = !$('session').hidden || document.querySelector('dialog[open]')
+    if (event.key === 'Escape' && !$('settings').hidden && !isCovered) showView('computers')
+})
+
+// The link of an invitation fills in the number and password, unless a session is running.
 function openInvitation(invitation) {
-    if (!invitation) return
+    if (!invitation || !$('session').hidden) return
     showView('computers')
     form.accept(invitation)
 }
@@ -105,8 +114,7 @@ await refresh().catch(error => {
     notice(error.message)
 })
 $('app').hidden = false
-// On a phone the focus would open the keyboard over the page.
-if (matchMedia('(pointer: fine)').matches) form.focus()
+focusAddress()
 openInvitation(opened)
 window.addEventListener('hashchange', () => openInvitation(takeInvitation()))
 

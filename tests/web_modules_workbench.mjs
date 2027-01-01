@@ -66,23 +66,12 @@ test('workbench lists the computers of all organizations, those that are online 
     assert.equal(computerState({online: false, busy: true}), 'offline')
 })
 
-test('workbench shows the pages that fit the person, and the computers when a page is gone', () => {
+test('workbench keeps the page through a refresh and after the account has gone', () => {
     const wb = createWorkbench()
-    wb.setProfile(null)
-    wb.setView('organization')
     assert.equal(wb.snapshot().view, 'computers')
-    wb.setView('sign-in')
-    assert.equal(wb.snapshot().view, 'sign-in')
-
-    wb.setProfile(sampleProfile())
-    assert.equal(wb.snapshot().view, 'computers')
-    wb.setView('sign-in')
-    assert.equal(wb.snapshot().view, 'computers')
-    wb.setView('organization')
-    wb.setProfile(sampleProfile())
-    assert.equal(wb.snapshot().view, 'organization', 'A refresh keeps the page')
-
     wb.setView('settings')
+    wb.setProfile(sampleProfile())
+    assert.equal(wb.snapshot().view, 'settings')
     wb.setProfile(null)
     assert.equal(wb.snapshot().view, 'settings')
     assert.deepEqual(wb.snapshot().computers, [])

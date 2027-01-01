@@ -1,6 +1,7 @@
 import {DEFAULT_FAB_POS, computeOverlayLayout} from './session_layout.js'
 
-export const POPOVER_NAMES = ['picture', 'files', 'clipboard', 'keys']
+/** The lists that open beside a line of the menu. */
+export const LIST_NAMES = ['screen', 'lines', 'fps', 'mbps', 'fit', 'files', 'clipboard', 'keys']
 const DRAG_THRESHOLD = 4
 
 // What the floating logo, its menu and popovers show during a control session, and which keys they
@@ -66,7 +67,7 @@ export function createSessionOverlay() {
         // A clipboard that the browser keeps closed is replaced by a field for its text.
         showClipboardText() {
             menuOpen = true
-            popover = 'clipboard'
+            popover = 'text'
         },
         // Also keeps the logo inside the viewport, so a later drag starts from where it is seen.
         layout(viewport, menuSize, popoverSize, row) {
