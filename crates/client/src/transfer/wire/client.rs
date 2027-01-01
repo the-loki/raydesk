@@ -377,6 +377,7 @@ impl Wire {
         if !kept {
             receiver.seen = mark;
             self.is_behind = false;
+            self.brought = None;
         }
         Ok(match cause {
             Cause::Paste(id) => Some(TransferEvent::ClipboardReady(id)),

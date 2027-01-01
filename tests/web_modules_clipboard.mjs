@@ -269,6 +269,16 @@ test('what was cleared there only returns with a paste', async () => {
     assert.deepEqual([s.host.received, s.page.newer], [[], 0])
     await s.tp.paste({text: 'password'})
     assert.deepEqual(s.host.received, [['text', 'password']])
+
+    // Copied again after something else, it is as new as anything.
+    s.copyThere('theirs')
+    await s.settle()
+    for (const text of ['mine', 'theirs']) {
+        s.page.here = {text}
+        s.tp.sendNewClipboard()
+        await s.settle()
+        assert.deepEqual(s.host.received.at(-1), ['text', text])
+    }
 })
 
 test('an older host and a browser that keeps its clipboard closed change nothing', async () => {

@@ -178,11 +178,13 @@ pub(crate) async fn asked_to_stop() -> std::io::Result<()> {
         result = tokio::signal::ctrl_c() => result,
         result = system => result,
     };
-    std::thread::spawn(|| {
-        // Something that does not answer must not keep the program alive.
-        std::thread::sleep(Duration::from_secs(4));
-        std::process::exit(1);
-    });
+    if asked.is_ok() {
+        std::thread::spawn(|| {
+            // Something that does not answer must not keep the program alive.
+            std::thread::sleep(Duration::from_secs(4));
+            std::process::exit(1);
+        });
+    }
     asked
 }
 

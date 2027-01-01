@@ -543,6 +543,20 @@ async fn what_was_cleared_there_only_returns_with_a_paste() {
 }
 
 #[tokio::test]
+async fn what_came_from_there_goes_back_when_someone_copies_it_after_something_else() {
+    let mut pair = Pair::connect();
+    pair.events().await;
+    pair.there.set(text("theirs")).await.unwrap();
+    pair.events().await;
+    for copied in ["mine", "theirs"] {
+        pair.here.set(text(copied)).await.unwrap();
+        pair.push(Cause::Return).await;
+        pair.events().await;
+        assert_eq!(read_text(pair.there.read().await.unwrap()), copied);
+    }
+}
+
+#[tokio::test]
 async fn what_is_copied_during_a_long_transfer_is_not_taken_for_an_older_copy() {
     let mut viewer = Viewer::connect("watching").await;
     viewer.here.set(text("before")).await.unwrap();

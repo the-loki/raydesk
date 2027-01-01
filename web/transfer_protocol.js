@@ -301,7 +301,9 @@ export function createTransferProtocol({
             ? await sendImpl(picture, 'png')
             : await sendImpl(new Blob([plain(text)]), 'text')
         here = content
-        if (!kept) seen = content
+        if (kept) return
+        seen = content
+        brought = null
     }
 
     async function readOffer(offer, writer = null) {
