@@ -1,4 +1,4 @@
-use super::{Cancelled, Receiver, Wire};
+use super::{Cancelled, PLACE, Receiver, Wire};
 use crate::transfer::*;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -59,8 +59,21 @@ impl Wire {
     ) -> Result<()> {
         let mut receiver = Receiver::new(root, clipboard);
         self.watched = self.watch().await.unwrap_or(false);
+        if self.watched {
+            self.copies = receiver.clipboard.watch().ok();
+        }
         loop {
             if let Some(news) = self.news.take() {
+                if news["empty"] == true {
+                    receiver.seen = None;
+                    self.late = 0;
+                    continue;
+                }
+                self.late = commands.len();
+                self.is_behind = true;
+                if let Some(copies) = &mut self.copies {
+                    copies.mark_unchanged();
+                }
                 if !on_event(TransferEvent::RemoteCopied) {
                     break;
                 }
@@ -100,6 +113,7 @@ impl Wire {
                     (cause != Some(Cause::Return)).then(|| TransferEvent::Error(err.to_string()))
                 }
             };
+            self.late = self.late.saturating_sub(1);
             if let Some(event) = event
                 && !on_event(event)
             {
@@ -136,7 +150,7 @@ impl Wire {
         }
         // Files that nobody saved stay out of the inbox, and go with the next contents.
         let mut place = tempfile::Builder::new();
-        place.prefix("raydesk-");
+        place.prefix(PLACE);
         // Other users do not even get to see the names.
         #[cfg(unix)]
         place.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
@@ -146,6 +160,7 @@ impl Wire {
         receiver.inbox = inbox;
         fetched?;
         self.here = receiver.seen;
+        self.is_behind = false;
         receiver.copied = Some(place);
         Ok(())
     }
@@ -202,7 +217,7 @@ impl Wire {
                     t!("error.transfer.mismatch")
                 );
                 let mut progress = Progress::new(offer.name.clone(), false);
-                let (saved, _) = self
+                let saved = self
                     .receive(receiver, offer, |received, total| {
                         if let Some(ev) = progress.step(received, total) {
                             let _ = on_event(ev);
@@ -211,7 +226,7 @@ impl Wire {
                     .await?;
                 t!(
                     "transfer.saved_to",
-                    path = receiver.inbox.path().join(saved).display()
+                    path = receiver.inbox.path().join(saved.name).display()
                 )
             }
             Transfer::Pull => {
@@ -224,14 +239,15 @@ impl Wire {
                     return Ok(None);
                 }
                 let copied = receiver.clipboard.read().await?;
-                let copied = copied.filter(|copied| !(unasked && copied.secret));
-                let contents = copied.map(|copied| copied.contents);
-                return self.push(receiver, contents, cause, on_event).await;
+                return self.push(receiver, copied, cause, on_event).await;
             }
             #[cfg(target_os = "linux")]
             Transfer::Selection { fd, kind, cause } => {
-                let contents = Clipboard::receive(kind, fd).await?;
-                return self.push(receiver, Some(contents), cause, on_event).await;
+                let copied = Copied {
+                    contents: Clipboard::receive(kind, fd).await?,
+                    secret: false,
+                };
+                return self.push(receiver, Some(copied), cause, on_event).await;
             }
         };
         Ok(Some(TransferEvent::Complete(result.into())))
@@ -243,7 +259,14 @@ impl Wire {
         on_event: &mut impl FnMut(TransferEvent) -> bool,
         unasked: bool,
     ) -> Result<()> {
-        self.message(json!({"type":"pull"})).await?;
+        let mut request = json!({"type":"pull"});
+        // The host may send something else than it told, and even far more.
+        let mut left = u64::MAX;
+        if unasked {
+            request["unasked"] = json!(true);
+            left = PNG_MAX;
+        }
+        self.message(request).await?;
         loop {
             let mut offer: Offer = serde_json::from_value(self.reply("send").await?)?;
             offer.unasked = unasked;
@@ -251,6 +274,9 @@ impl Wire {
                 offer.kind != Kind::File,
                 t!("error.transfer.clipboard_format")
             );
+            left = left
+                .checked_sub(offer.size)
+                .context(t!("error.transfer.too_large"))?;
             let more = offer.more;
             let mut progress = Progress::new(offer.name.clone(), false);
             self.receive(receiver, offer, |received, total| {
@@ -268,36 +294,57 @@ impl Wire {
     async fn push(
         &mut self,
         receiver: &mut Receiver,
-        contents: Option<Contents>,
+        copied: Option<Copied>,
         cause: Cause,
         on_event: &mut impl FnMut(TransferEvent) -> bool,
     ) -> Result<Option<TransferEvent>> {
-        let mark = contents.as_ref().map(Contents::mark);
-        let is_there = self.watched && (mark.is_none() || mark == receiver.seen);
+        let copied = copied.filter(|copied| !matches!(copied.contents, Contents::Other));
+        let mark = copied.as_ref().map(|copied| copied.contents.mark());
+        // The same contents are newer than something else there when someone copies them again.
+        let again = self.is_behind
+            && self
+                .copies
+                .as_ref()
+                .is_some_and(|copies| copies.has_changed().unwrap_or(false));
+        let is_there = self.watched && (mark.is_none() || mark == receiver.seen && !again);
         self.here = mark;
         match cause {
             Cause::Paste(id) if is_there => return Ok(Some(TransferEvent::ClipboardReady(id))),
-            // Files go with a paste only, because each time leaves a copy in the inbox there.
-            Cause::Return
-                if is_there || !self.watched || matches!(contents, Some(Contents::Files(_))) =>
-            {
+            // Someone came back before the last news, so what was here then is the older copy.
+            Cause::Return if self.late > 0 => {
+                receiver.seen = mark;
                 return Ok(None);
+            }
+            Cause::Return => {
+                // Files go with a paste only, because each time leaves a copy in the inbox there.
+                let goes = copied.as_ref().is_some_and(|copied| {
+                    copied.spreads() && !matches!(copied.contents, Contents::Files(_))
+                });
+                if is_there || !self.watched || !goes {
+                    return Ok(None);
+                }
             }
             _ => {}
         }
-        for mut source in contents.context(t!("error.clipboard.nothing"))?.offers()? {
+        let contents = copied.context(t!("error.clipboard.nothing"))?.contents;
+        let mut kept = false;
+        for mut source in contents.offers()? {
             source.offer.unasked = cause == Cause::Return;
             let mut progress = Progress::new(source.offer.name.clone(), true);
-            self.send(source, |sent, total| {
-                if cause != Cause::Return
-                    && let Some(ev) = progress.step(sent, total)
-                {
-                    let _ = on_event(ev);
-                }
-            })
-            .await?;
+            kept = self
+                .send(source, |sent, total| {
+                    if cause != Cause::Return
+                        && let Some(ev) = progress.step(sent, total)
+                    {
+                        let _ = on_event(ev);
+                    }
+                })
+                .await?;
         }
-        receiver.seen = mark;
+        if !kept {
+            receiver.seen = mark;
+            self.is_behind = false;
+        }
         Ok(match cause {
             Cause::Paste(id) => Some(TransferEvent::ClipboardReady(id)),
             Cause::Menu => Some(TransferEvent::Complete(t!("transfer.copied_there").into())),

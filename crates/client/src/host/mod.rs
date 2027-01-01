@@ -23,7 +23,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
@@ -246,6 +246,9 @@ impl Host<'_> {
     }
 }
 
+/// Whoever sits at the screen can use it in between, for example to end the session.
+const SCREEN_PAUSE: Duration = Duration::from_secs(1);
+
 /// Gives the screen the resolution that the controller wants, and its own one after the session.
 fn follow_screen(
     mut display: Box<dyn Display>,
@@ -264,6 +267,7 @@ fn follow_screen(
                 Ok(()) => shown = wanted,
                 Err(error) => eprintln!("{}", t!("error.capture.resolution", reason = error)),
             }
+            runtime.block_on(stop.run_until_cancelled(tokio::time::sleep(SCREEN_PAUSE)));
         }
     }
 }
@@ -291,4 +295,50 @@ fn apply_input(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    type Changes = Arc<Mutex<Vec<(Option<(u32, u32)>, Instant)>>>;
+
+    struct Screen(Changes);
+
+    impl Display for Screen {
+        fn sizes(&self) -> Vec<(u32, u32)> {
+            vec![]
+        }
+
+        fn resize(&mut self, size: Option<(u32, u32)>) -> Result<()> {
+            self.0.lock().unwrap().push((size, Instant::now()));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_sits_at_the_screen_can_use_it_between_two_resolutions() {
+        let (settings, asked) = watch::channel(VideoSettings::default());
+        let changes = Changes::default();
+        let (screen, stop) = (Box::new(Screen(changes.clone())), CancellationToken::new());
+        let ends = stop.clone();
+        let task = tokio::task::spawn_blocking(move || follow_screen(screen, asked, ends));
+        for revision in 1..60 {
+            settings.send_modify(|wanted| {
+                wanted.revision = revision;
+                wanted.screen = Some((800 + revision, 600));
+            });
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop.cancel();
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .unwrap()
+            .unwrap();
+        let changes = changes.lock().unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].0, Some((801, 600)));
+        assert!(changes[1].1 - changes[0].1 >= Duration::from_secs(1));
+    }
 }

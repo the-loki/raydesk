@@ -156,12 +156,28 @@ async fn run(action: Action, config: Option<PathBuf>) -> Result<()> {
                 .or_else(|| std::env::var("RAYDESK_SERVER").ok())
                 .unwrap_or(settings.server);
             tokio::select! {
-                result = tokio::signal::ctrl_c() => result?,
+                result = asked_to_stop() => result?,
                 result = serve(&path, address, &settings.key, options) => result?,
             }
         }
     }
     Ok(())
+}
+
+/// Ends when the user or the system asks this program to stop.
+pub(crate) async fn asked_to_stop() -> std::io::Result<()> {
+    #[cfg(unix)]
+    let system = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        signal(SignalKind::terminate())?.recv().await;
+        Ok(())
+    };
+    #[cfg(not(unix))]
+    let system = std::future::pending();
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result,
+        result = system => result,
+    }
 }
 
 /// Keeps the random password for the next run, unless each is good for one caller only.

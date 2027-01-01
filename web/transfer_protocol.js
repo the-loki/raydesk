@@ -5,6 +5,9 @@ const MAX_BLOB_BYTES = 64 * 1024 ** 2
 const MAX_FILE_BYTES = 8 * 1024 ** 3
 const FLUSH_BYTES = 1024 * 1024
 const MAX_CLIPBOARD_FILES = 32
+// What a clipboard takes, on any computer.
+const CLIPBOARD_BYTES = {text: 1024 ** 2, png: 16 * 1024 ** 2}
+const MAX_PARTS = 4096
 const MAX_QUEUE_ITEMS = 512
 // Less than this arrives at once, so nobody has to hear about it.
 const QUIET_BYTES = 256 * 1024
@@ -200,9 +203,18 @@ export function createTransferProtocol({
         runUnasked(async () => {
             while (news || returned) {
                 if (news) {
-                    const {kind} = news
+                    const {kind, empty} = news
                     news = null
+                    if (empty) {
+                        seen = null
+                        continue
+                    }
+                    // Even if it stays there, it is newer than what was here at the last look.
+                    seen = here
                     before = await peekClipboard()
+                    // So it is if someone came back before it was heard of.
+                    if (returned) here = seen = before
+                    returned = false
                     if (kind === 'text' || kind === 'png') await pullImpl()
                 } else {
                     returned = false
@@ -218,9 +230,7 @@ export function createTransferProtocol({
         const message = JSON.parse(data)
         if (message.type !== 'changed') return false
         news = message
-        // Even if it stays there, it is newer than what was here at the last look.
-        seen = here
-        onRemoteCopied()
+        if (!message.empty) onRemoteCopied()
         catchUp()
         return true
     }
@@ -230,6 +240,10 @@ export function createTransferProtocol({
         const start = now()
         signal({type: 'send', kind, name, size: blob.size, more, unasked: Boolean(unasked)})
         const ready = await expect('ready')
+        if (unasked && news) {
+            signal({type: 'error'})
+            throw new Error('something newer was copied there before these contents set out')
+        }
         // Browser bufferedAmount can reach zero before the peer receives any bytes.
         const paced = Boolean(ready.sync) && now() - start >= 5
         const reader = blob.stream().getReader()
@@ -264,10 +278,12 @@ export function createTransferProtocol({
         } finally {
             reader.releaseLock()
         }
-        const {name: saved} = await expect('saved')
+        const {name: saved, kept} = await expect('saved')
         progress(
             kind === 'file' ? t('transfer.sent', {name: saved}) : t('transfer.clipboard_updated')
         )
+        // Whether the clipboard there kept something newer instead.
+        return kept === true
     }
 
     async function sendIfNew(content) {
@@ -277,18 +293,17 @@ export function createTransferProtocol({
 
     async function sendContent(content) {
         const {text, picture} = content
-        if (picture) await sendImpl(picture, 'png')
-        else await sendImpl(new Blob([plain(text)]), 'text')
-        here = seen = content
+        const kept = picture
+            ? await sendImpl(picture, 'png')
+            : await sendImpl(new Blob([plain(text)]), 'text')
+        here = content
+        if (!kept) seen = content
     }
 
     async function readOffer(offer, writer = null) {
         const {size, name} = offer
-        if (
-            !Number.isSafeInteger(size) ||
-            size < 0 ||
-            size > (writer ? MAX_FILE_BYTES : MAX_BLOB_BYTES)
-        ) {
+        const limit = writer ? MAX_FILE_BYTES : (CLIPBOARD_BYTES[offer.kind] ?? MAX_BLOB_BYTES)
+        if (!Number.isSafeInteger(size) || size < 0 || size > limit) {
             signal({type: 'error'})
             throw new Error(t('error.transfer.browser_too_large'))
         }
@@ -320,6 +335,8 @@ export function createTransferProtocol({
             }
             parts.push(block)
             received += block.byteLength
+            // Very small blocks would take far more memory than what they contain.
+            if (parts.length === MAX_PARTS) parts.splice(0, MAX_PARTS, new Blob(parts))
             // Bound pending buffered data even when peers do not emit sync checkpoints.
             if (writer && received - written > FLUSH_BYTES) await flush()
             if (received % (256 * 1024) === 0)
@@ -376,7 +393,7 @@ export function createTransferProtocol({
     }
 
     async function pullImpl() {
-        signal({type: 'pull'})
+        signal({type: 'pull', unasked: quiet})
         for (let i = 0; ; i++) {
             const offer = await expect('send')
             if (i >= MAX_CLIPBOARD_FILES) {

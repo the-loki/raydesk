@@ -33,7 +33,7 @@ pub struct Settings {
     pub login: Option<String>,
     /// Computers that were reached by their number, the latest first.
     pub recent: Vec<Recent>,
-    /// What this computer sends at most while it is shared.
+    /// What this computer sends at most while it is shared, unless a controller chooses otherwise.
     pub fps: u32,
     pub mbps: u32,
     pub picture: PictureSettings,

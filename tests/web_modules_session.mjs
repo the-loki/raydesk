@@ -329,6 +329,19 @@ test('older hosts are asked for nothing and only the fit can be chosen', () => {
     assert.equal(saved().fit, 'stretch')
 })
 
+test('a report that makes no sense is cut to what can be shown', () => {
+    const {picture, sent} = pictureWith({fps: 30})
+    for (const wrong of [{screen: undefined}, {screen: ['a', 1]}, {encodeMs: 'x'}, {fps: 1e9}]) {
+        assert.equal(picture.receive(JSON.stringify({...REPORT, ...wrong})), true)
+        assert.equal(picture.report(), null)
+    }
+    assert.deepEqual(sent, [])
+    const long = {...REPORT, encoder: 'x'.repeat(5000), screens: Array(5000).fill([800, 600])}
+    picture.receive(JSON.stringify(long))
+    assert.equal(picture.report().encoder.length, 32)
+    assert.equal(picture.choices().screen[0].length, 32)
+})
+
 test('the choices contain what the host uses and no picture larger than its screen', () => {
     const {picture} = pictureWith({lines: 1080})
     picture.receive(JSON.stringify({...REPORT, fps: 45}))

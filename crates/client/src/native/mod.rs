@@ -475,6 +475,7 @@ mod tests {
         let report = |revision| VideoReport {
             revision,
             fps: 60,
+            mbps: 15,
             ..Default::default()
         };
         desk.report.send_replace(report(0));

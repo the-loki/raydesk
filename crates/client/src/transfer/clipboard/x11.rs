@@ -45,6 +45,10 @@ pub(super) fn is_available() -> bool {
 /// The names of the formats that the clipboard has.
 pub(super) fn formats() -> Result<Vec<String>> {
     let window = Window::open()?;
+    let owner = window.conn.get_selection_owner(window.atoms.CLIPBOARD)?;
+    if owner.reply()?.owner == NONE {
+        return Ok(vec![]);
+    }
     let atoms = window.convert(window.atoms.TARGETS, 64 * 1024)?;
     let (atoms, _) = atoms.as_chunks::<4>();
     let names = atoms
@@ -67,7 +71,10 @@ pub(super) fn watch() -> Result<watch::Receiver<()>> {
     let window = Window::open()?;
     let (conn, clipboard) = (&window.conn, window.atoms.CLIPBOARD);
     conn.xfixes_query_version(5, 0)?.reply()?;
-    let events = xfixes::SelectionEventMask::SET_SELECTION_OWNER;
+    // The clipboard is empty after its owner has gone.
+    let events = xfixes::SelectionEventMask::SET_SELECTION_OWNER
+        | xfixes::SelectionEventMask::SELECTION_WINDOW_DESTROY
+        | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE;
     conn.xfixes_select_selection_input(window.id, clipboard, events)?
         .check()?;
     let (changes, watched) = watch::channel(());

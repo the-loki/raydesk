@@ -19,6 +19,7 @@ use raydesk_client::{
     api::{Machine, Refused, StatusCode, machine_path},
     host::{HostEvent, serve_once},
     settings::Settings,
+    transfer::keep_secret,
 };
 use raydesk_shared::Org;
 use std::{
@@ -427,6 +428,9 @@ impl Desk {
             }
             (Copied::Invitation, None) => return,
         };
+        if let Copied::Invitation = what {
+            keep_secret(&text);
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let forget = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED).await;

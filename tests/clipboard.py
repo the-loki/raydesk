@@ -228,6 +228,16 @@ def passwords_stay_where_they_are(s):
         wait_for(lambda: s.text() == b"local password", 3)
 
 
+def an_emptied_clipboard_gets_the_contents_here(s):
+    on_both_sides(b"old")
+    with application(s.work, THERE, {TEXT: b"its owner quits"}):
+        wait_for(lambda: get(HERE, TEXT) == b"its owner quits", 3)
+    assert not get(THERE, TEXT)
+    s.start_over()
+    s.paste()
+    wait_for(lambda: s.text() == b"its owner quits", 3)
+
+
 def cells_arrive_as_text(s):
     offer = {"text/html": b"<table></table>", TEXT: CELLS, "text/plain;charset=utf-8": CELLS,
              "image/png": picture(40, 30, 1)}
@@ -392,6 +402,7 @@ SITUATIONS = [
     the_same_text_copied_again_counts,
     the_newest_copy_is_pasted,
     passwords_stay_where_they_are,
+    an_emptied_clipboard_gets_the_contents_here,
     cells_arrive_as_text,
     copied_pictures_stay_pictures,
     every_offered_format_is_served,

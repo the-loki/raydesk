@@ -1,7 +1,7 @@
 mod clipboard;
 pub(crate) mod wire;
 use anyhow::{Context, Result, bail, ensure};
-pub use clipboard::{Clipboard, Contents, Copied};
+pub use clipboard::{Clipboard, Contents, Copied, keep_secret};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,

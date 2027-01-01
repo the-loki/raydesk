@@ -22,7 +22,9 @@ pub(super) fn open() -> Result<Desktop> {
     Ok(Desktop {
         capture: Box::new(Screen::open()?),
         input: Controls::new(KeyboardMouse),
-        display: Some(Box::new(display::Monitor::open())),
+        // Several monitors would have to be arranged anew.
+        display: (unsafe { GetSystemMetrics(SM_CMONITORS) } == 1)
+            .then(|| Box::new(display::Monitor::open()) as _),
         clipboard: Default::default(),
     })
 }
@@ -171,6 +173,13 @@ fn resolution() -> (u32, u32) {
 }
 
 impl Screen {
+    fn reopen(&mut self) -> Result<()> {
+        // Windows lets a program have only one of these at a time.
+        self.backend = None;
+        *self = Self::open()?;
+        Ok(())
+    }
+
     fn open() -> Result<Self> {
         let shown = resolution();
         let (width, height) = (shown.0 & !1, shown.1 & !1);
@@ -197,7 +206,7 @@ impl Capture for Screen {
         let _dpi = PhysicalPixels::enter();
         if resolution() != self.shown {
             // The last picture may still be in use. It keeps its own memory.
-            *self = Self::open()?;
+            self.reopen()?;
         }
         if self.canvas.is_none() {
             self.canvas = Some(Canvas::new(self.width, self.height)?);
@@ -209,7 +218,7 @@ impl Capture for Screen {
                 Ok(None) => return Ok(None),
                 // Windows ends every capture when the resolution changes.
                 Err(e) if lost(&e) => {
-                    *self = Self::open()?;
+                    self.reopen()?;
                     return Ok(None);
                 }
                 Err(e) => return Err(e),

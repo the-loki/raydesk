@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use x11rb::{
     connection::Connection,
     protocol::{
-        randr::{ConnectionExt as _, Crtc, GetCrtcInfoReply, ModeInfo, SetConfig},
+        randr::{ConnectionExt as _, Crtc, GetCrtcInfoReply, ModeInfo, Rotation, SetConfig},
         xproto::{ConnectionExt as _, Window},
     },
     rust_connection::RustConnection,
@@ -26,7 +26,7 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
-    /// shortcut: one monitor only, several would have to be arranged anew
+    /// shortcut: one upright monitor only, several would have to be arranged anew
     pub fn open(conn: RustConnection, root: Window) -> Result<Self> {
         let version = conn.randr_query_version(1, 3)?.reply()?;
         ensure!(
@@ -44,6 +44,11 @@ impl Monitor {
         }
         ensure!(used.len() == 1, "the screen has {} monitors", used.len());
         let (crtc, original) = used.remove(0);
+        ensure!(
+            !(original.rotation.contains(Rotation::ROTATE90)
+                || original.rotation.contains(Rotation::ROTATE270)),
+            "the monitor is rotated"
+        );
         let output = *original.outputs.first().context("no monitor")?;
         let output = conn.randr_get_output_info(output, time)?.reply()?;
         let mut modes: Vec<_> = resources

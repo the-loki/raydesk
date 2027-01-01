@@ -5,6 +5,7 @@ use tokio::sync::watch;
 
 /// More resolutions than this would not fit one packet.
 pub(crate) const MAX_SCREENS: usize = 32;
+const MAX_NAME: usize = 32;
 const LINES: std::ops::RangeInclusive<u32> = 360..=4320;
 
 /// The wishes of the controller. What is left out stays as the host has it.
@@ -48,6 +49,23 @@ pub struct VideoReport {
     /// The resolution of the screen, and those it can change to.
     pub screen: (u32, u32),
     pub screens: Vec<(u32, u32)>,
+}
+
+impl VideoReport {
+    /// What can be shown of it, or nothing if it makes no sense. A host can claim anything.
+    pub(crate) fn checked(mut self) -> Option<Self> {
+        let rates = VideoSettings {
+            fps: Some(self.fps),
+            mbps: Some(self.mbps),
+            ..Default::default()
+        };
+        self.screens.truncate(MAX_SCREENS);
+        for name in [&mut self.codec, &mut self.encoder] {
+            *name = name.chars().take(MAX_NAME).collect();
+        }
+        (rates.is_valid() && self.encode_ms.is_finite() && self.delay_ms.is_finite())
+            .then_some(self)
+    }
 }
 
 /// The end of the transport, which carries both over the network.
@@ -114,6 +132,40 @@ mod tests {
         assert!(!link.ask(wanted(3, 500)));
         assert_eq!(*desk.settings.borrow_and_update(), wanted(2, 30));
         assert!(!desk.settings.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_report_is_cut_to_what_can_be_shown_or_makes_no_sense() {
+        let report = VideoReport {
+            fps: 60,
+            mbps: 15,
+            codec: "H.264".into(),
+            encoder: "½".repeat(5000),
+            screens: vec![(800, 600); 5000],
+            ..Default::default()
+        };
+        let shown = report.clone().checked().unwrap();
+        assert_eq!(shown.codec, "H.264");
+        assert_eq!(
+            (shown.encoder.as_str(), shown.screens.len()),
+            (&*"½".repeat(32), 32)
+        );
+        for wrong in [
+            VideoReport {
+                fps: 100_000,
+                ..report.clone()
+            },
+            VideoReport {
+                mbps: 0,
+                ..report.clone()
+            },
+            VideoReport {
+                encode_ms: f32::INFINITY,
+                ..report
+            },
+        ] {
+            assert_eq!(wrong.checked(), None);
+        }
     }
 
     #[test]

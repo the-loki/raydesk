@@ -432,6 +432,20 @@ def fullscreen(work, url):
     print("Full screen GPUI video filled the monitor with a recoverable overlay toolbar.")
 
 
+def stopped(work, url, endpoint):
+    """The screen gets its resolution back when the program there is stopped during a session."""
+    home = work / "again"
+    home.mkdir()
+    with window_manager(), launch_gpui(home, url) as drv:
+        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        time.sleep(0.5)
+        change_remote_screen(drv)
+        endpoint.terminate()
+        assert endpoint.wait(5) == 0
+        assert remote_screen(":91")[0] == FULLSCREEN_MONITOR_SIZE
+    print("The program on the other computer stopped and gave its screen the resolution back.")
+
+
 def other_account(work, url, log):
     """A caller from another account types the password of the machine before the session."""
     member = AccountClient.register(url, "bobby")
@@ -509,6 +523,7 @@ def main():
                             fullscreen(work, url)
                             other_account(work, url, log)
                             without_account(work, url, log)
+                            stopped(work, url, endpoint)
                         else:
                             app(work, url, endpoint)
 

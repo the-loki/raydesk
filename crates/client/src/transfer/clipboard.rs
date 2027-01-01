@@ -3,14 +3,39 @@ use image::{ImageFormat, ImageReader};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::Cursor,
+    sync::Mutex,
 };
 use tokio::sync::watch;
+
+/// Tells contents apart. It is the same for what the other computer sent and for what the clipboard
+/// here makes of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Mark {
+    /// What someone copied.
+    pub copied: u64,
+    /// Files can change afterwards.
+    version: u64,
+}
+
+/// The last text that this program copied for a single person.
+static OWN_SECRET: Mutex<Option<Mark>> = Mutex::new(None);
+
+/// Keeps a text that is about to be copied from going to other computers unasked.
+pub fn keep_secret(text: &str) {
+    let text = Contents::Memory(Kind::Text, text.as_bytes().to_vec());
+    *OWN_SECRET.lock().unwrap() = Some(text.mark());
+}
+
+/// The start of the name of the directory with files that only the clipboard knows about.
+pub(super) const PLACE: &str = "raydesk-";
 
 /// What a clipboard has.
 #[derive(Clone)]
 pub enum Contents {
     Memory(Kind, Vec<u8>),
     Files(Vec<PathBuf>),
+    /// Something that cannot go to another computer.
+    Other,
 }
 
 #[derive(Clone)]
@@ -20,38 +45,61 @@ pub struct Copied {
     pub secret: bool,
 }
 
+impl Copied {
+    /// Whether it may go to another computer although nobody asked for it.
+    pub(super) fn spreads(&self) -> bool {
+        // Two computers that control each other would pass these files on forever.
+        let brought = |path: &PathBuf| {
+            path.parent().is_some_and(|place| {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                let outside = place.parent().and_then(|dir| dir.canonicalize().ok());
+                name.starts_with(PLACE) && outside == std::env::temp_dir().canonicalize().ok()
+            })
+        };
+        !self.secret
+            && *OWN_SECRET.lock().unwrap() != Some(self.contents.mark())
+            && !matches!(&self.contents, Contents::Files(paths) if paths.iter().any(brought))
+    }
+}
+
 impl Contents {
-    /// Tells contents apart. It is the same for what the other computer sent and for what the
-    /// clipboard here makes of it.
-    pub(super) fn mark(&self) -> u64 {
-        let mut hash = DefaultHasher::new();
+    pub(super) fn mark(&self) -> Mark {
+        let (mut hash, mut version) = (DefaultHasher::new(), DefaultHasher::new());
         match self {
             Self::Memory(Kind::Text, text) => text
                 .split(|byte| *byte == b'\n')
                 .for_each(|line| line.strip_suffix(b"\r").unwrap_or(line).hash(&mut hash)),
             // This system keeps the pixels of a picture and not its file.
-            Self::Memory(Kind::Png, data) if cfg!(windows) => {
-                image::load_from_memory_with_format(data, ImageFormat::Png)
-                    .map(|picture| picture.into_rgb8().into_raw())
-                    .unwrap_or_default()
-                    .hash(&mut hash)
-            }
+            Self::Memory(Kind::Png, data) if cfg!(windows) => picture(data)
+                .map(|picture| picture.into_rgb8().into_raw())
+                .unwrap_or_default()
+                .hash(&mut hash),
             Self::Memory(_, data) => data.hash(&mut hash),
             Self::Files(paths) => {
                 for path in paths {
-                    path.canonicalize().ok().hash(&mut hash);
+                    if is_elsewhere(path) {
+                        path.hash(&mut hash);
+                        continue;
+                    }
+                    let real = path.canonicalize();
+                    real.as_ref().unwrap_or(path).hash(&mut hash);
                     let meta = path.metadata().ok();
                     meta.map(|meta| (meta.len(), meta.modified().ok()))
-                        .hash(&mut hash);
+                        .hash(&mut version);
                 }
             }
+            Self::Other => {}
         }
-        hash.finish()
+        Mark {
+            copied: hash.finish(),
+            version: version.finish(),
+        }
     }
 
     pub fn offers(self) -> Result<Vec<Outgoing>> {
         let (kind, data) = match self {
             Self::Files(paths) => return files(paths),
+            Self::Other => bail!(t!("error.clipboard.nothing")),
             Self::Memory(kind, data) => (kind, data),
         };
         let offer = Offer {
@@ -131,6 +179,11 @@ impl Clipboard {
         fake.0.send_replace(Some(Copied { contents, secret }));
     }
 
+    #[cfg(test)]
+    pub(crate) fn empty(&self) {
+        self.fake.as_ref().unwrap().0.send_replace(None);
+    }
+
     pub async fn set(&mut self, contents: Contents) -> Result<()> {
         match &contents {
             Contents::Files(paths) => ensure!(
@@ -150,14 +203,8 @@ impl Clipboard {
                     data.len() as u64 <= PNG_MAX,
                     t!("error.clipboard.picture_large")
                 );
-                let (w, h) = ImageReader::with_format(Cursor::new(data), ImageFormat::Png)
-                    .into_dimensions()?;
-                ensure!(
-                    w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
-                    t!("error.clipboard.picture_pixels")
-                );
                 // Applications only get pictures that are known to be complete.
-                image::load_from_memory_with_format(data, ImageFormat::Png)?;
+                picture(data)?;
             }
             _ => bail!(t!("error.clipboard.unsupported")),
         }
@@ -170,6 +217,7 @@ impl Clipboard {
         self.access.set(contents).await
     }
 
+    /// Nothing if the clipboard is empty.
     pub async fn read(&mut self) -> Result<Option<Copied>> {
         #[cfg(test)]
         if let Some(fake) = &self.fake {
@@ -202,17 +250,27 @@ impl Clipboard {
     }
 }
 
+fn picture(png: &[u8]) -> Result<image::DynamicImage> {
+    let (w, h) = ImageReader::with_format(Cursor::new(png), ImageFormat::Png).into_dimensions()?;
+    ensure!(
+        w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
+        t!("error.clipboard.picture_pixels")
+    );
+    Ok(image::load_from_memory_with_format(png, ImageFormat::Png)?)
+}
+
+/// Looking at a file of another computer in the network can take very long.
+fn is_elsewhere(path: &Path) -> bool {
+    cfg!(windows) && path.to_string_lossy().starts_with(r"\\")
+}
+
 fn files(paths: Vec<PathBuf>) -> Result<Vec<Outgoing>> {
     ensure!(!paths.is_empty(), t!("error.clipboard.no_files"));
     ensure!(paths.len() <= 32, t!("error.clipboard.file_count"));
     let mut result = Vec::new();
     for path in &paths {
         ensure!(path.is_absolute(), t!("error.clipboard.file_path"));
-        #[cfg(windows)]
-        ensure!(
-            !path.to_string_lossy().starts_with(r"\\"),
-            t!("error.clipboard.local_only")
-        );
+        ensure!(!is_elsewhere(path), t!("error.clipboard.local_only"));
         let mut file = Outgoing::local(path, Kind::Copy)?;
         file.offer.more = result.len() + 1 < paths.len();
         result.push(file);

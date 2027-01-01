@@ -3,7 +3,10 @@
 mod channel;
 mod client;
 
-use super::*;
+use super::{
+    clipboard::{Mark, PLACE},
+    *,
+};
 use channel::RtcChannel;
 pub(crate) use channel::{WireChannel, WirePacket};
 use serde_json::{Value, json};
@@ -36,7 +39,13 @@ pub(crate) struct Wire {
     /// Whether the host tells about its clipboard.
     watched: bool,
     /// What the clipboard of the viewer had at the last look.
-    here: Option<u64>,
+    here: Option<Mark>,
+    /// Hears of every copy on the computer of the viewer, where that is possible.
+    copies: Option<watch::Receiver<()>>,
+    /// Whether the host has something newer that is not here.
+    is_behind: bool,
+    /// How many of the commands that still wait are older than the last news.
+    late: usize,
 }
 
 struct Receiver {
@@ -44,11 +53,11 @@ struct Receiver {
     clipboard: Clipboard,
     batch: Vec<PathBuf>,
     /// What both clipboards had after the last exchange.
-    seen: Option<u64>,
+    seen: Option<Mark>,
     /// When that was.
     exchanged: Option<Instant>,
     /// What the clipboard had when contents set out that nobody asked for.
-    before: Option<u64>,
+    before: Option<Mark>,
     /// Where the files are that only the clipboard knows about.
     copied: Option<TempDir>,
 }
@@ -58,6 +67,14 @@ impl Drop for Receiver {
     fn drop(&mut self) {
         self.copied.take().map(TempDir::keep);
     }
+}
+
+#[derive(Default)]
+struct Published {
+    name: String,
+    path: Option<PathBuf>,
+    /// Whether the clipboard kept something newer instead.
+    kept: bool,
 }
 
 impl Receiver {
@@ -73,16 +90,25 @@ impl Receiver {
         }
     }
 
-    async fn mark(&mut self) -> Option<u64> {
-        let copied = self.clipboard.read().await.ok().flatten()?;
-        Some(copied.contents.mark())
+    /// What the clipboard has, even if it cannot be read.
+    async fn look(&mut self) -> Option<Copied> {
+        let (contents, secret) = (Contents::Other, false);
+        let unreadable = Some(Copied { contents, secret });
+        self.clipboard.read().await.unwrap_or(unreadable)
     }
 
-    async fn copy(&mut self, contents: Contents, unasked: bool) -> Result<()> {
+    async fn mark(&mut self) -> Option<Mark> {
+        Some(self.look().await?.contents.mark())
+    }
+
+    /// Returns whether the clipboard has the contents now.
+    async fn copy(&mut self, contents: Contents, unasked: bool) -> Result<bool> {
         // Contents that nobody asked for give way to anything copied since they set out.
         let now = if unasked { self.mark().await } else { None };
-        if now.is_some() && now != self.before {
-            return Ok(());
+        if let Some(now) = now
+            && self.before.is_none_or(|before| before.copied != now.copied)
+        {
+            return Ok(false);
         }
         let mark = contents.mark();
         // What is here already may come in more formats than those that arrive.
@@ -91,33 +117,28 @@ impl Receiver {
         }
         self.seen = Some(mark);
         self.exchanged = Some(Instant::now());
-        Ok(())
+        Ok(true)
     }
 
-    async fn publish(
-        &mut self,
-        offer: &Offer,
-        received: Received,
-    ) -> Result<(String, Option<PathBuf>)> {
-        match received {
+    async fn publish(&mut self, offer: &Offer, received: Received) -> Result<Published> {
+        let mut done = Published::default();
+        let contents = match received {
             Received::File(path) => {
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                let saved = (offer.kind == Kind::File).then(|| path.clone());
-                if offer.kind == Kind::Copy {
-                    self.batch.push(path);
-                    if !offer.more {
-                        let paths = std::mem::take(&mut self.batch);
-                        self.copy(Contents::Files(paths), offer.unasked).await?;
-                    }
+                done.name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if offer.kind == Kind::File {
+                    done.path = Some(path);
+                    return Ok(done);
                 }
-                Ok((name, saved))
+                self.batch.push(path);
+                if offer.more {
+                    return Ok(done);
+                }
+                Contents::Files(std::mem::take(&mut self.batch))
             }
-            Received::Clipboard(data) => {
-                self.copy(Contents::Memory(offer.kind, data), offer.unasked)
-                    .await?;
-                Ok((String::new(), None))
-            }
-        }
+            Received::Clipboard(data) => Contents::Memory(offer.kind, data),
+        };
+        done.kept = !self.copy(contents, offer.unasked).await?;
+        Ok(done)
     }
 }
 
@@ -132,6 +153,9 @@ impl Wire {
             news: None,
             watched: false,
             here: None,
+            copies: None,
+            is_behind: false,
+            late: 0,
         }
     }
 
@@ -176,15 +200,20 @@ impl Wire {
         Ok(data)
     }
 
+    /// Returns whether the other clipboard kept something newer instead.
     async fn send(
         &mut self,
         mut source: Outgoing,
         mut progress: impl FnMut(u64, u64),
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut header = serde_json::to_value(&source.offer)?;
         header["type"] = json!("send");
         self.message(header).await?;
         let flush = self.reply("ready").await?["flush"] == true;
+        ensure!(
+            !source.offer.unasked || self.news.is_none(),
+            "something newer was copied there before these contents set out"
+        );
         // Remote channels attach their SCTP stream after the data-channel callback.
         self.channel.arm_backpressure().await;
         let mut written = 0;
@@ -206,8 +235,7 @@ impl Wire {
             }
         }
         self.message(json!({"type":"end"})).await?;
-        self.reply("saved").await?;
-        Ok(())
+        Ok(self.reply("saved").await?["kept"] == true)
     }
 
     async fn receive(
@@ -215,7 +243,7 @@ impl Wire {
         receiver: &mut Receiver,
         offer: Offer,
         mut progress: impl FnMut(u64, u64),
-    ) -> Result<(String, Option<PathBuf>)> {
+    ) -> Result<Published> {
         ensure!(
             receiver.batch.len() < 32 && (receiver.batch.is_empty() || offer.kind == Kind::Copy),
             t!("error.clipboard.file_count")
@@ -241,9 +269,13 @@ impl Wire {
             progress(target.bytes, offer.size);
         }
         let received = target.finish()?;
-        let (name, saved) = receiver.publish(&offer, received).await?;
-        self.message(json!({"type":"saved","name":name})).await?;
-        Ok((name, saved))
+        let done = receiver.publish(&offer, received).await?;
+        let mut saved = json!({"type":"saved","name":done.name});
+        if done.kept {
+            saved["kept"] = json!(true);
+        }
+        self.message(saved).await?;
+        Ok(done)
     }
 
     async fn handle(
@@ -261,8 +293,9 @@ impl Wire {
                 let bytes = offer.size;
                 // A change that the viewer does not know of yet is newer too.
                 receiver.before = receiver.seen;
-                let (name, saved) = self.receive(receiver, offer, |_, _| {}).await?;
-                if let Some(path) = saved {
+                let done = self.receive(receiver, offer, |_, _| {}).await?;
+                if let Some(path) = done.path {
+                    let name = done.name;
                     on_file(IncomingFile { name, bytes, path });
                 }
             }
@@ -287,8 +320,11 @@ impl Wire {
                     .await?;
             }
             Some("pull") => {
+                // What the viewer heard of may have been replaced by something that stays here.
                 let copied = receiver.clipboard.read().await?;
-                let copied = copied.context(t!("error.clipboard.nothing"))?;
+                let copied = copied
+                    .filter(|copied| request["unasked"] != true || copied.spreads())
+                    .context(t!("error.clipboard.nothing"))?;
                 for source in copied.contents.offers()? {
                     self.send(source, |_, _| {}).await?;
                 }
@@ -300,7 +336,7 @@ impl Wire {
 
     /// Tells the viewer that someone copied something here, and what it can fetch unasked.
     async fn announce(&mut self, receiver: &mut Receiver) -> Result<()> {
-        let copied = receiver.clipboard.read().await.ok().flatten();
+        let copied = receiver.look().await;
         let mark = copied.as_ref().map(|copied| copied.contents.mark());
         let settled = receiver.exchanged.is_none_or(|at| at.elapsed() >= SETTLED);
         if mark.is_some() && mark == receiver.seen && !settled {
@@ -309,8 +345,9 @@ impl Wire {
         receiver.seen = mark;
         receiver.exchanged = Some(Instant::now());
         let mut news = json!({"type":"changed"});
-        if let Some(copied) = copied
-            && !copied.secret
+        if copied.is_none() {
+            news["empty"] = json!(true);
+        } else if let Some(copied) = copied.filter(Copied::spreads)
             && let Ok(offers) = copied.contents.offers()
         {
             news["kind"] = json!(offers[0].offer.kind);
@@ -338,7 +375,10 @@ impl Wire {
             let request = tokio::select! {
                 request = self.channel.recv() => request,
                 true = change => {
-                    self.announce(&mut receiver).await?;
+                    // Without anyone who listens, the session still goes on.
+                    if self.announce(&mut receiver).await.is_err() {
+                        changes = None;
+                    }
                     continue;
                 }
             };
@@ -355,13 +395,13 @@ impl Wire {
             ) {
                 continue;
             }
-            if value["type"] == "watch"
-                && let Ok(watched) = receiver.clipboard.watch()
-            {
-                changes = Some(watched);
-                receiver.seen = receiver.mark().await;
-                self.message(json!({"type":"watching"})).await?;
-                continue;
+            if value["type"] == "watch" {
+                changes = changes.or_else(|| receiver.clipboard.watch().ok());
+                if changes.is_some() {
+                    receiver.seen = receiver.mark().await;
+                    self.message(json!({"type":"watching"})).await?;
+                    continue;
+                }
             }
             if let Err(error) = self.handle(&mut receiver, value, &mut on_file).await {
                 receiver.batch.clear();

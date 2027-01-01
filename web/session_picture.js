@@ -5,6 +5,8 @@ const FITS = ['contain', 'stretch', 'original']
 const LINES = [1440, 1080, 720]
 const RATES = [30, 60, 120]
 const MEGABITS = [5, 15, 30, 50]
+const MAX_SCREENS = 32
+const MAX_NAME = 32
 
 const number = value => (Number.isInteger(value) && value > 0 ? value : null)
 
@@ -20,6 +22,32 @@ function load(storage) {
         fps: number(saved.fps),
         mbps: number(saved.mbps),
         lines: number(saved.lines),
+    }
+}
+
+const isWithin = (value, most) => number(value) !== null && value <= most
+const isSize = value =>
+    Array.isArray(value) && value.length === 2 && value.every(side => number(side) !== null)
+
+// What can be shown of a report, or null if it makes no sense.
+function checked({codec, encoder, encodeMs, delayMs, fps, mbps, screen, screens}) {
+    const sizes = screens.slice(0, MAX_SCREENS)
+    const isValid =
+        Number.isFinite(encodeMs) &&
+        Number.isFinite(delayMs) &&
+        isWithin(fps, 120) &&
+        isWithin(mbps, 100) &&
+        [screen, ...sizes].every(isSize)
+    if (!isValid) return null
+    return {
+        codec: String(codec).slice(0, MAX_NAME),
+        encoder: String(encoder).slice(0, MAX_NAME),
+        encodeMs,
+        delayMs,
+        fps,
+        mbps,
+        screen,
+        screens: sizes,
     }
 }
 
@@ -55,8 +83,10 @@ export function createPicture({storage, send}) {
                 return false
             }
             if (message?.type !== 'report' || !Array.isArray(message.screens)) return false
+            const valid = checked(message)
+            if (!valid) return true
             const first = report === null
-            report = message
+            report = valid
             if (first) {
                 original = report.screen
                 if (kept.fps || kept.mbps || kept.lines) ask()

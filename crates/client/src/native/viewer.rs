@@ -111,8 +111,10 @@ impl ViewerSession {
                 }
             }
             Frame::VideoReport(report) => {
-                self.in_force = Some(report.revision);
-                (self.sinks.on_report)(report);
+                if let Some(report) = report.checked() {
+                    self.in_force = Some(report.revision);
+                    (self.sinks.on_report)(report);
+                }
             }
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),

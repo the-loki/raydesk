@@ -58,6 +58,7 @@ impl Access {
                 return self.offer(formats.collect()).await;
             }
             Contents::Files(paths) => paths,
+            Contents::Other => bail!(t!("error.clipboard.unsupported")),
         };
         let urls = paths
             .iter()
@@ -107,14 +108,18 @@ impl Access {
         !matches!(self.desktop(), Err(_) | Ok(Desktop::Tools))
     }
 
-    pub async fn read(&self) -> Result<Option<Copied>> {
-        let desktop = self.desktop()?;
-        let offered: Vec<String> = match &desktop {
+    async fn offered(&self, desktop: &Desktop<'_>) -> Result<Vec<String>> {
+        Ok(match desktop {
             Desktop::X11 => spawn_blocking(x11::formats).await??,
             Desktop::Wayland => {
-                paste::get_mime_types(paste::ClipboardType::Regular, paste::Seat::Unspecified)
-                    .map(|names| names.into_iter().collect())
-                    .unwrap_or_default()
+                match paste::get_mime_types(paste::ClipboardType::Regular, paste::Seat::Unspecified)
+                {
+                    Err(paste::Error::ClipboardEmpty) => vec![],
+                    names => names
+                        .context(t!("error.clipboard.read_wayland"))?
+                        .into_iter()
+                        .collect(),
+                }
             }
             Desktop::Portal(portal) => portal.formats(),
             Desktop::Tools => {
@@ -124,13 +129,20 @@ impl Access {
                     .map(str::to_owned)
                     .collect()
             }
-        };
-        let has = |name: &str| offered.iter().any(|v| v == name);
-        let secret = Clipboard::is_secret(has);
-        let Some((kind, name)) = Clipboard::format(has) else {
+        })
+    }
+
+    pub async fn read(&self) -> Result<Option<Copied>> {
+        let desktop = self.desktop()?;
+        let offered = self.offered(&desktop).await?;
+        if offered.is_empty() {
             return Ok(None);
+        }
+        let Some((kind, name)) = Clipboard::format(|name| offered.iter().any(|v| v == name)) else {
+            let (contents, secret) = (Contents::Other, false);
+            return Ok(Some(Copied { contents, secret }));
         };
-        let contents = match desktop {
+        let contents = match &desktop {
             Desktop::X11 => {
                 let data = spawn_blocking(move || x11::read(name, limit(kind))).await??;
                 contents(kind, data)?
@@ -151,6 +163,16 @@ impl Access {
                 contents(kind, data)?
             }
         };
+        let is_secret =
+            |names: &[String]| Clipboard::is_secret(|name| names.iter().any(|v| v == name));
+        // Someone may have copied a secret just before the contents were read. The tools would take
+        // the focus once more, and nobody uses them unasked.
+        let secret = is_secret(&offered)
+            || !matches!(desktop, Desktop::Tools)
+                && self
+                    .offered(&desktop)
+                    .await
+                    .map_or(true, |now| is_secret(&now));
         Ok(Some(Copied { contents, secret }))
     }
 }

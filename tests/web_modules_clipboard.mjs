@@ -6,10 +6,20 @@ const picture = bytes => new Blob([new Uint8Array(bytes)], {type: 'image/png'})
 
 function connect({tells = true, mayRead = true, mayWrite = true} = {}) {
     const clock = createFakeClock()
-    const host = {text: '', received: [], commands: [], hold: null}
+    const host = {text: '', received: [], commands: [], asked: [], hold: null, kept: false}
     const page = {here: null, shown: [], pastes: [], newer: 0, reads: 0, writes: 0}
     const say = message => tp.handleMessage(JSON.stringify(message))
     let incoming = null
+
+    async function deliver(data) {
+        const length = host.block || data.length
+        for (let i = 0; i < data.length; i += length) {
+            // A page reads what has come before more does.
+            if (i && i % (length * 256) === 0) await new Promise(resolve => setImmediate(resolve))
+            tp.handleMessage(data.slice(i, i + length).buffer)
+        }
+        say({type: 'end'})
+    }
 
     function answer(payload) {
         if (typeof payload !== 'string') {
@@ -22,17 +32,18 @@ function connect({tells = true, mayRead = true, mayWrite = true} = {}) {
         else if (message.type === 'pull' && host.fails) {
             host.fails()
         } else if (message.type === 'pull') {
+            host.asked.push(message.unasked !== true)
             const size = new TextEncoder().encode(host.text).length
             say({type: 'send', kind: 'text', name: '', size, more: false})
         } else if (message.type === 'ready') {
-            tp.handleMessage(new TextEncoder().encode(host.text).buffer)
-            say({type: 'end'})
+            deliver(new TextEncoder().encode(host.text))
         } else if (message.type === 'send') {
             incoming = {kind: message.kind, parts: []}
+            host.onSend?.()
             say({type: 'ready'})
         } else if (message.type === 'end') {
             host.received.push([incoming.kind, Buffer.concat(incoming.parts).toString()])
-            say({type: 'saved', name: ''})
+            say({type: 'saved', name: '', kept: host.kept})
         }
     }
 
@@ -181,6 +192,70 @@ test('files and secrets stay there, but are still newer than what is here', asyn
     await s.tp.paste({text: 'older'})
     assert.deepEqual(s.host.commands, ['watch', 'send', 'end'])
     assert.deepEqual([s.page.newer, s.page.pastes, s.page.shown], [2, [true], []])
+})
+
+test('only what a clipboard can hold arrives, and the host knows that nobody asked', async () => {
+    const s = connect()
+    await s.tp.watchClipboard()
+    s.host.block = 1
+    for (const [text, arrives] of [['a'.repeat(5000), true], ['b'.repeat(1024 ** 2 + 1), false]]) {
+        if (!arrives) s.host.block = 16 * 1024
+        s.copyThere(text)
+        for (let i = 0; i < 5; i++) await s.settle()
+        assert.equal(s.page.here.text === text, arrives)
+    }
+    assert.deepEqual(s.host.asked, [false, false])
+    assert.equal(s.host.commands.at(-1), 'error')
+    s.host.text = 'asked'
+    await s.tp.pullClipboard()
+    assert.equal(s.host.asked.at(-1), true)
+    assert.equal(s.page.here.text, 'asked')
+})
+
+test('older contents do not replace what was copied there while they set out', async () => {
+    const s = connect()
+    await s.tp.watchClipboard()
+    s.page.here = {text: 'older'}
+    s.host.onSend = () => {
+        s.host.onSend = null
+        s.say({type: 'changed'})
+    }
+    for (let i = 0; i < 2; i++) {
+        s.tp.sendNewClipboard()
+        await s.settle()
+    }
+    await s.tp.paste({text: 'older'})
+    assert.deepEqual(s.host.received, [])
+
+    // The same during a transfer that makes the news and the return wait for each other.
+    s.page.here = {text: 'old'}
+    s.host.onSend = () => {
+        s.host.onSend = null
+        s.tp.sendNewClipboard()
+        s.say({type: 'changed'})
+    }
+    await s.tp.uploadFiles([new File(['12345'], 'file')], {refreshAfter: false})
+    await s.settle()
+    await s.tp.paste({text: 'old'})
+    assert.deepEqual(s.host.received, [['file', '12345']])
+})
+
+test('contents that gave way there or are gone are sent with the next paste', async () => {
+    const s = connect()
+    await s.tp.watchClipboard()
+    s.page.here = {text: 'mine'}
+    s.host.kept = true
+    s.tp.sendNewClipboard()
+    await s.settle()
+    s.host.kept = false
+    await s.tp.paste({text: 'mine'})
+    await s.tp.paste({text: 'mine'})
+    assert.equal(s.host.received.length, 2)
+    s.say({type: 'changed', empty: true})
+    await s.settle()
+    await s.tp.paste({text: 'mine'})
+    assert.equal(s.host.received.length, 3)
+    assert.equal(s.page.newer, 0)
 })
 
 test('an older host and a browser that keeps its clipboard closed change nothing', async () => {

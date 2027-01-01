@@ -16,12 +16,52 @@ mod access {
     use super::{super::*, *};
     use image::{DynamicImage, RgbaImage};
     use std::time::Duration;
-    use windows_sys::Win32::System::DataExchange::{
-        GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    use windows_sys::{
+        Win32::System::{
+            DataExchange::{
+                CloseClipboard, CountClipboardFormats, GetClipboardData,
+                GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+                RegisterClipboardFormatW,
+            },
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+        },
+        core::PCWSTR,
+        w,
     };
 
     /// Between two looks at the number that grows with every change.
     const PAUSE: Duration = Duration::from_millis(200);
+
+    /// Whether an application asks to keep the contents from others, in any of the ways there are.
+    fn is_secret() -> bool {
+        let refuses = |name: PCWSTR| unsafe {
+            let format = RegisterClipboardFormatW(name);
+            if IsClipboardFormatAvailable(format) == 0 {
+                return false;
+            }
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return true;
+            }
+            // The number says whether the contents may go there. The system owns the memory.
+            let memory = GetClipboardData(format);
+            let number = (!memory.is_null() && GlobalSize(memory) >= size_of::<u32>())
+                .then(|| GlobalLock(memory).cast::<u32>())
+                .filter(|number| !number.is_null())
+                .map(|number| number.read_unaligned());
+            if number.is_some() {
+                GlobalUnlock(memory);
+            }
+            CloseClipboard();
+            number.is_none_or(|number| number == 0)
+        };
+        let hidden = unsafe {
+            let name = w!("ExcludeClipboardContentFromMonitorProcessing");
+            IsClipboardFormatAvailable(RegisterClipboardFormatW(name)) != 0
+        };
+        hidden
+            || refuses(w!("CanIncludeInClipboardHistory"))
+            || refuses(w!("CanUploadToCloudClipboard"))
+    }
 
     #[derive(Default)]
     pub(in super::super) struct Access(Option<arboard::Clipboard>);
@@ -50,6 +90,7 @@ mod access {
                         bytes: pixels.into_raw().into(),
                     })?
                 }
+                Contents::Other => bail!(t!("error.clipboard.unsupported")),
             }
             Ok(())
         }
@@ -78,12 +119,15 @@ mod access {
         }
 
         pub async fn read(&mut self) -> Result<Option<Copied>> {
-            let secret = unsafe {
-                IsClipboardFormatAvailable(RegisterClipboardFormatW(windows_sys::w!(
-                    "ExcludeClipboardContentFromMonitorProcessing"
-                ))) != 0
+            if unsafe { CountClipboardFormats() } == 0 {
+                return Ok(None);
+            }
+            let secret = is_secret();
+            // Someone may have copied a secret just before the contents were read.
+            let found = |contents| {
+                let secret = secret || is_secret();
+                Ok(Some(Copied { contents, secret }))
             };
-            let found = |contents| Ok(Some(Copied { contents, secret }));
             let system = self.system()?;
             if let Ok(paths) = system.get().file_list()
                 && !paths.is_empty()
@@ -98,7 +142,7 @@ mod access {
                 return found(Contents::Memory(Kind::Text, text));
             }
             let picture = match system.get_image() {
-                Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+                Err(arboard::Error::ContentNotAvailable) => return found(Contents::Other),
                 picture => picture?,
             };
             ensure!(
@@ -136,5 +180,29 @@ mod tests {
     fn line_ends_change_with_the_system() {
         assert_eq!(with_windows_lines("a\nb\r\nc"), "a\r\nb\r\nc");
         assert_eq!(with_plain_lines("a\r\nb\nc\r"), "a\nb\nc\r");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "needs an isolated clipboard"]
+    async fn secrets_are_known_by_every_mark_of_this_system() {
+        use arboard::SetExtWindows;
+
+        let mut clipboard = super::super::Clipboard::new();
+        let mut others = arboard::Clipboard::new().unwrap();
+        for (mark, secret) in [(0, false), (1, true), (2, true), (3, true), (0, false)] {
+            let set = others.set();
+            let set = match mark {
+                1 => set.exclude_from_monitoring(),
+                2 => set.exclude_from_history(),
+                3 => set.exclude_from_cloud(),
+                _ => set,
+            };
+            set.text("text").unwrap();
+            let copied = clipboard.read().await.unwrap().unwrap();
+            assert_eq!(copied.secret, secret, "mark {mark}");
+        }
+        others.clear().unwrap();
+        assert!(clipboard.read().await.unwrap().is_none());
     }
 }

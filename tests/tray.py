@@ -100,6 +100,16 @@ def check_without_tray(work, url):
         print("Without a tray, closing the window ended the program.")
 
 
+def check_stop(work, url):
+    """A service manager stops the program, which still puts everything back in order."""
+    env = {"HOME": str(work), "RAYDESK_SERVER": url}
+    with process(BIN / "raydesk", "--tray", env=env) as app:
+        time.sleep(1)
+        app.terminate()
+        assert app.wait(4) == 0
+        print("The program ended in good order when the system asked it to.")
+
+
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
     work = Path(folder)
     with server(work) as url:
@@ -110,4 +120,5 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         sign_in_here(page)
         check_tray(work, url, page)
         check_without_tray(work, url)
+        check_stop(work, url)
         browser.close()
