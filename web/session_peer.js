@@ -8,6 +8,7 @@ export function createPeer({
     onConnected,
     onFailed,
     onTrack,
+    onReport,
     onFiles,
 }) {
     let pc, control, pointer
@@ -37,6 +38,7 @@ export function createPeer({
         }
         pc.addTransceiver('video', {direction: 'recvonly'})
         control = pc.createDataChannel('control')
+        on(control, 'message', ({data}) => onReport(data))
         pointer = pc.createDataChannel('pointer', {ordered: false, maxRetransmits: 0})
         on(pointer, 'message', ({data}) => inputChannel.acknowledge(data))
         onFiles(pc.createDataChannel('files'))

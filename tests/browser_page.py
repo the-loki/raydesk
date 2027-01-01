@@ -166,11 +166,18 @@ def exchange_clipboard(page,work,wayland=False):
     send.click()
     expect(status).to_have_text("已更新远端剪贴板")
     assert read("UTF8_STRING").decode()==text
+    # What was just sent can be fetched again.
+    page.evaluate("navigator.clipboard.writeText('something else')")
+    pull.click()
+    wait_for(lambda:page.evaluate("navigator.clipboard.readText()")==text)
     remote="远端数据 — hello"
     put("UTF8_STRING",remote.encode())
+    # It arrives by itself, and again if someone asks for it.
+    wait_for(lambda:page.evaluate("navigator.clipboard.readText()")==remote)
+    page.evaluate("navigator.clipboard.writeText('something else')")
     pull.click()
+    wait_for(lambda:page.evaluate("navigator.clipboard.readText()")==remote)
     expect(status).to_have_text("已复制到本机")
-    assert page.evaluate("navigator.clipboard.readText()")==remote
     page.evaluate("""async ()=>{
         const c=document.createElement('canvas')
         c.width=50; c.height=30
@@ -213,13 +220,16 @@ def exchange_clipboard(page,work,wayland=False):
     assert read("UTF8_STRING") == b"actual keyboard paste"
     for shortcut in ("Control+c", "Control+x"):
         page.keyboard.press(shortcut)
+        # On GNOME, whoever reads the clipboard takes the keyboard for a moment.
+        page.wait_for_timeout(300)
         wait_for(lambda: read("UTF8_STRING") == b"remote selection")
         page.keyboard.press("Control+v")
         wait_for(pasted.exists, 5)
         assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
         pasted.unlink()
-        assert page.evaluate("navigator.clipboard.readText()") == "actual keyboard paste"
+        wait_for(lambda: page.evaluate("navigator.clipboard.readText()") == "remote selection")
         page.locator("video").blur()
+        page.evaluate("navigator.clipboard.writeText('actual keyboard paste')")
         page.locator("video").focus()
         page.keyboard.press("Control+v")
         wait_for(pasted.exists, 5)
@@ -237,6 +247,7 @@ def exchange_clipboard(page,work,wayland=False):
     wait_for(target.exists)
     assert target.read_bytes()==b"from the browser"
     wait_for(lambda:target.as_uri() in read("text/uri-list").decode())
+    assert read("x-special/gnome-copied-files").decode()=="copy\n"+target.as_uri()
     page.wait_for_timeout(250)
     assert not pasted.exists(), "A delayed paste targeted a different input focus."
     print("Browser and system clipboard text, PNG and files passed.")

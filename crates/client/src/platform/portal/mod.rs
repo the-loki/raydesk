@@ -176,6 +176,7 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
     Ok(Desktop {
         capture,
         input,
+        display: None,
         clipboard: clipboard.authorize(response.is_clipboard_enabled()),
     })
 }
@@ -194,6 +195,9 @@ impl Capture for Screen {
             t!("error.portal.withdrawn")
         );
         self.stream.read(wait)
+    }
+    fn take_waited(&mut self) -> Duration {
+        std::mem::take(&mut self.stream.waited)
     }
     fn take_overwritten(&mut self) -> u32 {
         self.stream.take_overwritten()

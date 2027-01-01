@@ -1,6 +1,12 @@
 const DELTA_LINE = 1
 const DELTA_PAGE = 2
 const BUTTON_MASKS = [1, 4, 2]
+// How long keys wait behind a paste whose contents are still on their way.
+const PASTE_WAIT_MS = 2000
+// How long an application gets to fetch what it pastes before the next key.
+const PASTE_PAUSE_MS = 150
+const MODIFIERS = {Control: 'ctrlKey', Shift: 'shiftKey', Alt: 'altKey', Meta: 'metaKey'}
+const modifierFlag = code => MODIFIERS[code.replace(/Left|Right/, '')]
 
 function defaultSchedule(fn, delayMs) {
     const id = setTimeout(fn, delayMs)
@@ -45,6 +51,12 @@ export function createInputChannel({
     let wheelY = 0
     let wheelUnit
     let remoteCopy = false
+    let paste = null
+    // Terminals paste with Shift held too.
+    let pasteShift = false
+    // The modifiers that are held here, and whether a paste released them on the other side.
+    const modifiers = new Set()
+    let released = false
     const copies = new Map()
 
     function clearCopy(id) {
@@ -139,12 +151,90 @@ export function createInputChannel({
         }
     }
 
-    function reset() {
+    function releaseAll() {
         held = 0
         wheelX = 0
         wheelY = 0
         remoteCopy = false
         send({type: 'reset'})
+    }
+
+    function reset() {
+        paste?.cancelTimer()
+        paste = null
+        modifiers.clear()
+        released = false
+        releaseAll()
+    }
+
+    // Keys stay behind a paste that is still on its way.
+    function sendKey(code, down) {
+        if (paste && (down || paste.keys.length)) {
+            if (!paste.late) {
+                paste.keys.push({type: 'key', code, down})
+                return
+            }
+            paste.finish(false)
+        }
+        send({type: 'key', code, down})
+    }
+
+    function pressModifiersAgain(event) {
+        if (!released) return
+        released = false
+        for (const code of modifiers) {
+            if (code !== event.code && event[modifierFlag(code)]) sendKey(code, true)
+        }
+    }
+
+    function sendPaste() {
+        const codes = pasteShift ? ['ControlLeft', 'ShiftLeft', 'KeyV'] : ['ControlLeft', 'KeyV']
+        for (const code of codes) send({type: 'key', code, down: true})
+        for (const code of codes.reverse()) send({type: 'key', code, down: false})
+    }
+
+    function startPaste() {
+        releaseAll()
+        released = true
+        const current = {keys: [], late: false, arrived: false}
+        current.cancelTimer = schedule(() => {
+            if (current.keys.length) current.finish(false)
+            else current.late = true
+        }, PASTE_WAIT_MS)
+        current.finish = arrived => {
+            if (paste !== current) return
+            current.cancelTimer()
+            if (arrived) {
+                current.arrived = true
+                current.late = false
+                pasteAndPause()
+                return
+            }
+            paste = null
+            // Without the new contents, a repeated shortcut would paste old ones.
+            for (const key of current.keys) {
+                if (key !== 'paste') send(key)
+                else if (current.arrived) sendPaste()
+            }
+        }
+        // The next keys follow after a pause, up to another paste among them.
+        function pasteAndPause() {
+            sendPaste()
+            current.cancelTimer = schedule(() => {
+                while (current.keys.length) {
+                    const key = current.keys.shift()
+                    if (key === 'paste') {
+                        pasteAndPause()
+                        return
+                    }
+                    send(key)
+                }
+                paste = null
+            }, PASTE_PAUSE_MS)
+        }
+        paste?.cancelTimer()
+        paste = current
+        return current.finish
     }
 
     return {
@@ -178,6 +268,8 @@ export function createInputChannel({
             for (let button = 0; button < BUTTON_MASKS.length; button++) {
                 const mask = BUTTON_MASKS[button]
                 if ((held ^ buttons) & mask) {
+                    // A click may change where a paste would go, so it goes ahead instead of it.
+                    if (buttons & mask) paste?.finish(false)
                     send({
                         type: 'button',
                         ...pos,
@@ -219,33 +311,51 @@ export function createInputChannel({
             return true
         },
         key(kind, event) {
-            if (
-                kind === 'keydown' &&
-                event.ctrlKey &&
-                !event.shiftKey &&
-                !event.altKey &&
-                (event.code === 'KeyC' || event.code === 'KeyX')
-            ) {
+            const {code} = event
+            const down = kind === 'keydown'
+            if (modifierFlag(code)) {
+                if (down) modifiers.add(code)
+                else modifiers.delete(code)
+            }
+            if (down && event.ctrlKey && !event.altKey && (code === 'KeyC' || code === 'KeyX')) {
                 remoteCopy = true
             }
             // Keep an in-session copy and paste entirely on the remote desktop.
             if (
-                event.code === 'KeyV' &&
-                (event.metaKey || (event.ctrlKey && !remoteCopy)) &&
-                !event.shiftKey
+                code === 'KeyV' &&
+                !event.altKey &&
+                (event.metaKey || (event.ctrlKey && !remoteCopy))
             ) {
-                return {handled: false}
+                const typed = paste?.keys.some(key => key === 'paste' || !modifierFlag(key.code))
+                if (!down || !paste || (paste.arrived && !typed)) {
+                    pasteShift = event.shiftKey
+                    return {handled: false}
+                }
+                // These are still the newest contents, so only the shortcut comes again.
+                if (!event.repeat && !paste.late) {
+                    paste.keys.push('paste')
+                    released = true
+                }
+                return {handled: true}
             }
             if (!event.repeat) {
-                send({type: 'key', code: event.code, down: kind === 'keydown'})
+                if (down) pressModifiersAgain(event)
+                sendKey(code, down)
             }
             return {handled: true}
+        },
+        startPaste,
+        // What was copied there is newer than what is here, until the focus was elsewhere.
+        remoteCopied(has = true) {
+            remoteCopy = has
         },
         reset,
         close() {
             if (closed) return
             closed = true
             cancelProbe?.()
+            paste?.cancelTimer()
+            paste = null
             for (const cancel of copies.values()) cancel()
             copies.clear()
         },

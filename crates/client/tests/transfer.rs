@@ -7,6 +7,7 @@ fn offer(name: &str, size: u64) -> Offer {
         name: name.into(),
         size,
         more: false,
+        unasked: false,
     }
 }
 
@@ -74,19 +75,19 @@ fn sender_only_exports_regular_inbox_files() {
 }
 
 #[tokio::test]
-#[cfg(target_os = "linux")]
 #[ignore = "needs an isolated clipboard"]
 async fn text_png_and_files_round_trip_through_the_system_clipboard() {
-    use raydesk_client::transfer::Clipboard;
+    use raydesk_client::transfer::{Clipboard, Contents};
     use std::io::Cursor;
     let mut clipboard = Clipboard::new();
     let text = "剪贴板测试\nsecond line";
     clipboard
-        .set(Kind::Text, text.as_bytes().to_owned())
+        .set(Contents::Memory(Kind::Text, text.as_bytes().to_owned()))
         .await
         .unwrap();
     let get = async |clipboard: &mut Clipboard, expected| {
-        let mut items = clipboard.read().await.unwrap();
+        let copied = clipboard.read().await.unwrap().unwrap();
+        let mut items = copied.contents.offers().unwrap();
         assert_eq!(items.len(), 1);
         let mut item = items.pop().unwrap();
         assert_eq!(item.offer.kind, expected);
@@ -97,13 +98,14 @@ async fn text_png_and_files_round_trip_through_the_system_clipboard() {
         out
     };
     assert_eq!(get(&mut clipboard, Kind::Text).await, text.as_bytes());
-    assert!(clipboard.set(Kind::Png, b"bogus".to_vec()).await.is_err());
+    let picture = |data| Contents::Memory(Kind::Png, data);
+    assert!(clipboard.set(picture(b"bogus".to_vec())).await.is_err());
     let mut png = Cursor::new(vec![]);
     let original = image::RgbaImage::from_pixel(17, 11, image::Rgba([0x15, 0x44, 0x66, 0xff]));
     original
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    clipboard.set(Kind::Png, png.into_inner()).await.unwrap();
+    clipboard.set(picture(png.into_inner())).await.unwrap();
     let restored = image::load_from_memory(&get(&mut clipboard, Kind::Png).await)
         .unwrap()
         .to_rgba8();
@@ -111,6 +113,23 @@ async fn text_png_and_files_round_trip_through_the_system_clipboard() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("剪贴板 1.txt");
     fs::write(&file, b"copied file").unwrap();
-    clipboard.set_files(&[file]).await.unwrap();
+    clipboard.set(Contents::Files(vec![file])).await.unwrap();
     assert_eq!(get(&mut clipboard, Kind::Copy).await, b"copied file");
+
+    // A picture larger than one message of the display server, which no compression makes smaller.
+    let mut value = 1u32;
+    let noise = image::RgbImage::from_fn(2300, 1900, |_, _| {
+        value = value.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [r, g, b, _] = value.to_be_bytes();
+        image::Rgb([r, g, b])
+    });
+    let mut large = Cursor::new(vec![]);
+    noise.write_to(&mut large, image::ImageFormat::Png).unwrap();
+    let large = large.into_inner();
+    assert!((12 << 20..16 << 20).contains(&large.len()));
+    clipboard.set(picture(large)).await.unwrap();
+    // The next paste can come long after the session that brought the contents.
+    drop(clipboard);
+    let kept = get(&mut Clipboard::new(), Kind::Png).await;
+    assert!(image::load_from_memory(&kept).unwrap().to_rgb8() == noise);
 }

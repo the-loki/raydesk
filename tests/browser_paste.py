@@ -61,7 +61,7 @@ def exercise(page, work, viewer):
     key("ctrl+v")
     wait_for(pasted.exists)
     assert pasted.read_bytes() == b"remote selection"
-    assert read("UTF8_STRING", viewer) == text
+    wait_for(lambda: read("UTF8_STRING", viewer) == b"remote selection")
 
     # The field for text by hand is part of the page, so a paste into it stays there.
     page.evaluate("() => { navigator.clipboard.read = () => Promise.reject(new Error('closed')) }")

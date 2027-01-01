@@ -17,18 +17,34 @@ function routeOf(stats) {
         return {
             name: types.includes('relay') ? t('session.route_relay') : t('session.route_direct'),
             delay: Number.isFinite(pair.currentRoundTripTime)
-                ? Math.round(pair.currentRoundTripTime * 1000)
+                ? pair.currentRoundTripTime * 1000
                 : null,
         }
     }
     return null
 }
 
-function decodeTime(inbound, before) {
+// The milliseconds that one picture took on average, or null if none was decoded.
+function perPicture(total, inbound, before) {
     const frames = inbound.framesDecoded - (before?.framesDecoded || 0)
-    const seconds = inbound.totalDecodeTime - (before?.totalDecodeTime || 0)
-    if (!(frames > 0 && seconds >= 0)) return NONE
-    return t('session.milliseconds', {count: ((seconds * 1000) / frames).toFixed(1)})
+    const seconds = inbound[total] - (before?.[total] || 0)
+    return frames > 0 && seconds >= 0 ? (seconds * 1000) / frames : null
+}
+
+const milliseconds = value => t('session.milliseconds', {count: value.toFixed(1)})
+
+// Browsers wrap the decoder of the system in one of their own, and some keep it to themselves.
+const decoderName = inbound =>
+    (inbound.decoderImplementation || '').replace(/^ExternalDecoder \((.+)\)$/, '$1')
+
+/**
+ * From the capture on the host until the picture is decoded here: what the host spent, one way
+ * through the network, and from the first packet to the decoded picture.
+ */
+function totalDelay(report, route, received) {
+    if (!report || route?.delay == null || received === null) return NONE
+    const count = Math.round(report.delayMs + route.delay / 2 + received)
+    return t('session.milliseconds', {count})
 }
 
 function bitrateOf(inbound, before) {
@@ -40,7 +56,7 @@ function bitrateOf(inbound, before) {
 }
 
 /** The texts about the running session. A value that is not measured yet shows as a dash. */
-export function summarizeTelemetry(stats, before, videoWidth, videoHeight) {
+export function summarizeTelemetry(stats, before, videoWidth, videoHeight, report = null) {
     const route = stats && routeOf(stats)
     const inbound =
         (stats &&
@@ -50,6 +66,9 @@ export function summarizeTelemetry(stats, before, videoWidth, videoHeight) {
         null
     const name = route ? route.name : t('session.connecting_route')
     const measured = route && route.delay !== null
+    const delay = measured && Math.round(route.delay)
+    const decode = inbound && perPicture('totalDecodeTime', inbound, before)
+    const received = inbound && perPicture('totalProcessingDelay', inbound, before)
     let frameRate = NONE
     if (inbound) {
         frameRate = Number.isFinite(inbound.framesPerSecond)
@@ -59,12 +78,18 @@ export function summarizeTelemetry(stats, before, videoWidth, videoHeight) {
     return {
         inbound,
         route: name,
-        line: measured ? t('session.latency', {route: name, delay: route.delay}) : name,
+        line: measured ? t('session.latency', {route: name, delay}) : name,
         frameRate,
-        network: measured ? t('session.milliseconds', {count: route.delay}) : NONE,
-        decode: inbound ? decodeTime(inbound, before) : NONE,
+        total: totalDelay(report, route, received),
+        network: measured ? t('session.milliseconds', {count: delay}) : NONE,
+        encode: report ? `${milliseconds(report.encodeMs)} ${report.encoder}` : NONE,
+        decode:
+            decode === null ? NONE : `${milliseconds(decode)} ${decoderName(inbound)}`.trimEnd(),
         bitrate: inbound ? bitrateOf(inbound, before) : NONE,
-        size: videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : NONE,
+        size:
+            videoWidth && videoHeight
+                ? `${videoWidth}×${videoHeight} ${report?.codec || ''}`.trimEnd()
+                : NONE,
     }
 }
 
@@ -73,7 +98,9 @@ export function showTelemetry(summary) {
         ['route', summary.line],
         ['perf-route', summary.route],
         ['perf-fps', summary.frameRate],
+        ['perf-total', summary.total],
         ['perf-rtt', summary.network],
+        ['perf-encode', summary.encode],
         ['perf-decode', summary.decode],
         ['perf-bitrate', summary.bitrate],
         ['perf-res', summary.size],

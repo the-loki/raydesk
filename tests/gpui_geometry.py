@@ -17,19 +17,21 @@ EDGE_MARGIN = 8
 OVERLAY_GAP = 8
 MENU_ROW = 28
 MENU_WIDTH = 220
-MENU_HEIGHT = 338
+MENU_HEIGHT = 366
 # Around the lines of a menu, and between its groups.
 _MENU_FRAME = 5
 _MENU_LINE = 9
 _MENU_GROUPS = (
-    ("fullscreen", "perf"),
+    ("fullscreen", "perf", "picture"),
     ("upload", "files", "push", "pull"),
     ("key-cad", "keys"),
     ("disconnect",),
 )
 _OTHER_KEYS = ("key-win", "key-alttab", "key-prtsc")
+SETTINGS_LINE = 34
+_PICTURE_LINES = ("screen", "lines", "fit", "fps", "mbps")
 # Each list opens beside its line of the menu. The inbox grows with its files.
-POPOVER_SIZES = {"keys": (176, 94), "files": (264, 75)}
+POPOVER_SIZES = {"keys": (176, 94), "files": (264, 75), "picture": (304, 180)}
 SHARING_PILL_SIZE = (280, 40)
 FLOATING_RIGHT_MARGIN = 12
 SHARING_PILL_TOP_MARGIN = 12
@@ -131,6 +133,30 @@ def inbox_download_point(
 ):
     layout = compute_overlay_layout(fab_pos, (width, height), popover="files", files=files)
     return _line(layout["popover"], row * MENU_ROW, POPOVER_SIZES["files"][0])
+
+
+def picture_setting_point(
+    line,
+    from_right=0,
+    fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
+    width=LAUNCHER_SIZE[0],
+    height=LAUNCHER_SIZE[1],
+):
+    """The last choice of a line of the picture settings, or one this far to the left of it."""
+    left, top = compute_overlay_layout(fab_pos, (width, height), popover="picture")["popover"]
+    below = _PICTURE_LINES.index(line) * SETTINGS_LINE + SETTINGS_LINE // 2
+    return (left + POPOVER_SIZES["picture"][0] - 31 - from_right, top + _MENU_FRAME + below)
+
+
+def remote_resolution_point(
+    row,
+    fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
+    width=LAUNCHER_SIZE[0],
+    height=LAUNCHER_SIZE[1],
+):
+    """A line of the open list with the resolutions of the other screen."""
+    left, top = compute_overlay_layout(fab_pos, (width, height), popover="picture")["popover"]
+    return _line((left, top), SETTINGS_LINE + row * MENU_ROW, POPOVER_SIZES["picture"][0])
 
 
 def centered_origin(

@@ -1,4 +1,6 @@
-use super::{FabOverlay, Presenter, SurfacePlacement, SurfaceRect, wayland_rect};
+use super::{
+    FabOverlay, LastPicture, Presenter, SurfacePlacement, SurfaceRect, reserved_rows, wayland_rect,
+};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::{Platform, Window};
@@ -230,6 +232,8 @@ pub(crate) struct Output {
 
 struct Video {
     rect: SurfaceRect,
+    /// The rows at the top that the window shows itself.
+    reserved: u16,
     slots: [Slot; 3],
     direct: bool,
 }
@@ -348,11 +352,16 @@ impl Output {
         })
     }
 
-    fn position(&self, rect: SurfaceRect) {
+    fn position(&self, rect: SurfaceRect, reserved: u16) {
+        let (width, height) = (f64::from(rect.source.0), f64::from(rect.source.1));
+        // The protocol counts in 256ths. A rounded sum could reach beyond the picture.
+        let top = height * f64::from(reserved) / f64::from(rect.height);
+        let top = (top * 256.).floor() / 256.;
+        self.viewport.set_source(0., top, width, height - top);
         self.viewport
-            .set_destination(i32::from(rect.width), i32::from(rect.height));
+            .set_destination(i32::from(rect.width), i32::from(rect.height - reserved));
         self.child
-            .set_position(i32::from(rect.x), i32::from(rect.y));
+            .set_position(i32::from(rect.x), i32::from(rect.y) + i32::from(reserved));
     }
 
     fn hide(&mut self) {
@@ -417,6 +426,10 @@ impl Output {
 }
 
 impl Presenter for Output {
+    fn draws_button(&self) -> bool {
+        true
+    }
+
     fn hide_pointer(&mut self, hidden: bool) {
         // The next movement shows it again by itself.
         if hidden {
@@ -436,8 +449,9 @@ impl Presenter for Output {
             && active.rect.source == rect.source
             && active.slots[0].pixels.byte_len() == image.len()
         {
-            let positioned = active.rect == rect;
+            let mut positioned = active.rect == rect;
             if let Some(p) = placement {
+                positioned &= active.reserved == reserved_rows(p, rect, 1.0);
                 let q = self.queue.handle();
                 self.badge
                     .update(p.fab_overlay, p.scale_factor, &self.shm, &q);
@@ -450,20 +464,19 @@ impl Presenter for Output {
         false
     }
 
-    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&Bytes>) -> bool {
-        let bounds = placement.and_then(wayland_rect);
-        let Some((rect, image)) = bounds.zip(image) else {
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: &LastPicture<'_>) -> bool {
+        let Some((p, rect)) = placement.and_then(|p| Some((p, wayland_rect(p)?))) else {
             self.hide();
             return false;
         };
-        let p = placement.unwrap();
+        let reserved = reserved_rows(p, rect, 1.0);
         let q = self.queue.handle();
         if let Some(video) = &mut self.active
             && video.rect.source == rect.source
         {
-            if video.rect != rect {
-                video.rect = rect;
-                self.position(rect);
+            if (video.rect, video.reserved) != (rect, reserved) {
+                (video.rect, video.reserved) = (rect, reserved);
+                self.position(rect, reserved);
                 self.surface.commit();
             }
             self.badge
@@ -472,19 +485,23 @@ impl Presenter for Output {
             return true;
         }
         self.hide();
+        let Some(image) = image() else {
+            return false;
+        };
         let slot = || Slot::new(&self.shm, &q, rect);
         let (Ok(a), Ok(b), Ok(c)) = (slot(), slot(), slot()) else {
             return false;
         };
         self.active = Some(Video {
             rect,
+            reserved,
             slots: [a, b, c],
             direct: false,
         });
-        self.position(rect);
+        self.position(rect, reserved);
         self.badge
             .update(p.fab_overlay, p.scale_factor, &self.shm, &q);
-        if self.present(image).unwrap_or(false) {
+        if self.present(&image).unwrap_or(false) {
             log::info!("Wayland shared video {}x{}", rect.width, rect.height);
             true
         } else {

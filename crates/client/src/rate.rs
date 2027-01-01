@@ -36,6 +36,13 @@ impl Rate {
         }
     }
 
+    /// Changes the highest bitrate and returns the one to use now.
+    pub fn set_limit(&mut self, limit: u32) -> u32 {
+        self.limit = limit;
+        self.current = self.current.min(limit);
+        self.current
+    }
+
     /// The bitrate to start with before there is any feedback.
     pub fn initial(limit: u32) -> u32 {
         limit.min(4_000_000)

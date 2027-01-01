@@ -1,22 +1,24 @@
 mod video;
 
-pub use crate::transfer::{FileInfo, Transfer};
+pub use crate::transfer::{Cause, FileInfo, Transfer};
 use crate::{
     api::User,
-    codec::Captured,
+    codec::{Captured, Room},
     native::{self, ViewerSessionIo, ViewerSinks},
     platform::Input,
     signal::Signal,
     transfer::{TransferEvent, wire::Wire},
+    video_settings::{VideoReport, VideoSettings},
 };
 use anyhow::Result;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicU64},
+    sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_util::task::AbortOnDropHandle;
+use video::Arrivals;
 
 #[derive(Debug)]
 pub enum Event {
@@ -33,9 +35,13 @@ pub enum Event {
         width: u32,
         height: u32,
         fps: u32,
+        /// From the first packet of a picture until its decoding starts.
+        receive_ms: f32,
         decode_ms: f32,
         bitrate_kbps: u32,
     },
+    /// What the host does. Older ones never tell, and take no settings either.
+    Report(VideoReport),
     Progress {
         name: String,
         transferred: u64,
@@ -44,6 +50,8 @@ pub enum Event {
     },
     Complete(String),
     ClipboardReady(u64),
+    RemoteCopied,
+    RemoteEmptied,
     Items(Vec<FileInfo>),
     Error(String),
     Closed(String),
@@ -52,7 +60,7 @@ pub enum Event {
 #[derive(Default)]
 struct Picture {
     latest: Option<Captured>,
-    viewport: (u32, u32),
+    room: Room,
     targets: Option<[crate::codec::DisplayBuffer; 2]>,
     rtt_ms: Option<f32>,
 }
@@ -60,7 +68,7 @@ struct Picture {
 pub struct Viewer {
     pub input: mpsc::Sender<Input>,
     pub files: mpsc::Sender<Transfer>,
-    pub events: mpsc::UnboundedReceiver<Event>,
+    settings: watch::Sender<VideoSettings>,
     frame: Arc<Mutex<Picture>>,
 }
 
@@ -70,8 +78,13 @@ impl Viewer {
         self.frame.lock().unwrap().latest.take()
     }
 
-    pub fn set_viewport(&self, width: u32, height: u32) {
-        self.frame.lock().unwrap().viewport = (width, height);
+    pub fn set_room(&self, room: Room) {
+        self.frame.lock().unwrap().room = room;
+    }
+
+    /// Asks the host for other settings. They are in force when it reports the same revision.
+    pub fn ask(&self, wanted: VideoSettings) {
+        self.settings.send_replace(wanted);
     }
 
     pub fn set_targets(&self, targets: Option<[crate::codec::DisplayBuffer; 2]>) {
@@ -87,18 +100,27 @@ struct Session {
     input: mpsc::Receiver<Input>,
     files: mpsc::Receiver<Transfer>,
     events: mpsc::UnboundedSender<Event>,
+    settings: watch::Receiver<VideoSettings>,
     frame: Arc<Mutex<Picture>>,
 }
 
-pub fn connect(user: User, device: i64, secret: Option<String>, inbox: PathBuf) -> Viewer {
+/// Opens a session, which lasts until its events are dropped.
+pub fn connect(
+    user: User,
+    device: i64,
+    secret: Option<String>,
+    inbox: PathBuf,
+) -> (Viewer, mpsc::UnboundedReceiver<Event>) {
     let (input, keys) = mpsc::channel(256);
     let (files, commands) = mpsc::channel(32);
     let (tx, events) = mpsc::unbounded_channel();
+    let (settings, wanted) = watch::channel(VideoSettings::default());
     let frame = Arc::new(Mutex::new(Picture::default()));
     let session = Session {
         input: keys,
         files: commands,
         events: tx.clone(),
+        settings: wanted,
         frame: frame.clone(),
     };
     tokio::spawn(async move {
@@ -116,12 +138,13 @@ pub fn connect(user: User, device: i64, secret: Option<String>, inbox: PathBuf) 
         };
         let _ = tx.send(Event::Closed(message));
     });
-    Viewer {
+    let viewer = Viewer {
         input,
         files,
-        events,
+        settings,
         frame,
-    }
+    };
+    (viewer, events)
 }
 
 impl Session {
@@ -141,9 +164,9 @@ impl Session {
 
         let (stream_channel, stream_engine) = native::stream_pair();
         let wire = Wire::from_channel(stream_channel);
-        let wire_bytes = Arc::new(AtomicU64::new(0));
+        let arrivals = Arrivals::default();
         let mut decoder =
-            video::spawn_decoder(self.frame.clone(), self.events.clone(), wire_bytes.clone());
+            video::spawn_decoder(self.frame.clone(), self.events.clone(), arrivals.clone());
 
         let transfer_events = self.events.clone();
         let mut files =
@@ -162,6 +185,8 @@ impl Session {
                     },
                     TransferEvent::Complete(msg) => Event::Complete(msg),
                     TransferEvent::ClipboardReady(id) => Event::ClipboardReady(id),
+                    TransferEvent::RemoteCopied => Event::RemoteCopied,
+                    TransferEvent::RemoteEmptied => Event::RemoteEmptied,
                     TransferEvent::Items(items) => Event::Items(items),
                     TransferEvent::Error(err) => Event::Error(err),
                 };
@@ -170,17 +195,23 @@ impl Session {
 
         let ready_events = self.events.clone();
         let rtt_frame = self.frame.clone();
+        let reports = self.events.clone();
         let io = ViewerSessionIo {
             input_rx: self.input,
             decode_loss_rx: decoder.lost,
+            settings: self.settings,
             on_ready: Box::new(move |relay| {
                 let _ = ready_events.send(Event::Ready { relay });
             }),
             sinks: ViewerSinks {
                 frame_tx: decoder.frames,
-                wire_bytes,
+                wire_bytes: arrivals.wire_bytes,
+                spread_us: arrivals.spread_us,
                 on_rtt: Box::new(move |ms| {
                     rtt_frame.lock().unwrap().rtt_ms = Some(ms);
+                }),
+                on_report: Box::new(move |report| {
+                    let _ = reports.send(Event::Report(report));
                 }),
             },
         };

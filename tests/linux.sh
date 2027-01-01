@@ -18,12 +18,16 @@ xvfb-run -a cargo test -p raydesk --locked direct_frame_ -- --ignored --test-thr
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24 -extension MIT-SHM' cargo test --locked -p raydesk-client --test x11 -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' cargo test --locked -p raydesk-client --test client -- --ignored
+xvfb-run -a -s '-screen 0 1280x800x24' cargo test --locked -p raydesk-client --test screen -- --ignored
 xvfb-run -a cargo test --locked -p raydesk-client --test transfer -- --ignored
+xvfb-run -a cargo test --locked -p raydesk-client --lib the_system_tells -- --ignored
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/organizations.py
 xvfb-run -a -s '-screen 0 1280x800x24' python -u tests/web_ux.py
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/access.py
 xvfb-run -a -s '-screen 0 800x600x24' python -u tests/large_files.py
 xvfb-run -a -s '-screen 0 800x600x24' dbus-run-session -- python -u tests/browser_paste.py
+VK_ICD_FILENAMES=/dev/null dbus-run-session -- python -u tests/clipboard.py
+dbus-run-session -- python -u tests/clipboard.py --web
 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh --capture
 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh
 EXPECT_WAYLAND_SHM=1 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh --native

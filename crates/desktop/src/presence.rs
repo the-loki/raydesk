@@ -8,6 +8,7 @@ use crate::{
     tray::Request,
 };
 use gpui::{prelude::*, *};
+use raydesk_client::viewer::Cause;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -105,6 +106,8 @@ impl Desk {
                 if let Some(remote) = &mut s.remote {
                     remote.reset()
                 }
+            } else {
+                s.push_clipboard(Cause::Return, cx);
             }
             cx.notify()
         })

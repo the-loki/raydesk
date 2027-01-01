@@ -38,6 +38,7 @@ mod tests {
             Clipboard, Transfer, TransferEvent,
             wire::{Wire, WireChannel},
         },
+        video_settings::{SettingsDesk, VideoReport, VideoSettings, settings_pair},
     };
     use anyhow::Result;
     use bytes::Bytes;
@@ -51,7 +52,7 @@ mod tests {
     };
     use tokio::{
         net::UdpSocket,
-        sync::{mpsc, oneshot},
+        sync::{mpsc, oneshot, watch},
         time::timeout,
     };
     use tokio_util::task::AbortOnDropHandle;
@@ -79,6 +80,7 @@ mod tests {
                 force_keyframe: Arc::new(AtomicBool::new(false)),
                 target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
                 max_bitrate: 15_000_000,
+                video: settings_pair().0,
             },
         };
         HostEnd {
@@ -113,13 +115,16 @@ mod tests {
         let io = ViewerSessionIo {
             input_rx,
             decode_loss_rx,
+            settings: watch::channel(VideoSettings::default()).1,
             on_ready: Box::new(move |relay| {
                 let _ = ready_tx.send(relay);
             }),
             sinks: ViewerSinks {
                 frame_tx,
                 wire_bytes: wire_bytes.clone(),
+                spread_us: Default::default(),
                 on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
+                on_report: Box::new(|_| {}),
             },
         };
         ViewerEnd {
@@ -310,6 +315,14 @@ mod tests {
     }
 
     fn host_session(now: Instant) -> (NativeStream, HostSession, Arc<AtomicU32>) {
+        let (stream, host, target, _) = host_session_with_settings(now);
+        (stream, host, target)
+    }
+
+    fn host_session_with_settings(
+        now: Instant,
+    ) -> (NativeStream, HostSession, Arc<AtomicU32>, SettingsDesk) {
+        let (video, desk) = settings_pair();
         let (stream, engine) = stream_pair();
         let target_bitrate = Arc::new(AtomicU32::new(0));
         let controls = HostControls {
@@ -317,12 +330,10 @@ mod tests {
             force_keyframe: Arc::new(AtomicBool::new(false)),
             target_bitrate: target_bitrate.clone(),
             max_bitrate: 15_000_000,
+            video,
         };
-        (
-            stream,
-            HostSession::new(now, engine, controls),
-            target_bitrate,
-        )
+        let host = HostSession::new(now, engine, controls);
+        (stream, host, target_bitrate, desk)
     }
 
     fn picture(packets: usize) -> Bytes {
@@ -393,7 +404,9 @@ mod tests {
         let sinks = ViewerSinks {
             frame_tx,
             wire_bytes: Arc::new(AtomicU64::new(0)),
+            spread_us: Default::default(),
             on_rtt: Box::new(|_| {}),
+            on_report: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
 
@@ -425,5 +438,68 @@ mod tests {
         assert!(!reduced(&[20; 8], 0));
         assert!(!reduced(&[60, 20, 20, 60, 20], 4_000));
         assert!(reduced(&[60, 60, 60], 6_500));
+    }
+
+    #[test]
+    fn settings_reach_the_host_despite_losses_and_older_hosts_are_not_asked() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (_files, mut host, target, mut desk) = host_session_with_settings(start);
+        let (_downloads, engine) = stream_pair();
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let told = reports.clone();
+        let sinks = ViewerSinks {
+            frame_tx: mpsc::channel(8).0,
+            wire_bytes: Arc::new(AtomicU64::new(0)),
+            spread_us: Default::default(),
+            on_rtt: Box::new(|_| {}),
+            on_report: Box::new(move |report| told.lock().unwrap().push(report)),
+        };
+        let mut viewer = ViewerSession::new(start, engine, sinks);
+        let asked = |frames: Vec<Frame>| {
+            frames
+                .into_iter()
+                .filter(|frame| matches!(frame, Frame::VideoSettings(_)))
+                .collect::<Vec<_>>()
+        };
+
+        let wanted = VideoSettings {
+            revision: 1,
+            mbps: Some(2),
+            ..Default::default()
+        };
+        viewer.set_video(wanted, at(0));
+        assert!(asked(viewer.poll(at(0), 0)).is_empty());
+
+        // The first report says that this host has settings.
+        let report = |revision| VideoReport {
+            revision,
+            fps: 60,
+            mbps: 15,
+            ..Default::default()
+        };
+        desk.report.send_replace(report(0));
+        for frame in host.poll(at(10)) {
+            viewer.on_frame(frame, at(10), 0);
+        }
+        assert_eq!(*reports.lock().unwrap(), [report(0)]);
+
+        // The first packet is lost, the next one arrives.
+        assert_eq!(asked(viewer.poll(at(10), 0)).len(), 1);
+        assert!(asked(viewer.poll(at(20), 0)).is_empty());
+        assert!(viewer.deadline(at(20)) <= at(260));
+        let again = asked(viewer.poll(at(260), 0));
+        assert_eq!(again.len(), 1);
+        for frame in again {
+            host.on_frame(frame, at(260));
+        }
+        assert_eq!(*desk.settings.borrow_and_update(), wanted);
+        assert!(target.load(Ordering::Relaxed) <= 2_000_000);
+
+        desk.report.send_replace(report(1));
+        for frame in host.poll(at(300)) {
+            viewer.on_frame(frame, at(300), 0);
+        }
+        assert!(asked(viewer.poll(at(900), 0)).is_empty());
     }
 }

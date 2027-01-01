@@ -8,7 +8,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
-use raydesk_client::api::computer_name;
+use raydesk_client::{api::computer_name, transfer::keep_secret};
 use std::borrow::Cow;
 
 /// What a dialog says besides its fields.
@@ -99,6 +99,7 @@ impl Desk {
 
     fn copy_code(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(code) = self.hub.dialog_code().map(str::to_owned) {
+            keep_secret(&code);
             cx.write_to_clipboard(ClipboardItem::new_string(code));
             self.code_copied = true;
         }

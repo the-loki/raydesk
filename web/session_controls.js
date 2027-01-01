@@ -22,7 +22,12 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
     const menu = $('session-menu')
     const popovers = Object.fromEntries(POPOVER_NAMES.map(name => [name, $('popover-' + name)]))
     // The row beside which a popover opens.
-    const rows = {files: $('menu-files'), keys: $('menu-keys'), clipboard: $('send-clip')}
+    const rows = {
+        picture: $('menu-picture'),
+        files: $('menu-files'),
+        keys: $('menu-keys'),
+        clipboard: $('send-clip'),
+    }
     let drawn = overlay.snapshot()
 
     const focusVideo = () => video.focus({preventScroll: true})
@@ -46,7 +51,7 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
         view.dataset.perf = perfVisible ? 'visible' : 'hidden'
         fab.setAttribute('aria-expanded', String(menuOpen))
         $('perf-switch').setAttribute('aria-checked', String(perfVisible))
-        for (const name of ['files', 'keys']) {
+        for (const name of ['picture', 'files', 'keys']) {
             rows[name].setAttribute('aria-expanded', String(name === popover))
         }
         relayout()
@@ -94,7 +99,7 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
     })
 
     on($('perf-switch'), 'click', () => act(overlay.togglePerf))
-    for (const name of ['files', 'keys']) {
+    for (const name of ['picture', 'files', 'keys']) {
         on(rows[name], 'click', () => act(() => overlay.togglePopover(name)))
     }
     for (const button of view.querySelectorAll('[data-combo]')) {

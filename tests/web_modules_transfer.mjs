@@ -236,11 +236,11 @@ test('transfer protocol streams >64 MiB downloads with 1 MiB disk-flush threshol
     assert.deepEqual(inboxSnapshot, [{name: 'ok.txt', size: 12}])
 })
 
-test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on focus loss, and suppresses post-abort fallback', async () => {
+test('transfer protocol batches 32-item clipboard pulls, reports whether pasted contents arrived, and suppresses post-abort fallback', async () => {
     const clock = createFakeClock()
     const fake = createFakeTransferChannel()
     const savedFiles = []
-    const injectedInputs = []
+    const pastes = []
     const shown = []
     let pullCount = 32
     let offeredIdx = 0
@@ -279,7 +279,7 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
         schedule: clock.schedule,
         onProgress: text => shown.push(text),
         saveBlob: (_blob, name) => savedFiles.push(name),
-        sendInput: ev => injectedInputs.push(ev),
+        startPaste: () => arrived => pastes.push(arrived),
     })
 
     await tp.pullClipboard()
@@ -291,36 +291,28 @@ test('transfer protocol batches 32-item clipboard pulls, cancels paste Ctrl+V on
     await tp.pullClipboard()
     assert.equal(shown.at(-1), '文件数量超出限制')
 
-    // Paste cancellation: cancelling paste mid-upload prevents automatic Ctrl+V key injection, whereas clean paste injects Ctrl+V.
-    let pendingReady = null
+    // The contents of a paste are sent as text with plain line ends, or refused.
+    const sentParts = []
+    let accept = true
     fake.setOnSend(payload => {
-        if (typeof payload !== 'string') return
+        if (typeof payload !== 'string') {
+            sentParts.push(new TextDecoder().decode(payload))
+            return
+        }
         const msg = JSON.parse(payload)
         if (msg.type === 'send') {
-            pendingReady = () => tp.handleMessage(JSON.stringify({type: 'ready', sync: false}))
+            tp.handleMessage(JSON.stringify(accept ? {type: 'ready', sync: false} : {type: 'error'}))
         } else if (msg.type === 'end') {
             tp.handleMessage(JSON.stringify({type: 'saved', name: ''}))
         }
     })
-
-    injectedInputs.length = 0
-    const interruptedPaste = tp.paste({text: 'first paste'})
-    tp.cancelPaste() // Simulate blur / keydown before upload completes!
-    pendingReady()
-    await interruptedPaste
-    assert.deepEqual(injectedInputs, [{type: 'reset'}])
-
-    injectedInputs.length = 0
-    const cleanPaste = tp.paste({text: 'second paste'})
-    pendingReady()
-    await cleanPaste
-    assert.deepEqual(injectedInputs, [
-        {type: 'reset'},
-        {type: 'key', code: 'ControlLeft', down: true},
-        {type: 'key', code: 'KeyV', down: true},
-        {type: 'key', code: 'KeyV', down: false},
-        {type: 'key', code: 'ControlLeft', down: false},
-    ])
+    await tp.paste({text: 'one\r\ntwo'})
+    assert.deepEqual([sentParts, pastes], [['one\ntwo'], [true]])
+    accept = false
+    await tp.paste({text: 'refused'})
+    assert.deepEqual(pastes, [true, false])
+    await tp.paste({text: ''})
+    assert.deepEqual(pastes, [true, false, false])
 
     // Late clipboard write rejection after session abort must not invoke fallback UI.
     let rejectClipWrite = null

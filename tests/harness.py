@@ -162,7 +162,7 @@ def x11_display(display_name=":91", screen_spec="800x600x24", high_hz=False, env
         )
         proc_env = {"XDG_DATA_HOME": "/tmp/virtual-xorg", **(env or {})}
     else:
-        cmd = ("Xvfb", display_name, "-screen", "0", screen_spec, "-nolisten", "tcp")
+        cmd = ("Xvfb", display_name, "-screen", "0", screen_spec, "-noreset", "-nolisten", "tcp")
         proc_env = env
     with process(*cmd, env=proc_env):
         wait_for(sock_path.exists)
@@ -171,6 +171,36 @@ def x11_display(display_name=":91", screen_spec="800x600x24", high_hz=False, env
             modes = sp.check_output(["xrandr", "--current"], env=check_env, text=True)
             assert re.search(r"1920x1270.*\b120\.00\*", modes), "Expected active 120 Hz Xorg mode"
         yield display_name
+
+
+def add_resolution(width, height, screen=None):
+    """The monitor of Xvfb starts with a single resolution. Sessions offer those it has when they begin."""
+    from Xlib import display
+    from Xlib.ext import randr  # noqa: F401, adds the requests to the display
+
+    x11 = display.Display(screen)
+    try:
+        root = x11.screen().root
+        timing = (width * height * 60, width, width, width, 0, height, height, height)
+        name = f"{width}x{height}"
+        mode = root.xrandr_create_mode((0, width, height, *timing, len(name), 0), name).mode
+        x11.xrandr_add_output_mode(root.xrandr_get_screen_resources().outputs[0], mode)
+        x11.sync()
+    finally:
+        x11.close()
+
+
+def remote_screen(screen=None):
+    """The size of a screen and where its pointer is."""
+    from Xlib import display
+
+    x11 = display.Display(screen)
+    try:
+        root = x11.screen().root
+        size, pointer = root.get_geometry(), root.query_pointer()
+        return (size.width, size.height), (pointer.root_x, pointer.root_y)
+    finally:
+        x11.close()
 
 
 @contextmanager

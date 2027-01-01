@@ -7,14 +7,15 @@ use crate::{
     codec::VideoFormat,
     input_wire::{Message, Sequence},
     native::{self, HostControls, HostNativeHooks},
-    platform::{self, Capture, Controls},
+    platform::{self, Controls, Display},
     rate::Rate,
     settings::Settings,
     signal::{Signal, StartNative, StartSession},
     transfer::wire::Wire,
+    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings, settings_pair},
 };
 use anyhow::{Context, Result};
-use encode::produce;
+use encode::{Source, produce};
 use raydesk_shared::Enrollment;
 use std::{
     path::PathBuf,
@@ -22,9 +23,9 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicU32},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 #[derive(Clone)]
@@ -142,7 +143,8 @@ impl Host<'_> {
         ready: oneshot::Receiver<()>,
         input: mpsc::Receiver<Message>,
         wire: impl Future<Output = Result<Wire>> + Send + 'static,
-        video: impl FnOnce(Box<dyn Capture>, std::sync::mpsc::Receiver<Instant>) -> V,
+        desk: SettingsDesk,
+        video: impl FnOnce(Source) -> V,
     ) -> Result<()> {
         let run = async {
             ready.await?;
@@ -155,6 +157,13 @@ impl Host<'_> {
             let stop = CancellationToken::new();
             let _release = stop.clone().drop_guard();
             let (redraw, wake) = std::sync::mpsc::sync_channel(1);
+            let mut screens = Vec::new();
+            if let Some(display) = desktop.display {
+                screens = display.sizes();
+                screens.truncate(MAX_SCREENS);
+                let (settings, stop) = (desk.settings.clone(), stop.clone());
+                tokio::task::spawn_blocking(move || follow_screen(display, settings, stop));
+            }
             let controls = desktop.input;
             let mut inputs =
                 tokio::task::spawn_blocking(move || apply_input(controls, input, stop, redraw));
@@ -173,9 +182,15 @@ impl Host<'_> {
                     .await
             }));
 
+            let source = Source {
+                capture: desktop.capture,
+                wake,
+                desk,
+                screens,
+            };
             tokio::select! {
                 result = &mut inputs => result?,
-                result = video(desktop.capture, wake) => result,
+                result = video(source) => result,
                 result = files => result?,
             }
         };
@@ -194,6 +209,7 @@ impl Host<'_> {
         let max_bitrate = self.options.max_bitrate();
         let force_keyframe = Arc::new(AtomicBool::new(true));
         let target_bitrate = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
+        let (video, desk) = settings_pair();
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
@@ -202,6 +218,7 @@ impl Host<'_> {
                 force_keyframe: force_keyframe.clone(),
                 target_bitrate: target_bitrate.clone(),
                 max_bitrate,
+                video,
             },
         };
         let options = self.options.clone();
@@ -210,14 +227,14 @@ impl Host<'_> {
             ready,
             input,
             std::future::ready(Ok(Wire::from_channel(channel))),
-            |capture, wake| async move {
+            desk,
+            |source| async move {
                 tokio::task::spawn_blocking(move || {
                     produce(
-                        capture,
+                        source,
                         options,
                         encoded_tx,
                         force_keyframe,
-                        wake,
                         target_bitrate,
                         VideoFormat::H264,
                     )
@@ -226,6 +243,32 @@ impl Host<'_> {
             },
         )
         .await
+    }
+}
+
+/// Whoever sits at the screen can use it in between, for example to end the session.
+const SCREEN_PAUSE: Duration = Duration::from_secs(1);
+
+/// Gives the screen the resolution that the controller wants, and its own one after the session.
+fn follow_screen(
+    mut display: Box<dyn Display>,
+    mut settings: watch::Receiver<VideoSettings>,
+    stop: CancellationToken,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let mut shown = None;
+    while runtime
+        .block_on(stop.run_until_cancelled(settings.changed()))
+        .is_some_and(|change| change.is_ok())
+    {
+        let wanted = settings.borrow_and_update().screen;
+        if wanted != shown {
+            match display.resize(wanted) {
+                Ok(()) => shown = wanted,
+                Err(error) => eprintln!("{}", t!("error.capture.resolution", reason = error)),
+            }
+            runtime.block_on(stop.run_until_cancelled(tokio::time::sleep(SCREEN_PAUSE)));
+        }
     }
 }
 
@@ -252,4 +295,50 @@ fn apply_input(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    type Changes = Arc<Mutex<Vec<(Option<(u32, u32)>, Instant)>>>;
+
+    struct Screen(Changes);
+
+    impl Display for Screen {
+        fn sizes(&self) -> Vec<(u32, u32)> {
+            vec![]
+        }
+
+        fn resize(&mut self, size: Option<(u32, u32)>) -> Result<()> {
+            self.0.lock().unwrap().push((size, Instant::now()));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_sits_at_the_screen_can_use_it_between_two_resolutions() {
+        let (settings, asked) = watch::channel(VideoSettings::default());
+        let changes = Changes::default();
+        let (screen, stop) = (Box::new(Screen(changes.clone())), CancellationToken::new());
+        let ends = stop.clone();
+        let task = tokio::task::spawn_blocking(move || follow_screen(screen, asked, ends));
+        for revision in 1..60 {
+            settings.send_modify(|wanted| {
+                wanted.revision = revision;
+                wanted.screen = Some((800 + revision, 600));
+            });
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        stop.cancel();
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .unwrap()
+            .unwrap();
+        let changes = changes.lock().unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].0, Some((801, 600)));
+        assert!(changes[1].1 - changes[0].1 >= Duration::from_secs(1));
+    }
 }

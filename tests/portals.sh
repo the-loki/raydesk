@@ -50,7 +50,7 @@ case "$desktop" in
         export NO_AT_BRIDGE=1 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
         spec=$geometry
         if [ "$mode" = --perf ]; then spec="$geometry@${SOURCE_HZ}"; fi
-        MUTTER_DEBUG_DUMMY_MODE_SPECS="$spec" gnome-shell --wayland --nested --no-x11 --sm-disable \
+        MUTTER_DEBUG_DUMMY_MODE_SPECS="$spec" gnome-shell --wayland --nested --sm-disable \
             --wayland-display wayland-0 >target/qa/gnome.log 2>&1 &
         compositor=$!
         ;;
@@ -79,6 +79,11 @@ if [ "$mode" = --perf ]; then
     exit
 fi
 unset DISPLAY
+# GNOME starts Xwayland as soon as a program asks for it.
+if [ "$desktop" = gnome ]; then
+    xauth merge "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.*
+    export DISPLAY=$(sed -n 's/.*public X11 display \(:[0-9]*\).*/\1/p' target/qa/gnome.log)
+fi
 if [ "$mode" = --native ]; then
     export OUTER_DISPLAY=$TEST_DISPLAY
     python -u tests/native_wayland.py

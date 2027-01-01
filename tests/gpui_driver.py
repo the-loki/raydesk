@@ -27,6 +27,8 @@ from gpui_geometry import (
     rail_tab_point,
     removal_confirm_point,
     session_fab_point,
+    picture_setting_point,
+    remote_resolution_point,
     session_menu_point,
     session_popover_point,
     session_release_point,
@@ -483,7 +485,7 @@ class GpuiDriver:
         mx, my = session_menu_point(
             control, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
         )
-        if control in ("keys", "files"):
+        if control in ("keys", "files", "picture"):
             self._popover_open = True
         elif control != "perf":
             self._popover_open = False
@@ -498,6 +500,19 @@ class GpuiDriver:
         )
         self._popover_open = False
         self.click_point(px, py, pause=pause)
+
+    def choose_picture(self, line, from_right=0, pause=0.2):
+        """Click the last choice of a line in the picture settings, or one to the left of it."""
+        size = {"width": self.size[0], "height": self.size[1]}
+        x, y = picture_setting_point(line, from_right, fab_pos=self.fab_pos, **size)
+        self.click_point(x, y, pause=pause)
+
+    def choose_remote_resolution(self, row, pause=0.2):
+        """Row 0 leaves the other screen as it was."""
+        self.choose_picture("screen")
+        size = {"width": self.size[0], "height": self.size[1]}
+        x, y = remote_resolution_point(row, fab_pos=self.fab_pos, **size)
+        self.click_point(x, y, pause=pause)
 
     def toggle_perf_bar(self, pause=0.25):
         self.xdo("key", "ctrl+shift+m")
@@ -600,7 +615,8 @@ class GpuiDriver:
         return self.capture().getpixel((ox + wx, oy + wy))[:3]
 
     def canvas_has_channel(self, index, xy=DEFAULT_SCREEN_CANVAS_PROBE):
-        return is_dominant_channel(self.screen_pixel(xy), index)
+        ox, oy = self.origin or (0, 0)
+        return is_dominant_channel(self.screen_pixel((ox + xy[0], oy + xy[1])), index)
 
     def hub_is_visible(self):
         return is_hub_background(self.window_pixel(*hub_surface_probe_point(*self.size)))

@@ -1,6 +1,6 @@
 use raydesk_client::{
     api::{Machine, Refused, Server, computer_name, default_inbox_dir},
-    settings::{Recent, Settings},
+    settings::{Fit, PictureSettings, Recent, Settings},
 };
 use raydesk_server::{Config, router};
 use raydesk_shared::Role;
@@ -317,8 +317,8 @@ async fn a_machine_without_an_account_answers_to_its_number_and_password() {
     };
     let outcome = async |secret: &str| {
         let inbox = dir.path().to_owned();
-        let mut view = connect(guest.clone(), id, Some(secret.into()), inbox);
-        view.events.recv().await.unwrap()
+        let (_view, mut events) = connect(guest.clone(), id, Some(secret.into()), inbox);
+        events.recv().await.unwrap()
     };
 
     let offline = outcome(&access.random()).await;
@@ -349,8 +349,8 @@ async fn a_machine_without_an_account_answers_to_its_number_and_password() {
     let direct = async |machine: &Machine| {
         let (_host, _events, news) = share(machine.clone()).await;
         assert!(news.is_none());
-        let mut view = connect(alice.clone(), id, None, dir.path().to_owned());
-        view.events.recv().await.unwrap()
+        let (_view, mut events) = connect(alice.clone(), id, None, dir.path().to_owned());
+        events.recv().await.unwrap()
     };
     assert!(matches!(direct(&joined).await, Event::Accepted(_)));
     // Someone who has taken the secret of a machine could take it in elsewhere.
@@ -417,7 +417,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
         };
         let host = tokio::spawn(async move { serve_once(&machine, options, tx).await });
         assert!(matches!(rx.recv().await, Some(HostEvent::Ready(None))));
-        let mut view = viewer::connect(user.clone(), id, None, dir.path().join("viewer"));
+        let (view, mut events) = viewer::connect(user.clone(), id, None, dir.path().join("viewer"));
         let mut connected = false;
         let mut frame_count = 0;
         let mut first_picture = None;
@@ -426,7 +426,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
         let local = dir.path().join("sample.txt");
         fs::write(&local, &body).unwrap();
         loop {
-            match view.events.recv().await.unwrap() {
+            match events.recv().await.unwrap() {
                 Event::Ready { relay } => {
                     assert!(!relay);
                     connected = true;
@@ -466,6 +466,12 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                     break;
                 }
                 Event::Accepted(name) => assert_eq!(name, "Studio"),
+                Event::Report(report) => {
+                    assert_eq!(
+                        (report.screen, report.codec.as_str()),
+                        ((800, 600), "H.264")
+                    );
+                }
                 Event::Progress { .. } | Event::Stats { .. } => {}
                 event => panic!("unexpected {event:?}"),
             }
@@ -490,7 +496,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
         }
         user.logout().await.unwrap();
         host.await.unwrap().unwrap();
-        while let Some(event) = view.events.recv().await {
+        while let Some(event) = events.recv().await {
             if matches!(event, Event::Closed(_)) {
                 return;
             }
@@ -551,6 +557,12 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
         recent: (0..8).map(recent).collect(),
         fps: 120,
         mbps: 30,
+        picture: PictureSettings {
+            fit: Fit::Original,
+            fps: Some(30),
+            mbps: None,
+            lines: Some(720),
+        },
     };
     saved.save(&path).unwrap();
     saved.save(&path).unwrap();

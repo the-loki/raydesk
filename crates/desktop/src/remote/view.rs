@@ -6,7 +6,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 /// Around a picture that does not fill the window.
 const CANVAS: u32 = 0x0e0e10;
@@ -14,12 +14,13 @@ const CANVAS: u32 = 0x0e0e10;
 impl Remote {
     pub(crate) fn render(
         &mut self,
-        w: &Window,
-        cx: &Context<Desk>,
+        w: &mut Window,
+        cx: &mut Context<Desk>,
         surface: &mut NativeSurface,
     ) -> Div {
         let now = Instant::now();
         let viewport = Viewport::from_window(w);
+        self.view.set_room(self.core.room(viewport));
         if !w.is_window_hovered() {
             surface.hide_pointer(false);
         }
@@ -28,17 +29,8 @@ impl Remote {
         }
         let picture = self.core.has_picture();
         let placement = self.core.direct_surface_placement(viewport, now);
-        let direct = picture && surface.sync_render(placement, self.pixels.as_ref());
-        if picture
-            && !direct
-            && self.image.is_none()
-            && let Some(bytes) = &self.pixels
-        {
-            let (width, height) = self.core.dimensions();
-            if let Some(pix) = image::RgbaImage::from_raw(width, height, bytes.to_vec()) {
-                self.image = Some(Arc::new(RenderImage::new(vec![image::Frame::new(pix)])));
-            }
-        }
+        let direct = picture && surface.sync_render(placement, &|| self.last_pixels());
+        self.show_rows(self.core.window_rows(viewport, direct), w, cx);
 
         let canvas_el = div()
             .size_full()
@@ -54,7 +46,7 @@ impl Remote {
                 if let Some(r) = &mut s.remote {
                     let now = Instant::now();
                     let uploads = r.core.on_file_drop(&paths.0, now);
-                    let files = r.files.clone();
+                    let files = r.view.files.clone();
                     cx.spawn(async move |_, _| queue_uploads(files, uploads).await)
                         .detach();
                     r.schedule_wake(now, cx);
@@ -127,7 +119,9 @@ impl Remote {
         }
 
         if picture {
-            view = view.child(deferred(self.render_fab(viewport, direct, cx)).with_priority(75));
+            let drawn_above = direct && surface.draws_button();
+            let fab = self.render_fab(viewport, direct, drawn_above, cx);
+            view = view.child(deferred(fab).with_priority(75));
         }
 
         if self.core.is_menu_open() {
@@ -158,10 +152,19 @@ impl Remote {
                 let hidden = *over && w.is_window_hovered() && s.remote.is_some();
                 s.surface.hide_pointer(hidden);
             }))
+            .absolute()
+            .left(px(area.x))
+            .top(px(area.y))
             .w(px(area.width))
             .h(px(area.height))
-            .when_some(self.image.clone(), |el, pic| {
-                el.child(img(pic).size_full().object_fit(ObjectFit::Fill))
+            .when_some(self.image.clone(), |el, rows| {
+                let part = rows.size(0).height.0 as f32 / self.core.dimensions().1 as f32;
+                el.child(
+                    img(rows)
+                        .w_full()
+                        .h(px(area.height * part))
+                        .object_fit(ObjectFit::Fill),
+                )
             })
             .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if let Some(r) = &mut s.remote {
@@ -202,11 +205,15 @@ impl Remote {
                     if r.core.on_file_drag_leave() {
                         cx.notify();
                     }
-                    if let Some(ev) = r.core.pointer_move(
-                        (f32::from(e.position.x), f32::from(e.position.y)),
-                        Viewport::from_window(w),
-                    ) {
+                    let viewport = Viewport::from_window(w);
+                    if let Some(ev) = r
+                        .core
+                        .pointer_move((f32::from(e.position.x), f32::from(e.position.y)), viewport)
+                    {
                         r.send(ev);
+                    }
+                    if r.core.follows_pointer(viewport) {
+                        cx.notify();
                     }
                     s.surface.hide_pointer(true);
                 }

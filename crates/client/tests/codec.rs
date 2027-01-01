@@ -88,7 +88,7 @@ fn h264_displays_every_frame_without_lookahead_and_refreshes_on_demand() {
 #[test]
 #[cfg(target_os = "linux")]
 fn decoding_reuses_only_matching_released_display_buffers() {
-    use raydesk_client::codec::DisplayBuffer;
+    use raydesk_client::codec::{DisplayBuffer, Room};
     let len = 320 * 240 * 4;
     let targets =
         [(); 2].map(|_| DisplayBuffer::new(memmap2::MmapMut::map_anon(len + 64).unwrap()));
@@ -96,8 +96,13 @@ fn decoding_reuses_only_matching_released_display_buffers() {
     let mut dec = Decoder::new().unwrap();
     let mut show = |red, w| {
         let data = enc.encode(&sample(320, 240, red), true).unwrap();
+        let room = Room {
+            width: w,
+            height: 240,
+            stretch: false,
+        };
         let frame = dec
-            .decode_to_display(&data, w, 240, &targets)
+            .decode_to_display(&data, room, &targets)
             .unwrap()
             .unwrap();
         assert_eq!(frame.bgra.len(), (frame.width * frame.height * 4) as usize);

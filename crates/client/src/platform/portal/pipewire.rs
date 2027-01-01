@@ -1,11 +1,14 @@
-use crate::codec::{Captured, frame_len};
+use crate::codec::{
+    Captured, frame_len,
+    simd::{add_alpha, swap_red_and_blue},
+};
 use anyhow::{Result, ensure};
 use bytes::{Bytes, BytesMut};
 use std::{
     ffi::c_void,
     os::fd::{IntoRawFd, OwnedFd},
     ptr::{self, NonNull},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 unsafe extern "C" {
@@ -26,6 +29,7 @@ unsafe extern "C" {
 pub(super) struct Stream {
     raw: NonNull<c_void>,
     frames: Frames,
+    pub waited: Duration,
 }
 
 #[derive(Default)]
@@ -57,12 +61,14 @@ impl Stream {
         Ok(Self {
             raw: NonNull::new(stream).ok_or_else(|| anyhow::anyhow!(t!("error.pipewire.open")))?,
             frames: Frames::default(),
+            waited: Duration::ZERO,
         })
     }
     pub fn read(&mut self, wait: Duration) -> Result<Option<Captured>> {
         let mut data = ptr::null();
         let (mut w, mut h, mut stride) = (0, 0, 0);
         let wait_ns = wait.as_nanos().min(i64::MAX as u128) as i64;
+        let idle = Instant::now();
         let format = unsafe {
             rd_pw_acquire(
                 self.raw.as_ptr(),
@@ -73,6 +79,7 @@ impl Stream {
                 &mut stride,
             )
         };
+        self.waited += idle.elapsed();
         if format == 0 {
             return Ok(None);
         }
@@ -103,27 +110,28 @@ impl Frames {
             .filter(|s| s.len() == len)
             .and_then(|s| std::mem::take(s).try_into_mut().ok())
             .unwrap_or_else(|| BytesMut::with_capacity(len));
-        bgra.clear();
         let step = stride.unsigned_abs() as usize;
         if format >= 4 && stride == width as i32 * 4 {
+            bgra.clear();
             bgra.extend_from_slice(&pixels[..len]);
         } else {
-            for row in 0..height {
-                let y = if stride < 0 { h - 1 - row } else { row } as usize;
+            bgra.resize(len, 0);
+            for (row, out) in bgra.chunks_exact_mut(width as usize * 4).enumerate() {
+                let y = if stride < 0 {
+                    h as usize - 1 - row
+                } else {
+                    row
+                };
                 let line = &pixels[y * step..(y + 1) * step];
                 if format >= 4 {
-                    bgra.extend_from_slice(&line[..width as usize * 4])
+                    out.copy_from_slice(&line[..out.len()])
                 } else {
-                    for p in line.as_chunks::<3>().0.iter().take(width as usize) {
-                        bgra.extend_from_slice(&[p[0], p[1], p[2], 255]);
-                    }
+                    add_alpha(line, out)
                 }
             }
         }
         if matches!(format, 2 | 5) {
-            for p in bgra.as_chunks_mut::<4>().0 {
-                p.swap(0, 2)
-            }
+            swap_red_and_blue(&mut bgra);
         }
         let bgra = bgra.freeze();
         if let Some(slot) = slot {

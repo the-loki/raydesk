@@ -17,6 +17,18 @@
   object-fit: contain;
 }
 
+.session[data-fit="stretch"] #screen {
+  object-fit: fill;
+}
+
+.session[data-fit="original"] #screen {
+  position: absolute;
+  top: var(--picture-y, 0);
+  left: var(--picture-x, 0);
+  width: var(--picture-width, 100%);
+  height: var(--picture-height, 100%);
+}
+
 #screen:focus {
   outline: none;
 }
@@ -88,9 +100,14 @@
   min-width: 13px;
 }
 
-#perf-rtt,
-#perf-decode {
+#perf-total,
+#perf-rtt {
   min-width: 43px;
+}
+
+#perf-encode,
+#perf-decode {
+  min-width: 84px;
 }
 
 #perf-bitrate {
@@ -182,9 +199,35 @@
   transform: translate3d(var(--sub-x, 284px), var(--sub-y, 14px), 0);
 }
 
+.session[data-popover="picture"] #popover-picture,
 .session[data-popover="files"] #popover-files,
 .session[data-popover="keys"] #popover-keys {
   display: block;
+}
+
+#popover-picture {
+  width: 304px;
+}
+
+.picture-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  padding: 0 4px 0 8px;
+  font-size: 12px;
+}
+
+.picture-line small {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+#their-screen {
+  width: 176px;
+  height: 26px;
+  padding: 0 28px 1px 10px;
+  font-size: 12px;
 }
 
 #popover-keys {
@@ -299,8 +342,22 @@ progress::-moz-progress-bar {
   display: grid;
 }
 
-@media (max-width: 720px) {
+/* What the total contains goes first. */
+@media (max-width: 960px) {
+  .perf-bar .perf-network {
+    display: none;
+  }
+}
+
+@media (max-width: 840px) {
   .perf-bar .perf-size {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .perf-bar .perf-encode,
+  .perf-bar .perf-decode {
     display: none;
   }
 }
@@ -317,11 +374,5 @@ progress::-moz-progress-bar {
     transform: none;
     gap: 12px;
     padding: 0 12px;
-  }
-}
-
-@media (max-width: 480px) {
-  .perf-bar .perf-decode {
-    display: none;
   }
 }

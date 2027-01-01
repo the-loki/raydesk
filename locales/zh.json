@@ -113,6 +113,18 @@
     "add": "添加"
   },
   "session": {
+    "picture": "画面设置",
+    "picture_old": "对方的 Raydesk 版本较旧，只能调整显示方式。",
+    "fit": "显示方式",
+    "fit_contain": "适应窗口",
+    "fit_stretch": "拉伸",
+    "fit_original": "原始大小",
+    "their_screen": "对方屏幕",
+    "screen_unchanged": "不更改（%{size}）",
+    "sent_size": "画面分辨率",
+    "sent_whole": "原始",
+    "total": "总延迟",
+    "encode": "编码",
     "route_relay": "中继",
     "route_direct": "直连",
     "decode": "解码",
@@ -294,7 +306,8 @@
     "capture": {
       "video_parameters": "无效的视频参数",
       "no_picture": "桌面未返回画面",
-      "mouse_button": "无效鼠标按钮"
+      "mouse_button": "无效鼠标按钮",
+      "resolution": "无法更改分辨率：%{reason}"
     },
     "transfer": {
       "channel_closed": "文件通道已关闭",
@@ -472,7 +485,6 @@
       "empty": "剪贴板为空",
       "other_format": "剪贴板格式不符",
       "path": "无效文件路径",
-      "format": "剪贴板格式无效",
       "nothing": "剪贴板中没有文本、图片或文件",
       "local_only": "只允许本地文件",
       "tool_missing": "当前桌面需要安装 wl-clipboard 才能交换剪贴板",

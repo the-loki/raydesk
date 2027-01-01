@@ -15,26 +15,16 @@ use windows::{
     core::Interface,
 };
 
+mod display;
+
 pub(super) fn open() -> Result<Desktop> {
     let _dpi = PhysicalPixels::enter();
-    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    let (width, height) = ((w as u32) & !1, (h as u32) & !1);
-    frame_len(width, height)?;
-    let backend = match Duplication::new(w as u32, h as u32) {
-        Ok(capture) => Some(capture),
-        Err(e) => {
-            eprintln!("{}", t!("status.windows.gdi", reason = e));
-            None
-        }
-    };
     Ok(Desktop {
-        capture: Box::new(Screen {
-            width,
-            height,
-            backend,
-            canvas: None,
-        }),
+        capture: Box::new(Screen::open()?),
         input: Controls::new(KeyboardMouse),
+        // Several monitors would have to be arranged anew.
+        display: (unsafe { GetSystemMetrics(SM_CMONITORS) } == 1)
+            .then(|| Box::new(display::Monitor::open()) as _),
         clipboard: Default::default(),
     })
 }
@@ -163,23 +153,75 @@ impl Duplication {
 }
 
 struct Screen {
+    /// The resolution of the monitor. Pictures leave out an odd last line or column.
+    shown: (u32, u32),
     width: u32,
     height: u32,
     backend: Option<Duplication>,
     canvas: Option<Canvas>,
 }
 
+fn lost(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<windows::core::Error>()
+        .is_some_and(|e| e.code() == DXGI_ERROR_ACCESS_LOST)
+}
+
+fn resolution() -> (u32, u32) {
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    (w as u32, h as u32)
+}
+
+impl Screen {
+    fn reopen(&mut self) -> Result<()> {
+        // Windows lets a program have only one of these at a time.
+        self.backend = None;
+        *self = Self::open()?;
+        Ok(())
+    }
+
+    fn open() -> Result<Self> {
+        let shown = resolution();
+        let (width, height) = (shown.0 & !1, shown.1 & !1);
+        frame_len(width, height)?;
+        let backend = match Duplication::new(shown.0, shown.1) {
+            Ok(capture) => Some(capture),
+            Err(e) => {
+                eprintln!("{}", t!("status.windows.gdi", reason = e));
+                None
+            }
+        };
+        Ok(Self {
+            shown,
+            width,
+            height,
+            backend,
+            canvas: None,
+        })
+    }
+}
+
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Captured>> {
         let _dpi = PhysicalPixels::enter();
+        if resolution() != self.shown {
+            // The last picture may still be in use. It keeps its own memory.
+            self.reopen()?;
+        }
         if self.canvas.is_none() {
             self.canvas = Some(Canvas::new(self.width, self.height)?);
         }
         let canvas = self.canvas.as_mut().unwrap();
         let cursor = match &mut self.backend {
-            Some(d) => match d.copy(canvas)? {
-                Some(visible) => visible,
-                None => return Ok(None),
+            Some(d) => match d.copy(canvas) {
+                Ok(Some(visible)) => visible,
+                Ok(None) => return Ok(None),
+                // Windows ends every capture when the resolution changes.
+                Err(e) if lost(&e) => {
+                    self.reopen()?;
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
             },
             None => {
                 canvas.blit()?;

@@ -5,7 +5,12 @@ const MAX_BLOB_BYTES = 64 * 1024 ** 2
 const MAX_FILE_BYTES = 8 * 1024 ** 3
 const FLUSH_BYTES = 1024 * 1024
 const MAX_CLIPBOARD_FILES = 32
+// What a clipboard takes, on any computer.
+const CLIPBOARD_BYTES = {text: 1024 ** 2, png: 16 * 1024 ** 2}
+const MAX_PARTS = 4096
 const MAX_QUEUE_ITEMS = 512
+// Less than this arrives at once, so nobody has to hear about it.
+const QUIET_BYTES = 256 * 1024
 
 function defaultSchedule(fn, delayMs) {
     const id = setTimeout(fn, delayMs)
@@ -26,6 +31,20 @@ export function prettyBytes(bytes) {
     return (bytes / 1024 ** 3).toFixed(2) + ' GiB'
 }
 
+// Windows ends lines with two characters, which other systems show.
+function plain(text) {
+    return text?.replaceAll('\r\n', '\n')
+}
+
+async function sameContent({text, picture}, other) {
+    if (!picture) return plain(text) === plain(other?.text)
+    if (picture.size !== other?.picture?.size) return false
+    const [a, b] = await Promise.all(
+        [picture, other.picture].map(async blob => new Uint8Array(await blob.arrayBuffer()))
+    )
+    return a.every((byte, i) => byte === b[i])
+}
+
 export function createTransferProtocol({
     channel,
     now = () => performance.now(),
@@ -38,9 +57,10 @@ export function createTransferProtocol({
     saveBlob = () => {},
     readClipboard = null,
     writeClipboard = null,
+    peekClipboard = async () => null,
+    onRemoteCopied = () => {},
     onClipboardFallback = null,
-    sendInput = () => {},
-    isPasteTargetFocused = () => true,
+    startPaste = () => () => {},
 }) {
     let busy = false
     let aborted = false
@@ -49,7 +69,21 @@ export function createTransferProtocol({
     let wakeBuffered = null
     let failed = null
     let listing = null
-    let pasteId = 0
+    // The exchange that nobody asked for. Commands wait for it without a word.
+    let unasked = null
+    let quiet = false
+    // Whether the host tells about its clipboard, and its last news that is not handled yet.
+    let watched = false
+    let news = null
+    // Whether someone has come back, perhaps with something copied elsewhere.
+    let returned = false
+    // What the clipboard here had at the last look, and both clipboards after the last exchange.
+    let here = null
+    let seen = null
+    // What came here from there at last.
+    let brought = null
+    // What the clipboard here had when contents set out that nobody asked for.
+    let before = null
     const queue = []
 
     function throwIfAborted() {
@@ -67,7 +101,7 @@ export function createTransferProtocol({
     }
 
     function progress(text, sent, size) {
-        if (aborted) return
+        if (aborted || quiet) return
         onProgress(text, sent, size)
     }
 
@@ -124,6 +158,7 @@ export function createTransferProtocol({
 
     async function run(task, {isListing = false} = {}) {
         if (!isListing && listing) await listing
+        while (unasked) await unasked
         if (aborted) return false
         if (busy) {
             onNotice(t('transfer.wait'))
@@ -138,20 +173,81 @@ export function createTransferProtocol({
             await task()
             return true
         } catch (err) {
+            quiet = false
             if (aborted) return false
             onError(err)
             if (err?.name !== 'AbortError') progress(err.message)
             return false
         } finally {
+            quiet = false
             busy = false
+            catchUp()
         }
+    }
+
+    function runUnasked(task) {
+        busy = true
+        quiet = true
+        unasked = task()
+            .catch(() => {})
+            .finally(() => {
+                busy = false
+                quiet = false
+                unasked = null
+                catchUp()
+            })
+        return unasked
+    }
+
+    // Exchanges what was copied on either side, as soon as nothing else runs.
+    function catchUp() {
+        if (busy || aborted || !watched || !(news || returned)) return
+        runUnasked(async () => {
+            while (news || returned) {
+                if (news) {
+                    const {kind, empty} = news
+                    news = null
+                    if (empty) {
+                        seen = null
+                        continue
+                    }
+                    // Even if it stays there, it is newer than what was here at the last look.
+                    seen = here
+                    before = await peekClipboard()
+                    // So it is if someone came back before it was heard of.
+                    if (returned) here = seen = before
+                    returned = false
+                    if (kind === 'text' || kind === 'png') await pullImpl()
+                } else {
+                    returned = false
+                    const content = await peekClipboard()
+                    // What came from there may have been cleared there on purpose.
+                    if (content && (await sameContent(content, brought))) here = content
+                    else if (content) await sendIfNew(content)
+                }
+            }
+        })
+    }
+
+    function takeNews(data) {
+        if (typeof data !== 'string' || !data.includes('changed')) return false
+        const message = JSON.parse(data)
+        if (message.type !== 'changed') return false
+        news = message
+        onRemoteCopied(!message.empty)
+        catchUp()
+        return true
     }
 
     async function sendImpl(blob, kind, name = '', more = false) {
         if (blob.size > MAX_FILE_BYTES) throw new Error(t('error.transfer.file_too_large'))
         const start = now()
-        signal({type: 'send', kind, name, size: blob.size, more})
+        signal({type: 'send', kind, name, size: blob.size, more, unasked: Boolean(unasked)})
         const ready = await expect('ready')
+        if (unasked && news) {
+            signal({type: 'error'})
+            throw new Error('something newer was copied there before these contents set out')
+        }
         // Browser bufferedAmount can reach zero before the peer receives any bytes.
         const paced = Boolean(ready.sync) && now() - start >= 5
         const reader = blob.stream().getReader()
@@ -186,19 +282,34 @@ export function createTransferProtocol({
         } finally {
             reader.releaseLock()
         }
-        const {name: saved} = await expect('saved')
+        const {name: saved, kept} = await expect('saved')
         progress(
             kind === 'file' ? t('transfer.sent', {name: saved}) : t('transfer.clipboard_updated')
         )
+        // Whether the clipboard there kept something newer instead.
+        return kept === true
+    }
+
+    async function sendIfNew(content) {
+        here = content
+        if (!watched || !(await sameContent(content, seen))) await sendContent(content)
+    }
+
+    async function sendContent(content) {
+        const {text, picture} = content
+        const kept = picture
+            ? await sendImpl(picture, 'png')
+            : await sendImpl(new Blob([plain(text)]), 'text')
+        here = content
+        if (kept) return
+        seen = content
+        brought = null
     }
 
     async function readOffer(offer, writer = null) {
         const {size, name} = offer
-        if (
-            !Number.isSafeInteger(size) ||
-            size < 0 ||
-            size > (writer ? MAX_FILE_BYTES : MAX_BLOB_BYTES)
-        ) {
+        const limit = writer ? MAX_FILE_BYTES : (CLIPBOARD_BYTES[offer.kind] ?? MAX_BLOB_BYTES)
+        if (!Number.isSafeInteger(size) || size < 0 || size > limit) {
             signal({type: 'error'})
             throw new Error(t('error.transfer.browser_too_large'))
         }
@@ -230,6 +341,8 @@ export function createTransferProtocol({
             }
             parts.push(block)
             received += block.byteLength
+            // Very small blocks would take far more memory than what they contain.
+            if (parts.length === MAX_PARTS) parts.splice(0, MAX_PARTS, new Blob(parts))
             // Bound pending buffered data even when peers do not emit sync checkpoints.
             if (writer && received - written > FLUSH_BYTES) await flush()
             if (received % (256 * 1024) === 0)
@@ -286,35 +399,48 @@ export function createTransferProtocol({
     }
 
     async function pullImpl() {
-        signal({type: 'pull'})
+        signal({type: 'pull', unasked: quiet})
         for (let i = 0; ; i++) {
             const offer = await expect('send')
             if (i >= MAX_CLIPBOARD_FILES) {
                 signal({type: 'error'})
                 throw new Error(t('error.transfer.file_count'))
             }
+            const isFile = offer.kind === 'copy' && !quiet
             if (
-                !['text', 'png', 'copy'].includes(offer.kind) ||
-                (offer.kind !== 'copy' && offer.more)
+                !(isFile || offer.kind === 'text' || offer.kind === 'png') ||
+                (!isFile && offer.more)
             ) {
                 signal({type: 'error'})
                 throw new Error(t('error.clipboard.unreadable'))
             }
             const data = await readOffer(offer)
             signal({type: 'saved'})
-            if (offer.kind === 'copy') {
+            if (isFile) {
                 throwIfAborted()
                 saveBlob(data, offer.name)
                 progress(t('transfer.downloaded', {name: offer.name}))
             } else {
                 const text = offer.kind === 'text' ? await data.text() : null
+                const now = quiet && (await peekClipboard())
+                // Something else was copied here in the meantime.
+                if (now && !(await sameContent(now, before))) return
+                // What is here already may come in more formats than those that arrive.
+                if (now && (await sameContent(now, text === null ? {picture: data} : {text}))) {
+                    here = seen = brought = now
+                    return
+                }
                 throwIfAborted()
                 try {
                     if (!writeClipboard) throw new Error('clipboard unavailable')
                     await writeClipboard({kind: offer.kind, blob: data, text})
+                    // The browser may write a picture in its own way.
+                    here = seen = brought = text === null ? await peekClipboard() : {text}
                     progress(t('transfer.copied_to_computer'))
                 } catch {
                     throwIfAborted()
+                    // Nobody waits for it, and the menu still brings it.
+                    if (quiet) return
                     if (text !== null) {
                         onClipboardFallback?.({kind: 'text', blob: data, text})
                         progress(t('transfer.copy_by_hand'))
@@ -329,12 +455,13 @@ export function createTransferProtocol({
     }
 
     return {
-        isBusy: () => busy,
+        isBusy: () => busy && !unasked,
         isListing: () => Boolean(listing),
         handleClose() {
             stop(new Error(t('error.transfer.channel_closed')))
         },
         handleMessage(data) {
+            if (takeNews(data)) return
             const len = data?.byteLength ?? data?.length ?? 0
             if (!busy || queue.length >= MAX_QUEUE_ITEMS || len > CHUNK_BYTES) {
                 stop(new Error(t('error.transfer.state')))
@@ -363,7 +490,7 @@ export function createTransferProtocol({
             return run(() => downloadImpl(file))
         },
         refreshInbox() {
-            if (busy || listing) return null
+            if ((busy && !unasked) || listing) return null
             listing = run(listImpl, {isListing: true}).finally(() => {
                 listing = null
             })
@@ -373,29 +500,39 @@ export function createTransferProtocol({
             return run(async () => {
                 // Null when the browser keeps the clipboard closed and the user was offered a way out.
                 const content = await readClipboard()
-                if (content) await sendImpl(content.blob, content.kind)
+                if (content) await sendContent(content)
             })
         },
         sendText(text) {
-            return run(() => sendImpl(new Blob([text]), 'text'))
+            return run(() => sendContent({text}))
+        },
+        /** Has the host tell about its clipboard from now on. Older ones refuse. */
+        async watchClipboard() {
+            await runUnasked(async () => {
+                signal({type: 'watch'})
+                await expect('watching')
+                watched = true
+            })
+        },
+        /** Sends what was copied here since the last exchange, without asking or telling anyone. */
+        sendNewClipboard() {
+            returned = true
+            catchUp()
         },
         pullClipboard() {
             return run(pullImpl)
         },
-        cancelPaste() {
-            pasteId++
-        },
-        paste({files = [], text = ''} = {}) {
-            const id = ++pasteId
+        async paste({files = [], text = ''} = {}) {
+            const finish = startPaste()
             const list = [...files]
-            sendInput({type: 'reset'})
-            return run(async () => {
-                if (
-                    list.length === 1 &&
-                    list[0].type === 'image/png' &&
-                    list[0].name === 'image.png'
-                ) {
-                    await sendImpl(list[0], 'png')
+            const [first] = list
+            const isPicture =
+                list.length === 1 && first.type === 'image/png' && first.name === 'image.png'
+            const sent = await run(async () => {
+                if (isPicture || (text && !list.length)) {
+                    const content = isPicture ? {picture: first} : {text}
+                    quiet = (isPicture ? first.size : text.length) <= QUIET_BYTES
+                    await sendIfNew(content)
                 } else if (list.length) {
                     if (list.length > MAX_CLIPBOARD_FILES) {
                         throw new Error(t('error.clipboard.file_count'))
@@ -404,21 +541,11 @@ export function createTransferProtocol({
                         await sendImpl(file, 'copy', file.name, n + 1 < list.length)
                     }
                     if (!aborted) progress(t('transfer.files_sent', {count: list.length}))
-                } else if (text) {
-                    await sendImpl(new Blob([text]), 'text')
                 } else {
                     throw new Error(t('error.clipboard.nothing_to_send'))
                 }
-                if (pasteId !== id || !isPasteTargetFocused() || !channel.isOpen()) return
-                for (const [code, down] of [
-                    ['ControlLeft', true],
-                    ['KeyV', true],
-                    ['KeyV', false],
-                    ['ControlLeft', false],
-                ]) {
-                    sendInput({type: 'key', code, down})
-                }
             })
+            finish(sent && channel.isOpen())
         },
     }
 }

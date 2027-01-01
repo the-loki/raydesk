@@ -2,7 +2,6 @@
 #include <libavutil/opt.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_vaapi.h>
-#include <libswscale/swscale.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +12,12 @@
 
 #define PLANES 4
 #define DRM_XRGB8888 0x34325258
+
+// A picture of the codec, in the memory of the computer.
+typedef struct {
+    uint8_t *data[3];
+    int32_t steps[3], count, width, height;
+} Planes;
 
 // A BGRX picture in the memory of the graphics card.
 typedef struct {
@@ -27,7 +32,6 @@ typedef struct {
     AVFrame *frame;
     AVFrame *hardware;
     AVPacket *packet;
-    struct SwsContext *converter;
     int64_t pts;
     // Converts pictures on the card that the encoder runs on.
     VADisplay display;
@@ -40,7 +44,6 @@ void rd_video_free(Video *v) {
     if (!v) return;
     if (v->drawing != VA_INVALID_ID) vaDestroyContext(v->display, v->drawing);
     if (v->config != VA_INVALID_ID) vaDestroyConfig(v->display, v->config);
-    sws_freeContext(v->converter);
     av_packet_free(&v->packet);
     av_frame_free(&v->hardware);
     av_frame_free(&v->frame);
@@ -147,10 +150,6 @@ Video *rd_encoder(int w, int h, int fps, int bitrate, int backend, const char *v
     f->width = w;
     f->height = h;
     f->format = va_device ? AV_PIX_FMT_NV12 : c->pix_fmt;
-    if (!nvenc) {
-        v->converter = sws_getContext(w, h, AV_PIX_FMT_BGRA, w, h, f->format, SWS_FAST_BILINEAR, NULL, NULL, NULL);
-        if (!v->converter) goto fail;
-    }
     if (avcodec_open2(c, codec, NULL) < 0 || (!nvenc && av_frame_get_buffer(f, 32) < 0)) goto fail;
     return v;
 fail:
@@ -249,6 +248,23 @@ int rd_encode_card(Video *v, const CardBuffers *picture, int keyframe, const uin
     return submit(v, v->hardware, keyframe, out);
 }
 
+static void describe(const AVFrame *f, int count, Planes *out) {
+    *out = (Planes){.count = count, .width = f->width, .height = f->height};
+    for (int i = 0; i < count; i++) {
+        out->data[i] = f->data[i];
+        out->steps[i] = f->linesize[i];
+    }
+}
+
+// Where the next picture goes before `rd_encode`. No planes if the encoder takes BGRA.
+int rd_canvas(Video *v, Planes *out) {
+    AVFrame *f = v->frame;
+    int count = f->format == AV_PIX_FMT_BGRA ? 0 : f->format == AV_PIX_FMT_NV12 ? 2 : 3;
+    if (count && av_frame_make_writable(f) < 0) return -1;
+    describe(f, count, out);
+    return 0;
+}
+
 int rd_encode(Video *v, const uint8_t *pixels, const void *owner,
               void *(*retain)(const void *), void (*release)(void *, uint8_t *),
               int keyframe, const uint8_t **out) {
@@ -257,12 +273,7 @@ int rd_encode(Video *v, const uint8_t *pixels, const void *owner,
     if (!pixels) {
         // Reuse the encoder input on idle screens, including after a keyframe request.
         if (v->pts == 0) return -1;
-    } else if (v->converter) {
-        if (av_frame_make_writable(f) < 0) return -1;
-        const uint8_t *in[] = {pixels, NULL, NULL, NULL};
-        const int steps[] = {stride, 0, 0, 0};
-        if (sws_scale(v->converter, in, steps, 0, f->height, f->data, f->linesize) != f->height) return -1;
-    } else {
+    } else if (f->format == AV_PIX_FMT_BGRA) {
         // NVENC accepts BGRA directly. Hold the last capture for idle refresh.
         void *held = retain(owner);
         AVBufferRef *ref = av_buffer_create((uint8_t *)pixels, (size_t)stride * f->height,
@@ -302,7 +313,7 @@ Video *rd_decoder(void) {
     return v;
 }
 
-int rd_decode(Video *v, const uint8_t *data, int len, int *w, int *h) {
+int rd_decode(Video *v, const uint8_t *data, int len, Planes *out) {
     av_packet_unref(v->packet);
     if (av_new_packet(v->packet, len) < 0) return -1;
     memcpy(v->packet->data, data, len);
@@ -311,18 +322,7 @@ int rd_decode(Video *v, const uint8_t *data, int len, int *w, int *h) {
     ret = avcodec_receive_frame(v->ctx, v->frame);
     if (ret == AVERROR(EAGAIN)) return 0;
     if (ret < 0) return ret;
-    *w = v->frame->width;
-    *h = v->frame->height;
+    if (v->frame->format != AV_PIX_FMT_YUV420P) return -1;
+    describe(v->frame, 3, out);
     return 1;
-}
-
-int rd_pixels(Video *v, uint8_t *out, int width, int height) {
-    AVFrame *f = v->frame;
-    int filter = width == f->width && height == f->height ? SWS_FAST_BILINEAR : SWS_AREA;
-    v->converter = sws_getCachedContext(v->converter, f->width, f->height, f->format,
-        width, height, AV_PIX_FMT_BGRA, filter, NULL, NULL, NULL);
-    if (!v->converter) return -1;
-    uint8_t *dst[] = {out,NULL,NULL,NULL};
-    int stride[] = {width*4,0,0,0};
-    return sws_scale(v->converter, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, stride);
 }

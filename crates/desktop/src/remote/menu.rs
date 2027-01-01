@@ -1,16 +1,19 @@
-//! The menu of a session, next to its button, and the two lists that open beside a line of it.
+//! The menu of a session, next to its button, and what opens beside a line of it.
 
 use super::{
     Remote,
     core::{
-        INBOX_ROWS, INBOX_WIDTH, KEYS_WIDTH, MENU_FOOT, MENU_WIDTH, OverlayLayout, SessionPopover,
+        INBOX_ROWS, INBOX_WIDTH, KEYS_WIDTH, MENU_FOOT, MENU_WIDTH, OverlayLayout, SCREEN_ROWS,
+        SETTINGS_LINE, SETTINGS_NOTE, SETTINGS_WIDTH, SessionPopover,
     },
+    picture::{Choice, Size},
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
-    viewer::{FileInfo, Transfer},
+    settings::Fit,
+    viewer::{Cause, FileInfo, Transfer},
 };
 use std::{borrow::Cow, time::Instant};
 
@@ -21,6 +24,45 @@ const OTHER_KEYS: [(&str, &str, &[&str]); 3] = [
     ("key-alttab", "Alt + Tab", &["AltLeft", "Tab"]),
     ("key-prtsc", "PrintScreen", &["PrintScreen"]),
 ];
+
+/// How a choice reads in its line of the picture settings.
+fn choice_label(choice: Choice) -> Cow<'static, str> {
+    match choice {
+        Choice::Lines(None) => t!("session.sent_whole"),
+        Choice::Lines(Some(lines)) => format!("{lines}p").into(),
+        Choice::Fit(Fit::Contain) => t!("session.fit_contain"),
+        Choice::Fit(Fit::Stretch) => t!("session.fit_stretch"),
+        Choice::Fit(Fit::Original) => t!("session.fit_original"),
+        Choice::Fps(count) | Choice::Mbps(count) => count.to_string().into(),
+    }
+}
+
+pub(super) fn resolution((width, height): Size) -> String {
+    format!("{width}×{height}")
+}
+
+fn screen_label(original: Size, chosen: Option<Size>) -> Cow<'static, str> {
+    match chosen {
+        Some(size) => resolution(size).into(),
+        None => t!("session.screen_unchanged", size = resolution(original)),
+    }
+}
+
+fn setting_line(label: Cow<'static, str>, unit: &'static str, control: impl IntoElement) -> Div {
+    row()
+        .h(px(SETTINGS_LINE))
+        .flex_none()
+        .pl(px(8.))
+        .pr(px(4.))
+        .justify_between()
+        .child(
+            row()
+                .gap(px(5.))
+                .child(text(12., palette().ink, label).pb(px(2.)))
+                .child(hint(unit)),
+        )
+        .child(control)
+}
 
 fn hint(text_of: impl Into<SharedString>) -> Div {
     text(11., palette().ink_faint, text_of)
@@ -97,6 +139,14 @@ impl Remote {
                 })
                 .when(informed, |el| el.child(icon("check", 13., pal.ink))),
             )
+            .child(self.opener(
+                "picture",
+                "sliders",
+                t!("session.picture"),
+                None,
+                SessionPopover::Picture,
+                cx,
+            ))
             .child(menu_line())
             .child(line(
                 "upload",
@@ -118,7 +168,12 @@ impl Remote {
                 Some("clipboard-send"),
                 t!("session.send_clipboard"),
                 cx,
-                |s, _, cx| s.push_clipboard(false, cx),
+                |s, _, cx| {
+                    if let Some(r) = &mut s.remote {
+                        r.core.dismiss_all();
+                        s.push_clipboard(Cause::Menu, cx);
+                    }
+                },
             ))
             .child(line(
                 "pull",
@@ -245,7 +300,103 @@ impl Remote {
                 })
             })),
             SessionPopover::Files => self.render_inbox(layout.popover, cx),
+            SessionPopover::Picture => self.render_picture_settings(layout.popover, cx),
         }
+    }
+
+    fn render_picture_settings(&self, at: Point<f32>, cx: &Context<Desk>) -> Stateful<Div> {
+        let picture = &self.core.picture;
+        let lines = picture.lines().into_iter().map(|(choices, chosen)| {
+            let (id, label, unit) = match chosen {
+                Choice::Lines(_) => ("lines", t!("session.sent_size"), ""),
+                Choice::Fit(_) => ("fit", t!("session.fit"), ""),
+                Choice::Fps(_) => ("fps", t!("session.frame_rate"), "FPS"),
+                Choice::Mbps(_) => ("mbps", t!("session.bitrate"), "Mbps"),
+            };
+            let choices = choices.into_iter().map(|c| (choice_label(c).into(), c));
+            let choose = |s: &mut Desk, choice, _: &mut Context<Desk>| s.choose_picture(choice);
+            setting_line(
+                label,
+                unit,
+                segments(id, choices, chosen, false, cx, choose),
+            )
+        });
+        let note = text(11., palette().ink_faint, t!("session.picture_old"))
+            .h(px(SETTINGS_NOTE))
+            .px(px(8.))
+            .pt(px(3.))
+            .line_height(px(16.));
+        let sheet = sheet("popover-picture", t!("session.picture"), at, SETTINGS_WIDTH);
+        sheet
+            .children(picture.screen().map(|(original, chosen)| {
+                setting_line(
+                    t!("session.their_screen"),
+                    "",
+                    self.screen_choice(original, chosen, cx),
+                )
+            }))
+            .when(self.core.lists_screens(), |el| {
+                el.child(self.render_screens(cx))
+            })
+            .children(lines)
+            .when(picture.report().is_none(), |el| el.child(note))
+    }
+
+    /// The resolution of the other screen, which opens the list of the others.
+    fn screen_choice(
+        &self,
+        original: Size,
+        chosen: Option<Size>,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        let pal = palette();
+        let shown = screen_label(original, chosen);
+        let down = Transformation::rotate(percentage(0.25));
+        row()
+            .id("their-screen")
+            .role(Role::Button)
+            .aria_label(t!("session.their_screen"))
+            .aria_expanded(self.core.lists_screens())
+            .h(px(26.))
+            .pl(px(10.))
+            .pr(px(8.))
+            .gap(px(8.))
+            .rounded(px(6.))
+            .bg(rgb(pal.well))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgba(palette().fill)))
+            .child(text(12., pal.ink, shown).pb(px(2.)))
+            .child(icon("chevron", 10., pal.ink_faint).with_transformation(down))
+            .on_click(cx.listener(|s, _, _, cx| {
+                if let Some(r) = &mut s.remote {
+                    r.core.toggle_screens();
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn render_screens(&self, cx: &Context<Desk>) -> Stateful<Div> {
+        let picture = &self.core.picture;
+        let (original, chosen) = picture.screen().unwrap_or_default();
+        let all = std::iter::once(None).chain(picture.screens().iter().copied().map(Some));
+        let rows = all.enumerate().map(|(i, size)| {
+            let label = screen_label(original, size);
+            line(("screen", i), None, label, cx, move |s, _, _| {
+                if let Some(r) = &mut s.remote {
+                    r.core.toggle_screens();
+                    r.view.ask(r.core.picture.choose_screen(size));
+                }
+            })
+            .when(size == chosen, |el| {
+                el.child(icon("check", 13., palette().ink))
+            })
+        });
+        col()
+            .id("their-screens")
+            .max_h(px(SCREEN_ROWS as f32 * MENU_ROW))
+            .flex_none()
+            .overflow_y_scroll()
+            .children(rows)
     }
 
     fn render_inbox(&self, at: Point<f32>, cx: &Context<Desk>) -> Stateful<Div> {

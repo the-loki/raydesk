@@ -9,6 +9,7 @@ use super::{
 use crate::{
     platform::Input,
     signal::{Signal, StartNative},
+    video_settings::{VideoReport, VideoSettings},
 };
 use anyhow::Result;
 use std::{
@@ -18,14 +19,16 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const VIDEO_ACK_INTERVAL: Duration = Duration::from_millis(125);
 const STREAM_BATCH: usize = 8;
+const SETTINGS_RETRY: Duration = Duration::from_millis(250);
 
 pub(crate) struct ViewerSessionIo {
     pub input_rx: mpsc::Receiver<Input>,
     pub decode_loss_rx: mpsc::Receiver<()>,
+    pub settings: watch::Receiver<VideoSettings>,
     pub on_ready: Box<dyn FnMut(bool) + Send>,
     pub sinks: ViewerSinks,
 }
@@ -34,7 +37,10 @@ pub(crate) struct ViewerSessionIo {
 pub(crate) struct ViewerSinks {
     pub frame_tx: mpsc::Sender<(Vec<u8>, Instant)>,
     pub wire_bytes: Arc<AtomicU64>,
+    /// The microseconds that the packets of all frames took to arrive.
+    pub spread_us: Arc<AtomicU64>,
     pub on_rtt: Box<dyn FnMut(f32) + Send>,
+    pub on_report: Box<dyn FnMut(VideoReport) + Send>,
 }
 
 /// The viewer's side of a session without sockets or a clock of its own.
@@ -46,6 +52,10 @@ pub(super) struct ViewerSession {
     urgent: Vec<Frame>,
     rtt: Option<Duration>,
     next_video_ack: Instant,
+    wanted: VideoSettings,
+    /// The settings that the host follows. Older hosts never tell.
+    in_force: Option<u32>,
+    next_ask: Instant,
 }
 
 impl ViewerSession {
@@ -58,7 +68,21 @@ impl ViewerSession {
             urgent: Vec::new(),
             rtt: None,
             next_video_ack: now + VIDEO_ACK_INTERVAL,
+            wanted: VideoSettings::default(),
+            in_force: None,
+            next_ask: now,
         }
+    }
+
+    pub(super) fn set_video(&mut self, wanted: VideoSettings, now: Instant) {
+        self.wanted = wanted;
+        self.next_ask = now;
+    }
+
+    /// Whether the host has settings, but not yet the ones that are wanted.
+    fn asks(&self) -> bool {
+        self.in_force
+            .is_some_and(|revision| revision < self.wanted.revision)
     }
 
     /// Take a round trip of a ping or an acknowledged input. Each one counts for a single
@@ -86,6 +110,12 @@ impl ViewerSession {
                     self.on_rtt(rtt);
                 }
             }
+            Frame::VideoReport(report) => {
+                if let Some(report) = report.checked() {
+                    self.in_force = Some(report.revision);
+                    (self.sinks.on_report)(report);
+                }
+            }
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
@@ -96,6 +126,9 @@ impl ViewerSession {
         self.sinks
             .wire_bytes
             .fetch_add(step.wire_bytes, Ordering::Relaxed);
+        self.sinks
+            .spread_us
+            .fetch_add(step.spread.as_micros() as u64, Ordering::Relaxed);
         if !step.nack.is_empty() {
             self.urgent.push(Frame::VideoNack(step.nack));
         }
@@ -128,6 +161,10 @@ impl ViewerSession {
         self.show(late, now);
         let mut out = std::mem::take(&mut self.urgent);
         out.extend(self.inputs.poll(now, now_us).into_iter().map(Frame::Input));
+        if self.asks() && now >= self.next_ask {
+            self.next_ask = now + SETTINGS_RETRY;
+            out.push(Frame::VideoSettings(self.wanted));
+        }
         if now >= self.next_video_ack {
             self.next_video_ack = now + VIDEO_ACK_INTERVAL;
             if let Some(stats) = self.assembler.take_ack_stats(now) {
@@ -151,6 +188,7 @@ impl ViewerSession {
             self.assembler.deadline(),
             self.inputs.next_deadline(),
             self.stream.next_deadline(now),
+            self.asks().then_some(self.next_ask),
         ]
         .into_iter()
         .flatten()
@@ -196,6 +234,10 @@ pub(crate) async fn run_viewer(
                     Some(()) => session.on_decode_loss(Instant::now()),
                     None => loss_open = false,
                 }
+                TransportEvent::Idle
+            }
+            Ok(()) = io.settings.changed(), if ready => {
+                session.set_video(*io.settings.borrow_and_update(), Instant::now());
                 TransportEvent::Idle
             }
             packet = session.stream.app_outbound_mut().recv(), if ready && stream_open => {

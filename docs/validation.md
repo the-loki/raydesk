@@ -140,7 +140,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 ## 复测桌面门户
 
-每个镜像均启动专用的 D-Bus、虚拟显示器、合成器和 PipeWire 实例。浏览器连接后先取消系统授权，检查连接关闭和远端没有输入。第二次同意共享并记住选择，验证 Chromium 收到 1024×768 画面、点击坐标、大小写与颜色变化。传输 2 MiB 文件时并发操作桌面，断开重连后确认授权可恢复、原有剪贴板可读，双向交换文本、PNG 与文件。只对临时桌面的授权对话框发送测试操作。
+每个镜像均启动专用的 D-Bus、虚拟显示器、合成器和 PipeWire 实例。浏览器连接后先取消系统授权，检查连接关闭和远端没有输入。第二次同意共享并记住选择，验证 Chromium 收到 1024×768 画面、点击坐标、大小写与颜色变化。传输 2 MiB 文件时并发操作桌面，确认那里复制的文字自动到达主控端。断开重连后确认授权可恢复，双向交换文本、PNG 与文件，断开后仍能粘贴收到的内容。只对临时桌面的授权对话框发送测试操作。
 
 ```sh
 for name in gnome kde; do
@@ -239,14 +239,14 @@ Chromium（WebRTC）和 GPUI（`native-v1`）依次连接同一台设备。测�
 
 `./dev xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/wayland.sh --native` 在嵌套 Sway 中启动 GPUI，关闭 XWayland，主控进程不设置 DISPLAY。测试从外层窗口输入，在合成器内读取像素，对端使用独立 X11 桌面。末尾可加 `--relay`。测试覆盖登录、已登记机器、画面、鼠标、键盘、断开和跨桌面文本、PNG、文件剪贴板。这里的 Vulkan 适配器是 Mesa llvmpipe。禁用 Vulkan 后该 Sway 虚拟环境未绘出窗口。
 
-在桌面门户测试的两个镜像内也可以启动原生 GPUI 主控。GNOME Shell 和 KWin 使用各自的嵌套显示器，主控没有 X11 连接。Xvfb 负责向最外层嵌套窗口提供输入，另一个独立 Xvfb 作为被控桌面。
+在桌面门户测试的两个镜像内也可以启动原生 GPUI 主控。GNOME Shell 和 KWin 使用各自的嵌套显示器，主控以 Wayland 窗口运行。GNOME 不让程序在后台使用 Wayland 剪贴板，主控在那里通过 Xwayland 写入。Xvfb 负责向最外层嵌套窗口提供输入，另一个独立 Xvfb 作为被控桌面。
 
 ```sh
 RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/portals.sh gnome --native
 RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render env BIN=target/trixie/debug xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- tests/portals.sh kde --native
 ```
 
-三种 Wayland 主控都验证了远端应用收到 Ctrl+V 的实际内容，以及文本、图片、文件的双向交换。主控在窗口创建时登记 Wayland 数据设备，收到焦点后只保存可用格式，用户主动发送时才从当前选择读取。无法使用普通本机剪贴板接口时，主控使用 `wl-clipboard`。被控端若被桌面门户拒绝剪贴板授权，不启用该路径。
+三种 Wayland 主控都验证了远端应用收到 Ctrl+V 的实际内容，以及文本、图片、文件的双向交换。主控在窗口创建时登记 Wayland 数据设备，窗口得到焦点或按下 Ctrl+V 时从当前选择读取。对端复制的文字和图片不经操作就出现在主控的剪贴板中。无法使用普通本机剪贴板接口时，主控使用 `wl-clipboard`，它会短暂取得焦点，因此只用于主动操作，不自动互通。被控端若被桌面门户拒绝剪贴板授权，不启用该路径。
 
 Wayland 主控可在独立的[子表面](https://wayland.freedesktop.org/docs/html/apa.html)提交视频。子表面的输入区域为空，GPUI 接收全部键鼠事件。通过 [wp_viewporter](https://wayland.app/protocols/viewporter) 按窗口中的逻辑坐标设置位置与大小。三个共享缓冲区轮换使用，合成器释放前保持只读。表面隐藏或尺寸改变时，解码线程持有的旧映射停止接受写入。不支持所需协议时仍可使用 GPUI 纹理。
 
@@ -313,7 +313,13 @@ export RAYDESK_RENDER_NODE=/dev/dri/renderD129
 
 编解码基准默认使用 1920×1080，追加 `--4k` 切换为 3840×2160，或用 `--laptop` 测试 1366×768。用 `--half` 把输出宽高减半，或用 `--window` 缩放到窗口中常见的 1040×585。最后四条命令需要先运行 OpenH264 构建。`MAX_ENCODE_MS` 和 `MAX_DECODE_MS` 可用于检查对应阶段的 P95 耗时。
 
-轻量版按屏幕实际宽度把 I420 直接转换为 BGRA。支持 AVX2 的 x86-64 主控在运行时选择加速路径。测试检查 638、640、1366、1920 像素宽度下通用路径和主控实际输出逐字节一致，并与 OpenH264 的 RGBA 输出比较。缩小时先按像素覆盖面积处理各平面，精确半尺寸时复用原始的色度采样。两种构建都用相同码流解码的完整图像作为参照，独立计算细条纹、颜色边界和带行填充的图像在不同缩放比例下应有的颜色。
+两种构建都按屏幕实际宽度把 I420 直接转换为 BGRA，支持 AVX2 的处理器在运行时选择加速路径。单元测试检查每个按行处理的函数在两种路径下逐字节一致，并把 638、640、1366、1920 像素宽度的输出与 OpenH264 的 RGBA 输出比较。缩小时先按像素覆盖面积处理各平面，精确半尺寸时复用原始的色度采样。两种构建都用相同码流解码的完整图像作为参照，独立计算细条纹、颜色边界和带行填充的图像在不同缩放比例下应有的颜色。
+
+下面的命令单独测量颜色转换和缩放，每项取 40 次的中位数。在 Ryzen 7 8845HS 虚拟机中，1080p 画面从 BGRA 转为 NV12 约 0.3 毫秒，解码后转为 BGRA 约 0.5 毫秒，缩放到 1040×585 约 0.9 毫秒，把屏幕缩小到四分之三约 1.3 毫秒。
+
+```sh
+./dev cargo test --locked --release -p raydesk-client --lib pixel_speed -- --ignored --nocapture
+```
 
 X11 采集端交替使用两块共享内存。只有旧帧的读取者全部释放后，X 服务器才能再次写入对应的缓冲区。没有可用缓冲区或 MIT-SHM 不可用时使用普通截图。NVENC 通过 FFmpeg 的只读缓冲区持有最新一帧，静止时也能响应关键帧请求。硬件测试逐帧检查旧缓冲区可用、新解码器能读到最新颜色，并检查关闭后的引用释放。
 
@@ -357,7 +363,9 @@ done
 
 Linux 主控在解码后将像素格式转换和缩小合并，按窗口可用空间保持比例。X11 按解码尺寸呈现时使用无输入区域的子窗口，由 GPUI 接收键鼠事件。支持 [MIT-SHM 共享像素图](https://xorg.freedesktop.org/archive/X11R7.7/doc/xextproto/shm.html) 且格式为 ZPixmap 时轮换背景图，服务器确认上一轮重绘后再复用旧图。只支持共享图像时改用 ShmPutImage。当视频降到显示区域宽高的一半，按像素中心做双线性插值，直接写入下一张共享图，不另分配中间图。可用分辨率上限同解码器。其他放大比例、显示面板或扩展不可用时回退到 GPUI 纹理。
 
-用 `RAYDESK_X11_SHM=put` 强制上传共享图像，用 `RAYDESK_X11_SHM=0` 强制使用 GPUI 纹理，用 `RAYDESK_RENDER_LOG=1` 检查实际路径。`tests/native.py` 通过 `EXPECT_XSHM=pixmap` 或 `EXPECT_XSHM=image` 检查相应路径，以及窗口重绘、原尺寸与奇数宽度缩放、两倍放大、其他放大比例的纹理回退、各尺寸的指针坐标和实际键盘输入。画面中已有远端光标，所以本机光标只在画面上隐藏。截图不包含光标，要检查这一点，请给 Xvfb 加上 `-fbdir 目录`，并把 `FRAMEBUFFER` 设为同一目录。Wayland 主控的测试也支持它。
+性能条打开时，画面仍走上面的共享路径，只有顶部 34 个逻辑像素高的一条留给窗口：X11 在子窗口的形状里挖掉它，Wayland 用 `wp_viewport` 的源矩形跳过它。GPUI 在那里画出画面的前几行，再叠上半透明的性能条，内容没变就不重画，两次重画之间至少隔 50 毫秒，并且至少是上一次重画所用时间的四倍。会话菜单、通知和拖放提示打开时，整幅画面改由 GPUI 纹理呈现。
+
+用 `RAYDESK_X11_SHM=put` 强制上传共享图像，用 `RAYDESK_X11_SHM=0` 强制使用 GPUI 纹理，用 `RAYDESK_RENDER_LOG=1` 检查实际路径。`tests/native.py` 通过 `EXPECT_XSHM=pixmap` 或 `EXPECT_XSHM=image` 检查相应路径，以及窗口重绘、原尺寸与奇数宽度缩放、两倍放大、其他放大比例的纹理回退、各尺寸的指针坐标和实际键盘输入。它还在会话菜单中逐项更改画面设置，检查拉伸和原始大小下的指针坐标、保存的选择，以及对方屏幕改变分辨率后在断开时恢复。画面中已有远端光标，所以本机光标只在画面上隐藏。截图不包含光标，要检查这一点，请给 Xvfb 加上 `-fbdir 目录`，并把 `FRAMEBUFFER` 设为同一目录。Wayland 主控的测试也支持它。
 
 常规版和 OpenH264 版均可把解码后的颜色转换结果直接写入 X11 的空闲共享像素图。画面用引用计数保持只读，直到显示服务器确认换图并且所有读者释放旧图。显示区域不超过 1920×1080 像素时使用两个缓冲区。更大画面按需写入第三块共享区，4K 时最多多占约 31.6 MiB，申请失败时仍可使用前两块。可选的共享缓冲区都在使用中时解码到独立内存。叠加 `EXPECT_DIRECT_DECODE=1` 检查 800×600 和 789×592 两种尺寸实际发生直接写入。
 
@@ -459,6 +467,18 @@ RAYDESK_IMAGE=raydesk-xorg ./dev env BIN=target/release tests/x11.sh mate --rela
 加上 `--handoff` 后，Chromium 在编辑器里粘贴中文并保存，通过会话菜单上传一份副本。断开后，GPUI 在另一块虚拟显示器使用新的本地配置登录同一账号，从原设备列表发起连接。测试要求下载的文件逐字节一致，并验证 GPUI 在同一远端文档末尾追加的内容已经写入磁盘。截图保存在 `target/qa/`。
 
 Xfce 和 MATE 分别启动独立会话和窗口管理器。Chromium 主控连接到该桌面，用鼠标定位、键盘输入、粘贴中文并保存 Mousepad 或 Pluma 的文件。测试读取磁盘内容并验证取回的剪贴板，检查首帧后的连接路径。加 `--native` 则在该桌面运行 GPUI 主控，控制另一个独立 X11 显示器并检查断开快捷键。
+
+## 剪贴板互通
+
+```sh
+for mode in "" --relay --web; do
+    ./dev env VK_ICD_FILENAMES=/dev/null dbus-run-session -- python -u tests/clipboard.py $mode
+done
+```
+
+主控端和被控端各用一个独立的 X11 显示器，测试在两边像用户一样复制，不使用会话菜单，再检查另一边的剪贴板和一个真实文本编辑器中的内容。覆盖的情形有：两边轮流复制且内容不会再传回来源、用鼠标在远端复制后立即粘贴、机密内容留在原处、复制了内容的程序退出后继续粘贴、表格单元格、图片、超过 11 MiB 的图片、分段缓慢提供数据的程序、不再响应的程序、网络停顿时连续快速按键、终端快捷键、超限内容、特殊文件名，以及断开后继续粘贴。默认测试桌面主控，`--web` 测试 Chromium，文件的情形只在桌面主控中测试。
+
+与旧版本互通、传输途中又复制了新内容等情形由 `crates/client/src/transfer/wire/tests/automatic.rs` 和 `tests/web_modules_clipboard.mjs` 检查。Windows 剪贴板的读写、变化通知和机密标记用 Wine 运行 `raydesk-client` 的 `--ignored` 测试检查，没有在 Windows 实机上验证。
 
 ## 浏览器系统剪贴板
 

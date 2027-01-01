@@ -1,10 +1,13 @@
 use super::{
     EDGE_MARGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE, KeyModifiers, KeyPress, MENU_HEIGHT, MENU_WIDTH,
-    PointerButton, SessionCore, SessionOverlay, SessionPopover, Viewport, key_code, wheel_steps,
+    PointerButton, SessionCore, SessionOverlay, SessionPopover, StreamStats, Viewport, key_code,
+    wheel_steps,
 };
-use crate::surface::CanvasArea;
+use crate::{remote::picture::Choice, surface::CanvasArea};
 use gpui::point;
-use raydesk_client::{platform::Input, viewer::Transfer};
+use raydesk_client::{
+    platform::Input, settings::Fit, video_settings::VideoReport, viewer::Transfer,
+};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -77,22 +80,18 @@ fn a_small_paste_leaves_the_video_alone_while_notices_cover_it_until_they_expire
     core.on_ready(false);
     core.on_frame(800, 600);
 
-    let (Some(paste_id), _) = core.begin_clipboard_push(true).unwrap() else {
-        panic!("expected paste token");
-    };
+    let (paste_id, _) = core.begin_paste(t0).unwrap();
     core.on_transfer_progress("clipboard.txt".into(), 15, 15, true);
     assert!(core.direct_surface_placement(win, t0).is_some());
-    assert!(core.on_clipboard_ready(paste_id, true));
+    assert!(!core.on_clipboard_ready(paste_id, true, t0).is_empty());
     assert!(core.direct_surface_placement(win, t0).is_some());
-    assert_eq!(core.next_wake_at(t0), None);
+    assert!(!core.tick(core.next_wake_at(t0).unwrap()));
 
     // Large silent clipboard payloads yield during transfer and immediately resume on ready.
-    let (Some(big_id), _) = core.begin_clipboard_push(true).unwrap() else {
-        panic!("expected paste token");
-    };
+    let (big_id, _) = core.begin_paste(t0).unwrap();
     core.on_transfer_progress("image.png".into(), 512 * 1024, 512 * 1024, true);
     assert!(core.direct_surface_placement(win, t0).is_none());
-    assert!(core.on_clipboard_ready(big_id, true));
+    assert!(!core.on_clipboard_ready(big_id, true, t0).is_empty());
     assert!(core.direct_surface_placement(win, t0).is_some());
 
     // Explicit corner toast yields direct surface until its 3.5s TTL expires.
@@ -136,7 +135,7 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     core.on_ready(false);
     core.on_frame(1920, 1080);
 
-    // Performance bar defaults OFF; toggling it yields direct surface cleanly.
+    // Performance bar defaults OFF; toggling it keeps the direct surface.
     assert!(!core.is_perf_bar_visible());
     let opacity = |core: &SessionCore, viewport| {
         let placement = core.direct_surface_placement(viewport, t0).unwrap();
@@ -148,9 +147,14 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     core.set_fab_hovered(false);
     core.toggle_perf_bar();
     assert!(core.is_perf_bar_visible());
-    assert!(core.direct_surface_placement(full, t0).is_none());
+    // The rows under the bar are the window's, the picture below them stays direct.
+    let reserved = |core: &SessionCore| core.direct_surface_placement(full, t0).unwrap().reserved;
+    assert_eq!(reserved(&core), 34.0);
+    assert_eq!(core.window_rows(full, true), 34);
+    assert_eq!(core.window_rows(full, false), 1080);
     core.toggle_perf_bar();
-    assert!(core.direct_surface_placement(full, t0).is_some());
+    assert_eq!(reserved(&core), 0.0);
+    assert_eq!(core.window_rows(full, true), 0);
 
     // Clicking FAB opens ONLY the compact menu; feature popovers are mutually exclusive.
     core.toggle_menu();
@@ -237,8 +241,17 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
 fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
     let mut core = SessionCore::new("Studio Linux");
     core.toggle_menu();
-    for popover in [SessionPopover::Files, SessionPopover::Keys] {
+    core.picture.on_report(VideoReport {
+        screens: vec![(800, 600); 20],
+        ..Default::default()
+    });
+    for popover in [
+        SessionPopover::Files,
+        SessionPopover::Keys,
+        SessionPopover::Picture,
+    ] {
         core.toggle_popover(popover);
+        core.toggle_screens();
         let (list_width, list_height) = core.popover_size(popover);
         for (width, height) in [(1280.0, 800.0), (800.0, 500.0)] {
             let viewport = Viewport {
@@ -337,27 +350,260 @@ fn zero_chrome_canvas_clamps_pointer_coordinates_and_tracks_held_buttons() {
 }
 
 #[test]
-fn smart_paste_distinguishes_remote_copy_and_cancels_delayed_paste_on_focus_loss() {
+fn a_stretched_picture_fills_the_window_and_the_pointer_reaches_all_of_it() {
     let mut core = SessionCore::new("Studio Linux");
     core.on_ready(false);
-    let ctrl = KeyModifiers {
-        control: true,
+    core.on_frame(800, 400);
+    core.picture.choose(Choice::Fit(Fit::Stretch));
+    let vp = windowed_viewport();
+    let area = core.canvas_area(vp);
+    assert_eq!(
+        (area.x, area.y, area.width, area.height),
+        (0., 0., 800., 600.)
+    );
+    assert!(matches!(
+        core.pointer_move((400.0, 150.0), vp),
+        Some(Input::Move {
+            x: 32768,
+            y: 16384,
+            ..
+        })
+    ));
+    let room = core.room(vp);
+    assert_eq!((room.width, room.height, room.stretch), (800, 600, true));
+}
+
+#[test]
+fn a_picture_in_its_original_size_follows_the_pointer_where_it_is_larger_than_the_window() {
+    let now = Instant::now();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.on_frame(1600, 400);
+    core.picture.choose(Choice::Fit(Fit::Original));
+    let vp = windowed_viewport();
+    let at = |core: &mut SessionCore, x, y| {
+        let sent = core.pointer_move((x, y), vp);
+        let Some(Input::Move { x, y, .. }) = sent else {
+            panic!("no movement");
+        };
+        let area = core.canvas_area(vp);
+        ((area.x, area.y, area.width, area.height), (x, y))
+    };
+    assert_eq!(at(&mut core, 0.0, 100.0), ((0., 100., 1600., 400.), (0, 0)));
+    assert_eq!(at(&mut core, 400.0, 300.0).0, (-400., 100., 1600., 400.));
+    assert_eq!(
+        at(&mut core, 800.0, 500.0),
+        ((-800., 100., 1600., 400.), (65535, 65535))
+    );
+    assert!(core.follows_pointer(vp));
+    // A surface of its own would reach out of the window.
+    assert!(core.direct_surface_placement(vp, now).is_none());
+    assert_eq!(core.room(vp).width, 0);
+
+    let wide = fullscreen_viewport();
+    assert!(!core.follows_pointer(wide));
+    assert_eq!(core.canvas_area(wide).width, 1600.0);
+    assert!(core.direct_surface_placement(wide, now).is_some());
+    let dense = Viewport {
+        scale_factor: 2.0,
+        ..wide
+    };
+    assert_eq!(core.canvas_area(dense).width, 800.0);
+}
+
+#[test]
+fn the_total_delay_needs_the_word_of_the_host_and_counts_the_network_one_way() {
+    let mut core = SessionCore::new("Studio Linux");
+    let stats = StreamStats {
+        receive_ms: 3.0,
+        decode_ms: 2.0,
+        rtt_ms: Some(10.0),
         ..Default::default()
     };
+    core.on_stats(stats, (800, 600));
+    assert_eq!(core.total_delay(), None);
+    core.picture.on_report(VideoReport {
+        delay_ms: 8.0,
+        ..Default::default()
+    });
+    assert_eq!(core.total_delay(), Some(18.0));
+}
 
-    assert!(core.is_local_paste("v", ctrl));
-    let (Some(paste_token), _) = core.begin_clipboard_push(true).unwrap() else {
-        panic!("expected paste token");
+const CTRL: KeyModifiers = KeyModifiers {
+    control: true,
+    shift: false,
+    alt: false,
+    platform: false,
+};
+
+/// Keys as `+` for a press and `-` for a release.
+fn keys(events: &[Input]) -> String {
+    let name = |event: &Input| match event {
+        Input::Key { code, down } => format!("{}{code}", if *down { '+' } else { '-' }),
+        Input::Reset => "reset".into(),
+        other => format!("{other:?}"),
     };
-    assert!(core.should_synthesize_paste(paste_token, true));
+    events.iter().map(name).collect::<Vec<_>>().join(" ")
+}
 
+fn start_paste(core: &mut SessionCore, now: Instant) -> u64 {
+    assert!(matches!(core.press_key("v", CTRL, false), KeyPress::Paste));
+    core.begin_paste(now).unwrap().0
+}
+
+/// What of a key press reaches the other side at once.
+fn press(core: &mut SessionCore, key: &str, mods: KeyModifiers) -> String {
+    let KeyPress::Remote(events) = core.press_key(key, mods, false) else {
+        panic!("{key} stayed here");
+    };
+    let sent: Vec<_> = events
+        .into_iter()
+        .flat_map(|event| core.in_order(event))
+        .collect();
+    keys(&sent)
+}
+
+#[test]
+fn a_copy_by_mouse_there_is_pasted_there_until_the_focus_was_elsewhere() {
+    let now = Instant::now();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.on_remote_copied(true);
+    assert_eq!(press(&mut core, "v", CTRL), "+ControlLeft +KeyV");
+    core.reset_inputs();
+    // Nothing is left to paste there.
+    core.on_remote_copied(true);
+    core.on_remote_emptied();
+    // Whoever is elsewhere may copy something there before coming back.
+    core.on_remote_copied(false);
+    start_paste(&mut core, now);
+}
+
+#[test]
+fn a_paste_takes_local_contents_until_something_is_copied_remotely() {
+    let now = Instant::now();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    let id = start_paste(&mut core, now);
     assert!(matches!(core.reset_inputs(), Some(Input::Reset)));
-    assert!(!core.should_synthesize_paste(paste_token, true));
+    assert!(core.on_clipboard_ready(id, true, now).is_empty());
 
-    let _ = core.key_event("c", ctrl, true);
-    assert!(!core.is_local_paste("v", ctrl));
-    let _ = core.reset_inputs();
-    assert!(core.is_local_paste("v", ctrl));
+    let terminal = KeyModifiers {
+        shift: true,
+        ..CTRL
+    };
+    for (key, mods) in [("c", CTRL), ("x", CTRL), ("c", terminal)] {
+        let _ = core.key_event(key, mods, true);
+        assert!(!core.is_local_paste("v", CTRL));
+        let _ = core.reset_inputs();
+        assert!(core.is_local_paste("v", CTRL));
+    }
+
+    assert!(matches!(
+        core.press_key("v", terminal, false),
+        KeyPress::Paste
+    ));
+    let id = core.begin_paste(now).unwrap().0;
+    assert_eq!(
+        keys(&core.on_clipboard_ready(id, true, now)),
+        "reset +ControlLeft +ShiftLeft +KeyV -KeyV -ShiftLeft -ControlLeft"
+    );
+}
+
+#[test]
+fn keys_pressed_after_a_paste_follow_it() {
+    let now = Instant::now();
+    let plain = KeyModifiers::default();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+
+    let id = start_paste(&mut core, now);
+    // Letting go of the key is not something typed after the paste.
+    assert!(core.release_key("v", CTRL).is_empty());
+    assert_eq!(press(&mut core, "v", CTRL), "");
+    assert!(core.release_key("v", CTRL).is_empty());
+    assert_eq!(press(&mut core, "enter", plain), "");
+    // The application needs a moment to fetch what it pastes before it sees the next key.
+    let ready = core.on_clipboard_ready(id, true, now);
+    assert_eq!(keys(&ready), "reset +ControlLeft +KeyV -KeyV -ControlLeft");
+    assert!(core.overdue_keys(now).is_empty());
+    let next = core.next_wake_at(now).unwrap();
+    assert!(next - now <= Duration::from_millis(200));
+    assert_eq!(keys(&core.overdue_keys(next)), "+ControlLeft +KeyV -KeyV");
+    assert_eq!(press(&mut core, "a", plain), "");
+    let last = core.next_wake_at(next).unwrap();
+    assert_eq!(keys(&core.overdue_keys(last)), "-ControlLeft +Enter +KeyA");
+    assert_eq!(press(&mut core, "b", plain), "+KeyB");
+
+    // Once the contents are there, the next paste may be of something newer.
+    let id = start_paste(&mut core, last);
+    core.on_clipboard_ready(id, true, last);
+    for event in core.sync_modifiers(CTRL) {
+        assert!(core.in_order(event).is_empty());
+    }
+    start_paste(&mut core, last);
+}
+
+#[test]
+fn keys_wait_only_so_long_and_then_go_without_the_paste() {
+    let start = Instant::now();
+    let plain = KeyModifiers::default();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+
+    let id = start_paste(&mut core, start);
+    press(&mut core, "v", CTRL);
+    press(&mut core, "enter", plain);
+    let end = core.next_wake_at(start).unwrap();
+    assert!(core.overdue_keys(start).is_empty());
+    assert_eq!(
+        keys(&core.overdue_keys(end)),
+        "+ControlLeft -ControlLeft +Enter"
+    );
+    assert!(core.on_clipboard_ready(id, true, end).is_empty());
+
+    // Nobody typed during this one, so it still happens whenever it arrives.
+    let id = start_paste(&mut core, start);
+    assert!(core.overdue_keys(end).is_empty());
+    assert!(!core.on_clipboard_ready(id, true, end).is_empty());
+    assert!(core.overdue_keys(end + Duration::from_secs(1)).is_empty());
+
+    let id = start_paste(&mut core, start);
+    assert!(core.overdue_keys(end).is_empty());
+    assert!(matches!(
+        core.press_key("v", CTRL, false),
+        KeyPress::Handled
+    ));
+    assert!(!core.on_clipboard_ready(id, true, end).is_empty());
+    assert!(core.overdue_keys(end + Duration::from_secs(1)).is_empty());
+
+    let id = start_paste(&mut core, start);
+    assert!(core.overdue_keys(end).is_empty());
+    assert_eq!(press(&mut core, "a", plain), "+KeyA");
+    assert!(core.on_clipboard_ready(id, true, end).is_empty());
+}
+
+#[test]
+fn a_click_or_an_error_ends_the_wait_for_a_paste() {
+    let now = Instant::now();
+    let plain = KeyModifiers::default();
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.on_frame(800, 600);
+
+    let id = start_paste(&mut core, now);
+    press(&mut core, "a", plain);
+    let click = core
+        .pointer_button((400., 300.), PointerButton::Left, true, windowed_viewport())
+        .unwrap();
+    let sent = core.in_order(click);
+    assert_eq!(keys(&sent[..1]), "+KeyA");
+    assert!(matches!(sent[1], Input::Button { down: true, .. }));
+    assert!(core.on_clipboard_ready(id, true, now).is_empty());
+
+    start_paste(&mut core, now);
+    press(&mut core, "b", plain);
+    assert_eq!(keys(&core.on_transfer_error("empty".into(), now)), "+KeyB");
 }
 
 #[test]

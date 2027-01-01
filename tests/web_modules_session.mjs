@@ -1,5 +1,6 @@
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
+import {createPicture, originalArea} from '../web/session_picture.js'
 import {summarizeTelemetry} from '../web/session_telemetry.js'
 import {assert, test} from './web_modules_support.mjs'
 
@@ -204,7 +205,9 @@ test('session telemetry names route and values without inventing missing ones', 
         route: '正在连接',
         line: '正在连接',
         frameRate: '—',
+        total: '—',
         network: '—',
+        encode: '—',
         decode: '—',
         bitrate: '—',
         size: '—',
@@ -214,6 +217,7 @@ test('session telemetry names route and values without inventing missing ones', 
         timestamp: 1000,
         framesDecoded: 100,
         totalDecodeTime: 0.2,
+        totalProcessingDelay: 0.5,
         bytesReceived: 1_000_000,
     }
     const measured = (types, pair, inbound) =>
@@ -228,22 +232,28 @@ test('session telemetry names route and values without inventing missing ones', 
         measured(['host', 'srflx'], {currentRoundTripTime: 0.012}, {
             framesDecoded: 160,
             totalDecodeTime: 0.23,
+            totalProcessingDelay: 0.8,
+            decoderImplementation: 'ExternalDecoder (VaapiVideoDecoder)',
             framesPerSecond: 60,
             bytesReceived: 2_850_000,
         }),
         before,
         1920,
-        1080
+        1080,
+        REPORT
     )
     assert.equal(inbound.framesDecoded, 160)
     assert.deepEqual(direct, {
         route: '直连',
         line: '直连，延迟 12 毫秒',
         frameRate: '60',
+        // 11.2 on the host, 6 through the network, 5 from the first packet to the picture.
+        total: '22 毫秒',
         network: '12 毫秒',
-        decode: '0.5 毫秒',
+        encode: '8.7 毫秒 VA-API',
+        decode: '0.5 毫秒 VaapiVideoDecoder',
         bitrate: '14.8 Mbps',
-        size: '1920×1080',
+        size: '1920×1080 H.264',
     })
 
     const relay = summarizeTelemetry(
@@ -260,5 +270,93 @@ test('session telemetry names route and values without inventing missing ones', 
     assert.equal(relay.line, '中继', 'A delay that is not measured is not shown')
     assert.equal(relay.frameRate, '静止')
     assert.equal(relay.decode, '—')
+    assert.equal(relay.total, '—')
+    assert.equal(relay.encode, '—', 'Older hosts do not tell')
+    assert.equal(relay.size, '1280×800')
     assert.equal(relay.bitrate, '500 kbps')
+})
+
+function pictureWith(saved) {
+    const store = new Map(saved ? [['raydesk-picture', JSON.stringify(saved)]] : [])
+    const sent = []
+    const storage = {getItem: key => store.get(key) ?? null, setItem: (key, text) => store.set(key, text)}
+    const picture = createPicture({storage, send: text => sent.push(JSON.parse(text))})
+    return {picture, sent, saved: () => JSON.parse(store.get('raydesk-picture'))}
+}
+
+const REPORT = {
+    type: 'report',
+    revision: 0,
+    codec: 'H.264',
+    encoder: 'VA-API',
+    encodeMs: 8.74,
+    delayMs: 11.2,
+    fps: 60,
+    mbps: 15,
+    picture: [2560, 1440],
+    screen: [2560, 1440],
+    screens: [[2560, 1440], [1920, 1080]],
+}
+
+test('picture settings reach a host that has them and are remembered, except for its resolution', () => {
+    const {picture, sent, saved} = pictureWith()
+    picture.receive(JSON.stringify(REPORT))
+    assert.deepEqual(sent, [], 'Nothing was chosen before')
+
+    picture.set('fps', 30)
+    picture.set('screen', [1920, 1080])
+    const all = {type: 'video', fps: 30, mbps: null, lines: null}
+    assert.deepEqual(sent, [
+        {...all, revision: 1, screen: null},
+        {...all, revision: 2, screen: [1920, 1080]},
+    ])
+    assert.deepEqual(saved(), {fit: 'contain', fps: 30, mbps: null, lines: null})
+
+    const next = pictureWith(saved())
+    next.picture.receive(JSON.stringify(REPORT))
+    assert.deepEqual(next.sent, [{...all, revision: 1, screen: null}])
+    next.picture.receive(JSON.stringify({...REPORT, revision: 1}))
+    assert.equal(next.sent.length, 1)
+})
+
+test('older hosts are asked for nothing and only the fit can be chosen', () => {
+    const {picture, sent, saved} = pictureWith({fps: 30, fit: 'sideways'})
+    assert.equal(picture.receive('17'), false)
+    assert.equal(picture.receive('{"type":"other"}'), false)
+    assert.deepEqual(Object.keys(picture.choices()), ['fit'])
+    picture.set('fit', 'stretch')
+    assert.deepEqual(sent, [])
+    assert.equal(saved().fit, 'stretch')
+})
+
+test('a report that makes no sense is cut to what can be shown', () => {
+    const {picture, sent} = pictureWith({fps: 30})
+    for (const wrong of [{screen: undefined}, {screen: ['a', 1]}, {encodeMs: 'x'}, {fps: 1e9}]) {
+        assert.equal(picture.receive(JSON.stringify({...REPORT, ...wrong})), true)
+        assert.equal(picture.report(), null)
+    }
+    assert.deepEqual(sent, [])
+    const long = {...REPORT, encoder: 'x'.repeat(5000), screens: Array(5000).fill([800, 600])}
+    picture.receive(JSON.stringify(long))
+    assert.equal(picture.report().encoder.length, 32)
+    assert.equal(picture.choices().screen[0].length, 32)
+})
+
+test('the choices contain what the host uses and no picture larger than its screen', () => {
+    const {picture} = pictureWith({lines: 1080})
+    picture.receive(JSON.stringify({...REPORT, fps: 45}))
+    assert.deepEqual(picture.choices().lines, [[null, 1080, 720], 1080])
+    assert.deepEqual(picture.choices().fps, [[30, 45, 60, 120], 45])
+    picture.receive(JSON.stringify({...REPORT, screen: [1280, 1024]}))
+    assert.deepEqual(picture.choices().lines, [[null, 720], null])
+})
+
+test('a picture in its original size is centered, or follows the pointer when it is larger', () => {
+    const stage = {width: 1000, height: 600}
+    const at = (size, density, x, y) => originalArea(size, density, stage, {x, y})
+    assert.deepEqual(at({width: 800, height: 400}, 1, 900, 10), {x: 100, y: 100, width: 800, height: 400})
+    const large = {width: 2000, height: 1200}
+    assert.deepEqual(at(large, 1, 0, 0), {x: 0, y: 0, width: 2000, height: 1200})
+    assert.deepEqual(at(large, 1, 1000, 300), {x: -1000, y: -300, width: 2000, height: 1200})
+    assert.deepEqual(at(large, 2, 700, 300), {x: 0, y: 0, width: 1000, height: 600})
 })

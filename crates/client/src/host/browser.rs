@@ -1,13 +1,16 @@
-use super::{Host, HostOptions, encode::produce};
+use super::{
+    Host, HostOptions,
+    encode::{Source, produce},
+};
 use crate::{
     codec::VideoFormat,
     input_wire::{self, InboundFrame, Message},
     native::{BURST_GAP, BURST_PACKETS},
     peer::{self, Peer, RemoteOffer},
-    platform::Capture,
     rate::Rate,
     signal::{Signal, StartWebRtc},
     transfer::wire::Wire,
+    video_settings::{SettingsLink, VideoReport, settings_pair},
 };
 use anyhow::{Context, Result};
 use std::{
@@ -44,17 +47,23 @@ impl Host<'_> {
         let (input_tx, input) = mpsc::channel(256);
         let (file_tx, mut file_rx) = mpsc::channel(1);
         let (refresh_tx, refresh_rx) = mpsc::channel(1);
+        let (video, desk) = settings_pair();
+        let link_video = video.clone();
         peer.pc.on_data_channel(Box::new(move |dc| {
             let input_tx = input_tx.clone();
             let file_tx = file_tx.clone();
             let refresh_tx = refresh_tx.clone();
+            let video = link_video.clone();
             Box::pin(async move {
                 match dc.label() {
                     "files" => {
                         let _ = file_tx.try_send(Wire::open(dc).await);
                     }
-                    "pointer" => receive_input(dc, true, input_tx, refresh_tx),
-                    "control" => receive_input(dc, false, input_tx, refresh_tx),
+                    "pointer" => receive_input(dc, true, input_tx, refresh_tx, video),
+                    "control" => {
+                        receive_input(dc.clone(), false, input_tx, refresh_tx, video.clone());
+                        send_reports(dc, video);
+                    }
                     _ => {}
                 }
             })
@@ -72,9 +81,8 @@ impl Host<'_> {
                     .await
                     .context(t!("error.transfer.channel_closed"))
             },
-            |capture, wake| {
-                stream_webrtc(capture, options, track, sender, wake, refresh_rx, format)
-            },
+            desk,
+            |source| stream_webrtc(source, options, track, sender, refresh_rx, format, video),
         )
         .await
     }
@@ -85,6 +93,7 @@ fn receive_input(
     pointer: bool,
     input: mpsc::Sender<Message>,
     refresh: mpsc::Sender<()>,
+    video: SettingsLink,
 ) {
     let reply = Arc::downgrade(&dc);
     dc.on_message(Box::new(move |msg| {
@@ -92,6 +101,10 @@ fn receive_input(
             Some(InboundFrame::Event { message, ack }) => (message, ack),
             Some(InboundFrame::RefreshVideo) => {
                 let _ = refresh.try_send(());
+                return Box::pin(async {});
+            }
+            Some(InboundFrame::Video(wanted)) => {
+                video.ask(wanted);
                 return Box::pin(async {});
             }
             None => return Box::pin(async {}),
@@ -112,14 +125,41 @@ fn receive_input(
     }));
 }
 
+/// Tells the browser what the host does, over the channel that loses nothing.
+fn send_reports(dc: Arc<RTCDataChannel>, mut video: SettingsLink) {
+    let channel = Arc::downgrade(&dc);
+    dc.on_open(Box::new(move || {
+        Box::pin(async move {
+            tokio::spawn(async move {
+                while video.report.changed().await.is_ok() {
+                    let report = video.report.borrow_and_update().clone();
+                    let Ok(text) = serde_json::to_string(&ReportMessage::Report(report)) else {
+                        return;
+                    };
+                    let Some(dc) = channel.upgrade() else { return };
+                    if dc.send_text(text).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        })
+    }));
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum ReportMessage {
+    Report(VideoReport),
+}
+
 async fn stream_webrtc(
-    capture: Box<dyn Capture>,
+    source: Source,
     options: HostOptions,
     track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
-    wake: std::sync::mpsc::Receiver<Instant>,
     mut refresh: mpsc::Receiver<()>,
     format: VideoFormat,
+    video: SettingsLink,
 ) -> Result<()> {
     let mut next_refresh = Instant::now();
     let codec = peer::video_codec(format);
@@ -138,12 +178,17 @@ async fn stream_webrtc(
     let mut rate = Rate::new(Instant::now(), max_bitrate);
     let target = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
     let bitrate = target.clone();
-    let mut worker = tokio::task::spawn_blocking(move || {
-        produce(capture, options, tx, force, wake, bitrate, format)
-    });
+    let mut worker =
+        tokio::task::spawn_blocking(move || produce(source, options, tx, force, bitrate, format));
+    let mut settings = video.subscribe();
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
+            Ok(())=settings.changed()=>{
+                let mbps = settings.borrow_and_update().mbps;
+                let limit = mbps.map_or(max_bitrate, |mbps| mbps * 1_000_000);
+                target.store(rate.set_limit(limit), Ordering::Relaxed);
+            }
             Some(())=refresh.recv()=>{
                 let now = Instant::now();
                 if now >= next_refresh {

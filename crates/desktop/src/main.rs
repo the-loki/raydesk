@@ -95,6 +95,12 @@ fn main() -> anyhow::Result<()> {
         Ok(false) => return Ok(()),
         Err(e) => eprintln!("{e:#}"),
     }
+    let quit = requests.clone();
+    tokio::spawn(async move {
+        if command::asked_to_stop().await.is_ok() {
+            let _ = quit.send(tray::Request::Quit);
+        }
+    });
     let platform = gpui_platform::current_platform(false);
     Application::with_platform(platform.clone())
         .with_assets(Assets)

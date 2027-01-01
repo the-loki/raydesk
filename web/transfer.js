@@ -2,7 +2,7 @@ import {$, element, icon} from './dom.js'
 import {t} from './i18n.js'
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
 
-export function transfers(dc, on, notice, input, session, overlay) {
+export function transfers(dc, on, notice, inputChannel, session, overlay) {
     const view = $('session')
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = CHUNK_BYTES
@@ -83,6 +83,21 @@ export function transfers(dc, on, notice, input, session, overlay) {
         $('clip-text').select()
     }
 
+    async function clipboardContent() {
+        const items = navigator.clipboard.read ? await navigator.clipboard.read() : []
+        const holder = type => items.find(item => item.types.includes(type))
+        // Cells of a spreadsheet come with a picture of them, while a copied picture has no text.
+        const source = holder('text/plain')
+        let text = ''
+        if (source) text = await (await source.getType('text/plain')).text()
+        else if (!items.length) text = await navigator.clipboard.readText()
+        if (text) return {text}
+        const picture = holder('image/png')
+        return picture ? {picture: await picture.getType('image/png')} : null
+    }
+
+    const hasFocus = () => document.hasFocus() && document.activeElement === $('screen')
+
     const protocol = createTransferProtocol({
         channel: {
             isOpen: () => dc.readyState === 'open',
@@ -129,27 +144,26 @@ export function transfers(dc, on, notice, input, session, overlay) {
         },
         saveBlob,
         async readClipboard() {
-            let items, text
+            let content
             try {
-                items = navigator.clipboard.read ? await navigator.clipboard.read() : []
-                if (!items.length) text = await navigator.clipboard.readText()
+                content = await clipboardContent()
             } catch {
                 // Without HTTPS or the consent of the user, the clipboard stays closed.
                 session.throwIfAborted()
                 offerText(t('session.paste_text'), '')
                 return null
             }
-            for (const type of ['image/png', 'text/plain']) {
-                const item = items.find(value => value.types.includes(type))
-                if (item) {
-                    return {
-                        blob: await item.getType(type),
-                        kind: type === 'image/png' ? 'png' : 'text',
-                    }
-                }
+            if (!content) throw new Error(t('error.clipboard.paste_files'))
+            return content
+        },
+        // Reads only where the browser does not ask the user about it.
+        async peekClipboard() {
+            try {
+                const {state} = await navigator.permissions.query({name: 'clipboard-read'})
+                return state === 'granted' ? await clipboardContent() : null
+            } catch {
+                return null
             }
-            if (!text) throw new Error(t('error.clipboard.paste_files'))
-            return {blob: new Blob([text]), kind: 'text'}
         },
         async writeClipboard({blob, text}) {
             if (text !== null) await navigator.clipboard.writeText(text)
@@ -158,8 +172,10 @@ export function transfers(dc, on, notice, input, session, overlay) {
         onClipboardFallback({text}) {
             offerText(t('transfer.copy_by_hand'), text)
         },
-        sendInput: input,
-        isPasteTargetFocused: () => document.activeElement === $('screen'),
+        onRemoteCopied(has) {
+            if (hasFocus() || !has) inputChannel.remoteCopied(has)
+        },
+        startPaste: inputChannel.startPaste,
     })
 
     session.addEventListener(
@@ -176,6 +192,9 @@ export function transfers(dc, on, notice, input, session, overlay) {
 
     dc.onclose = () => protocol.handleClose()
     dc.onmessage = ({data}) => protocol.handleMessage(data)
+    dc.onopen = () => protocol.watchClipboard()
+    if (hasFocus()) protocol.sendNewClipboard()
+    on($('screen'), 'focus', () => protocol.sendNewClipboard())
 
     function refresh() {
         if (dc.readyState !== 'open' || protocol.isBusy() || protocol.isListing()) return
@@ -190,10 +209,6 @@ export function transfers(dc, on, notice, input, session, overlay) {
         if (ok && !session.aborted) overlay.closeMenu()
     })
 
-    const cancelPaste = () => protocol.cancelPaste()
-    for (const event of ['blur', 'keydown', 'pointerdown']) on($('screen'), event, cancelPaste)
-    on(window, 'blur', cancelPaste)
-
     // Firefox can target the stage even when its video has keyboard focus.
     $('stage').addEventListener(
         'paste',
@@ -204,10 +219,11 @@ export function transfers(dc, on, notice, input, session, overlay) {
             ) {
                 return
             }
-            const files = [...e.clipboardData.files]
-            const text = e.clipboardData.getData('text/plain')
+            const data = e.clipboardData
+            const text = data.getData('text/plain')
+            const isCells = text && data.getData('text/html')
             e.preventDefault()
-            protocol.paste({files, text})
+            protocol.paste({files: isCells ? [] : data.files, text})
         },
         {capture: true, signal: session}
     )

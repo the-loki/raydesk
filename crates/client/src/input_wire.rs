@@ -1,4 +1,4 @@
-use crate::platform::Input;
+use crate::{platform::Input, video_settings::VideoSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -126,16 +126,29 @@ impl Sequence {
 
 pub enum InboundFrame {
     RefreshVideo,
+    Video(VideoSettings),
     Event {
         message: Message,
         ack: Option<String>,
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Setting {
+    Video(VideoSettings),
+}
+
 /// Decode a message from the browser's `control` or `pointer` data channel.
 pub fn decode_frame(pointer: bool, is_string: bool, data: &[u8]) -> Option<InboundFrame> {
     if pointer && is_string && data == br#"{"type":"refresh"}"# {
         return Some(InboundFrame::RefreshVideo);
+    }
+    if !pointer
+        && data.len() <= 512
+        && let Ok(Setting::Video(wanted)) = serde_json::from_slice(data)
+    {
+        return Some(InboundFrame::Video(wanted));
     }
     let message = Message::parse(pointer, data)?;
     let ack = match &message {
@@ -271,5 +284,21 @@ mod tests {
             decode_frame(true, true, br#"{"type":"refresh"}"#),
             Some(InboundFrame::RefreshVideo)
         ));
+    }
+
+    #[test]
+    fn video_settings_come_over_the_reliable_channel_only() {
+        let text = br#"{"type":"video","revision":4,"fps":30,"screen":[1920,1080]}"#;
+        let Some(InboundFrame::Video(wanted)) = decode_frame(false, true, text) else {
+            panic!("expected settings");
+        };
+        let expected = VideoSettings {
+            revision: 4,
+            fps: Some(30),
+            screen: Some((1920, 1080)),
+            ..Default::default()
+        };
+        assert_eq!(wanted, expected);
+        assert!(decode_frame(true, true, text).is_none());
     }
 }

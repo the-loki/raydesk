@@ -7,7 +7,16 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from browser_page import connect, open_session_menu, pixel
-from harness import host, process, random_password, server, verify_assets, wait_for
+from harness import (
+    add_resolution,
+    host,
+    process,
+    random_password,
+    remote_screen,
+    server,
+    verify_assets,
+    wait_for,
+)
 from page_checks import check_look, check_no_horizontal_overflow, register_account
 from web_ux_session import verify_session
 
@@ -339,11 +348,13 @@ def verify_all_ux_flows(pw, work, url):
             check_recent(guest, url, number, log)
 
             wait_until_free(owner)
+            add_resolution(1024, 768)
             connect(owner, name="Studio-Node")
             pixel(owner, 2)
             verify_session(owner, work)
             button(owner, "断开").click()
             expect(owner.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
+            wait_for(lambda: remote_screen()[0] == (1280, 800), timeout=5)
             check_forget(owner)
 
         assert not problems, f"Browser reported problems: {problems}"

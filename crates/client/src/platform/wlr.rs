@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::frame_len;
+use crate::codec::{frame_len, simd::swap_red_and_blue};
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use memmap2::Mmap;
@@ -89,11 +89,13 @@ pub(super) fn open() -> Result<Desktop> {
         queue,
         buffers: Vec::new(),
         pending: None,
+        waited: Duration::ZERO,
     });
     eprintln!("{}", t!("status.wayland.wlroots"));
     Ok(Desktop {
         capture,
         input,
+        display: None,
         clipboard: Default::default(),
     })
 }
@@ -193,6 +195,7 @@ struct Screen {
     queue: EventQueue<Events>,
     buffers: Vec<Buffer>,
     pending: Option<(Copy, usize)>,
+    waited: Duration,
 }
 
 impl Screen {
@@ -295,6 +298,10 @@ impl Capture for Screen {
         self.frame_timeout(Duration::from_millis(20))
     }
 
+    fn take_waited(&mut self) -> Duration {
+        std::mem::take(&mut self.waited)
+    }
+
     fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
         let timeout = Duration::from_secs(2);
         let (copy, index) = match self.pending.take() {
@@ -324,7 +331,10 @@ impl Capture for Screen {
                 (copy, index)
             }
         };
-        if !self.dispatch_until(wait, |e| e.ready)? {
+        let idle = Instant::now();
+        let ready = self.dispatch_until(wait, |e| e.ready)?;
+        self.waited += idle.elapsed();
+        if !ready {
             // An idle capture stays armed. The compositor owns the buffer until Ready.
             self.pending = Some((copy, index));
             return Ok(None);
@@ -354,9 +364,7 @@ impl Capture for Screen {
             bgra.extend_from_slice(&bytes[begin..begin + (width * 4) as usize]);
         }
         if swap {
-            for p in bgra.as_chunks_mut::<4>().0 {
-                p.swap(0, 2)
-            }
+            swap_red_and_blue(&mut bgra);
         }
         Ok(Some(Captured {
             width,

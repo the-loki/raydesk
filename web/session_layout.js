@@ -68,6 +68,12 @@ function ensureLayoutVars() {
     return null
 }
 
+/** Where the picture shows in its original size. */
+export function placePicture(area) {
+    const vars = ensureLayoutVars()
+    for (const [name, value] of Object.entries(area)) vars?.setProperty('--picture-' + name, `${value}px`)
+}
+
 function setWaapiTranslate(el, pos) {
     if (!el || typeof KeyframeEffect === 'undefined' || typeof Animation === 'undefined') return
     const frames = [{transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`}]
