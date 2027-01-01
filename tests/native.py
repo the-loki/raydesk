@@ -12,6 +12,7 @@ import time
 
 from gpui_driver import GpuiDriver, launch_gpui
 from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
+from gpui_probes import check_pointer
 from harness import (
     AccountClient,
     BIN,
@@ -262,6 +263,8 @@ def app(work, url, endpoint):
             drv.save_native_screenshot("error")
             raise
         drv.save_native_screenshot("control")
+        if directory := os.getenv("FRAMEBUFFER"):
+            check_pointer(drv, directory)
         drv.click_canvas()
         wait_for(lambda: drv.canvas_has_channel(1))
         drv.xdo("key", "x")

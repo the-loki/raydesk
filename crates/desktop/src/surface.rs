@@ -171,6 +171,7 @@ pub(crate) trait Presenter {
     fn targets(&self) -> Option<[raydesk_client::codec::DisplayBuffer; 2]>;
     fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&bytes::Bytes>)
     -> bool;
+    fn hide_pointer(&mut self, hidden: bool);
 }
 
 #[cfg(target_os = "linux")]
@@ -241,6 +242,14 @@ mod imp {
         pub(crate) fn hide(&mut self) {
             if let Some(p) = &mut self.presenter {
                 p.render(None, None);
+                p.hide_pointer(false);
+            }
+        }
+
+        /// Hides the pointer of this computer. To be repeated for each of its movements.
+        pub(crate) fn hide_pointer(&mut self, hidden: bool) {
+            if let Some(p) = &mut self.presenter {
+                p.hide_pointer(hidden);
             }
         }
     }
@@ -283,7 +292,9 @@ mod imp {
     }
 
     #[derive(Default)]
-    pub(crate) struct NativeSurface;
+    pub(crate) struct NativeSurface {
+        pointer_hidden: bool,
+    }
 
     impl NativeSurface {
         pub(crate) fn ensure_attached(&mut self, _w: &Window) {}
@@ -305,14 +316,27 @@ mod imp {
             false
         }
 
-        pub(crate) fn hide(&mut self) {}
+        pub(crate) fn hide(&mut self) {
+            self.hide_pointer(false);
+        }
+
+        pub(crate) fn hide_pointer(&mut self, hidden: bool) {
+            if self.pointer_hidden != hidden {
+                self.pointer_hidden = hidden;
+                // Windows counts these calls and applies them to this program's windows.
+                #[cfg(windows)]
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor(i32::from(!hidden))
+                };
+            }
+        }
     }
 
     pub(crate) fn connect_platform(
         _w: &Window,
         _platform: Rc<dyn Platform>,
     ) -> (NativeSurface, NativeClipboard) {
-        (NativeSurface, NativeClipboard)
+        (NativeSurface::default(), NativeClipboard)
     }
 }
 
@@ -534,6 +558,7 @@ mod tests {
 
         let mut surface = NativeSurface::default();
         assert!(!surface.sync_render(None, None));
+        surface.hide_pointer(true);
         surface.hide();
     }
 }

@@ -20,6 +20,21 @@ def check_resting_session(page):
     assert logo == {"x": 14, "y": 14, "width": 36, "height": 36}, f"Unexpected place of the logo: {logo}"
 
 
+def check_pointer(page):
+    """The picture shows the remote pointer, so the local one hides there and only there."""
+    def cursor(x, y):
+        page.mouse.move(x, y)
+        return page.evaluate("([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor", [x, y])
+
+    viewport = page.viewport_size
+    page.set_viewport_size({"width": 1280, "height": 480})
+    assert cursor(640, 240) == "none"
+    assert cursor(4, 240) != "none", "The pointer vanished beside the picture"
+    assert cursor(640, 240) == "none"
+    assert cursor(30, 30) != "none", "The pointer vanished on the logo"
+    page.set_viewport_size(viewport)
+
+
 def check_menu(page):
     session = page.locator("#session")
     logo = page.locator("#session-fab").bounding_box()
@@ -260,6 +275,7 @@ def check_file_drop(page, work):
 def verify_session(page, work):
     """Check the picture, floating logo, menu, shortcuts and file drop of a running control session."""
     check_resting_session(page)
+    check_pointer(page)
     check_menu(page)
     check_logo_drag(page)
     check_performance_bar(page)

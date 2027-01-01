@@ -8,7 +8,7 @@ pkgrel=1
 arch=(x86_64)
 url=https://github.com/the-loki/raydesk
 license=(MIT)
-makedepends=(rust clang cmake nasm pkgconf python ffmpeg libpipewire libxcb libxkbcommon libxkbcommon-x11 fontconfig wayland)
+makedepends=(rust clang cmake nasm pkgconf python ffmpeg libva libpipewire libxcb libxkbcommon libxkbcommon-x11 fontconfig wayland)
 # Cargo already strips and optimises. C objects compiled for GCC LTO cannot be linked by rustc.
 options=(!strip !debug !lto)
 
@@ -29,7 +29,7 @@ _common() {
 package_raydesk() {
     pkgdesc='Remote desktop controller and sharing application'
     # The window toolkit exits when none of its Latin fonts is installed.
-    depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libpipewire libxcb libxkbcommon libxkbcommon-x11
+    depends=(glibc libgcc ffmpeg libavcodec.so libavutil.so libswscale.so libva libpipewire libxcb libxkbcommon libxkbcommon-x11
         fontconfig ttf-dejavu wayland libglvnd vulkan-icd-loader ca-certificates hicolor-icon-theme)
     optdepends=('noto-fonts-cjk: Chinese interface text, unless another CJK font is installed'
         'wl-clipboard: clipboard on Wayland'

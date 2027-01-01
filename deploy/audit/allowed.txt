@@ -41,6 +41,7 @@ elf libpipewire-0.3.so Wayland screen capture
 elf libavcodec.so hardware video codecs
 elf libavutil.so hardware video codecs
 elf libswscale.so hardware video codecs
+elf libva.so hardware video codecs
 elf libxcb.so X11 window
 elf libxkbcommon.so keyboard layouts
 elf libxkbcommon-x11.so keyboard layouts

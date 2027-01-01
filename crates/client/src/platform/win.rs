@@ -288,8 +288,17 @@ impl Canvas {
         };
         let mut icon = ICONINFO::default();
         unsafe {
-            if GetCursorInfo(&mut cursor).is_err() || cursor.flags != CURSOR_SHOWING {
+            if GetCursorInfo(&mut cursor).is_err() {
                 return;
+            }
+            // Windows also hides the pointer of a computer without a mouse, or after a touch.
+            // The controller needs to see it then. Programs that hide it want it hidden.
+            let shown = cursor.flags == CURSOR_SHOWING || cursor.flags == CURSOR_SUPPRESSED;
+            if !shown && GetSystemMetrics(SM_MOUSEPRESENT) != 0 {
+                return;
+            }
+            if cursor.hCursor.is_invalid() {
+                cursor.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
             }
             let handle = HICON(cursor.hCursor.0);
             if GetIconInfo(handle, &mut icon).is_err() {

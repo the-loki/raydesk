@@ -20,6 +20,9 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
+#[cfg(ffmpeg)]
+mod card;
+
 struct Segment {
     id: u32,
     map: Arc<MmapMut>,
@@ -28,6 +31,12 @@ struct Segment {
 struct Screen {
     conn: RustConnection,
     root: Window,
+    #[cfg(ffmpeg)]
+    depth: u8,
+    #[cfg(ffmpeg)]
+    card: Option<card::Copy>,
+    #[cfg(ffmpeg)]
+    card_failed: bool,
     size: Arc<Mutex<(u16, u16)>>,
     shared: Vec<Segment>,
     cursor: bool,
@@ -52,6 +61,8 @@ pub(super) fn open() -> Result<Desktop> {
         s.root_depth == 24 || s.root_depth == 32,
         "expected a true-color X11 display"
     );
+    #[cfg(ffmpeg)]
+    let depth = s.root_depth;
     let size = frame_len(width.into(), height.into())?;
     let shared = segments(&conn, size);
     let cursor = conn
@@ -63,6 +74,12 @@ pub(super) fn open() -> Result<Desktop> {
     let capture = Box::new(Screen {
         conn,
         root,
+        #[cfg(ffmpeg)]
+        depth,
+        #[cfg(ffmpeg)]
+        card: None,
+        #[cfg(ffmpeg)]
+        card_failed: false,
         size: dimensions.clone(),
         shared,
         cursor,
@@ -113,19 +130,73 @@ fn shared_memory(conn: &RustConnection, size: usize) -> Result<Segment> {
 
 impl Capture for Screen {
     fn frame(&mut self) -> Result<Option<Captured>> {
-        let event = self.conn.poll_for_event()?;
-        self.capture(event)
+        self.frame_timeout(Duration::ZERO)
     }
 
     fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
+        Ok(self.wait(wait, false)?.and_then(Picture::memory))
+    }
+
+    fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
+        self.wait(wait, true)
+    }
+
+    #[cfg(ffmpeg)]
+    fn keep_on_card(&mut self, on: bool) {
+        if on == self.card.is_some() {
+            return;
+        }
+        if let Some(copy) = self.card.take() {
+            let _ = copy.free(&self.conn);
+        }
+        if on {
+            self.open_card();
+        }
+        self.last = None;
+    }
+}
+
+impl Screen {
+    #[cfg(ffmpeg)]
+    fn open_card(&mut self) {
+        // Pictures on the card are not compared, so the server has to report the changes.
+        if self.card_failed || self.damage.is_none() {
+            return;
+        }
+        let size = *self.size.lock().unwrap();
+        match card::Copy::new(&self.conn, self.root, self.depth, size) {
+            Ok(copy) => self.card = Some(copy),
+            Err(error) => self.leave_card(&error),
+        }
+    }
+
+    #[cfg(ffmpeg)]
+    fn leave_card(&mut self, error: &anyhow::Error) {
+        eprintln!("the screen is read back into memory: {error:#}");
+        self.card_failed = true;
+        self.keep_on_card(false);
+    }
+
+    #[cfg(ffmpeg)]
+    fn on_card(&self) -> bool {
+        self.card.is_some()
+    }
+
+    #[cfg(not(ffmpeg))]
+    fn on_card(&self) -> bool {
+        false
+    }
+
+    fn wait(&mut self, wait: Duration, card: bool) -> Result<Option<Picture>> {
         let start = Instant::now();
-        let current = self.frame()?;
+        let event = self.conn.poll_for_event()?;
+        let current = self.capture(event, card)?;
         if current.is_some() || self.damage.is_none() || wait.is_zero() {
             return Ok(current);
         }
         // Reading the cursor reply can already have queued the next Damage event.
         if let Some(event) = self.conn.poll_for_event()? {
-            return self.capture(Some(event));
+            return self.capture(Some(event), card);
         }
         let mut socket = libc::pollfd {
             fd: self.conn.stream().as_raw_fd(),
@@ -145,15 +216,17 @@ impl Capture for Screen {
             }
         }
         if ready > 0 {
-            return self.frame();
+            let event = self.conn.poll_for_event()?;
+            return self.capture(event, card);
         }
         Ok(None)
     }
-}
 
-impl Screen {
-    fn capture(&mut self, mut pending: Option<Event>) -> Result<Option<Captured>> {
-        let mut changed = self.last.is_none_or(|t| t.elapsed().as_secs() >= 2);
+    fn capture(&mut self, mut pending: Option<Event>, card: bool) -> Result<Option<Picture>> {
+        // Look again now and then, unless every look counts as a change.
+        let mut changed = self
+            .last
+            .is_none_or(|t| t.elapsed().as_secs() >= 2 && !(card && self.on_card()));
         let mut size = *self.size.lock().unwrap();
         while let Some(event) = pending {
             match event {
@@ -164,7 +237,7 @@ impl Screen {
             pending = self.conn.poll_for_event()?;
         }
         changed |= self.resize(size)?;
-        match self.read_frame(size, changed) {
+        match self.read_frame(size, changed, card) {
             Ok(frame) => Ok(frame),
             Err(err) => {
                 // A shrink between the event poll and GetImage invalidates the rectangle.
@@ -191,11 +264,22 @@ impl Screen {
             self.shared = segments(&self.conn, len);
         }
         *current = size;
+        drop(current);
         self.last = None;
+        #[cfg(ffmpeg)]
+        if let Some(copy) = self.card.take() {
+            copy.free(&self.conn)?;
+            self.open_card();
+        }
         Ok(true)
     }
 
-    fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Captured>> {
+    fn read_frame(
+        &mut self,
+        (w, h): (u16, u16),
+        changed: bool,
+        #[cfg_attr(not(ffmpeg), allow(unused_variables))] card: bool,
+    ) -> Result<Option<Picture>> {
         let len = usize::from(w) * usize::from(h) * 4;
         let cursor = if self.cursor {
             Some(self.conn.xfixes_get_cursor_image()?)
@@ -215,6 +299,26 @@ impl Screen {
             }
             // Clear before fetching so a concurrent repaint schedules another capture.
             self.conn.damage_subtract(damage, 0u32, 0u32)?;
+        }
+        #[cfg(ffmpeg)]
+        if card && let Some(copy) = &mut self.card {
+            if let Some(reply) = cursor.map(|cookie| cookie.reply()).transpose()? {
+                image = Some(reply);
+            }
+            let card = match copy.update(&self.conn, self.root, image.as_ref()) {
+                Ok(card) => card,
+                Err(error) => {
+                    self.leave_card(&error);
+                    return Ok(None);
+                }
+            };
+            self.last = Some(Instant::now());
+            self.pointer = image.map(|c| (c.x, c.y, c.cursor_serial));
+            return Ok(Some(Picture::Card {
+                width: w.into(),
+                height: h.into(),
+                card,
+            }));
         }
         // The encoder can still be comparing or reading the last picture.
         // Only ask X11 to overwrite a segment with no outstanding readers.
@@ -279,11 +383,11 @@ impl Screen {
             Some(index) => Bytes::from_owner(Pixels(self.shared[index].map.clone())).slice(..len),
             None => private.into(),
         };
-        Ok(Some(Captured {
+        Ok(Some(Picture::Memory(Captured {
             width: w.into(),
             height: h.into(),
             bgra,
-        }))
+        })))
     }
 }
 

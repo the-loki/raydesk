@@ -225,7 +225,7 @@ pub(crate) struct Output {
     queue: EventQueue<Events>,
     active: Option<Video>,
     conn: Connection,
-    _platform: Rc<dyn Platform>,
+    platform: Rc<dyn Platform>,
 }
 
 struct Video {
@@ -344,7 +344,7 @@ impl Output {
             queue,
             active: None,
             conn: ctx.conn.clone(),
-            _platform: ctx.platform.clone(),
+            platform: ctx.platform.clone(),
         })
     }
 
@@ -417,6 +417,13 @@ impl Output {
 }
 
 impl Presenter for Output {
+    fn hide_pointer(&mut self, hidden: bool) {
+        // The next movement shows it again by itself.
+        if hidden {
+            self.platform.hide_cursor_until_mouse_moves();
+        }
+    }
+
     fn targets(&self) -> Option<[DisplayBuffer; 2]> {
         let slots = &self.active.as_ref()?.slots;
         Some([slots[0].pixels.clone(), slots[1].pixels.clone()])

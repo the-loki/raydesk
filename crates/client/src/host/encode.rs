@@ -1,7 +1,7 @@
 use super::HostOptions;
 use crate::{
     capture_schedule::{CapturePlan, CaptureScheduler, EncodeOutcome},
-    codec::{Acceleration, Encoder, VideoFormat},
+    codec::{Acceleration, Encoder, Picture, VideoFormat},
     native::EncodedFrame,
     platform::Capture,
 };
@@ -36,6 +36,7 @@ pub(super) fn produce(
     let mut samples = 0;
     let (mut read, mut updates) = (0u32, 0u32);
     let mut encoded = 0u64;
+    let mut card_refused = false;
     let (mut grab, mut codec) = (Duration::ZERO, Duration::ZERO);
     let runtime = tokio::runtime::Handle::current();
     while !tx.is_closed() {
@@ -49,7 +50,7 @@ pub(super) fn produce(
         };
         let now = Instant::now();
         let timeout = scheduler.begin_capture(now);
-        let raw = capture.frame_timeout(timeout)?;
+        let raw = capture.picture(timeout)?;
         read += u32::from(raw.is_some());
         let grabbed = Instant::now();
         if raw.is_none() && !scheduler.has_picture() {
@@ -78,16 +79,14 @@ pub(super) fn produce(
                 ticket,
             } => {
                 updates += u32::from(ticket.changed);
+                let (width, height) = picture.size();
                 if bitrate_changed
                     && let Some(enc) = encoder.as_mut()
                     && !enc.bitrate(bitrate)
                 {
                     encoder = None;
                 }
-                if encoder
-                    .as_ref()
-                    .is_none_or(|e| e.size() != (picture.width, picture.height))
-                {
+                if encoder.as_ref().is_none_or(|e| e.size() != (width, height)) {
                     let acc = if options.cpu {
                         Acceleration::Software
                     } else {
@@ -95,24 +94,34 @@ pub(super) fn produce(
                     };
                     let enc = Encoder::reopen(
                         &mut encoder,
-                        (picture.width, picture.height),
+                        (width, height),
                         options.fps,
                         bitrate,
                         acc,
                         format,
                     )?;
                     eprintln!(
-                        "{} {} {}x{} {}fps",
+                        "{} {} {width}x{height} {}fps",
                         format.name(),
                         enc.backend,
-                        picture.width,
-                        picture.height,
                         options.fps
                     );
+                    capture.keep_on_card(enc.backend == "VA-API" && !card_refused);
                     keyframe = true;
                 }
                 let enc = encoder.as_mut().unwrap();
-                (enc.encode(&picture, keyframe)?, keyframe, ticket)
+                match enc.encode_picture(&picture, keyframe) {
+                    Ok(data) => (data, keyframe, ticket),
+                    // The encoder may run on another card than the screen.
+                    Err(error) if matches!(picture, Picture::Card { .. }) => {
+                        eprintln!("the encoder cannot read the screen on the card: {error:#}");
+                        card_refused = true;
+                        capture.keep_on_card(false);
+                        force.store(true, Ordering::Relaxed);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         };
         match scheduler.complete_encode(now, ticket, keyframe, data.len()) {

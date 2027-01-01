@@ -4,7 +4,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target/portable}
 export BIN=$CARGO_TARGET_DIR/release
 cargo build --locked --release --workspace --bins --example codec_bench --features raydesk-client/portable-h264
 libs=$(ldd "$BIN/raydesk")
-if printf '%s\n' "$libs" | grep -E 'not found|libavcodec|libavutil|libswscale|libcuda|libnvidia-encode|libnvcuvid'; then
+if printf '%s\n' "$libs" | grep -E 'not found|libavcodec|libavutil|libswscale|libva|libcuda|libnvidia-encode|libnvcuvid'; then
     echo "Unexpected external codec dependency" >&2
     exit 1
 fi

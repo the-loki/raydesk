@@ -146,3 +146,134 @@ fn capture_and_control_a_real_x11_root() {
         !pos.mask.contains(KeyButMask::BUTTON1) && pressed.keys[4] & 64 == 0
     });
 }
+
+#[cfg(not(feature = "portable-h264"))]
+#[test]
+#[ignore = "needs an Xorg server on a graphics card that encodes video"]
+fn the_screen_is_encoded_without_leaving_the_graphics_card() {
+    use raydesk_client::codec::{Acceleration, Card, Decoder, Encoder, Picture};
+
+    const SIDE: u16 = 256;
+    let (conn, index) = x11rb::connect(None).unwrap();
+    let screen = &conn.setup().roots[index];
+    let (root, window) = (screen.root, conn.generate_id().unwrap());
+    conn.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        SIDE,
+        SIDE,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().override_redirect(1),
+    )
+    .unwrap();
+    conn.map_window(window).unwrap().check().unwrap();
+    let paint = |color: u32| {
+        conn.change_window_attributes(
+            window,
+            &ChangeWindowAttributesAux::new().background_pixel(color),
+        )
+        .unwrap();
+        conn.clear_area(false, window, 0, 0, 0, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    let warp = |x, y| {
+        let none = x11rb::NONE;
+        conn.warp_pointer(none, root, 0, 0, 0, 0, x, y).unwrap();
+    };
+    let before = conn.query_pointer(root).unwrap().reply().unwrap();
+    warp(128, 128);
+
+    // One colour everywhere in the window, apart from the surroundings of the pointer.
+    let shows = |width: u32, bgra: &[u8], color: u32, shrink: usize| {
+        let [side, pointer] = [SIDE as usize, 64].map(|n| n / shrink);
+        let pixels = (4..side - 4).flat_map(|y| (4..side - 4).map(move |x| (x, y)));
+        let middle = side / 2 - pointer / 2..side / 2 + pointer;
+        pixels
+            .filter(|(x, y)| !(middle.contains(x) && middle.contains(y)))
+            .all(|(x, y)| {
+                let start = (y * width as usize + x) * 4;
+                let pixel = &bgra[start..start + 3];
+                let mut pairs = pixel.iter().zip(color.to_le_bytes());
+                pairs.all(|(a, b)| a.abs_diff(b) <= 10)
+            })
+    };
+    let wait = Duration::from_millis(500);
+
+    let mut desktop = platform::open().unwrap();
+    let first = desktop.capture.picture(wait).unwrap().unwrap();
+    let (width, height) = first.size();
+    assert!(matches!(first, Picture::Memory(_)));
+    let open = |w, h| Encoder::new(w, h, 60, 15_000_000, Acceleration::Vaapi).unwrap();
+    let (mut full, mut half) = (open(width, height), open(width / 2, height / 2));
+    let (mut decoder, mut small) = (Decoder::new().unwrap(), Decoder::new().unwrap());
+    decoder
+        .decode(&full.encode_picture(&first, true).unwrap())
+        .unwrap();
+
+    desktop.capture.keep_on_card(true);
+    let colors = [0xff0000, 0x00ff00, 0x0000ff, 0xffffff, 0x000000, 0x2255aa];
+    for (n, color) in colors.into_iter().cycle().take(30).enumerate() {
+        paint(color);
+        // A compositor may need some frames until it shows the new colour.
+        let (shown, card) = (0..6)
+            .find_map(|_| {
+                let picture = desktop.capture.picture(wait).unwrap()?;
+                let Picture::Card { card, .. } = &picture else {
+                    panic!("the screen was read back into memory");
+                };
+                assert_eq!(picture.size(), (width, height));
+                let packet = full.encode_picture(&picture, false).unwrap();
+                let shown = decoder.decode(&packet).unwrap().unwrap();
+                shows(width, &shown.bgra, color, 1).then(|| (shown, card.clone()))
+            })
+            .unwrap_or_else(|| panic!("{n}: {color:06x} did not arrive"));
+        let mut around = (112..176).flat_map(|y| (112..176).map(move |x| (x, y)));
+        let pointer = around.any(|(x, y)| {
+            let start = (y * width as usize + x) * 4;
+            let mut pairs = shown.bgra[start..start + 3].iter().zip(color.to_le_bytes());
+            pairs.any(|(a, b)| a.abs_diff(b) > 60)
+        });
+        assert!(pointer, "{n}: the pointer is missing on {color:06x}");
+
+        let reduced = Picture::Card {
+            width: width / 2,
+            height: height / 2,
+            card,
+        };
+        let packet = half.encode_picture(&reduced, n == 0).unwrap();
+        let shown = small.decode(&packet).unwrap().unwrap();
+        assert_eq!((shown.width, shown.height), (width / 2, height / 2));
+        let same = shows(shown.width, &shown.bgra, color, 2);
+        assert!(same, "{n}: wrong picture in half size");
+    }
+    let elsewhere = Picture::Card {
+        width,
+        height,
+        card: std::sync::Arc::new(Card {
+            width,
+            height,
+            device: 0,
+            modifier: 0,
+            planes: vec![],
+        }),
+    };
+    assert!(full.encode_picture(&elsewhere, false).is_err());
+    let idle = decoder.decode(&full.refresh(true).unwrap()).unwrap();
+    assert!(
+        shows(width, &idle.unwrap().bgra, 0x2255aa, 1),
+        "the last picture was lost"
+    );
+
+    desktop.capture.keep_on_card(false);
+    let back = desktop.capture.picture(wait).unwrap().unwrap();
+    assert!(shows(width, &back.memory().unwrap().bgra, 0x2255aa, 1));
+    warp(before.root_x, before.root_y);
+    conn.destroy_window(window).unwrap().check().unwrap();
+}

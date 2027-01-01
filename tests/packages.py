@@ -107,7 +107,7 @@ else:
             matches(bundle.extractfile(entry).read(),bins/app)
             if portable:
                 links=sp.check_output(["ldd",bins/app],text=True)
-                assert not any(s in links for s in ["libavcodec","libswscale","libcuda","libnvidia-encode","libnvcuvid","not found"])
+                assert not any(s in links for s in ["libavcodec","libswscale","libva","libcuda","libnvidia-encode","libnvcuvid","not found"])
                 if app!="raydesk-server":
                     assert b"NvEncodeAPICreateInstance" in (bins/app).read_bytes()
     if portable:
