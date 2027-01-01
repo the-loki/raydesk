@@ -48,17 +48,11 @@ export function createWorkbench({request} = {}) {
         }
     }
 
-    function setView(next) {
-        const missing = profile ? 'sign-in' : 'organization'
-        view = next === missing ? 'computers' : next
-    }
-
     function setProfile(next, preferredOrgId = organizationId) {
         profile = next || null
         rendered = false
         organizationId = preferredOrgId
         organizationId = currentOrg()?.id ?? null
-        setView(view)
     }
 
     async function loadProfile() {
@@ -94,7 +88,9 @@ export function createWorkbench({request} = {}) {
     return {
         setProfile,
         snapshot,
-        setView,
+        setView(next) {
+            view = next
+        },
         refresh,
         computer: id => profile?.orgs.flatMap(org => org.devices).find(device => device.id === id),
         selectOrganization(id) {
@@ -106,11 +102,12 @@ export function createWorkbench({request} = {}) {
         markRendered() {
             rendered = true
         },
-        authenticate: ({signup, name, password, serverKey}) =>
+        authenticate: ({signup, name, password, serverKey, remember}) =>
             request(signup ? 'register' : 'login', {
                 name: name.trim(),
                 password,
                 serverKey: serverKey || undefined,
+                remember,
             }),
         logout: () => request('logout', {}),
         async changePassword({currentPassword, newPassword, confirmPassword}) {

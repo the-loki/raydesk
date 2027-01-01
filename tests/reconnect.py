@@ -103,7 +103,7 @@ def verify(report):
 def browser_sessions(work, url):
     def session(n):
         nonlocal page
-        connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+        connect = page.locator("article.machine").locator("button.tile-picture").first
         expect(connect).to_be_enabled(timeout=10000)
         started = time.monotonic()
         connect.click()
@@ -118,12 +118,12 @@ def browser_sessions(work, url):
             page = context.new_page()
             page.goto(url)
         else:
-            direct = page.get_by_role("button", name="断开", exact=True)
+            direct = page.get_by_role("button", name="断开连接", exact=True)
             if direct.count() and direct.first.is_visible():
                 direct.first.click()
             else:
                 page.get_by_role("button", name="会话菜单", exact=True).click()
-                page.get_by_role("button", name="断开", exact=True).click()
+                page.get_by_role("button", name="断开连接", exact=True).click()
             expect(page.locator("#session")).to_be_hidden()
             assert page.locator("video").evaluate("v => !v.srcObject")
         return first_ms

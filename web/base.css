@@ -1,36 +1,50 @@
 :root {
-  --rail: #17171a;
-  --page: #1b1b1e;
-  --well: #17171a;
-  --card: #222226;
-  --card-hover: #27272b;
-  --picture: #1e1e21;
-  --floating: #252529;
-  --veil: rgba(20, 20, 22, 0.72);
+  --page: #151517;
+  --well: #0f0f11;
+  --picture: #2b2b30;
+  --picture-low: #1d1d21;
+  --floating: #212125;
 
-  /* Buttons, and whatever is chosen or under the pointer. Lies on every other surface. */
-  --fill: rgba(255, 255, 255, 0.07);
-  --fill-strong: rgba(255, 255, 255, 0.12);
+  /* Under text that lies on a picture, which shines through. The text on it is brighter than
+     elsewhere, because the picture may be white. */
+  --veil: rgba(20, 20, 22, 0.61);
+  --veil-ink: #f6f6f8;
+  --veil-soft: #cdcdd2;
+
+  /* A surface that stands out gets darker towards its lower edge, and its upper edge is lit. */
+  --button: #35353b;
+  --button-low: #313137;
+  --button-hover: #404047;
+  --button-pressed: #2a2a2f;
+  --raised: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --sunken: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  /* Whatever is chosen or under the pointer. Lies on every other surface. */
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-strong: rgba(255, 255, 255, 0.11);
   --fill-pressed: rgba(255, 255, 255, 0.04);
-  --line: rgba(255, 255, 255, 0.06);
-  --edge: rgba(255, 255, 255, 0.12);
-  --focus: rgba(255, 255, 255, 0.34);
+  --line: rgba(255, 255, 255, 0.07);
+  --edge: rgba(255, 255, 255, 0.11);
+  --focus: rgba(255, 255, 255, 0.28);
 
-  --ink: #ececec;
-  --soft: #b0b0b4;
-  --faint: #929298;
+  --ink: #ebebed;
+  --soft: #ababb1;
+  --faint: #8c8c93;
 
   --action: #f4c430;
+  --action-low: #e3b62d;
   --action-hover: #ffd44f;
   --action-pressed: #dcae1f;
   --on-action: #17171a;
-  --online: #58c26b;
+  --online: #4fbf67;
   --danger: #c8463d;
+  --danger-low: #ba4139;
   --danger-hover: #d3544b;
   --danger-pressed: #b23b33;
   --danger-text: #ee7c70;
 
-  --shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --fast: 120ms ease-out;
 
   color-scheme: dark;
@@ -57,7 +71,7 @@ body {
 
 body {
   color: var(--ink);
-  font: 13px/18px "Noto Sans", "Segoe UI", "Helvetica Neue", "Noto Sans CJK SC", "PingFang SC",
+  font: 12px/18px "Noto Sans", "Segoe UI", "Helvetica Neue", "Noto Sans CJK SC", "PingFang SC",
     "Microsoft YaHei UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -85,25 +99,20 @@ fieldset {
   min-width: 0;
 }
 
-h1 {
-  font-size: 18px;
-  font-weight: 400;
-  line-height: 30px;
-  overflow-wrap: anywhere;
-}
-
-/* Titles and names. Nothing is bolder than this. */
+/* Titles and names. Nothing is larger or bolder than this. */
+h1,
 h2,
 h3 {
   font-size: 13px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
 }
 
 small,
 .note {
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--faint);
 }
 

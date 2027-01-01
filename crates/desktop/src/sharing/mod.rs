@@ -1,11 +1,11 @@
 //! Sharing this machine: pairing, the host connection, and the windows around it.
 
-mod card;
 mod core;
+mod dock;
 mod floating;
 mod pill;
 
-pub(crate) use self::{card::half, core::MachineView};
+pub(crate) use self::core::MachineView;
 
 use self::{
     core::HostSharingCore,

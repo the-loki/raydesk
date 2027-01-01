@@ -25,7 +25,7 @@ export function mountOrganization({workbench, edit, render}) {
             element('span', t(person.role === 'owner' ? 'members.owner' : 'members.member'), 'note')
         )
         if (person.role === 'member') {
-            const start = button(t('members.remove'), 'button button-small', () =>
+            const start = button(t('members.remove'), 'link', () =>
                 remove(person, organization)
             )
             start.setAttribute('aria-label', t('members.remove_named', {name: person.name}))
@@ -40,7 +40,7 @@ export function mountOrganization({workbench, edit, render}) {
             if (!organization) return
             const several = organizations.length > 1
             $('org-name').textContent = organization.name
-            $('org-name').classList.toggle('sr-only', several)
+            $('org-name').hidden = several
             $('org-choice-wrap').hidden = !several
             $('org-choice').replaceChildren(
                 ...organizations.map(({id, name}) => new Option(name, id, false, id === organization.id))

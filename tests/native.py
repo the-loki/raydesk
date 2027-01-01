@@ -268,20 +268,19 @@ def picture_settings(drv, work):
         drv.move_point(x, y)
         wait_for(lambda: max(abs(a - b) for a, b in zip(remote_screen(":91")[1], wanted)) <= 2, 4)
 
-    def choose(line, from_right=0):
+    def choose(setting, row):
         drv.toggle_session_menu()
-        drv.click_session_menu("picture", pause=0.3)
-        drv.choose_picture(line, from_right)
+        drv.choose_picture(setting, row)
         drv.close_session_menu()
 
     drv.resize_window(900, 400)
-    choose("fit", from_right=72)
+    choose("fit", 1)
     wait_for(lambda: saved()["fit"] == "stretch")
     points_to(225, 300, (200, 450))
     drv.save_native_screenshot("stretched")
 
     drv.resize_window(*HOST_SOURCE_SIZE)
-    choose("fit")
+    choose("fit", 2)
     wait_for(lambda: saved()["fit"] == "original")
     drv.resize_window(600, 440)
     points_to(300, 220, (400, 300))
@@ -294,12 +293,11 @@ def picture_settings(drv, work):
     drv.resize_window(*HOST_SOURCE_SIZE)
     drv.toggle_perf_bar()
     drv.toggle_session_menu()
-    drv.click_session_menu("picture", pause=0.3)
-    drv.choose_picture("fit", from_right=130)
-    drv.choose_picture("fps")
-    drv.choose_picture("mbps", from_right=36)
+    drv.choose_picture("fit", 0)
+    drv.choose_picture("fps", 2)
+    drv.choose_picture("mbps", 2, choices=4)
     assert saved() == {"fit": "contain", "fps": 120, "mbps": 30, "lines": None}, saved()
-    drv.choose_picture("screen")
+    drv.click_session_menu("screen")
     time.sleep(1.2)
     drv.save_native_screenshot("picture-settings")
     drv.close_session_menu()
@@ -311,8 +309,7 @@ def picture_settings(drv, work):
 def change_remote_screen(drv):
     """The other screen changes for the session, in which the pointer still meets its target."""
     drv.toggle_session_menu()
-    drv.click_session_menu("picture", pause=0.3)
-    drv.choose_remote_resolution(2)
+    drv.choose_picture("screen", 2)
     wait_for(lambda: remote_screen(":91")[0] == HOST_SOURCE_SIZE, 8)
     drv.save_native_screenshot("other-resolution")
     drv.close_session_menu()
@@ -378,7 +375,7 @@ def app(work, url, endpoint):
         drv.xdo("windowfocus", "--sync", drv.wid)
         picture_settings(drv, work)
         drv.disconnect_shortcut()
-        wait_for(lambda: not drv.canvas_has_channel(1))
+        wait_for(drv.hub_is_visible)
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
 
 
@@ -392,14 +389,47 @@ def window_manager():
         yield
 
 
+def window_size(drv):
+    lines = drv.xdo("getwindowgeometry", "--shell", drv.wid).split()
+    values = dict(line.split("=") for line in lines)
+    return int(values["WIDTH"]), int(values["HEIGHT"])
+
+
+def maximize(drv):
+    """Ask the window manager for it, as a click on the title does."""
+    from Xlib import X, display
+    from Xlib.protocol.event import ClientMessage
+
+    d = display.Display()
+    state, *sides = (
+        d.intern_atom(f"_NET_WM_STATE{side}") for side in ("", "_MAXIMIZED_VERT", "_MAXIMIZED_HORZ")
+    )
+    window = d.create_resource_object("window", int(drv.wid))
+    event = ClientMessage(window=window, client_type=state, data=(32, [1, *sides, 1, 0]))
+    d.screen().root.send_event(event, X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    d.sync()
+    d.close()
+
+
+def wait_maximized(drv):
+    """The window takes the room of the screen, below its title, as soon as the picture is there."""
+    screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
+    wait_for(lambda: window_size(drv)[0] > LAUNCHER_SIZE[0], 4)
+    time.sleep(0.3)
+    drv.size = width, height = window_size(drv)
+    assert screen_w - 8 <= width <= screen_w and screen_h - 48 < height < screen_h, drv.size
+    return drv.size
+
+
 def fullscreen(work, url):
     screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
     with window_manager(), launch_gpui(work, url) as drv:
         wait_for(lambda: drv.canvas_has_channel(2), 15)
 
         def wait_window_size(size):
-            wait_for(lambda: "%dx%d" % size in drv.xdo("getwindowgeometry", drv.wid), 4)
+            wait_for(lambda: window_size(drv) == size, 4)
 
+        maximized = wait_maximized(drv)
         drv.toggle_fullscreen()
         try:
             wait_window_size(FULLSCREEN_MONITOR_SIZE)
@@ -415,8 +445,8 @@ def fullscreen(work, url):
             wait_for(lambda: drv.menu_overlay_is_visible(fullscreen=True), 5)
             drv.save_native_screenshot("overlay")
             drv.click_session_menu("fullscreen", fullscreen=True)
-            wait_window_size(LAUNCHER_SIZE)
-            drv.size = LAUNCHER_SIZE
+            wait_window_size(maximized)
+            drv.size = maximized
             time.sleep(0.4)
             drv.toggle_fullscreen()
             wait_window_size(FULLSCREEN_MONITOR_SIZE)
@@ -426,6 +456,20 @@ def fullscreen(work, url):
             drv.disconnect_shortcut()
             wait_window_size(LAUNCHER_SIZE)
             wait_for(lambda: remote_screen(":91")[0] == FULLSCREEN_MONITOR_SIZE, 5)
+
+            # The setting holds in a window that was maximized before, too.
+            drv.size = LAUNCHER_SIZE
+            time.sleep(0.4)
+            drv.click_setting("fullscreen")
+            maximize(drv)
+            wait_window_size(maximized)
+            drv.size = maximized
+            time.sleep(0.4)
+            drv.open_page("home")
+            drv.connect_first()
+            wait_window_size(FULLSCREEN_MONITOR_SIZE)
+            drv.disconnect_shortcut()
+            wait_window_size(maximized)
         except Exception:
             drv.save_native_screenshot("fullscreen-error")
             raise
@@ -438,7 +482,7 @@ def stopped(work, url, endpoint):
     home.mkdir()
     with window_manager(), launch_gpui(home, url) as drv:
         wait_for(lambda: drv.canvas_has_channel(1), 15)
-        time.sleep(0.5)
+        wait_maximized(drv)
         change_remote_screen(drv)
         endpoint.terminate()
         assert endpoint.wait(5) == 0

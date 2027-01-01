@@ -1,4 +1,5 @@
-//! The computers on the first page: those of the account and those that were reached by number.
+//! The wall of computers on the first page: those of the account and those that were reached by
+//! their number, each with its last picture.
 
 use crate::{
     desk::{Desk, Page},
@@ -9,14 +10,17 @@ use crate::{
 use gpui::{prelude::*, *};
 use raydesk_client::settings::Recent;
 use raydesk_shared::{Device, Profile};
-use std::{collections::HashMap, sync::Arc};
-
 const GAP: f32 = 14.;
-const NARROWEST: f32 = 210.;
-const PICTURE_HEIGHT: f32 = 104.;
+const NARROWEST: f32 = 180.;
+const RADIUS: f32 = 8.;
 
-/// The last picture of each computer, kept for as long as the program runs.
-pub(crate) type LastPictures = HashMap<i64, Arc<RenderImage>>;
+const ROW_GAP: f32 = 18.;
+/// The name below a picture, with the space between them.
+const CAPTION: f32 = 25.;
+/// How high the first picture is where it is as wide as the window.
+const BANNER: f32 = 240.;
+/// The same while there is no computer yet.
+const EMPTY: f32 = 216.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
@@ -39,12 +43,14 @@ pub(crate) struct Computer {
     pub managed: bool,
 }
 
-/// Everything that the first page offers. Those that are offline come last, the others keep their
-/// place, so that nobody clicks on the wrong one when somebody starts to use a computer.
+/// Everything that the first page offers. The one that was seen last comes first, and those that
+/// nobody can connect to come last. The others keep their place, so that nobody clicks on the wrong
+/// one when somebody starts to use a computer.
 pub(crate) fn computers(
     profile: Option<&Profile>,
     recent: &[Recent],
     here: Option<i64>,
+    latest: Option<i64>,
 ) -> Vec<Computer> {
     let organizations = profile.map_or(&[][..], |profile| &profile.orgs);
     let several = organizations.len() > 1;
@@ -80,7 +86,12 @@ pub(crate) fn computers(
             });
         }
     }
-    all.sort_by_key(|computer| computer.state == State::Offline);
+    all.sort_by_key(|computer| match computer.state {
+        State::Here => 3,
+        State::Offline => 2,
+        _ if latest == Some(computer.device.id) => 0,
+        _ => 1,
+    });
     all
 }
 
@@ -96,44 +107,73 @@ pub(crate) fn is_named(computer: &Computer, part: &str) -> bool {
     name.contains(&part.to_lowercase())
 }
 
+/// Stands for a computer whose picture nobody has seen yet. Its screen is dark while it is offline.
+fn monitor(on: bool, height: f32) -> Div {
+    let name = if on {
+        "computer-on.svg"
+    } else {
+        "computer-off.svg"
+    };
+    // Drawn on 160 by 120, of which the computer leaves a little free.
+    let tall = (height * 0.86).min(200.);
+    row().size_full().justify_center().child(
+        img(name)
+            .h(px(tall))
+            .w(px(tall * 4. / 3.))
+            .flex_none()
+            .object_fit(ObjectFit::Contain),
+    )
+}
+
 impl Desk {
     pub(crate) fn computers(&self) -> Vec<Computer> {
         computers(
             self.hub.profile(),
             &self.settings.recent,
             self.sharing.number(),
+            self.pictures.latest(),
         )
     }
 
-    pub(crate) fn computer_section(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(crate) fn wall(&self, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let mut all = self.computers();
-        let none = all.is_empty();
+        if all.is_empty() {
+            return self.no_computers(cx);
+        }
         if let Some(part) = name_part(&self.dial.read(cx).value) {
             all.retain(|computer| is_named(computer, part));
         }
-        let room = f32::from(w.viewport_size().width) - RAIL_WIDTH - 2. * PAGE_MARGIN;
-        let columns = (room.min(PAGE_MAX_WIDTH) + GAP) / (NARROWEST + GAP);
-        let signed_in = self.hub.is_authenticated();
-        col()
-            .pt(px(22.))
-            .gap(px(10.))
-            .child(
-                row()
-                    .justify_between()
-                    .child(section_title(t!("home.list")))
-                    .when(signed_in && !none, |el| {
-                        el.child(text_link("add", t!("home.add"), cx, Self::add_computer))
-                    }),
-            )
-            .child(if none {
-                Self::no_computers(signed_in, cx)
-            } else {
-                div()
-                    .grid()
-                    .grid_cols(columns.max(1.) as u16)
-                    .gap(px(GAP))
-                    .children(all.iter().map(|computer| self.computer_card(computer, cx)))
-            })
+        let room = f32::from(w.viewport_size().width) - 2. * PAGE_MARGIN;
+        let columns = ((room + GAP) / (NARROWEST + GAP)).max(1.) as u16;
+        let height = (room - f32::from(columns - 1) * GAP) / f32::from(columns) * 9. / 16.;
+        let adds = self.hub.is_authenticated();
+        // The first picture takes the room of four, and the whole width when it stands alone.
+        let beside = columns > 2 && (all.len() > 1 || adds);
+        let first = if beside {
+            2. * height + CAPTION + ROW_GAP
+        } else {
+            BANNER
+        };
+        let tiles = all.iter().enumerate().map(|(i, computer)| {
+            let tile = self.computer_tile(computer, if i == 0 { first } else { height }, cx);
+            match i {
+                0 if beside => tile.col_span(2).row_span(2),
+                0 => tile.col_span_full(),
+                _ => tile,
+            }
+        });
+        page(
+            "computers",
+            div()
+                .grid()
+                .grid_cols(columns)
+                .gap_x(px(GAP))
+                .gap_y(px(ROW_GAP))
+                .pt(px(6.))
+                .pb(px(18.))
+                .children(tiles)
+                .when(adds, |el| el.child(Self::add_tile(height, cx))),
+        )
     }
 
     /// Takes this computer in first, because only a program with a window can offer that.
@@ -145,8 +185,9 @@ impl Desk {
         self.edit(action, w, cx);
     }
 
-    fn no_computers(signed_in: bool, cx: &Context<Self>) -> Div {
+    fn no_computers(&self, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
+        let signed_in = self.hub.is_authenticated();
         let (note, step) = if signed_in {
             (
                 t!("home.empty_signed_in"),
@@ -156,159 +197,197 @@ impl Desk {
             (
                 t!("home.empty_note"),
                 button(
-                    "sign-in",
+                    "empty-sign-in",
                     t!("home.sign_in"),
                     Look::Plain,
                     cx,
-                    |s, w, cx| s.show_page(Page::Login, w, cx),
+                    |s, w, cx| s.show_page(Page::Account, w, cx),
                 ),
             )
         };
-        panel()
-            .flex_row()
-            .items_center()
-            .gap(px(24.))
-            .px(px(16.))
-            .py(px(14.))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(text(13., pal.ink, t!("home.empty")).line_height(px(18.)))
-                    .child(text(12., pal.ink_faint, note).line_height(px(17.))),
-            )
-            .child(step)
+        page(
+            "computers",
+            col()
+                .pt(px(6.))
+                .child(
+                    div()
+                        .h(px(EMPTY))
+                        .rounded(px(RADIUS))
+                        .bg(shaded(pal.picture, 0.68))
+                        .shadow(raised(0xffffff14))
+                        .child(monitor(true, EMPTY)),
+                )
+                .child(
+                    row()
+                        .mt(px(14.))
+                        .gap(px(24.))
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    text(13., pal.ink, t!("home.empty"))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .line_height(px(19.)),
+                                )
+                                .child(text(12., pal.ink_faint, note).line_height(px(17.))),
+                        )
+                        .child(step),
+                ),
+        )
     }
 
-    fn computer_card(&self, computer: &Computer, cx: &Context<Self>) -> Stateful<Div> {
+    fn add_tile(height: f32, cx: &Context<Self>) -> Div {
+        let pal = palette();
+        col()
+            .min_w_0()
+            .child(
+                row()
+                    .id("add")
+                    .role(Role::Button)
+                    .aria_label(t!("home.add"))
+                    .w_full()
+                    .h(px(height))
+                    .justify_center()
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(rgba(pal.line))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(palette().fill)))
+                    .active(|s| s.bg(rgba(palette().fill_pressed)))
+                    .child(icon("plus", 15., pal.ink_faint))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.add_computer(w, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                text(12., pal.ink_soft, t!("home.add"))
+                    .mt(px(7.))
+                    .line_height(px(18.)),
+            )
+    }
+
+    /// The picture of a computer over its name. A click on the picture connects to it.
+    fn computer_tile(&self, computer: &Computer, height: f32, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
         let id = computer.device.id;
         let calls = matches!(computer.state, State::Online | State::Unknown);
         let name = computer.device.name.clone();
-        let detail = computer
-            .organization
-            .clone()
-            .unwrap_or_else(|| spaced_number(id));
-        let picture = div()
+        let (light, detail) = match computer.state {
+            State::Online => (Some(pal.online), None),
+            State::Here if computer.device.online => (Some(pal.online), Some(t!("home.this"))),
+            State::Here => (Some(pal.ink_faint), Some(t!("home.this"))),
+            State::Busy => (Some(pal.danger), Some(t!("devices.busy"))),
+            State::Offline => (Some(pal.ink_faint), Some(t!("devices.offline"))),
+            State::Unknown => (None, None),
+        };
+        let detail = detail.map_or_else(
+            || computer.organization.clone().unwrap_or(spaced_number(id)),
+            Into::into,
+        );
+        let picture = match self.pictures.get(id) {
+            // As wide as the tile. What does not fit is cut off at the bottom.
+            Some(last) => {
+                let size = last.size(0);
+                div()
+                    .w_full()
+                    .min_h_full()
+                    .aspect_ratio(size.width.0 as f32 / size.height.0.max(1) as f32)
+                    .child(
+                        img(last)
+                            .size_full()
+                            .rounded(px(RADIUS))
+                            .object_fit(ObjectFit::Cover)
+                            .when(!calls, |el| el.opacity(0.4)),
+                    )
+                    .into_any_element()
+            }
+            None => monitor(computer.state != State::Offline, height).into_any_element(),
+        };
+        let layer = || div().absolute().inset_0().rounded(px(RADIUS));
+        let frame = div()
             .id("picture")
+            .relative()
             .w_full()
-            .h(px(PICTURE_HEIGHT))
+            .h(px(height))
             .overflow_hidden()
-            .rounded_t(px(8.))
-            .border_b_1()
-            .border_color(rgba(pal.line))
-            .bg(rgb(pal.picture))
-            .child(match self.pictures.get(&id) {
-                // As wide as the card. What does not fit is cut off at the bottom.
-                Some(last) => {
-                    let size = last.size(0);
-                    div()
-                        .w_full()
-                        .min_h_full()
-                        .aspect_ratio(size.width.0 as f32 / size.height.0.max(1) as f32)
-                        .child(
-                            img(last.clone())
-                                .size_full()
-                                .rounded_t(px(8.))
-                                .object_fit(ObjectFit::Cover)
-                                .when(!calls, |el| el.opacity(0.4)),
-                        )
-                        .into_any_element()
-                }
-                None => row()
-                    .size_full()
-                    .justify_center()
-                    .child(icon("computer", 34., pal.ink_faint).opacity(if calls {
-                        0.75
-                    } else {
-                        0.4
-                    }))
-                    .into_any_element(),
-            })
+            .rounded(px(RADIUS))
+            .bg(shaded(pal.picture, 0.68))
+            .shadow(raised(0xffffff00))
+            .child(picture)
+            .child(
+                layer()
+                    .border_1()
+                    .border_color(rgba(pal.line))
+                    .shadow(vec![lit_edge(0xffffff14)]),
+            )
             .when(calls, |el| {
-                el.cursor_pointer()
+                el.role(Role::Button)
+                    .aria_label(t!("devices.connect_named", name = name))
+                    .cursor_pointer()
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.call(id, w, cx);
                         cx.notify();
                     }))
+                    .child(
+                        layer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgba(pal.scrim))
+                            .opacity(0.)
+                            .group_hover("computer", |s| s.opacity(1.))
+                            .child(
+                                button_face("connect", t!("devices.connect"), Look::Next)
+                                    .h(px(24.))
+                                    .child(SharedString::from(t!("devices.connect"))),
+                            ),
+                    )
             });
-        let resting = |label| {
-            text(12., pal.ink_faint, label)
-                .flex_none()
-                .into_any_element()
-        };
-        let step = match computer.state {
-            State::Online | State::Unknown => small(button_face(
-                "connect",
-                t!("devices.connect_named", name = name),
-                Look::Plain,
-            ))
-            .child(SharedString::from(t!("devices.connect")))
-            .on_click(cx.listener(move |s, _, w, cx| {
-                s.call(id, w, cx);
-                cx.notify();
-            }))
-            .into_any_element(),
-            State::Busy => resting(t!("devices.busy")),
-            State::Offline => resting(t!("devices.offline")),
-            State::Here => resting(t!("home.this")),
-        };
-        let light = match computer.state {
-            State::Online | State::Here => Some(pal.online),
-            State::Busy => Some(pal.danger),
-            State::Offline => Some(pal.ink_faint),
-            State::Unknown => None,
-        };
+        let known = detail != name;
         col()
             .id(("computer", id as usize))
+            .group("computer")
+            .relative()
             .min_w_0()
-            .rounded(px(8.))
-            .bg(rgb(pal.card))
-            .when(calls, |el| el.hover(|s| s.bg(rgb(palette().card_hover))))
-            .child(
-                div()
-                    .relative()
-                    .child(picture)
-                    .when(computer.managed || computer.state == State::Unknown, |el| {
-                        el.child(self.computer_menu(computer, cx))
-                    }),
-            )
+            .child(frame)
             .child(
                 row()
-                    .h(px(48.))
-                    .pl(px(12.))
-                    .pr(px(10.))
-                    .gap(px(8.))
+                    .mt(px(7.))
+                    .h(px(18.))
+                    .px(px(1.))
+                    .gap(px(6.))
+                    .children(light.map(|color| dot(5., color)))
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                medium(13., name.clone())
-                                    .line_height(px(18.))
-                                    .when(computer.state == State::Offline, |el| {
-                                        el.text_color(rgb(pal.ink_soft))
-                                    })
-                                    .truncate(),
-                            )
-                            // A computer without a name is called by its number.
-                            .when(detail != name, |el| {
-                                el.child(
-                                    row()
-                                        .gap(px(6.))
-                                        .children(light.map(|color| dot(5., color)))
-                                        .child(
-                                            text(12., pal.ink_faint, detail)
-                                                .line_height(px(16.))
-                                                .min_w_0()
-                                                .truncate(),
-                                        ),
-                                )
-                            }),
+                        text(
+                            12.,
+                            if computer.state == State::Offline {
+                                pal.ink_soft
+                            } else {
+                                pal.ink
+                            },
+                            name,
+                        )
+                        .font_weight(FontWeight::MEDIUM)
+                        .flex_1()
+                        .min_w_0()
+                        .pb(px(1.))
+                        .truncate(),
                     )
-                    .child(step),
+                    // A computer without a name is called by its number.
+                    .when(known, |el| {
+                        el.child(
+                            text(11., pal.ink_faint, detail)
+                                .max_w(relative(0.5))
+                                .pb(px(1.))
+                                .truncate(),
+                        )
+                    }),
             )
+            .when(computer.managed || computer.state == State::Unknown, |el| {
+                el.child(self.computer_menu(computer, cx))
+            })
     }
 
     fn computer_menu(&self, computer: &Computer, cx: &Context<Self>) -> Div {
@@ -316,8 +395,9 @@ impl Desk {
         let device = computer.device.clone();
         let id = device.id;
         let open = self.hub.overlay() == &Overlay::Computer(id);
+        let entry = |id, label, color| menu_row(id, Role::MenuItem, None, label, color);
         let mut entries = floating("entries")
-            .w(px(144.))
+            .w(px(132.))
             .p(px(MENU_PADDING))
             .role(Role::Menu)
             .aria_label(device.name.clone());
@@ -325,47 +405,30 @@ impl Desk {
             let (renamed, removed) = (device.clone(), device.clone());
             entries = entries
                 .child(
-                    menu_row(
-                        "rename",
-                        Role::MenuItem,
-                        None,
-                        t!("devices.rename"),
-                        pal.ink,
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.edit(Action::Rename(renamed.clone()), w, cx);
-                        cx.notify();
-                    })),
+                    entry("rename", t!("devices.rename"), pal.ink).on_click(cx.listener(
+                        move |s, _, w, cx| {
+                            s.edit(Action::Rename(renamed.clone()), w, cx);
+                            cx.notify();
+                        },
+                    )),
                 )
                 .child(
-                    menu_row(
-                        "remove",
-                        Role::MenuItem,
-                        None,
-                        t!("devices.forget"),
-                        pal.danger_ink,
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.edit(Action::Forget(removed.clone()), w, cx);
-                        cx.notify();
-                    })),
+                    entry("remove", t!("devices.forget"), pal.danger_ink).on_click(cx.listener(
+                        move |s, _, w, cx| {
+                            s.edit(Action::Forget(removed.clone()), w, cx);
+                            cx.notify();
+                        },
+                    )),
                 );
         } else {
             entries = entries.child(
-                menu_row(
-                    "remove",
-                    Role::MenuItem,
-                    None,
-                    t!("devices.forget"),
-                    pal.danger_ink,
-                )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.close_overlay();
-                    s.settings.recent.retain(|known| known.id != id);
-                    s.pictures.remove(&id);
-                    s.keep_settings();
-                    cx.notify();
-                })),
+                entry("remove", t!("devices.forget"), pal.danger_ink).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.close_overlay();
+                        s.forget_computer(id, cx);
+                        cx.notify();
+                    },
+                )),
             );
         }
         let more = icon_button(
@@ -374,17 +437,21 @@ impl Desk {
             "dots",
             cx,
             move |s, _, _| s.hub.open_menu(Overlay::Computer(id)),
-        );
+        )
+        // A picture may be bright.
+        .bg(rgba(VEIL));
         div()
             .absolute()
-            .top(px(5.))
-            .right(px(5.))
+            .top(px(6.))
+            .right(px(6.))
             .occlude()
-            // A picture may be bright.
-            .child(more.when(self.pictures.contains_key(&id), |el| el.bg(rgba(VEIL))))
+            .when(!open, |el| {
+                el.opacity(0.).group_hover("computer", |s| s.opacity(1.))
+            })
+            .child(more)
             .when(open, |el| {
                 el.child(
-                    div().absolute().top(px(26.)).right_0().child(
+                    div().absolute().top(px(24.)).right_0().child(
                         deferred(
                             anchored()
                                 .anchor(Anchor::TopRight)
@@ -429,6 +496,7 @@ mod tests {
             id,
             name: name.into(),
             password: "12345678".into(),
+            of_account: false,
         }
     }
 
@@ -449,30 +517,30 @@ mod tests {
             )],
         };
         let known = [recent(21, "客厅电脑"), recent(11, "Old name")];
-        let all = computers(Some(&profile), &known, Some(14));
+        let all = computers(Some(&profile), &known, Some(14), None);
         let shown: Vec<_> = all.iter().map(|c| (c.device.id, c.state)).collect();
         assert_eq!(
             shown,
             [
                 (11, State::Online),
                 (12, State::Busy),
-                (14, State::Here),
                 (21, State::Unknown),
                 (13, State::Offline),
+                (14, State::Here),
             ]
         );
         assert!(all.iter().all(|c| c.organization.is_none()));
-        assert!(all[0].managed && !all[3].managed);
+        assert!(all[0].managed && !all[2].managed);
 
         profile.orgs.push(org(
             2,
             Role::Member,
             vec![device(31, "Shared", true, false)],
         ));
-        let all = computers(Some(&profile), &[], None);
+        let all = computers(Some(&profile), &[], None, None);
         assert_eq!(all[3].organization.as_deref(), Some("组织 2"));
         assert!(!all[3].managed);
-        assert_eq!(computers(None, &known, None).len(), 2);
+        assert_eq!(computers(None, &known, None, Some(11))[0].device.id, 11);
     }
 
     #[test]
@@ -480,7 +548,7 @@ mod tests {
         assert_eq!(name_part(" 384 272-776 "), None);
         assert_eq!(name_part(""), None);
         assert_eq!(name_part(" 渲染 3 "), Some("渲染 3"));
-        let all = computers(None, &[recent(21, "Studio Linux")], None);
+        let all = computers(None, &[recent(21, "Studio Linux")], None, None);
         assert!(is_named(&all[0], "LINUX") && !is_named(&all[0], "mac"));
     }
 }

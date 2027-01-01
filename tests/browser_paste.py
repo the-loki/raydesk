@@ -13,7 +13,7 @@ from browser_page import (
     close_session_menu,
     enroll,
     open_session_inbox,
-    open_session_menu,
+    open_session_popover,
     pixel,
 )
 from harness import host, network, process, server, wait_for, x11_display
@@ -25,7 +25,7 @@ def read(fmt, env=None):
 
 
 def exercise(page, work, viewer):
-    connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
+    connect = page.locator("article.machine").locator("button.tile-picture").first
     expect(connect).to_be_enabled(timeout=10000)
     connect.click()
     pixel(page, 2)
@@ -65,8 +65,8 @@ def exercise(page, work, viewer):
 
     # The field for text by hand is part of the page, so a paste into it stays there.
     page.evaluate("() => { navigator.clipboard.read = () => Promise.reject(new Error('closed')) }")
-    open_session_menu(page)
-    page.get_by_role("button", name="发送剪贴板", exact=True).click()
+    open_session_popover(page, "clipboard")
+    page.get_by_role("button", name="发送到对方", exact=True).click()
     local = page.locator("#clip-text")
     expect(local).to_be_focused()
     paste("UTF8_STRING", b"local draft", remote=False)
@@ -101,15 +101,15 @@ def exercise(page, work, viewer):
     print("Files exposed by the system paste event", len(copies))
 
     open_session_inbox(page)
-    page.get_by_label("发送文件", exact=True).set_input_files([
+    page.get_by_label("发送文件…", exact=True).set_input_files([
         {"name": "batch-" + p.name, "mimeType": "application/octet-stream", "buffer": p.read_bytes()}
         for p in files])
     for p in files:
         target = work / "inbox" / ("batch-" + p.name)
         wait_for(target.exists)
         assert target.read_bytes() == p.read_bytes()
-    page.get_by_role("button", name="断开", exact=True).click()
-    expect(page.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
+    page.get_by_role("button", name="断开连接", exact=True).click()
+    expect(page.locator("#dial")).to_be_visible()
     print("Independent X11 text, remote copy, PNG, file paste and multi-file upload passed.")
 
 

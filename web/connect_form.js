@@ -1,87 +1,105 @@
-import {$} from './dom.js'
+import {$, notice} from './dom.js'
 import {onSubmit} from './forms.js'
 import {t} from './i18n.js'
 import {parseInvitation} from './invitation.js'
 
 export const groupDigits = number => String(number).replace(/\B(?=(\d{3})+$)/g, ' ')
 
-/** Connects to a computer by its number and password. That works without an account. */
-export function mountConnectForm({workbench, request, call}) {
-    const number = $('dial-number')
-    const password = $('dial-password')
+/** What the text in the address bar looks for among the names, if it is not a number itself. */
+export const namePart = text => (/^[\d\s-]*$/.test(text) ? '' : text.trim())
 
-    // A message takes the place of the title, so the fields stay where they are.
-    function say(message, isError = false) {
-        $('dial-message').textContent = message
-        $('dial-message').classList.toggle('error', isError)
-        $('dial-title').hidden = Boolean(message)
+/**
+ * The address bar, which takes the number or the name of a computer, and the question for its
+ * password. Connecting by number works without an account.
+ */
+export function mountConnectForm({workbench, request, find, call, onTyped}) {
+    const address = $('dial-number')
+    const password = $('call-password')
+    const dialog = $('call')
+    let wanted
+
+    function say(message) {
+        $('call-error').textContent = message
     }
 
+    function ask(device) {
+        wanted = device
+        $('call-title').textContent = t('devices.connect_named', {name: device.name})
+        password.value = ''
+        say('')
+        if (!dialog.open) dialog.showModal()
+        password.focus()
+    }
+
+    const byNumber = number =>
+        workbench.computer(number) || {id: number, name: groupDigits(number)}
+
+    /** Fills in what someone sent. Connecting stays the decision of whoever reads it. */
     function accept(invitation) {
         if (invitation.server && invitation.server !== location.host) {
-            return say(t('home.other_server', {server: invitation.server}), true)
+            return notice(t('home.other_server', {server: invitation.server}))
         }
-        say('')
-        number.value = groupDigits(invitation.number)
+        address.value = groupDigits(invitation.number)
+        onTyped()
+        ask(byNumber(invitation.number))
         password.value = invitation.password
-        $('dial-submit').focus()
+        $('call-submit').focus()
     }
 
-    function show(device, field) {
-        number.value = groupDigits(device.id)
-        $('dial').scrollIntoView({block: 'nearest'})
-        field.focus()
-        field.select()
-    }
-
-    number.addEventListener('input', event => {
-        const invitation = parseInvitation(number.value)
-        if (!invitation) return
-        event.stopPropagation()
-        accept(invitation)
+    address.addEventListener('input', () => {
+        const invitation = parseInvitation(address.value)
+        if (invitation) accept(invitation)
+        else onTyped()
     })
 
-    onSubmit(
-        {form: 'dial', submit: 'dial-submit', key: 'dial-key'},
-        message => say(message, true),
-        async (serverKey, keepKey) => {
-            const digits = number.value.replace(/[\s-]/g, '')
-            if (!/^\d+$/.test(digits)) {
-                number.focus()
-                throw new Error(t('home.dial_missing'))
-            }
-            const device = workbench.computer(Number(digits)) || {
-                id: Number(digits),
-                name: groupDigits(digits),
-            }
-            if (!password.value && !device.own) {
-                password.focus()
-                throw new Error(t('access.enter'))
-            }
-            if (!workbench.snapshot().account) {
-                await request('guest', {serverKey: serverKey || undefined})
-                keepKey()
-            }
-            call(device, password.value)
+    $('dial').onsubmit = event => {
+        event.preventDefault()
+        const part = namePart(address.value)
+        const named = part && find(part)
+        const digits = address.value.replace(/[\s-]/g, '')
+        if (named) start(named)
+        else if (/^\d+$/.test(digits)) start(byNumber(Number(digits)))
+        else notice(t('home.dial_missing'))
+    }
+
+    $('call-cancel').onclick = () => dialog.close()
+    // The event comes late enough for the next question to be open by then.
+    dialog.onclose = () => {
+        if (!dialog.open) password.value = ''
+    }
+    onSubmit({form: 'call-form', submit: 'call-submit', key: 'call-key'}, say, async (serverKey, keepKey) => {
+        const secret = password.value.trim()
+        if (!secret) {
+            password.focus()
+            throw new Error(t('access.missing'))
         }
-    )
+        if (!workbench.snapshot().account) {
+            await request('guest', {serverKey: serverKey || undefined})
+            keepKey()
+        }
+        dialog.close()
+        call(wanted, secret)
+    })
+
+    /** Computers of the account open at once, others ask for their password first. */
+    function start(device) {
+        if (device.busy) notice(t('devices.busy_notice'))
+        else if (device.own) call(device)
+        else ask(device)
+    }
 
     return {
         accept,
-        askPassword(device) {
-            password.value = ''
-            show(device, password)
-            say(t('access.enter_named', {name: device.name}))
+        start,
+        /** Asks again after a computer did not take a password. */
+        refused(device, message) {
+            ask(device)
+            say(message)
         },
-        /** Tells why nothing came of a call, next to what has to be corrected. */
-        fail(device, message, wrongPassword) {
-            show(device, wrongPassword ? password : number)
-            say(message, true)
-        },
-        focus: () => number.focus(),
+        typed: () => namePart(address.value),
+        focus: () => address.focus(),
         clear() {
-            number.value = password.value = ''
-            say('')
+            address.value = ''
         },
     }
 }

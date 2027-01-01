@@ -11,8 +11,20 @@ const LINES: [u32; 3] = [1440, 1080, 720];
 const RATES: [u32; 3] = [30, 60, 120];
 const MEGABITS: [u32; 4] = [5, 15, 30, 50];
 
+/// What there is to set, in the order of the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Setting {
+    Screen,
+    Lines,
+    Fps,
+    Mbps,
+    Fit,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
+    /// The resolution of the other screen, or the one that it had at first.
+    Screen(Option<Size>),
     /// The most lines that are sent, or all of them.
     Lines(Option<u32>),
     Fit(Fit),
@@ -61,6 +73,7 @@ impl Picture {
     /// Returns what the host is to be asked, if it has a part in the choice.
     pub(crate) fn choose(&mut self, choice: Choice) -> Option<VideoSettings> {
         match choice {
+            Choice::Screen(size) => self.screen = size,
             Choice::Lines(lines) => self.kept.lines = lines,
             Choice::Fps(fps) => self.kept.fps = Some(fps),
             Choice::Mbps(mbps) => self.kept.mbps = Some(mbps),
@@ -70,12 +83,6 @@ impl Picture {
             }
         }
         self.report.is_some().then(|| self.ask())
-    }
-
-    /// Chooses a resolution for the other screen, or the one it had at first.
-    pub(crate) fn choose_screen(&mut self, size: Option<Size>) -> VideoSettings {
-        self.screen = size;
-        self.ask()
     }
 
     fn ask(&mut self) -> VideoSettings {
@@ -89,40 +96,55 @@ impl Picture {
         }
     }
 
-    /// The resolution that the other screen had at first, and the chosen one. Nothing if it
-    /// cannot change.
-    pub(crate) fn screen(&self) -> Option<(Size, Option<Size>)> {
-        (!self.screens().is_empty()).then_some((self.original, self.screen))
+    /// The resolution that the other screen had at first.
+    pub(crate) fn original(&self) -> Size {
+        self.original
     }
 
-    pub(crate) fn screens(&self) -> &[Size] {
-        self.report.as_ref().map_or(&[], |report| &report.screens)
-    }
-
-    /// What there is to choose from otherwise, each with the choice that holds.
-    pub(crate) fn lines(&self) -> Vec<(Vec<Choice>, Choice)> {
-        let fits = [Fit::Contain, Fit::Stretch, Fit::Original];
-        let fit = (fits.map(Choice::Fit).into(), Choice::Fit(self.kept.fit));
+    /// What the other computer lets the user set.
+    pub(crate) fn settings(&self) -> Vec<Setting> {
         let Some(report) = &self.report else {
-            return vec![fit];
+            return vec![Setting::Fit];
         };
-        let fewer = |lines: &u32| *lines < report.screen.1;
-        let sizes = LINES.into_iter().filter(fewer).map(Some);
-        let sizes = std::iter::once(None).chain(sizes).map(Choice::Lines);
-        let fps = self.kept.fps.unwrap_or(report.fps);
-        let mbps = self.kept.mbps.unwrap_or(report.mbps);
-        vec![
-            (
-                sizes.collect(),
-                Choice::Lines(self.kept.lines.filter(fewer)),
-            ),
-            fit,
-            (with_current(&RATES, fps, Choice::Fps), Choice::Fps(fps)),
-            (
-                with_current(&MEGABITS, mbps, Choice::Mbps),
-                Choice::Mbps(mbps),
-            ),
-        ]
+        let screen = (!report.screens.is_empty()).then_some(Setting::Screen);
+        let others = [Setting::Lines, Setting::Fps, Setting::Mbps, Setting::Fit];
+        screen.into_iter().chain(others).collect()
+    }
+
+    /// What there is to choose from, and the choice that holds.
+    pub(crate) fn choices(&self, setting: Setting) -> (Vec<Choice>, Choice) {
+        let (fps, mbps, height) = self.report.as_ref().map_or((0, 0, 0), |report| {
+            (report.fps, report.mbps, report.screen.1)
+        });
+        match setting {
+            Setting::Screen => {
+                let screens = self.report.iter().flat_map(|report| &report.screens);
+                let all = std::iter::once(None).chain(screens.copied().map(Some));
+                (
+                    all.map(Choice::Screen).collect(),
+                    Choice::Screen(self.screen),
+                )
+            }
+            Setting::Lines => {
+                let fewer = |lines: &u32| *lines < height;
+                let sizes = LINES.into_iter().filter(fewer).map(Some);
+                let all = std::iter::once(None).chain(sizes).map(Choice::Lines);
+                (all.collect(), Choice::Lines(self.kept.lines.filter(fewer)))
+            }
+            Setting::Fps => {
+                let fps = self.kept.fps.unwrap_or(fps);
+                (with_current(&RATES, fps, Choice::Fps), Choice::Fps(fps))
+            }
+            Setting::Mbps => {
+                let mbps = self.kept.mbps.unwrap_or(mbps);
+                let all = with_current(&MEGABITS, mbps, Choice::Mbps);
+                (all, Choice::Mbps(mbps))
+            }
+            Setting::Fit => {
+                let all = [Fit::Contain, Fit::Stretch, Fit::Original];
+                (all.map(Choice::Fit).into(), Choice::Fit(self.kept.fit))
+            }
+        }
     }
 }
 
@@ -157,8 +179,7 @@ mod tests {
         assert_eq!(picture.choose(Choice::Fps(120)), None);
         assert_eq!(picture.choose(Choice::Fit(Fit::Stretch)), None);
         assert_eq!(picture.kept().fit, Fit::Stretch);
-        assert_eq!(picture.lines().len(), 1);
-        assert_eq!(picture.screen(), None);
+        assert_eq!(picture.settings(), [Setting::Fit]);
     }
 
     #[test]
@@ -174,15 +195,17 @@ mod tests {
         );
         assert_eq!(picture.on_report(report()), None);
 
-        let other = picture.choose_screen(Some((1280, 720)));
+        let small = Choice::Screen(Some((1280, 720)));
+        let other = picture.choose(small).unwrap();
         assert_eq!((other.revision, other.screen), (2, Some((1280, 720))));
         // The resolution it had stays on offer while another one is in force.
         picture.on_report(VideoReport {
             screen: (1280, 720),
             ..report()
         });
-        assert_eq!(picture.screen(), Some(((1920, 1080), Some((1280, 720)))));
-        assert_eq!(picture.choose_screen(None).screen, None);
+        assert_eq!(picture.original(), (1920, 1080));
+        assert_eq!(picture.choices(Setting::Screen).1, small);
+        assert_eq!(picture.choose(Choice::Screen(None)).unwrap().screen, None);
 
         let mut untouched = Picture::default();
         assert_eq!(untouched.on_report(report()), None);
@@ -195,22 +218,43 @@ mod tests {
             ..Default::default()
         });
         picture.on_report(report());
-        let lines = picture.lines();
+        assert_eq!(
+            picture.settings(),
+            [
+                Setting::Screen,
+                Setting::Lines,
+                Setting::Fps,
+                Setting::Mbps,
+                Setting::Fit
+            ]
+        );
+        let screens = [None, Some((1920, 1080)), Some((1280, 720))];
+        assert_eq!(
+            picture.choices(Setting::Screen),
+            (screens.map(Choice::Screen).into(), Choice::Screen(None))
+        );
         // More lines than the screen has change nothing.
         assert_eq!(
-            lines[0],
+            picture.choices(Setting::Lines),
             (
                 vec![Choice::Lines(None), Choice::Lines(Some(720))],
                 Choice::Lines(None)
             )
         );
-        assert_eq!(lines[2].1, Choice::Fps(60));
+        assert_eq!(picture.choices(Setting::Fps).1, Choice::Fps(60));
         assert_eq!(
-            lines[3],
+            picture.choices(Setting::Mbps),
             (
                 [5, 15, 20, 30, 50].map(Choice::Mbps).into(),
                 Choice::Mbps(20)
             )
         );
+
+        // A computer whose screen cannot change does not offer it.
+        picture.on_report(VideoReport {
+            screens: Vec::new(),
+            ..report()
+        });
+        assert!(!picture.settings().contains(&Setting::Screen));
     }
 }

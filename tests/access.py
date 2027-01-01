@@ -21,7 +21,7 @@ DAY = 24 * 60 * 60
 
 def disconnect(page):
     open_session_menu(page)
-    page.get_by_role("button", name="断开", exact=True).click()
+    page.get_by_role("button", name="断开连接", exact=True).click()
     expect(page.locator("#session")).to_be_hidden()
 
 
@@ -109,7 +109,7 @@ def check_without_accounts(browser, work, url):
         dial(member, number, random)
         pixel(member, 1)
         disconnect(member)
-        expect(member.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
+        expect(member.locator("#dial")).to_be_visible()
         print("The number and the password outlasted a restart, and an account used them too.")
     choose("")
     settings = work / "free" / ".config" / "raydesk" / "settings.json"

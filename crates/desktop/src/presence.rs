@@ -2,7 +2,7 @@
 //! and the tray icon stay.
 
 use crate::{
-    desk::Desk,
+    desk::{Desk, Page},
     surface,
     theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH},
     tray::Request,
@@ -141,6 +141,9 @@ impl Desk {
         self.surface = Default::default();
         self.clipboard = Default::default();
         self.close_overlay();
+        if matches!(self.page, Page::Sharing | Page::Account | Page::Program) {
+            self.page = Page::Home;
+        }
         // The outcome of a request that was still running has no window to appear in.
         self.hub.set_busy(false);
         if !self.tray_shown {

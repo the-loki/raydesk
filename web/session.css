@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: #0f1012;
+  background: #0e0e10;
 }
 
 .stage,
@@ -43,22 +43,21 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 12px;
+  gap: 2px;
   padding: 16px;
   color: var(--soft);
   text-align: center;
   pointer-events: none;
 }
 
-.connecting .icon {
-  width: 44px;
-  height: 44px;
-  color: var(--faint);
+.connecting h2 {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 22px;
 }
 
 .connecting .button {
-  margin-top: 4px;
-  color: var(--ink);
+  margin-top: 14px;
   pointer-events: auto;
 }
 
@@ -76,10 +75,11 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  height: 24px;
+  height: 22px;
   padding: 0 12px;
   border-radius: 6px;
   background: var(--veil);
+  color: var(--veil-ink);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -92,7 +92,7 @@
 }
 
 .perf-bar dt {
-  color: var(--soft);
+  color: var(--veil-soft);
 }
 
 /* Room for the usual values, so that the bar does not twitch with every new one. */
@@ -129,11 +129,11 @@
 
 .session-fab {
   z-index: 30;
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   border-radius: 5px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  transform: translate3d(var(--fab-x, 14px), var(--fab-y, 14px), 0);
+  transform: translate3d(var(--fab-x, 12px), var(--fab-y, 12px), 0);
   cursor: grab;
   touch-action: none;
   transition: opacity var(--fast), filter var(--fast);
@@ -160,11 +160,11 @@
 .session-menu {
   z-index: 32;
   display: none;
-  width: 220px;
+  width: 212px;
   max-height: calc(100% - 16px);
   padding: 4px;
   overflow-y: auto;
-  transform: translate3d(var(--menu-x, 58px), var(--menu-y, 14px), 0);
+  transform: translate3d(var(--menu-x, 50px), var(--menu-y, 12px), 0);
 }
 
 .session[data-menu="open"] .session-menu {
@@ -174,19 +174,19 @@
 .menu-foot {
   display: grid;
   align-content: center;
-  height: 40px;
+  height: 36px;
   padding: 0 8px;
   color: var(--faint);
   font-size: 11px;
-  line-height: 16px;
+  line-height: 15px;
 }
 
 .menu-foot strong {
   overflow: hidden;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -194,59 +194,61 @@
 .session-popover {
   z-index: 34;
   display: none;
-  width: 264px;
+  width: 136px;
   padding: 4px;
-  transform: translate3d(var(--sub-x, 284px), var(--sub-y, 14px), 0);
+  transform: translate3d(var(--sub-x, 270px), var(--sub-y, 12px), 0);
 }
 
-.session[data-popover="picture"] #popover-picture,
+.session:is(
+    [data-popover="screen"],
+    [data-popover="lines"],
+    [data-popover="fps"],
+    [data-popover="mbps"],
+    [data-popover="fit"]
+  )
+  #popover-choices,
 .session[data-popover="files"] #popover-files,
+.session[data-popover="clipboard"] #popover-clipboard,
 .session[data-popover="keys"] #popover-keys {
   display: block;
 }
 
-#popover-picture {
-  width: 304px;
+/* More than seven lines scroll. */
+#popover-choices {
+  max-height: 192px;
+  overflow-y: auto;
 }
 
-.picture-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 34px;
-  padding: 0 4px 0 8px;
-  font-size: 12px;
+.session[data-popover="screen"] #popover-choices {
+  width: 188px;
 }
 
-.picture-line small {
-  color: var(--faint);
-  font-size: 11px;
+#popover-files,
+#popover-text {
+  width: 252px;
 }
 
-#their-screen {
+#popover-clipboard {
   width: 176px;
-  height: 26px;
-  padding: 0 28px 1px 10px;
-  font-size: 12px;
 }
 
 #popover-keys {
-  width: 176px;
+  width: 152px;
 }
 
-.session[data-popover="clipboard"] #popover-clipboard {
+.session[data-popover="text"] #popover-text {
   display: grid;
   gap: 10px;
   padding: 12px;
   font-size: 12px;
 }
 
-#popover-clipboard .button {
+#popover-text .button {
   justify-self: end;
 }
 
 .inbox {
-  max-height: 196px;
+  max-height: 182px;
   overflow-y: auto;
 }
 
@@ -259,7 +261,7 @@
 .menu-note {
   padding: 5px 8px;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 #reload-files {

@@ -20,6 +20,8 @@
     "username_hint": "Enter your username",
     "password": "Password",
     "password_hint": "Enter your password",
+    "keep_password": "Save password",
+    "stay_signed_in": "Stay signed in",
     "expired": "Your session has ended. Sign in again",
     "create_title": "Create an account",
     "sign_in_title": "Signed in, you connect to your own computers without a password.",
@@ -44,14 +46,11 @@
     "save_and_sign_out": "Save and sign out",
     "current_password_hint": "The one you use now",
     "change_note": "Afterwards every computer has to sign in again with the new password.",
-    "signed_in": "Signed in as %{name}",
-    "signed_out": "Not signed in"
+    "signed_in_note": "Computers added to this account need no password"
   },
   "nav": {
-    "main": "Main navigation",
-    "computers": "Computers",
-    "organization": "Organization",
-    "settings": "Settings"
+    "settings": "Settings",
+    "back": "Back"
   },
   "devices": {
     "busy_notice": "Someone is using this computer",
@@ -65,8 +64,7 @@
     "forget_question": "Remove %{name}? To connect without a password again, add it there once more.",
     "forget": "Remove",
     "rename": "Rename",
-    "more": "More for %{name}",
-    "connecting_named": "Connecting to %{name}"
+    "more": "More for %{name}"
   },
   "code": {
     "invite": "Invite code",
@@ -80,7 +78,8 @@
     "copy_by_hand": "Press Ctrl+C to copy",
     "pairing_help": "Open Raydesk on that computer, sign in with this account and add it there. A computer without a desktop uses this enrollment code, which works once, within 10 minutes.",
     "copy": "Copy",
-    "elsewhere": "Another computer"
+    "elsewhere": "Another computer",
+    "organization": "Organization"
   },
   "org": {
     "name": "Organization name",
@@ -113,8 +112,6 @@
     "add": "Add"
   },
   "session": {
-    "picture": "Picture settings",
-    "picture_old": "Their Raydesk is older, only the display can be changed.",
     "fit": "Display",
     "fit_contain": "Fit",
     "fit_stretch": "Stretch",
@@ -134,9 +131,9 @@
     "exit_full_screen": "Leave full screen",
     "full_screen": "Full screen",
     "disconnect": "Disconnect",
-    "send_clipboard": "Send clipboard",
-    "fetch_clipboard": "Fetch clipboard",
-    "send_files": "Send files",
+    "send_clipboard": "Send to them",
+    "fetch_clipboard": "Fetch from them",
+    "send_files": "Send files…",
     "refresh": "Refresh",
     "open_folder": "Open the folder",
     "inbox_empty": "The inbox is empty",
@@ -151,16 +148,15 @@
     "send_text": "Send text",
     "screen": "Remote desktop",
     "inbox": "Inbox",
-    "send_keys": "Send %{keys}",
-    "other_keys": "Other keys",
-    "info": "Picture details",
+    "info": "Performance",
     "latency": "%{route}, %{delay} ms delay",
     "route": "Route",
     "frame_rate": "Frame rate",
     "bitrate": "Bitrate",
     "size": "Size",
     "milliseconds": "%{count} ms",
-    "paste_text": "The browser did not allow reading the clipboard. Paste the text here, then send it."
+    "paste_text": "The browser did not allow reading the clipboard. Paste the text here, then send it.",
+    "keys": "Send keys"
   },
   "transfer": {
     "sent": "Sent %{name}",
@@ -524,39 +520,35 @@
     "share": "Share this computer",
     "sharing": "Shared",
     "not_sharing": "Not shared",
-    "password_later": "After sharing",
     "controlled": "%{user} controls this computer",
     "stop": "Stop sharing",
-    "copy_invitation": "Copy and send it",
-    "copied": "Copied, now send it",
+    "copy_invitation": "Copy and send",
+    "copied": "Copied",
     "invitation": "Connect to my computer with Raydesk\nNumber %{number}\nPassword %{password}\nOpen %{link} in a browser, or paste this text into Raydesk.",
-    "other": "Connect to a computer",
     "dial": "Their number",
-    "dial_hint": "Their number, or the text they sent",
+    "dial_hint": "Enter a number to connect to",
     "dial_missing": "Enter the number of the other computer",
     "dial_self": "This is the number of this computer",
     "other_server": "This text is for another server, %{server}. Open its link in a browser",
-    "list": "Your computers",
     "add": "Add a computer",
-    "empty": "Computers you connect to stay here.",
-    "empty_note": "Sign in to see your own computers too. One click connects them, without a password.",
+    "empty": "Enter a number to see the other screen",
+    "empty_note": "Sign in, and your own computers appear here, one click away.",
     "sign_in": "Sign in or register",
-    "ask": "Connecting to %{name}. Enter its password",
-    "empty_signed_in": "Open Raydesk on each of your computers, sign in with this account and add it there. They all appear here.",
-    "password": "Password"
+    "empty_signed_in": "Sign in to this account on a computer of yours and add it. It then appears here.",
+    "password": "Password",
+    "share_note": "Turn it on to let others control it with a number and a password"
   },
   "access": {
     "random": "Random password",
     "renew_random": "New random password",
-    "hidden": "After they leave",
     "password": "Permanent password",
     "password_hint": "8 to 64 characters",
     "password_help": "Anyone who knows the number and this password can connect at any time.",
     "secret": "Their password",
-    "secret_hint": "Their password",
+    "secret_hint": "Random or permanent password",
     "enter": "Enter the 8 digits shown on the other computer, or its permanent password.",
     "guest": "Someone without an account",
-    "enter_named": "Enter the password shown on %{name}"
+    "missing": "Enter their password"
   },
   "settings": {
     "sharing": "Sharing",
@@ -579,6 +571,9 @@
     "autostart_note": "Runs in the tray after you sign in to the system",
     "language": "Language",
     "server": "Server",
-    "change": "Change"
+    "change": "Change",
+    "account": "Account",
+    "fullscreen": "Connect in full screen",
+    "fullscreen_note": "Otherwise the window is maximized until you disconnect"
   }
 }

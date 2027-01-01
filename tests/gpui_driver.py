@@ -12,31 +12,32 @@ from gpui_geometry import (
     FAB_DEFAULT_ORIGIN,
     FULLSCREEN_TOP_PROBE,
     LAUNCHER_SIZE,
-    account_menu_point,
+    POPOVER_SIZES,
+    account_point,
     canvas_point,
     clamp_fab_pos,
     compute_overlay_layout,
     computer_point,
+    dock_point,
     elsewhere_point,
     empty_add_point,
-    home_point,
+    form_point,
     hub_surface_probe_point,
     inbox_download_point,
     modal_scrim_probe_point,
-    org_point,
-    rail_tab_point,
+    picture_choice_point,
     removal_confirm_point,
     session_fab_point,
-    picture_setting_point,
-    remote_resolution_point,
     session_menu_point,
     session_popover_point,
     session_release_point,
     settings_point,
     sharing_pill_button_point,
+    top_point,
 )
 from gpui_probes import (
-    is_controlled_card,
+    is_account,
+    is_controlled,
     is_dominant_channel,
     is_floating_surface,
     is_green,
@@ -119,6 +120,8 @@ class GpuiDriver:
         self.use_grim = use_grim or (wayland_env is not None)
         self._xdo_runner = xdo_runner
         self.fab_pos = (FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN)
+        # Whether the other computer offers resolutions, which adds a line to the menu.
+        self.offers_screen = True
         self._popover_open = False
 
     def xdo(self, *args):
@@ -224,11 +227,22 @@ class GpuiDriver:
         else:
             self.xdo("mousemove", x, y)
 
+    def open_page(self, page, pause=0.3):
+        """`home`, or a tab of the settings: `sharing`, `account` or `program`."""
+        if not self.is_ready():
+            self.click_point(*top_point("back", self.size[0]), pause=0.3)
+        if page == "home":
+            return
+        entrance = "account" if page == "account" else "settings"
+        self.click_point(*top_point(entrance, self.size[0]), pause=pause)
+        if page == "program":
+            self.click_point(*top_point("program-tab", self.size[0]), pause=pause)
+
     def open_login(self, timeout=15):
         """Nothing asks for an account before someone wants to use one."""
         wait_for(self.is_ready, timeout)
         time.sleep(0.2)
-        self.switch_rail_tab("login", pause=0.2)
+        self.open_page("account", pause=0.2)
 
     def sign_in(self, user="alice", password=DEFAULT_PASSWORD, timeout=15):
         self.open_login(timeout)
@@ -240,8 +254,12 @@ class GpuiDriver:
         self.xdo("key", "ctrl+a")
         self.xdo("type", user)
         self.xdo("key", "Tab")
+        self.xdo("key", "ctrl+a")
         self.xdo("type", password)
         self.xdo("key", "Return")
+
+    def click_form(self, control, pause=0.2):
+        self.click_point(*form_point(control, self.size[0]), pause=pause)
 
     def connect_first(self, index=0, pause=0.0):
         self.click_computer("connect", index, pause=pause)
@@ -251,10 +269,6 @@ class GpuiDriver:
         light = computer_point("light", index, self.size[0])
         wait_for(lambda: is_green(self.window_pixel(*light)), timeout)
 
-    def switch_rail_tab(self, tab, pause=0.35):
-        signed_in = self.is_signed_in()
-        self.click_point(*rail_tab_point(tab, self.size[1], signed_in), pause=pause)
-
     def click_computer(self, action, index=0, pause=0.35, sync=False):
         self.click_point(*computer_point(action, index, self.size[0]), pause=pause, sync=sync)
 
@@ -263,8 +277,8 @@ class GpuiDriver:
         self.click_computer("more", index, pause=0.3)
         self.click_computer(action, index, pause=pause)
 
-    def click_org(self, control, pause=0.35, **where):
-        self.click_point(*org_point(control, width=self.size[0], **where), pause=pause)
+    def click_account(self, control, pause=0.35, **where):
+        self.click_point(*account_point(control, width=self.size[0], **where), pause=pause)
 
     def add_by_code(self, pause=0.4):
         """Ask for the code that takes in a computer without a desktop."""
@@ -272,10 +286,6 @@ class GpuiDriver:
         self.wait_modal_open()
         self.save_native_screenshot("add-computer")
         self.click_point(*elsewhere_point(*self.size), pause=pause)
-
-    def choose_for_account(self, action, pause=0.35):
-        self.switch_rail_tab("account", pause=0.3)
-        self.click_point(*account_menu_point(action, self.size[1]), pause=pause)
 
     def confirm_removal(self, pause=0.35):
         self.click_point(*removal_confirm_point(*self.size), pause=pause)
@@ -320,32 +330,37 @@ class GpuiDriver:
         return wait_for(read_clipboard, timeout, interval=0.08)
 
     def is_ready(self):
-        """Whether the rail stands beside a page, with the logo at its top."""
-        return is_yellow(self.window_pixel(26, 27))
+        """Whether the first page shows, with the logo beside its address bar."""
+        return is_yellow(self.window_pixel(*top_point("logo")))
 
     def is_signed_in(self):
-        """Whether the rail has the page that only accounts have."""
-        x, y = rail_tab_point("org")
-        snap = self.capture()
-        ox, oy = self.screen_origin()
-        icon = snap.crop((ox + x - 12, oy + y + 30, ox + x + 12, oy + y + 53)).convert("L")
-        return self.is_ready() and icon.getextrema()[1] > 60
+        """Whether the first page shows, with the round button of an account."""
+        x, y = top_point("account", self.size[0])
+        return self.is_ready() and is_account(self.window_pixel(x - 8, y))
+
+    def _dock_pixel(self, control):
+        return self.window_pixel(*dock_point(control, *self.size))
 
     def is_shared(self):
-        return is_green(self.window_pixel(*home_point("unshare", self.size[0])))
+        return is_green(self._dock_pixel("share"))
 
     def is_controlled(self):
-        return is_controlled_card(self.window_pixel(*home_point("edge", self.size[0])))
+        return is_controlled(self._dock_pixel("edge"))
 
-    def click_home(self, control, pause=0.3):
-        self.click_point(*home_point(control, self.size[0]), pause=pause)
+    def click_dock(self, control, pause=0.3):
+        self.click_point(*dock_point(control, *self.size), pause=pause)
 
-    def click_setting(self, control, pause=0.3, **where):
-        self.switch_rail_tab("settings", pause=0.3)
-        self.click_point(*settings_point(control, self.size[0], **where), pause=pause)
+    def _setting(self, control):
+        """Open the tab of a setting and tell where in it the setting is."""
+        page, x, y = settings_point(control, self.size[0])
+        self.open_page(page)
+        return x, y
 
-    def setting_is_on(self, control, **where):
-        return is_green(self.window_pixel(*settings_point(control, self.size[0], **where)))
+    def click_setting(self, control, pause=0.3):
+        self.click_point(*self._setting(control), pause=pause)
+
+    def setting_is_on(self, control):
+        return is_green(self.window_pixel(*self._setting(control)))
 
     def add_this_computer(self, name, code=None, pause=0.6):
         """Add this machine to the account. Only members need a code from an owner."""
@@ -369,14 +384,14 @@ class GpuiDriver:
 
     def own_number(self):
         """The number of this machine on the first page, by which others call it."""
-        self.switch_rail_tab("home")
-        return self.copy_code(lambda: self.click_home("copy-number", pause=0.1), r"^\d{9}$")
+        self.open_page("home")
+        return self.copy_code(lambda: self.click_dock("copy-number", pause=0.1), r"^\d{9}$")
 
     def random_password(self):
         """The digits in the text for callers, which exists while this machine is shared."""
-        self.switch_rail_tab("home")
+        self.open_page("home")
         wait_for(lambda: self.is_shared() and not self.is_controlled(), 8)
-        copy = lambda: self.click_home("copy-invitation", pause=0.1)
+        copy = lambda: self.click_dock("copy-invitation", pause=0.1)
         return self.copy_code(copy, r"/#\d{9}\.(\d{8})\b")
 
     def choose_password(self, password, control="password"):
@@ -387,27 +402,29 @@ class GpuiDriver:
         self.xdo("key", "Return")
 
     def toggle_sharing(self, pause=0.5):
-        self.switch_rail_tab("home", pause=0.3)
-        if self.is_controlled():
-            control = "stop"
-        else:
-            control = "unshare" if self.is_shared() else "share"
-        self.click_home(control, pause=pause)
+        self.open_page("home")
+        self.click_dock("stop" if self.is_controlled() else "share", pause=pause)
+
+    def paste_address(self):
+        """Put what was copied into the address bar."""
+        self.open_page("home")
+        self.click_point(*top_point("address", self.size[0]), pause=0.1)
+        self.xdo("key", "ctrl+a", "ctrl+v")
 
     def dial(self, number, password=""):
-        """Call another machine by its number. A wrong password brings the page back."""
-        self.switch_rail_tab("home")
-        self.click_home("number", pause=0.1)
+        """Call another computer by its number, which asks for its password. A wrong one brings the
+        question back."""
+        self.open_page("home")
+        self.click_point(*top_point("address", self.size[0]), pause=0.1)
         self.xdo("key", "ctrl+a")
         self.xdo("type", str(number))
-        self.xdo("key", "Tab")
-        self.xdo("key", "ctrl+a", "BackSpace")
-        if password:
-            self.xdo("type", password)
         self.xdo("key", "Return")
+        if password:
+            self.wait_modal_open()
+            self.retry_password(password)
 
     def retry_password(self, password):
-        """Type another password where the page asks for it again."""
+        """Type a password where the dialog asks for it."""
         self.xdo("type", password)
         self.xdo("key", "Return")
 
@@ -456,6 +473,11 @@ class GpuiDriver:
             time.sleep(pause)
         return clamped
 
+    def _overlay(self):
+        """What the places in the menu of a session depend on."""
+        width, height = self.size
+        return {"fab_pos": self.fab_pos, "width": width, "height": height, "screen": self.offers_screen}
+
     def toggle_session_menu(self, fullscreen=False, pos=None, pause=0.25):
         fab = self.fab_pos if pos is None else pos
         fx, fy = session_fab_point(fab, width=self.size[0], height=self.size[1])
@@ -482,10 +504,8 @@ class GpuiDriver:
             time.sleep(pause)
 
     def click_session_menu(self, control, fullscreen=False, pause=0.0):
-        mx, my = session_menu_point(
-            control, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
-        )
-        if control in ("keys", "files", "picture"):
+        mx, my = session_menu_point(control, **self._overlay())
+        if control in POPOVER_SIZES:
             self._popover_open = True
         elif control != "perf":
             self._popover_open = False
@@ -495,23 +515,14 @@ class GpuiDriver:
             self.click_point(mx, my, pause=pause)
 
     def click_session_popover(self, control, pause=0.0):
-        px, py = session_popover_point(
-            control, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
-        )
+        px, py = session_popover_point(control, **self._overlay())
         self._popover_open = False
         self.click_point(px, py, pause=pause)
 
-    def choose_picture(self, line, from_right=0, pause=0.2):
-        """Click the last choice of a line in the picture settings, or one to the left of it."""
-        size = {"width": self.size[0], "height": self.size[1]}
-        x, y = picture_setting_point(line, from_right, fab_pos=self.fab_pos, **size)
-        self.click_point(x, y, pause=pause)
-
-    def choose_remote_resolution(self, row, pause=0.2):
-        """Row 0 leaves the other screen as it was."""
-        self.choose_picture("screen")
-        size = {"width": self.size[0], "height": self.size[1]}
-        x, y = remote_resolution_point(row, fab_pos=self.fab_pos, **size)
+    def choose_picture(self, setting, row, choices=3, pause=0.3):
+        """Open the list of a setting in the open menu, and take the choice in that row of it."""
+        self.click_session_menu(setting, pause=pause)
+        x, y = picture_choice_point(setting, row, choices, **self._overlay())
         self.click_point(x, y, pause=pause)
 
     def toggle_perf_bar(self, pause=0.25):
@@ -524,18 +535,18 @@ class GpuiDriver:
         self.click_session_menu("files", pause=pause)
 
     def download_inbox_row(self, row=0, files=1, pause=0.0):
-        x, y = inbox_download_point(
-            row=row, files=files, fab_pos=self.fab_pos, width=self.size[0], height=self.size[1]
-        )
+        x, y = inbox_download_point(row, files, **self._overlay())
         self.click_point(x, y, pause=pause)
 
     def push_clipboard(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
-        self.click_session_menu("push", pause=pause)
+        self.click_session_menu("clipboard", pause=0.2)
+        self.click_session_popover("push", pause=pause)
 
     def pull_clipboard(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
-        self.click_session_menu("pull", pause=pause)
+        self.click_session_menu("clipboard", pause=0.2)
+        self.click_session_popover("pull", pause=pause)
 
     def toggle_fullscreen(self, pause=0.0):
         self.toggle_session_menu(pause=0.2)
@@ -637,7 +648,9 @@ class GpuiDriver:
         return is_floating_surface(rgb)
 
     def popover_is_visible(self, popover):
-        x, y = compute_overlay_layout(self.fab_pos, self.size, popover)["popover"]
+        x, y = compute_overlay_layout(
+            self.fab_pos, self.size, popover, screen=self.offers_screen
+        )["popover"]
         return is_floating_surface(self.window_pixel(x + 3, y + 20))
 
     def save_native_screenshot(self, name):

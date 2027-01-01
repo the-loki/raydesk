@@ -1,158 +1,163 @@
 .app {
-  display: flex;
   height: 100dvh;
+  overflow-y: auto;
+  background: linear-gradient(rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 200px);
 }
 
-.rail {
+.view {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 0 24px 32px;
+}
+
+.view-narrow {
+  max-width: 600px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 64px;
+}
+
+.top > img {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 72px;
-  padding: 14px 0 12px;
-  border-right: 1px solid var(--line);
-  background: var(--rail);
 }
 
-.rail-logo {
-  margin-bottom: 12px;
+/* Like the address bar of a browser: the number or the name of a computer. */
+.address {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: var(--sunken);
+  transition: border-color var(--fast);
 }
 
-.rail-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  width: 70px;
-  height: 46px;
+.address:focus-within {
+  border-color: var(--focus);
+}
+
+.address .icon {
+  width: 13px;
+  height: 13px;
   color: var(--faint);
-  font-size: 11px;
-  line-height: 14px;
-  transition: color var(--fast);
 }
 
-.rail-item .icon {
-  box-sizing: content-box;
-  width: 17px;
-  height: 17px;
-  padding: 4.5px 10.5px;
-  border-radius: 6px;
-  transition: background-color var(--fast);
-}
-
-.rail-item span {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rail-item:hover .icon,
-.rail-item[aria-current] .icon {
-  background: var(--fill);
-}
-
-.rail-item:active .icon {
-  background: var(--fill-pressed);
-}
-
-.rail-item[aria-current] {
-  color: var(--ink);
-}
-
-.rail-last {
-  margin-top: auto;
-}
-
-.pages {
+.address input {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  text-overflow: ellipsis;
 }
 
-.page {
-  max-width: 1088px;
-  padding: 14px 24px 20px;
+.address .button {
+  height: 24px;
+  padding: 0 11px 1px;
+  border-radius: 5px;
+  line-height: 23px;
 }
 
-.page-narrow {
-  max-width: 768px;
-}
-
-.page-form {
-  max-width: 368px;
-}
-
-.page > h1 {
-  margin-bottom: 8px;
-}
-
-.dial {
-  padding: 14px 18px 18px;
-  border-radius: 8px;
-  background: var(--card);
-}
-
-.dial-message {
-  font-weight: 500;
-}
-
-.dial-message:empty {
+.address:invalid .button {
   display: none;
 }
 
-.dial-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
-  gap: 8px;
-  margin-top: 12px;
+.avatar {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding-bottom: 1px;
+  border-radius: 50%;
+  background: linear-gradient(var(--button-hover), var(--button));
+  box-shadow: var(--raised);
 }
 
-.dial-fields .button {
-  height: 32px;
-  padding: 0 16px 1px;
+.avatar:hover {
+  background: var(--button-hover);
 }
 
-.dial .labelled {
-  margin-top: 12px;
+.wall {
+  container-type: inline-size;
 }
 
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin: 22px 0 10px;
-}
-
+/* The first picture takes the room of four. */
 .tiles {
+  --columns: 2;
+  --tile-gap: 14px;
+  --row-gap: 18px;
+  --caption: 26px;
+  --width: calc((100cqw - (var(--columns) - 1) * var(--tile-gap)) / var(--columns));
+  --height: calc(var(--width) * 9 / 16);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: var(--row-gap) var(--tile-gap);
 }
 
 .tile {
   position: relative;
   min-width: 0;
-  border-radius: 8px;
-  background: var(--card);
-  transition: background-color var(--fast);
-}
-
-.tile:is([data-state="available"], [data-state="recent"]):hover {
-  background: var(--card-hover);
 }
 
 .tile-picture {
+  position: relative;
   display: grid;
+  grid-template: 100% / 100%;
   place-items: center;
-  height: 104px;
-  border-bottom: 1px solid var(--line);
-  border-radius: 8px 8px 0 0;
-  background: var(--picture);
+  width: 100%;
+  height: var(--height);
+  border-radius: 8px;
+  background: linear-gradient(var(--picture), var(--picture-low));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   overflow: hidden;
+}
+
+.tile-picture::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.tile:first-child {
+  grid-column: 1 / -1;
+}
+
+.tile:first-child .tile-picture {
+  height: min(calc(100cqw * 9 / 16), 260px);
+}
+
+@container (min-width: 568px) {
+  .tiles {
+    --columns: 3;
+  }
+
+  .tile:first-child:not(:last-child) {
+    grid-column: span 2;
+    grid-row: span 2;
+  }
+
+  .tile:first-child:not(:last-child) .tile-picture {
+    height: calc(2 * var(--height) + var(--caption) + var(--row-gap));
+  }
+}
+
+@container (min-width: 800px) {
+  .tiles {
+    --columns: 4;
+  }
 }
 
 .tile-picture canvas {
@@ -162,149 +167,202 @@
   object-position: top;
 }
 
-.tile-picture .icon {
-  width: 34px;
-  height: 34px;
-  color: var(--faint);
-  opacity: 0.75;
+.tile-picture .drawn {
+  height: min(86%, 200px);
 }
 
-.tile:is([data-state="busy"], [data-state="offline"]) .tile-picture > * {
+.tile:is([data-state="busy"], [data-state="offline"]) canvas {
   opacity: 0.4;
 }
 
-.tile-foot {
+/* Says what a click does, where the pointer can show it beforehand. */
+.tile-picture .button {
+  position: absolute;
+  z-index: 1;
+  height: 26px;
+  line-height: 25px;
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+
+.tile-picture::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgba(10, 10, 12, 0.6);
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+
+@media (hover: hover) {
+  button.tile-picture:is(:hover, :focus-visible)::before,
+  button.tile-picture:is(:hover, :focus-visible) .button {
+    opacity: 1;
+  }
+
+  .tile .more:not(:has([aria-expanded="true"])) {
+    opacity: 0;
+    transition: opacity var(--fast);
+  }
+
+  .tile:is(:hover, :focus-within) .more {
+    opacity: 1;
+  }
+}
+
+.tile-add .tile-picture {
+  background: none;
+  box-shadow: none;
+  color: var(--faint);
+}
+
+.tile-add .tile-picture::before {
+  display: none;
+}
+
+.tile-add .tile-picture:hover {
+  background: var(--fill);
+}
+
+.caption {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 48px;
-  padding: 0 10px 0 12px;
+  gap: 7px;
+  height: 18px;
+  margin-top: 8px;
 }
 
-.tile-label {
+.caption h3 {
   flex: 1;
-  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
-.tile h3,
-.tile-detail {
+.caption :is(h3, small) {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.caption small {
+  max-width: 50%;
+  font-variant-numeric: tabular-nums;
+}
+
+.caption span {
+  color: var(--soft);
+}
+
+.tile:is([data-state="available"], [data-state="busy"], [data-state="offline"]) .caption::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--online);
+}
+
+.tile[data-state="busy"] .caption::before {
+  background: var(--danger);
+}
+
+.tile[data-state="offline"] .caption::before {
+  background: var(--faint);
 }
 
 .tile[data-state="offline"] h3 {
   color: var(--soft);
 }
 
-.tile-detail {
-  color: var(--faint);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.tile-detail::before {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--online);
-  vertical-align: 2px;
-}
-
-.tile[data-state="busy"] .tile-detail::before {
-  background: var(--danger);
-}
-
-.tile[data-state="offline"] .tile-detail::before {
-  background: var(--faint);
-}
-
-/* Only says why nobody can connect now. */
-.tile-foot .button:disabled {
-  padding: 0;
-  background: none;
-  font-weight: 400;
-}
-
 .tile .more {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  z-index: 2;
+  top: 6px;
+  right: 6px;
 }
 
-/* A picture may be bright. */
-.tile-picture:has(canvas) ~ .more .more-button {
-  background: var(--veil);
-}
-
-.empty,
-.rows {
+.empty-picture {
+  display: grid;
+  place-items: center;
+  height: 240px;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--card);
+  background: linear-gradient(var(--picture), var(--picture-low));
+  box-shadow: var(--raised);
 }
 
-.empty {
+.empty-picture img {
+  height: 200px;
+}
+
+.empty-note {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 14px 16px;
+  margin-top: 14px;
 }
 
-.empty .note {
+.empty-note .note {
+  font-size: 12px;
+  line-height: 17px;
+}
+
+#auth {
+  width: 272px;
+  max-width: 100%;
+  margin: 24px auto 40px;
+}
+
+#auth .button {
+  height: 32px;
   margin-top: 2px;
 }
 
-.empty .button {
-  flex: none;
-}
-
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 30px;
-  margin-bottom: 8px;
-}
-
-.org-choice {
-  min-width: 0;
-}
-
-.org-choice select {
-  field-sizing: content;
-  max-width: 100%;
-  height: 30px;
-  padding: 0 22px 0 0;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  font-size: 18px;
-  text-overflow: ellipsis;
-}
-
-.org-choice .icon {
-  right: 2px;
-}
-
-.rows {
-  padding: 0 14px;
+#auth .note {
+  font-size: 12px;
 }
 
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 42px;
+  gap: 20px;
+  min-height: 46px;
 }
 
-.row + .row {
+#people .row {
+  min-height: 38px;
   border-top: 1px solid var(--line);
+}
+
+#organization {
+  margin-top: 8px;
+}
+
+#membership {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+#org-choice {
+  field-sizing: content;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 20px 0 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+#org-choice-wrap .icon {
+  right: 2px;
 }
 
 .row-name {
@@ -322,91 +380,81 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.row-actions .note + .button {
-  margin-left: 4px;
+  gap: 16px;
 }
 
 .page-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
-  margin-top: 14px;
+  gap: 16px;
+  padding: 12px 0 20px;
 }
 
-.page-form > p {
-  margin-top: 14px;
-  color: var(--faint);
-  font-size: 12px;
+.language-row {
+  border-top: 1px solid var(--line);
 }
 
-@media (max-width: 720px) {
-  .app {
-    flex-direction: column-reverse;
+@media (max-width: 600px) {
+  .view {
+    padding: 0 16px 24px;
   }
 
-  .rail {
-    flex-direction: row;
-    justify-content: space-around;
-    width: 100%;
-    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--line);
-    border-right: 0;
+  .top {
+    gap: 10px;
+    height: 60px;
   }
 
-  .rail-logo,
-  .rail-account {
-    display: none;
+  .empty-note {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
   }
 
-  .rail-item {
-    width: 88px;
+  .empty-picture {
+    height: 200px;
   }
 
-  .rail-last {
-    margin: 0;
-  }
-
-  .page {
-    padding: 14px 16px 24px;
-  }
-
-  .dial {
-    padding: 14px 16px 16px;
-  }
-
-  .dial-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .toast {
-    bottom: 76px;
+  .empty-picture img {
+    height: 170px;
   }
 }
 
 /* Room for a finger. */
-@media (max-width: 720px), (pointer: coarse) {
+@media (max-width: 600px), (pointer: coarse) {
+  body {
+    font-size: 13px;
+  }
+
   .button,
-  .dial-fields .button,
-  .stack > .button,
-  .field {
+  #auth .button,
+  .field,
+  .address {
     height: 40px;
   }
 
-  .button-small {
+  .address .button {
     height: 32px;
   }
 
   /* Smaller text in a field makes phones zoom in on it. */
   .field,
-  .labelled .field {
+  .labelled .field,
+  .address input {
     font-size: 16px;
+  }
+
+  .address input::placeholder {
+    font-size: 13px;
   }
 
   .link {
     padding: 8px 0;
+  }
+
+  .icon-button,
+  .avatar {
+    width: 36px;
+    height: 36px;
   }
 
   .segment {
@@ -414,16 +462,12 @@
     padding: 0 14px 1px;
   }
 
-  .row {
-    min-height: 50px;
+  #people .row {
+    min-height: 46px;
   }
 
   .menu-row {
-    height: 38px;
-  }
-
-  .tile-foot {
-    height: 54px;
+    height: 36px;
   }
 
   .tile .more-button {

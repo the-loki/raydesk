@@ -38,8 +38,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
                 page.goto(url)
                 sign_in_here(page)
-                connect = page.locator("article.machine").get_by_role("button", name="连接", exact=True).first
-                disconnect = page.get_by_role("button", name="断开", exact=True)
+                connect = page.locator("article.machine").locator("button.tile-picture").first
+                disconnect = page.get_by_role("button", name="断开连接", exact=True)
                 video = page.locator("video")
                 connect.click(timeout=12000)
                 choose(False)
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 pixel(page, 1)
                 print(desktop, "session restored with no second prompt.")
                 open_session_popover(page, "clipboard")
-                page.get_by_role("button", name="取回剪贴板", exact=True).click()
+                page.get_by_role("button", name="从对方取回", exact=True).click()
                 expect(page.locator("#file-status")).to_have_text("已复制到本机")
                 assert page.evaluate(here) == "file:///tmp/plain-text-only"
                 close_session_menu(page)

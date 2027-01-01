@@ -1,7 +1,7 @@
 import {$} from './dom.js'
 import {t} from './i18n.js'
 import {applyLayoutVars} from './session_layout.js'
-import {POPOVER_NAMES, createSessionOverlay} from './session_overlay.js'
+import {LIST_NAMES, createSessionOverlay} from './session_overlay.js'
 
 const measured = el => ({width: el?.offsetWidth || 0, height: el?.offsetHeight || 0})
 
@@ -16,18 +16,15 @@ function showFullscreenState(view, isFullscreen) {
 }
 
 // Draws the session overlay and feeds it clicks, drags and shortcuts.
-export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}) {
+export function mountOverlay({view, video, on, notice, showChoices, onOpened, onCombo, onEnd}) {
     const overlay = createSessionOverlay()
     const fab = $('session-fab')
     const menu = $('session-menu')
-    const popovers = Object.fromEntries(POPOVER_NAMES.map(name => [name, $('popover-' + name)]))
-    // The row beside which a popover opens.
-    const rows = {
-        picture: $('menu-picture'),
-        files: $('menu-files'),
-        keys: $('menu-keys'),
-        clipboard: $('send-clip'),
-    }
+    // The settings of the picture share one list.
+    const popoverOf = name => $('popover-' + name) || $('popover-choices')
+    const rows = Object.fromEntries(LIST_NAMES.map(name => [name, $('menu-' + name)]))
+    // The line beside which a list opens.
+    const rowOf = name => rows[name === 'text' ? 'clipboard' : name]
     let drawn = overlay.snapshot()
 
     const focusVideo = () => video.focus({preventScroll: true})
@@ -37,10 +34,14 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
         const layout = overlay.layout(
             {width: view.clientWidth || innerWidth, height: view.clientHeight || innerHeight},
             measured(menu),
-            measured(popovers[popover]),
-            rows[popover] && {top: rows[popover].offsetTop, height: rows[popover].offsetHeight}
+            popover === 'none' ? undefined : measured(popoverOf(popover)),
+            rowOf(popover) && {
+                top: rowOf(popover).offsetTop - menu.scrollTop,
+                height: rowOf(popover).offsetHeight,
+            }
         )
-        applyLayoutVars(layout, {fab, menu, popovers: Object.values(popovers)})
+        const popovers = view.querySelectorAll('.session-popover')
+        applyLayoutVars(layout, {fab, menu, popovers})
         view.dataset.toastSide = layout.toastSide
     }
 
@@ -51,9 +52,10 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
         view.dataset.perf = perfVisible ? 'visible' : 'hidden'
         fab.setAttribute('aria-expanded', String(menuOpen))
         $('perf-switch').setAttribute('aria-checked', String(perfVisible))
-        for (const name of ['picture', 'files', 'keys']) {
+        for (const name of LIST_NAMES) {
             rows[name].setAttribute('aria-expanded', String(name === popover))
         }
+        showChoices(popover)
         relayout()
     }
 
@@ -99,7 +101,7 @@ export function mountOverlay({view, video, on, notice, onOpened, onCombo, onEnd}
     })
 
     on($('perf-switch'), 'click', () => act(overlay.togglePerf))
-    for (const name of ['picture', 'files', 'keys']) {
+    for (const name of LIST_NAMES) {
         on(rows[name], 'click', () => act(() => overlay.togglePopover(name)))
     }
     for (const button of view.querySelectorAll('[data-combo]')) {

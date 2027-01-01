@@ -9,6 +9,7 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 from gpui_driver import GpuiDriver
+from gpui_geometry import settings_point
 from harness import ART, BIN, AccountClient, DEFAULT_PASSWORD, process, server, wait_for
 from tray_host import tray_host
 
@@ -72,7 +73,7 @@ def check_page(browser, url):
     page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 800})
     page.goto(url)
     button = lambda name: page.get_by_role("button", name=name, exact=True)
-    expect(page.get_by_text("Computers you connect to stay here.")).to_be_visible()
+    expect(page.get_by_text("Enter a number to see the other screen")).to_be_visible()
     assert not chinese_on(page), chinese_on(page)
     page.screenshot(path=ART / "english-start.png")
     button("Sign in").click()
@@ -90,23 +91,17 @@ def check_page(browser, url):
     page.screenshot(path=ART / "english-pairing.png")
     assert not chinese_on(page), chinese_on(page)
     page.keyboard.press("Escape")
-    button("Organization").click()
+    button("Settings").click()
     expect(page.get_by_role("heading", name="alice's computers")).to_be_visible()
     page.screenshot(path=ART / "english-organization.png")
     assert not chinese_on(page), chinese_on(page)
-    # No word of the navigation is cut off.
-    cut = page.evaluate("""() => [...document.querySelectorAll('.rail-item span')]
-        .filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)""")
-    assert not cut, cut
-    button("Settings").click()
-    page.screenshot(path=ART / "english-settings.png")
     button("Change password").click()
     assert not chinese_on(page), chinese_on(page)
     page.keyboard.press("Escape")
     button("中文").click()
-    expect(page.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
+    expect(page.locator("#dial")).to_be_visible()
     page.reload()
-    expect(page.get_by_role("heading", name="电脑", exact=True)).to_be_visible()
+    expect(page.locator("#dial")).to_be_visible()
     print("The page is entirely English until its reader switches to Chinese, which it remembers.")
 
 
@@ -129,10 +124,11 @@ def check_program(work, url):
             drv.save_native_screenshot("english-home")
             drv.open_login()
             drv.save_native_screenshot("english-sign-in")
-            drv.sign_in()
-            for tab in ("org", "settings"):
-                drv.switch_rail_tab(tab)
-                drv.save_native_screenshot(f"english-{tab}")
+            drv.login_keyboard()
+            wait_for(drv.is_signed_in, 15)
+            for page in ("account", "sharing"):
+                drv.open_page(page)
+                drv.save_native_screenshot(f"english-{page}")
             drv.add_this_computer("Study")
             drv.save_native_screenshot("english-added")
             drv.toggle_sharing()
@@ -140,7 +136,11 @@ def check_program(work, url):
             drv.toggle_sharing()
             time.sleep(3.3)
             drv.save_native_screenshot("english-devices")
-            drv.click_setting("chinese", owned=True)
+            # The tabs are wider in English.
+            drv.open_page("sharing")
+            drv.click_point(215, 25, pause=0.3)
+            drv.save_native_screenshot("english-program")
+            drv.click_point(*settings_point("chinese")[1:], pause=0.3)
             drv.save_native_screenshot("chinese-settings")
             wait_for(lambda: "打开 Raydesk" in tray.menu(), 5)
             assert json.loads(settings.read_text())["language"] == "zh"

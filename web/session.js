@@ -102,6 +102,7 @@ export function connect(device, secret, notice, finish) {
         video,
         on,
         notice,
+        showChoices: pictureView.show,
         onOpened({menuOpen}) {
             refreshStatus()
             if (menuOpen) files?.refreshInbox()
@@ -133,7 +134,9 @@ export function connect(device, secret, notice, finish) {
             video.play().catch(() => notice(t('session.click_to_play')))
         },
         onReport(text) {
-            if (picture.receive(text)) pictureView.draw()
+            if (!picture.receive(text)) return
+            pictureView.draw()
+            overlay.relayout()
         },
         onFiles(channel) {
             files = transfers(channel, on, notice, inputChannel, ended, overlay)
@@ -165,7 +168,7 @@ export function connect(device, secret, notice, finish) {
         view.dataset.toast = 'hidden'
         delete $('stage').dataset.drop
         video.removeAttribute('data-over-picture')
-        for (const id of ['device-title', 'file-status', 'transfer-meta', 'inbox-count']) {
+        for (const id of ['waiting-name', 'device-title', 'file-status', 'transfer-meta', 'inbox-count']) {
             $(id).textContent = ''
         }
         $('inbox').replaceChildren()
@@ -192,12 +195,10 @@ export function connect(device, secret, notice, finish) {
 
     view.hidden = false
     resetView()
-    $('waiting').textContent = t('devices.connecting_named', {name: device.name})
+    $('waiting-name').textContent = device.name
+    $('waiting').textContent = t('session.waiting_host')
     $('connecting').hidden = false
     $('device-title').textContent = device.name
-    $('secure-keys').querySelector('span').textContent = t('session.send_keys', {
-        keys: 'Ctrl+Alt+Del',
-    })
     overlay.focusVideo()
 
     let chain = Promise.resolve()

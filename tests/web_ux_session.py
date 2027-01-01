@@ -19,7 +19,7 @@ def check_resting_session(page):
     expect(session).to_have_attribute("data-popover", "none")
     expect(page.locator("#perf-bar")).to_be_hidden()
     logo = page.locator("#session-fab").bounding_box()
-    assert logo == {"x": 14, "y": 14, "width": 36, "height": 36}, f"Unexpected place of the logo: {logo}"
+    assert logo == {"x": 12, "y": 12, "width": 30, "height": 30}, f"Unexpected place of the logo: {logo}"
 
 
 def check_pointer(page):
@@ -33,7 +33,7 @@ def check_pointer(page):
     assert cursor(640, 240) == "none"
     assert cursor(4, 240) != "none", "The pointer vanished beside the picture"
     assert cursor(640, 240) == "none"
-    assert cursor(30, 30) != "none", "The pointer vanished on the logo"
+    assert cursor(26, 26) != "none", "The pointer vanished on the logo"
     page.set_viewport_size(viewport)
 
 
@@ -41,7 +41,7 @@ def check_menu(page):
     session = page.locator("#session")
     logo = page.locator("#session-fab").bounding_box()
     # A click that moves a little is still a click.
-    x, y = logo["x"] + 20, logo["y"] + 20
+    x, y = logo["x"] + 16, logo["y"] + 16
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 3, y)
@@ -51,10 +51,10 @@ def check_menu(page):
 
     menu = page.locator("#session-menu")
     box = menu.bounding_box()
-    assert (box["x"], box["y"], box["width"]) == (58, 14, 220), f"Expected the menu beside the logo, got {box}"
-    rows = [row.split("\n")[0] for row in menu.locator(".menu-row").all_inner_texts()]
-    assert rows == ["全屏", "画面信息", "画面设置", "发送文件", "收件箱", "发送剪贴板", "取回剪贴板",
-                    "发送 Ctrl+Alt+Del", "其他按键", "断开"], rows
+    assert (box["x"], box["y"], box["width"]) == (50, 12, 212), f"Expected the menu beside the logo, got {box}"
+    rows = [row.split("\n")[0] for row in menu.locator(".menu-row:visible").all_inner_texts()]
+    assert rows == ["全屏", "性能监控", "对方屏幕", "画面分辨率", "帧率", "码率", "显示方式", "发送文件…",
+                    "收件箱", "剪贴板", "发送按键", "断开连接"], rows
     expect(menu.locator(".menu-foot")).to_contain_text("Studio-Node")
     expect(page.locator("#route")).to_contain_text("直连，延迟")
 
@@ -63,7 +63,7 @@ def check_menu(page):
     page.locator("#menu-keys").click()
     expect(keys).to_be_visible()
     row, opened = page.locator("#menu-keys").bounding_box(), keys.bounding_box()
-    assert opened["x"] == 284 and abs(opened["y"] - row["y"]) <= 2, f"{opened} is not beside {row}"
+    assert opened["x"] == 270 and abs(opened["y"] - row["y"]) <= 2, f"{opened} is not beside {row}"
     page.locator("#menu-files").click()
     expect(files).to_be_visible()
     expect(keys).to_be_hidden()
@@ -88,17 +88,17 @@ def check_clipboard_by_hand(page):
     }""")
     text = page.locator("#clip-text")
     status = page.locator("#file-status")
-    open_session_menu(page)
-    page.get_by_role("button", name="发送剪贴板", exact=True).click()
-    expect(page.locator("#popover-clipboard")).to_contain_text("把文字粘贴到这里")
+    open_session_popover(page, "clipboard")
+    page.get_by_role("button", name="发送到对方", exact=True).click()
+    expect(page.locator("#popover-text")).to_contain_text("把文字粘贴到这里")
     expect(text).to_be_focused()
     text.fill("written by hand")
     page.get_by_role("button", name="发送文字", exact=True).click()
     expect(status).to_have_text("已更新远端剪贴板")
     expect(page.locator("#session-menu")).to_be_hidden()
-    open_session_menu(page)
-    page.get_by_role("button", name="取回剪贴板", exact=True).click()
-    expect(page.locator("#popover-clipboard")).to_contain_text("请按 Ctrl+C 复制")
+    open_session_popover(page, "clipboard")
+    page.get_by_role("button", name="从对方取回", exact=True).click()
+    expect(page.locator("#popover-text")).to_contain_text("请按 Ctrl+C 复制")
     expect(text).to_have_value("written by hand")
     assert text.evaluate("el => el.selectionStart === 0 && el.selectionEnd === el.value.length")
     page.evaluate("""() => {
@@ -123,8 +123,8 @@ def check_logo_drag(page):
 
     # Past the corner it stops at the edge, and everything opens towards the inside.
     dragged_br = drag_fab_to(page, viewport["width"] + 80, viewport["height"] + 80)
-    assert abs(dragged_br["x"] - (viewport["width"] - 36 - 8)) <= 2, f"Right edge clamp failed: {dragged_br}"
-    assert abs(dragged_br["y"] - (viewport["height"] - 36 - 8)) <= 2, f"Bottom edge clamp failed: {dragged_br}"
+    assert abs(dragged_br["x"] - (viewport["width"] - 30 - 8)) <= 2, f"Right edge clamp failed: {dragged_br}"
+    assert abs(dragged_br["y"] - (viewport["height"] - 30 - 8)) <= 2, f"Bottom edge clamp failed: {dragged_br}"
     expect(session).to_have_attribute("data-toast-side", "left")
 
     open_session_inbox(page)
@@ -135,7 +135,7 @@ def check_logo_drag(page):
 
     # A smaller window takes the logo along.
     page.set_viewport_size({"width": 800, "height": 600})
-    wait_for(lambda: fab.bounding_box()["x"] <= 800 - 36 - 8 + 1, timeout=3)
+    wait_for(lambda: fab.bounding_box()["x"] <= 800 - 30 - 8 + 1, timeout=3)
     assert_inside_viewport(fab.bounding_box(), {"width": 800, "height": 600}, "logo in a smaller window")
     check_no_inline_styles(page)
     page.set_viewport_size(viewport)
@@ -151,10 +151,10 @@ def check_performance_bar(page):
     page.keyboard.press("Control+Shift+M")
     expect(bar).to_be_visible()
     box = bar.bounding_box()
-    assert box["y"] == 10 and box["height"] == 24, f"Unexpected bar {box}"
+    assert box["y"] == 10 and box["height"] == 22, f"Unexpected bar {box}"
     assert abs(box["x"] + box["width"] / 2 - page.viewport_size["width"] / 2) <= 1, f"The bar is not centered: {box}"
     look = bar.evaluate("el => [getComputedStyle(el).pointerEvents, getComputedStyle(el).backgroundColor]")
-    assert look == ["none", "rgba(20, 20, 22, 0.72)"], look
+    assert look == ["none", "rgba(20, 20, 22, 0.61)"], look
     expect(page.locator("#perf-route")).to_have_text("直连")
     expect(page.locator("#perf-res")).to_have_text(re.compile(r"^1280×800 (H\.264|VP8)$"), timeout=5000)
     expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^\d+\.\d 毫秒 \S+"))
@@ -167,11 +167,11 @@ def check_performance_bar(page):
     page.set_viewport_size({"width": 390, "height": 700})
     expect(bitrate).to_be_hidden()
     assert_inside_viewport(bar.bounding_box(), {"width": 390, "height": 700}, "bar on a phone")
-    assert bar.bounding_box()["x"] >= 54, "The bar lies under the logo on a phone"
+    assert bar.bounding_box()["x"] >= 46, "The bar lies under the logo on a phone"
     page.set_viewport_size({"width": 1280, "height": 800})
 
     open_session_menu(page)
-    switch = page.get_by_role("switch", name="画面信息", exact=True)
+    switch = page.get_by_role("switch", name="性能监控", exact=True)
     expect(switch).to_be_checked()
     expect(switch.locator(".menu-check")).to_be_visible()
     switch.click()
@@ -183,43 +183,45 @@ def check_performance_bar(page):
 
 
 def check_picture_settings(page):
-    """Each choice takes effect at once, on the host or in this window."""
+    """Each choice takes effect at once, on the host or in this window, and its list stays open."""
     viewport = page.viewport_size
-    settings = page.locator("#popover-picture")
-    line = lambda name: settings.locator(f"[data-setting='{name}']")
-    choose = lambda name, label: line(name).get_by_role("button", name=label, exact=True).click()
+    choices = page.locator("#popover-choices")
     size = lambda: page.evaluate("() => { const v = document.getElementById('screen'); return [v.videoWidth, v.videoHeight] }")
+
+    def choose(name, label, value=None):
+        open_session_popover(page, name)
+        choices.get_by_role("radio", name=label, exact=True).click()
+        expect(choices.get_by_role("radio", name=label, exact=True)).to_be_checked()
+        expect(page.locator(f"#menu-{name} small")).to_have_text(value or label)
 
     def points_to(x, y, wanted):
         page.mouse.move(x, y)
         wait_for(lambda: max(abs(a - b) for a, b in zip(remote_screen()[1], wanted)) <= 2, timeout=3)
 
-    open_session_popover(page, "picture")
-    expect(page.locator("#picture-old")).to_be_hidden()
-    expect(line("lines").locator(".segment")).to_have_text(["原始", "720p"])
-    expect(line("fps").locator("[aria-pressed='true']")).to_have_count(1)
+    open_session_popover(page, "lines")
+    expect(choices.get_by_role("radio")).to_have_text(["原始", "720p"])
+    expect(choices).to_have_attribute("aria-label", "画面分辨率")
     choose("lines", "720p")
     wait_for(lambda: size() == [1152, 720], timeout=6)
     assert remote_screen()[0] == (1280, 800), "A smaller picture changed the screen"
     choose("lines", "原始")
     wait_for(lambda: size() == [1280, 800], timeout=6)
-    choose("fps", "30")
+    choose("fps", "30 FPS")
     expect(page.locator("#perf-fps")).to_have_text(re.compile(r"^(\d|[12]\d|3[0-2])$|静止"), timeout=6000)
-    choose("fps", "60")
+    choose("fps", "60 FPS")
 
-    line("screen").get_by_role("combobox").select_option("1024×768")
+    choose("screen", "1024×768")
     wait_for(lambda: remote_screen()[0] == (1024, 768) and size() == [1024, 768], timeout=8)
-    line("screen").get_by_role("combobox").select_option("")
+    choose("screen", "不更改（1280×800）", "1280×800")
     wait_for(lambda: remote_screen()[0] == (1280, 800) and size() == [1280, 800], timeout=8)
     # The session ends with this one, and the screen gets its own back.
-    line("screen").get_by_role("combobox").select_option("1024×768")
+    choose("screen", "1024×768")
     wait_for(lambda: size() == [1024, 768], timeout=8)
 
     page.set_viewport_size({"width": 1200, "height": 480})
     choose("fit", "拉伸")
     close_session_menu(page)
     points_to(900, 120, (768, 192))
-    open_session_popover(page, "picture")
     choose("fit", "原始大小")
     close_session_menu(page)
     page.set_viewport_size({"width": 800, "height": 600})
@@ -228,10 +230,17 @@ def check_picture_settings(page):
     assert page.locator("#screen").bounding_box() == {"x": -224, "y": -168, "width": 1024, "height": 768}
     check_no_inline_styles(page)
     page.set_viewport_size(viewport)
-    open_session_popover(page, "picture")
     choose("fit", "适应窗口")
     expect(page.locator("#session")).to_have_attribute("data-fit", "contain")
     close_session_menu(page)
+
+
+def check_invitation_meanwhile(page):
+    """The link of an invitation does not open a second session beside the running one."""
+    page.evaluate("() => { location.hash = '#384272776.29468559' }")
+    page.wait_for_function("() => !location.hash")
+    expect(page.locator("#call")).to_be_hidden()
+    expect(page.locator("#session")).to_be_visible()
 
 
 def check_shortcut_release(page):
@@ -282,14 +291,14 @@ def check_special_keys(page):
             return pressed_details
 
         open_session_popover(page, "keys")
-        page.locator("#popover-keys [data-combo='MetaLeft']").click()
+        page.get_by_role("button", name="Win / Super", exact=True).click()
         expect(menu).to_be_hidden()
         expect(page.locator("#popover-keys")).to_be_hidden()
         wait_for(lambda: 133 in collect_keys(), timeout=4)
         pressed_details.clear()
 
-        open_session_menu(page)
-        page.get_by_role("button", name="发送 Ctrl+Alt+Del", exact=True).click()
+        open_session_popover(page, "keys")
+        page.get_by_role("button", name="Ctrl+Alt+Del", exact=True).click()
         wait_for(lambda: [37, 64, 119] == collect_keys()[:3], timeout=4)
     finally:
         x11.ungrab_keyboard(X.CurrentTime)
@@ -335,6 +344,7 @@ def verify_session(page, work):
     check_menu(page)
     check_logo_drag(page)
     check_performance_bar(page)
+    check_invitation_meanwhile(page)
     check_shortcut_release(page)
     check_special_keys(page)
     check_file_drop(page, work)

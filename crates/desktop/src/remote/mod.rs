@@ -27,8 +27,11 @@ use tokio::sync::mpsc;
 /// The least time between two drawings of the rows beside a direct picture.
 const ROWS_PAUSE: Duration = Duration::from_millis(50);
 
+/// How long a desktop takes at most to end the full screen of a window.
+const LEAVING: Duration = Duration::from_millis(250);
+
 pub(crate) struct Remote {
-    device: i64,
+    pub(crate) device: i64,
     _session: Task<()>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
@@ -40,6 +43,21 @@ pub(crate) struct Remote {
     pixels: Option<bytes::Bytes>,
     /// Runs after these rows were drawn, until they may be drawn again.
     rest: Option<Task<()>>,
+    /// Whether the window became larger for the picture and has to shrink again.
+    enlarged: bool,
+}
+
+/// Gives the first picture the room of the screen. Tells whether the window was maximized for it.
+fn make_room(fullscreen: bool, w: &mut Window) -> bool {
+    if w.is_fullscreen() || (!fullscreen && w.is_maximized()) {
+        return false;
+    }
+    if fullscreen {
+        w.toggle_fullscreen();
+    } else {
+        w.zoom_window();
+    }
+    !fullscreen
 }
 
 impl Desk {
@@ -89,6 +107,7 @@ impl Desk {
                                 let Some(f) = r.view.take_frame() else { return };
                                 if r.core.on_frame(f.width, f.height) {
                                     log::info!("First video surface {}x{}", f.width, f.height);
+                                    r.enlarged = make_room(s.settings.fullscreen, w);
                                 }
                                 let placement = r
                                     .core
@@ -186,6 +205,7 @@ impl Desk {
             image: None,
             pixels: None,
             rest: None,
+            enlarged: false,
         });
     }
 
@@ -239,12 +259,27 @@ impl Desk {
             self.surface.hide();
             r.reset();
             let last = r.last_picture();
-            let outdated = last.and_then(|last| self.pictures.insert(r.device, last));
+            let outdated = last.and_then(|last| self.pictures.keep(r.device, last));
             for old in r.image.take().into_iter().chain(outdated) {
                 cx.drop_image(old, Some(w))
             }
-            if w.is_fullscreen() {
+            let fullscreen = w.is_fullscreen();
+            if fullscreen {
                 w.toggle_fullscreen();
+            }
+            if r.enlarged && !fullscreen && w.is_maximized() {
+                w.zoom_window();
+            } else if r.enlarged && fullscreen {
+                // Some desktops tell only afterwards that the window is maximized again.
+                cx.spawn_in(w, async move |this, cx| {
+                    cx.background_executor().timer(LEAVING).await;
+                    let _ = this.update_in(cx, |s, w, _| {
+                        if s.remote.is_none() && w.is_maximized() {
+                            w.zoom_window();
+                        }
+                    });
+                })
+                .detach();
             }
             self.hub.clear_status();
             // The computer counts as busy until it has noticed that nobody is there.
@@ -298,7 +333,7 @@ impl Desk {
 
 impl Remote {
     /// A small copy of the picture that was shown last, to recognize the computer by.
-    fn last_picture(&self) -> Option<Arc<RenderImage>> {
+    fn last_picture(&self) -> Option<image::RgbaImage> {
         let (width, height) = self.core.dimensions();
         let pixels = match &self.pixels {
             Some(pixels) => &pixels[..],
@@ -306,8 +341,11 @@ impl Remote {
         };
         let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
         let small_height = (PICTURE_WIDTH * height).div_ceil(width);
-        let small = image::imageops::thumbnail(&frame, PICTURE_WIDTH, small_height);
-        Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
+        Some(image::imageops::thumbnail(
+            &frame,
+            PICTURE_WIDTH,
+            small_height,
+        ))
     }
 
     fn last_pixels(&self) -> Option<bytes::Bytes> {

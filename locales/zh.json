@@ -20,6 +20,8 @@
     "username_hint": "输入账号用户名",
     "password": "密码",
     "password_hint": "输入账号密码",
+    "keep_password": "保存密码",
+    "stay_signed_in": "保持登录",
     "expired": "登录已失效，请重新登录",
     "create_title": "创建新账号",
     "sign_in_title": "登录后，连接自己的电脑不用输密码。",
@@ -44,19 +46,16 @@
     "save_and_sign_out": "保存并退出登录",
     "current_password_hint": "现在使用的密码",
     "change_note": "修改后，所有电脑都要用新密码重新登录。",
-    "signed_in": "已登录为 %{name}",
-    "signed_out": "没有登录"
+    "signed_in_note": "用这个账号添加过的电脑，连接时不用密码"
   },
   "nav": {
-    "main": "主导航",
-    "computers": "电脑",
-    "organization": "组织",
-    "settings": "设置"
+    "settings": "设置",
+    "back": "返回"
   },
   "devices": {
     "busy_notice": "这台电脑正在被别人使用",
     "offline": "不在线",
-    "busy": "正在被使用",
+    "busy": "使用中",
     "connect_named": "连接 %{name}",
     "connect": "连接",
     "name": "电脑名称",
@@ -65,8 +64,7 @@
     "forget_question": "确定移除「%{name}」？之后要在那台电脑上重新添加，才能不用密码连接。",
     "forget": "移除",
     "rename": "重命名",
-    "more": "%{name} 的更多操作",
-    "connecting_named": "正在连接 %{name}"
+    "more": "%{name} 的更多操作"
   },
   "code": {
     "invite": "邀请码",
@@ -80,7 +78,8 @@
     "copy_by_hand": "请按 Ctrl+C 复制",
     "pairing_help": "在那台电脑上打开 Raydesk，登录这个账号，再点「添加电脑」。没有图形界面的电脑用下面的登记码，10 分钟内有效，只能用一次。",
     "copy": "复制",
-    "elsewhere": "添加别的电脑"
+    "elsewhere": "添加别的电脑",
+    "organization": "组织"
   },
   "org": {
     "name": "组织名称",
@@ -113,8 +112,6 @@
     "add": "添加"
   },
   "session": {
-    "picture": "画面设置",
-    "picture_old": "对方的 Raydesk 版本较旧，只能调整显示方式。",
     "fit": "显示方式",
     "fit_contain": "适应窗口",
     "fit_stretch": "拉伸",
@@ -133,10 +130,10 @@
     "clipboard": "剪贴板",
     "exit_full_screen": "退出全屏",
     "full_screen": "全屏",
-    "disconnect": "断开",
-    "send_clipboard": "发送剪贴板",
-    "fetch_clipboard": "取回剪贴板",
-    "send_files": "发送文件",
+    "disconnect": "断开连接",
+    "send_clipboard": "发送到对方",
+    "fetch_clipboard": "从对方取回",
+    "send_files": "发送文件…",
     "refresh": "刷新",
     "open_folder": "打开文件夹",
     "inbox_empty": "收件箱为空",
@@ -151,16 +148,15 @@
     "send_text": "发送文字",
     "screen": "远程桌面",
     "inbox": "收件箱",
-    "send_keys": "发送 %{keys}",
-    "other_keys": "其他按键",
-    "info": "画面信息",
+    "info": "性能监控",
     "latency": "%{route}，延迟 %{delay} 毫秒",
     "route": "线路",
     "frame_rate": "帧率",
     "bitrate": "码率",
     "size": "尺寸",
     "milliseconds": "%{count} 毫秒",
-    "paste_text": "浏览器没有允许读取剪贴板。把文字粘贴到这里，再发送。"
+    "paste_text": "浏览器没有允许读取剪贴板。把文字粘贴到这里，再发送。",
+    "keys": "发送按键"
   },
   "transfer": {
     "sent": "已发送 %{name}",
@@ -524,39 +520,35 @@
     "share": "共享这台电脑",
     "sharing": "正在共享",
     "not_sharing": "没有共享",
-    "password_later": "共享后显示",
     "controlled": "%{user} 正在控制这台电脑",
     "stop": "停止共享",
     "copy_invitation": "复制，发给对方",
-    "copied": "已复制，去粘贴给对方",
+    "copied": "已复制",
     "invitation": "用 Raydesk 连接我的电脑\n设备号 %{number}\n密码 %{password}\n在浏览器打开 %{link} ，或把这段内容粘贴到 Raydesk。",
-    "other": "连接别的电脑",
     "dial": "对方的设备号",
-    "dial_hint": "对方的设备号，或发来的整段内容",
+    "dial_hint": "输入对方的设备号",
     "dial_missing": "请输入对方的设备号",
     "dial_self": "这是这台电脑自己的设备号",
     "other_server": "这段内容来自另一台服务器 %{server}，请用浏览器打开其中的链接",
-    "list": "常用电脑",
     "add": "添加电脑",
-    "empty": "连接过的电脑会留在这里。",
-    "empty_note": "登录后，自己的电脑也会列出来，点一下就能连接，不用输密码。",
+    "empty": "输入设备号，就能看到对方的屏幕",
+    "empty_note": "登录后，自己的电脑会列在这里，点一下就连，不用密码。",
     "sign_in": "登录或注册",
-    "ask": "连接 %{name}，请输入它的密码",
-    "empty_signed_in": "在你的每台电脑上打开 Raydesk，登录这个账号，再点「添加电脑」，它们就会出现在这里。",
-    "password": "密码"
+    "empty_signed_in": "在自己的电脑上登录这个账号，再点「添加电脑」，它就会出现在这里。",
+    "password": "密码",
+    "share_note": "打开后，别人可以用设备号和密码控制这台电脑"
   },
   "access": {
     "random": "随机密码",
     "renew_random": "更换随机密码",
-    "hidden": "控制结束后显示",
     "password": "固定密码",
     "password_hint": "8 到 64 个字符",
     "password_help": "知道设备号和这个密码的人随时可以连接这台电脑。",
     "secret": "对方的密码",
-    "secret_hint": "对方的密码",
-    "enter": "输入对方主页上的 8 位随机密码，或对方设置的固定密码。",
+    "secret_hint": "随机密码或固定密码",
+    "enter": "输入对方主页上的 8 位随机密码，或固定密码。",
     "guest": "未登录的用户",
-    "enter_named": "输入「%{name}」现在显示的密码"
+    "missing": "请输入对方的密码"
   },
   "settings": {
     "sharing": "共享",
@@ -579,6 +571,9 @@
     "autostart_note": "登录系统后在托盘运行",
     "language": "语言",
     "server": "服务器",
-    "change": "更改"
+    "change": "更改",
+    "account": "账号",
+    "fullscreen": "连接后全屏",
+    "fullscreen_note": "关闭时窗口会最大化，断开后恢复原来的大小"
   }
 }

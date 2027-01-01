@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#17171a">
+  <meta name="theme-color" content="#151517">
   <title>Raydesk</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/base.css">
@@ -15,189 +15,71 @@
 <body>
   <svg class="sprite" aria-hidden="true">
     <defs>
-      <symbol id="i-computer" viewBox="0 0 24 24">
-        <rect x="3" y="4.5" width="18" height="12" rx="2"></rect>
-        <path d="M12 16.5V20M8 20h8"></path>
-      </symbol>
-      <symbol id="i-people" viewBox="0 0 24 24">
-        <circle cx="9" cy="8.5" r="3.25"></circle>
-        <path d="M2.75 19.5c.5-3.25 3-5 6.25-5s5.75 1.75 6.25 5"></path>
-        <path d="M15.5 5.5a3.25 3.25 0 0 1 0 6"></path>
-        <path d="M17.5 14.8c2 .6 3.4 2.2 3.75 4.7"></path>
-      </symbol>
-      <symbol id="i-settings" viewBox="0 0 24 24">
-        <path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9"></path>
-        <circle cx="15.75" cy="7.5" r="2.5"></circle>
-        <circle cx="8.25" cy="16.5" r="2.5"></circle>
-      </symbol>
-      <symbol id="i-person" viewBox="0 0 24 24">
-        <circle cx="12" cy="8" r="3.75"></circle>
-        <path d="M4.75 20c.5-3.75 3.5-5.75 7.25-5.75s6.75 2 7.25 5.75"></path>
-      </symbol>
-      <symbol id="i-more" viewBox="0 0 24 24">
-        <g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></g>
-      </symbol>
-      <symbol id="i-computer-large" viewBox="0 0 24 24">
-        <g stroke-width=".8"><rect x="3" y="4.5" width="18" height="12" rx="1.5"></rect><path d="M12 16.5V20M8.5 20h7"></path></g>
-      </symbol>
-      <symbol id="i-check" viewBox="0 0 24 24">
-        <path d="M5 12.5l4.5 4.5L19 7.5"></path>
-      </symbol>
-      <symbol id="i-next" viewBox="0 0 24 24">
-        <path d="M9 5.5l6.5 6.5L9 18.5"></path>
-      </symbol>
-      <symbol id="i-chevron" viewBox="0 0 24 24">
-        <path d="M6.5 9.5L12 15l5.5-5.5"></path>
-      </symbol>
-      <symbol id="i-maximize" viewBox="0 0 24 24">
-        <path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M15 20h3.5a1.5 1.5 0 0 0 1.5-1.5V15"></path>
-      </symbol>
-      <symbol id="i-minimize" viewBox="0 0 24 24">
-        <path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M15 4v3.5A1.5 1.5 0 0 0 16.5 9H20M9 20v-3.5A1.5 1.5 0 0 0 7.5 15H4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20"></path>
-      </symbol>
-      <symbol id="i-upload" viewBox="0 0 24 24">
-        <path d="M12 15.5V4"></path>
-        <path d="M7 9l5-5 5 5"></path>
-        <path d="M4.5 20h15"></path>
-      </symbol>
-      <symbol id="i-download" viewBox="0 0 24 24">
-        <path d="M12 4v11.5"></path>
-        <path d="M7 10.5l5 5 5-5"></path>
-        <path d="M4.5 20h15"></path>
-      </symbol>
-      <symbol id="i-folder" viewBox="0 0 24 24">
-        <path d="M3.5 7a2 2 0 0 1 2-2h4l2.5 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"></path>
-      </symbol>
-      <symbol id="i-clipboard-send" viewBox="0 0 24 24">
-        <path d="M8.5 5H6.5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
-        <rect x="8.5" y="3" width="7" height="4" rx="1"></rect>
-        <path d="M12 17v-6.5"></path>
-        <path d="M9.25 13.25L12 10.5l2.75 2.75"></path>
-      </symbol>
-      <symbol id="i-clipboard-get" viewBox="0 0 24 24">
-        <path d="M8.5 5H6.5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
-        <rect x="8.5" y="3" width="7" height="4" rx="1"></rect>
-        <path d="M12 10.5v6.5"></path>
-        <path d="M9.25 14.25L12 17l2.75-2.75"></path>
-      </symbol>
-      <symbol id="i-secure" viewBox="0 0 24 24">
-        <rect x="5" y="10.5" width="14" height="9.5" rx="2"></rect>
-        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"></path>
-      </symbol>
-      <symbol id="i-keyboard" viewBox="0 0 24 24">
-        <rect x="2.5" y="6" width="19" height="12.5" rx="2"></rect>
-        <path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M6.5 14.5h.01M17.5 14.5h.01M9.5 14.5h5"></path>
-      </symbol>
-      <symbol id="i-activity" viewBox="0 0 24 24">
-        <path d="M3 12h4l3-7.5 4.5 15L17.5 12H21"></path>
-      </symbol>
-      <symbol id="i-sliders" viewBox="0 0 24 24">
-        <path d="M4 8h8M18 8h2M4 16h2M12 16h8"></path>
-        <circle cx="15" cy="8" r="2.5"></circle>
-        <circle cx="9" cy="16" r="2.5"></circle>
-      </symbol>
-      <symbol id="i-disconnect" viewBox="0 0 24 24">
-        <path d="M12 3.5v8"></path>
-        <path d="M6.7 6.7a7.5 7.5 0 1 0 10.6 0"></path>
-      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="M15.8 15.8L20 20"></path></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9"></path><circle cx="15.75" cy="7.5" r="2.5"></circle><circle cx="8.25" cy="16.5" r="2.5"></circle></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5.5L8.5 12l6.5 6.5"></path></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></g></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"></path></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"></path></symbol>
+      <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M15 20h3.5a1.5 1.5 0 0 0 1.5-1.5V15"></path></symbol>
+      <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M15 4v3.5A1.5 1.5 0 0 0 16.5 9H20M9 20v-3.5A1.5 1.5 0 0 0 7.5 15H4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20"></path></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7.5 4.5 15L17.5 12H21"></path></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"></rect><path d="M12 16.5V20M8 20h8"></path></symbol>
+      <symbol id="i-picture" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"></rect><path d="M7 15l3.2-4 2.6 2.8 1.7-1.8L17 15"></path></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7.5V12l3 2"></path></symbol>
+      <symbol id="i-bars" viewBox="0 0 24 24"><path d="M5 18.5v-4M9.7 18.5V11M14.3 18.5V8M19 18.5v-13"></path></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M6.5 12h11M9 9.5L6.5 12 9 14.5M15 9.5l2.5 2.5-2.5 2.5"></path></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4"></path><path d="M7 9l5-5 5 5"></path><path d="M4.5 20h15"></path></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11.5"></path><path d="M7 10.5l5 5 5-5"></path><path d="M4.5 20h15"></path></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2.5 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"></path></symbol>
+      <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M8.5 5H6.5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path><rect x="8.5" y="3" width="7" height="4" rx="1"></rect></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12.5" rx="2"></rect><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M6.5 14.5h.01M17.5 14.5h.01M9.5 14.5h5"></path></symbol>
+      <symbol id="i-disconnect" viewBox="0 0 24 24"><path d="M12 3.5v8"></path><path d="M6.7 6.7a7.5 7.5 0 1 0 10.6 0"></path></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5L12 15l5.5-5.5"></path></symbol>
     </defs>
   </svg>
 
   <div id="app" class="app" hidden>
-    <nav class="rail" data-i18n-aria-label="nav.main">
-      <img src="/logo.png" class="rail-logo" width="26" height="26" alt="" draggable="false">
-      <button type="button" class="rail-item" data-view="computers">
-        <svg class="icon" aria-hidden="true"><use href="#i-computer"></use></svg>
-        <span data-i18n="nav.computers"></span>
-      </button>
-      <button type="button" class="rail-item" data-view="organization">
-        <svg class="icon" aria-hidden="true"><use href="#i-people"></use></svg>
-        <span data-i18n="nav.organization"></span>
-      </button>
-      <button type="button" class="rail-item" data-view="settings">
-        <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
-        <span data-i18n="nav.settings"></span>
-      </button>
-      <button type="button" class="rail-item rail-last" data-view="sign-in">
-        <svg class="icon" aria-hidden="true"><use href="#i-person"></use></svg>
-        <span data-i18n="auth.sign_in"></span>
-      </button>
-      <button type="button" id="account" class="rail-item rail-last rail-account">
-        <svg class="icon" aria-hidden="true"><use href="#i-person"></use></svg>
-        <span id="account-name"></span>
-      </button>
-    </nav>
-
-    <main class="pages">
-      <section id="computers" class="page" aria-labelledby="computers-title">
-        <h1 id="computers-title" data-i18n="home.title"></h1>
-
-        <form id="dial" class="dial" novalidate aria-labelledby="dial-title">
-          <h2 id="dial-title" data-i18n="home.other"></h2>
-          <p id="dial-message" class="dial-message" role="alert"></p>
-          <div class="dial-fields">
-            <input id="dial-number" class="field" required inputmode="numeric" autocomplete="off" data-i18n-aria-label="home.dial" data-i18n-placeholder="home.dial_hint">
-            <input id="dial-password" class="field" type="password" required autocomplete="new-password" maxlength="64" data-i18n-aria-label="access.secret" data-i18n-placeholder="access.secret_hint">
-            <button type="submit" id="dial-submit" class="button" data-i18n="devices.connect"></button>
-          </div>
-          <label id="dial-key-field" class="labelled" hidden>
-            <span data-i18n="server.key"></span>
-            <input id="dial-key" class="field" type="password" autocomplete="new-password" data-i18n-placeholder="server.key_ask">
-          </label>
+    <section id="computers" class="view" data-i18n-aria-label="home.title">
+      <header class="top">
+        <img src="/logo.png" width="22" height="22" alt="Raydesk" draggable="false">
+        <form id="dial" class="address" novalidate>
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input id="dial-number" required autocomplete="off" spellcheck="false" autocapitalize="none" data-i18n-aria-label="home.dial" data-i18n-placeholder="home.dial_hint">
+          <button type="submit" class="button button-action" data-i18n="devices.connect"></button>
         </form>
-
-        <div class="section-head">
-          <h2 data-i18n="home.list"></h2>
-          <button type="button" id="add-computer" class="link" data-i18n="home.add"></button>
-        </div>
+        <button type="button" id="open-sign-in" class="link" data-i18n="auth.sign_in"></button>
+        <button type="button" id="account" class="avatar"></button>
+        <button type="button" id="open-settings" class="icon-button" data-i18n-aria-label="nav.settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
+      </header>
+      <main class="wall">
         <div id="devices" class="tiles"></div>
-        <div id="empty" class="empty">
-          <div>
-            <p data-i18n="home.empty"></p>
-            <p id="empty-note" class="note"></p>
+        <div id="empty">
+          <div class="empty-picture"><img src="/computer-on.svg" alt=""></div>
+          <div class="empty-note">
+            <div>
+              <h2 data-i18n="home.empty"></h2>
+              <p id="empty-note" class="note"></p>
+            </div>
+            <button type="button" id="empty-sign-in" class="button" data-i18n="home.sign_in"></button>
+            <button type="button" id="empty-add" class="button" data-i18n="home.add"></button>
           </div>
-          <button type="button" id="empty-sign-in" class="button" data-i18n="home.sign_in"></button>
         </div>
-      </section>
+      </main>
+    </section>
 
-      <section id="organization" class="page page-narrow" aria-labelledby="org-name">
-        <header class="page-head">
-          <h1 id="org-name"></h1>
-          <div id="org-choice-wrap" class="choice org-choice">
-            <select id="org-choice" data-i18n-aria-label="org.switch"></select>
-            <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
-          </div>
-          <button type="button" id="invite" class="button button-action" data-i18n="members.invite"></button>
-        </header>
-        <p id="membership" class="soft" data-i18n="org.member_note"></p>
-        <ul id="people" class="rows"></ul>
-        <div class="page-actions">
-          <button type="button" id="create-org" class="link" data-i18n="org.create"></button>
-          <button type="button" id="join-org" class="link" data-i18n="org.join"></button>
-        </div>
-      </section>
-
-      <section id="settings" class="page page-narrow" aria-labelledby="settings-title">
+    <section id="settings" class="view view-narrow" aria-labelledby="settings-title" hidden>
+      <header class="top">
+        <button type="button" id="back" class="icon-button" data-i18n-aria-label="nav.back"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></button>
         <h1 id="settings-title" data-i18n="nav.settings"></h1>
-        <ul class="rows">
-          <li class="row">
-            <span id="language-label" data-i18n="language.label"></span>
-            <div id="languages" class="segments" role="group" aria-labelledby="language-label"></div>
-          </li>
-          <li class="row">
-            <span id="settings-account"></span>
-            <span id="signed-in-actions" class="row-actions">
-              <button type="button" id="change-password" class="button button-small" data-i18n="account.change_password"></button>
-              <button type="button" id="logout" class="button button-small" data-i18n="auth.sign_out"></button>
-            </span>
-            <button type="button" id="settings-sign-in" class="button button-small" data-i18n="home.sign_in"></button>
-          </li>
-        </ul>
-      </section>
-
-      <section id="sign-in" class="page page-form" aria-labelledby="auth-title">
-        <h1 id="auth-title"></h1>
-        <form id="auth" class="stack">
+      </header>
+      <main>
+        <form id="auth" class="stack" aria-labelledby="auth-title">
+          <div>
+            <h2 id="auth-title"></h2>
+            <p class="note" data-i18n="auth.sign_in_title"></p>
+          </div>
           <label class="labelled">
             <span data-i18n="auth.username"></span>
             <input id="username" class="field" required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32">
@@ -210,22 +92,60 @@
             <span data-i18n="server.key"></span>
             <input id="server-key" class="field" type="password" autocomplete="new-password" data-i18n-placeholder="server.key_ask">
           </label>
+          <label class="switch-row">
+            <span data-i18n="auth.stay_signed_in"></span>
+            <input id="remember" class="switch" type="checkbox" role="switch" checked>
+          </label>
           <p id="auth-error" class="error" role="alert"></p>
           <button type="submit" id="submit" class="button button-action"></button>
+          <p class="note">
+            <span id="switch-note"></span>
+            <button type="button" id="switch-auth" class="link"></button>
+          </p>
         </form>
-        <p class="soft">
-          <span id="switch-note"></span>
-          <button type="button" id="switch-auth" class="link"></button>
-        </p>
-      </section>
-    </main>
+
+        <div id="signed-in">
+          <div class="row">
+            <div>
+              <p id="account-name" class="row-name"></p>
+              <p class="note" data-i18n="account.signed_in_note"></p>
+            </div>
+            <span class="row-actions">
+              <button type="button" id="change-password" class="link" data-i18n="account.change_password"></button>
+              <button type="button" id="logout" class="link" data-i18n="auth.sign_out"></button>
+            </span>
+          </div>
+          <section id="organization" aria-labelledby="org-name">
+            <header class="row">
+              <h2 id="org-name"></h2>
+              <div id="org-choice-wrap" class="choice">
+                <select id="org-choice" data-i18n-aria-label="org.switch"></select>
+                <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+              </div>
+              <button type="button" id="invite" class="link" data-i18n="members.invite"></button>
+            </header>
+            <p id="membership" class="note" data-i18n="org.member_note"></p>
+            <ul id="people"></ul>
+            <div class="page-actions">
+              <button type="button" id="create-org" class="link" data-i18n="org.create"></button>
+              <button type="button" id="join-org" class="link" data-i18n="org.join"></button>
+            </div>
+          </section>
+        </div>
+
+        <div class="row language-row">
+          <span id="language-label" data-i18n="language.label"></span>
+          <div id="languages" class="segments" role="group" aria-labelledby="language-label"></div>
+        </div>
+      </main>
+    </section>
   </div>
 
   <main id="session" class="session" data-menu="closed" data-popover="none" data-perf="hidden" data-toast="hidden" data-toast-side="right" data-fullscreen="false" hidden>
     <section id="stage" class="stage">
       <video id="screen" autoplay muted playsinline tabindex="0" data-i18n-aria-label="session.screen"></video>
       <div id="connecting" class="connecting">
-        <svg class="icon" aria-hidden="true"><use href="#i-computer-large"></use></svg>
+        <h2 id="waiting-name"></h2>
         <p id="waiting" role="status"></p>
         <button type="button" id="cancel" class="button" data-i18n="dialog.cancel"></button>
       </div>
@@ -244,7 +164,7 @@
     </dl>
 
     <button type="button" id="session-fab" class="session-fab" data-i18n-aria-label="session.menu" aria-expanded="false" aria-controls="session-menu">
-      <img src="/logo.png" width="36" height="36" alt="" draggable="false">
+      <img src="/logo.png" width="30" height="30" alt="" draggable="false">
     </button>
 
     <div id="session-menu" class="floating session-menu" role="group" data-i18n-aria-label="session.menu">
@@ -257,9 +177,35 @@
         <span data-i18n="session.info"></span>
         <svg class="icon menu-check" aria-hidden="true"><use href="#i-check"></use></svg>
       </button>
-      <button type="button" id="menu-picture" class="menu-row" aria-expanded="false" aria-controls="popover-picture">
-        <svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg>
-        <span data-i18n="session.picture"></span>
+      <hr class="menu-line">
+      <button type="button" id="menu-screen" class="menu-row" aria-expanded="false" aria-controls="popover-choices">
+        <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+        <span data-i18n="session.their_screen"></span>
+        <small></small>
+        <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
+      </button>
+      <button type="button" id="menu-lines" class="menu-row" aria-expanded="false" aria-controls="popover-choices">
+        <svg class="icon" aria-hidden="true"><use href="#i-picture"></use></svg>
+        <span data-i18n="session.sent_size"></span>
+        <small></small>
+        <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
+      </button>
+      <button type="button" id="menu-fps" class="menu-row" aria-expanded="false" aria-controls="popover-choices">
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>
+        <span data-i18n="session.frame_rate"></span>
+        <small></small>
+        <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
+      </button>
+      <button type="button" id="menu-mbps" class="menu-row" aria-expanded="false" aria-controls="popover-choices">
+        <svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>
+        <span data-i18n="session.bitrate"></span>
+        <small></small>
+        <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
+      </button>
+      <button type="button" id="menu-fit" class="menu-row" aria-expanded="false" aria-controls="popover-choices">
+        <svg class="icon" aria-hidden="true"><use href="#i-fit"></use></svg>
+        <span data-i18n="session.fit"></span>
+        <small></small>
         <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
       </button>
       <hr class="menu-line">
@@ -274,22 +220,14 @@
         <small id="inbox-count"></small>
         <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
       </button>
-      <button type="button" id="send-clip" class="menu-row">
-        <svg class="icon" aria-hidden="true"><use href="#i-clipboard-send"></use></svg>
-        <span data-i18n="session.send_clipboard"></span>
-      </button>
-      <button type="button" id="pull-clip" class="menu-row">
-        <svg class="icon" aria-hidden="true"><use href="#i-clipboard-get"></use></svg>
-        <span data-i18n="session.fetch_clipboard"></span>
-      </button>
-      <hr class="menu-line">
-      <button type="button" id="secure-keys" class="menu-row" data-combo="ControlLeft,AltLeft,Delete">
-        <svg class="icon" aria-hidden="true"><use href="#i-secure"></use></svg>
-        <span></span>
+      <button type="button" id="menu-clipboard" class="menu-row" aria-expanded="false" aria-controls="popover-clipboard">
+        <svg class="icon" aria-hidden="true"><use href="#i-clipboard"></use></svg>
+        <span data-i18n="session.clipboard"></span>
+        <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
       </button>
       <button type="button" id="menu-keys" class="menu-row" aria-expanded="false" aria-controls="popover-keys">
         <svg class="icon" aria-hidden="true"><use href="#i-keyboard"></use></svg>
-        <span data-i18n="session.other_keys"></span>
+        <span data-i18n="session.keys"></span>
         <svg class="icon menu-next" aria-hidden="true"><use href="#i-next"></use></svg>
       </button>
       <hr class="menu-line">
@@ -305,32 +243,7 @@
       </div>
     </div>
 
-    <div id="popover-picture" class="floating session-popover" role="group" data-i18n-aria-label="session.picture">
-      <label class="picture-line" data-setting="screen">
-        <span data-i18n="session.their_screen"></span>
-        <span class="choice">
-          <select id="their-screen" class="field"></select>
-          <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
-        </span>
-      </label>
-      <div class="picture-line" data-setting="lines" role="group" aria-labelledby="picture-lines">
-        <span id="picture-lines"><span data-i18n="session.sent_size"></span></span>
-        <div class="segments"></div>
-      </div>
-      <div class="picture-line" data-setting="fit" role="group" aria-labelledby="picture-fit">
-        <span id="picture-fit"><span data-i18n="session.fit"></span></span>
-        <div class="segments"></div>
-      </div>
-      <div class="picture-line" data-setting="fps" role="group" aria-labelledby="picture-fps">
-        <span id="picture-fps"><span data-i18n="session.frame_rate"></span> <small>FPS</small></span>
-        <div class="segments"></div>
-      </div>
-      <div class="picture-line" data-setting="mbps" role="group" aria-labelledby="picture-mbps">
-        <span id="picture-mbps"><span data-i18n="session.bitrate"></span> <small>Mbps</small></span>
-        <div class="segments"></div>
-      </div>
-      <p id="picture-old" class="menu-note" data-i18n="session.picture_old"></p>
-    </div>
+    <div id="popover-choices" class="floating session-popover" role="radiogroup"></div>
 
     <div id="popover-files" class="floating session-popover" role="group" data-i18n-aria-label="session.inbox">
       <ul id="inbox" class="inbox"></ul>
@@ -339,13 +252,19 @@
       <button type="button" id="reload-files" class="menu-row" data-i18n="session.refresh"></button>
     </div>
 
-    <div id="popover-clipboard" class="floating session-popover popover-text" role="group" data-i18n-aria-label="session.clipboard">
-      <label id="clip-note" for="clip-text"></label>
-      <textarea id="clip-text" class="field" rows="4"></textarea>
-      <button type="button" id="send-text" class="button button-small" data-i18n="session.send_text"></button>
+    <div id="popover-clipboard" class="floating session-popover" role="group" data-i18n-aria-label="session.clipboard">
+      <button type="button" id="send-clip" class="menu-row" data-i18n="session.send_clipboard"></button>
+      <button type="button" id="pull-clip" class="menu-row" data-i18n="session.fetch_clipboard"></button>
     </div>
 
-    <div id="popover-keys" class="floating session-popover" role="group" data-i18n-aria-label="session.other_keys">
+    <div id="popover-text" class="floating session-popover" role="group" data-i18n-aria-label="session.clipboard">
+      <label id="clip-note" for="clip-text"></label>
+      <textarea id="clip-text" class="field" rows="4"></textarea>
+      <button type="button" id="send-text" class="button" data-i18n="session.send_text"></button>
+    </div>
+
+    <div id="popover-keys" class="floating session-popover" role="group" data-i18n-aria-label="session.keys">
+      <button type="button" class="menu-row" data-combo="ControlLeft,AltLeft,Delete">Ctrl+Alt+Del</button>
       <button type="button" class="menu-row" data-combo="MetaLeft">Win / Super</button>
       <button type="button" class="menu-row" data-combo="AltLeft,Tab">Alt+Tab</button>
       <button type="button" class="menu-row" data-combo="PrintScreen">PrintScreen</button>
@@ -357,11 +276,30 @@
     </div>
   </main>
 
+  <dialog id="call" class="floating dialog" aria-labelledby="call-title">
+    <form id="call-form" class="stack" novalidate>
+      <div>
+        <h2 id="call-title"></h2>
+        <p class="note" data-i18n="access.enter"></p>
+      </div>
+      <input id="call-password" class="field" type="password" required autocomplete="new-password" maxlength="64" data-i18n-aria-label="access.secret" data-i18n-placeholder="access.secret_hint">
+      <label id="call-key-field" class="labelled" hidden>
+        <span data-i18n="server.key"></span>
+        <input id="call-key" class="field" type="password" autocomplete="new-password" data-i18n-placeholder="server.key_ask">
+      </label>
+      <p id="call-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="call-cancel" class="button" data-i18n="dialog.cancel"></button>
+        <button type="submit" id="call-submit" class="button button-action" data-i18n="devices.connect"></button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="code" class="floating dialog" aria-labelledby="code-title">
     <form method="dialog" class="stack">
       <h2 id="code-title"></h2>
       <div id="code-org-field" class="labelled">
-        <label for="code-org" data-i18n="nav.organization"></label>
+        <label for="code-org" data-i18n="code.organization"></label>
         <span class="choice">
           <select id="code-org" class="field"></select>
           <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>

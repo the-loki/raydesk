@@ -5,7 +5,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -31,12 +32,25 @@ pub struct Settings {
     /// The login that the program goes on with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,
+    /// Who signed in last, for the next time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<SavedAccount>,
+    /// Whether `account` is filled in when someone signs in.
+    pub keep_password: bool,
     /// Computers that were reached by their number, the latest first.
     pub recent: Vec<Recent>,
     /// What this computer sends at most while it is shared, unless a controller chooses otherwise.
     pub fps: u32,
     pub mbps: u32,
     pub picture: PictureSettings,
+    /// Show other computers on the whole screen from the start.
+    pub fullscreen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAccount {
+    pub name: String,
+    pub password: String,
 }
 
 /// How other computers show here, and what is asked of them. What is left out stays as they have it.
@@ -65,6 +79,9 @@ pub struct Recent {
     pub name: String,
     /// The one that opened the computer the last time.
     pub password: String,
+    /// Found through the account and not by its number, so it is forgotten with the account.
+    #[serde(default)]
+    pub of_account: bool,
 }
 
 impl Default for Settings {
@@ -79,16 +96,24 @@ impl Default for Settings {
             password: None,
             password_on: false,
             login: None,
+            account: None,
+            keep_password: true,
             recent: Vec::new(),
             fps: 60,
             mbps: 15,
             picture: PictureSettings::default(),
+            fullscreen: false,
         }
     }
 }
 
 pub fn settings_path() -> Result<PathBuf> {
     crate::api::config_file("settings.json")
+}
+
+/// The last pictures of other computers are kept here.
+pub fn pictures_path() -> Result<PathBuf> {
+    crate::api::config_file("pictures")
 }
 
 /// Shows the texts of this program in the chosen language, or in the one of the system.
@@ -121,6 +146,7 @@ impl Settings {
         if !self.server.is_empty() && !is_same_server(&self.server, &address) {
             self.key.clear();
             self.login = None;
+            self.account = None;
             self.recent.clear();
             self.share = false;
         }
@@ -131,6 +157,20 @@ impl Settings {
         self.recent.retain(|known| known.id != computer.id);
         self.recent.insert(0, computer);
         self.recent.truncate(RECENT);
+    }
+
+    /// Whoever uses this computer next gets nowhere with what the account could reach.
+    pub fn leave_account(&mut self) {
+        self.login = None;
+        self.recent.retain(|known| !known.of_account);
+    }
+
+    /// Forgets what the account cannot see any more, and tells whether there was any.
+    pub fn keep_reachable(&mut self, devices: &[i64]) -> bool {
+        let before = self.recent.len();
+        self.recent
+            .retain(|known| !known.of_account || devices.contains(&known.id));
+        self.recent.len() != before
     }
 
     /// Reads the saved settings. A computer without any gets the defaults, which share nothing.
@@ -149,13 +189,17 @@ impl Settings {
         Ok(settings)
     }
 
-    /// Replaces the saved settings at once, readable by this user alone.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let parent = path.parent().context(t!("error.config.directory"))?;
-        fs::create_dir_all(parent)?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(&mut file, self)?;
-        file.persist(path)?;
-        Ok(())
+        save_privately(path, &serde_json::to_vec_pretty(self)?)
     }
+}
+
+/// Replaces a file at once with one that only this user can read.
+pub fn save_privately(path: &Path, content: &[u8]) -> Result<()> {
+    let parent = path.parent().context(t!("error.config.directory"))?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(content)?;
+    file.persist(path)?;
+    Ok(())
 }

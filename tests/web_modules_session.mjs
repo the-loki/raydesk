@@ -31,7 +31,7 @@ test('session overlay opens one popover at a time and closes them together with 
     // A clipboard the browser refuses to write is offered as text, wherever the user was.
     overlay.showClipboardText()
     assert.equal(overlay.snapshot().menuOpen, true)
-    assert.equal(overlay.snapshot().popover, 'clipboard')
+    assert.equal(overlay.snapshot().popover, 'text')
 })
 
 test('session overlay takes one step back for each press of Escape', () => {
@@ -96,7 +96,7 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
     assert.equal(overlay.dragMove({x: 34, y: 30}), false)
     assert.equal(overlay.dragEnd({x: 34, y: 30}), false)
     assert.equal(overlay.snapshot().menuOpen, true)
-    assert.deepEqual(place(), {x: 14, y: 14})
+    assert.deepEqual(place(), {x: 12, y: 12})
 
     // The menu closes as soon as the drag begins, and the release does not open it again.
     overlay.dragStart({x: 30, y: 30})
@@ -105,19 +105,19 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
     assert.equal(overlay.dragMove({x: 31, y: 31}), true, 'A drag stays a drag near its origin')
     assert.equal(overlay.dragEnd({x: 838, y: 478}), true)
     assert.equal(overlay.snapshot().menuOpen, false)
-    assert.deepEqual(place(), {x: 822, y: 462})
+    assert.deepEqual(place(), {x: 820, y: 460})
 
     // The next drag starts from where the window edge stopped the previous one.
     overlay.dragStart({x: 0, y: 0})
     overlay.dragMove({x: 5000, y: 5000})
-    assert.deepEqual(place(), {x: 1236, y: 756})
+    assert.deepEqual(place(), {x: 1242, y: 762})
     overlay.dragCancel()
     assert.equal(overlay.dragMove({x: 0, y: 0}), false)
     assert.equal(overlay.dragEnd({x: 0, y: 0}), false)
     assert.equal(overlay.snapshot().menuOpen, false, 'A cancelled drag is not a click')
     overlay.dragStart({x: 0, y: 0})
     overlay.dragEnd({x: 0, y: 0})
-    assert.deepEqual(place(), {x: 1236, y: 756})
+    assert.deepEqual(place(), {x: 1242, y: 762})
 })
 
 test('session overlay starts every session from the same state', () => {
@@ -131,7 +131,7 @@ test('session overlay starts every session from the same state', () => {
 
     overlay.reset()
     assert.deepEqual(overlay.snapshot(), fresh)
-    assert.deepEqual(overlay.layout(WINDOW).fab, {x: 14, y: 14})
+    assert.deepEqual(overlay.layout(WINDOW).fab, {x: 12, y: 12})
     assert.equal(overlay.dragMove({x: 600, y: 600}), false)
     assert.equal(overlay.keyup('KeyM'), false)
 })
@@ -139,8 +139,8 @@ test('session overlay starts every session from the same state', () => {
 test('session layout clamps the logo and keeps menu and popovers inside the window', () => {
     assert.deepEqual(clampFabPos(820, 460, 1280, 800), {x: 820, y: 460})
     assert.deepEqual(clampFabPos(-40, -10, 1280, 800), {x: 8, y: 8})
-    assert.deepEqual(clampFabPos(2000, 1500, 1280, 800), {x: 1236, y: 756})
-    assert.deepEqual(clampFabPos(1236, 756, 800, 600), {x: 756, y: 556})
+    assert.deepEqual(clampFabPos(2000, 1500, 1280, 800), {x: 1242, y: 762})
+    assert.deepEqual(clampFabPos(1242, 762, 800, 600), {x: 762, y: 562})
 
     const menuSize = {width: 220, height: 336}
     const popSize = {width: 288, height: 236}
@@ -182,21 +182,21 @@ test('session layout opens the menu beside the logo and a second level beside it
     const at = (x, y, viewport = WINDOW) =>
         computeOverlayLayout({x, y}, viewport, menuSize, popSize, {top: 74, height: 28})
 
-    const left = at(14, 14)
-    assert.deepEqual(left.menu, {x: 58, y: 14})
-    assert.deepEqual(left.popover, {x: 284, y: 88})
+    const left = at(12, 12)
+    assert.deepEqual(left.menu, {x: 50, y: 12})
+    assert.deepEqual(left.popover, {x: 278, y: 86})
     assert.equal(left.toastSide, 'right')
 
-    const right = at(1236, 756)
-    assert.equal(right.menu.x + menuSize.width, 1236 - 8)
+    const right = at(1242, 762)
+    assert.equal(right.menu.x + menuSize.width, 1242 - 8)
     assert.equal(right.menu.y + menuSize.height, 800 - EDGE_MARGIN)
-    assert.equal(right.popover.x + popSize.width, right.menu.x - 6)
+    assert.equal(right.popover.x + popSize.width, right.menu.x - 8)
     assert.equal(right.toastSide, 'left', 'The transfer toast makes room for the logo')
 
     // A phone has no room at either side of the menu, so the second level opens below its row.
-    const phone = at(14, 14, {width: 390, height: 844})
-    assert.deepEqual(phone.menu, {x: 58, y: 14})
-    assert.deepEqual(phone.popover, {x: 58, y: 14 + 74 + 28})
+    const phone = at(12, 12, {width: 390, height: 844})
+    assert.deepEqual(phone.menu, {x: 50, y: 12})
+    assert.deepEqual(phone.popover, {x: 50, y: 12 + 74 + 28})
 })
 
 test('session telemetry names route and values without inventing missing ones', () => {
