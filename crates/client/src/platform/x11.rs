@@ -22,6 +22,7 @@ use x11rb::{
 
 #[cfg(ffmpeg)]
 mod card;
+mod display;
 
 struct Segment {
     id: u32,
@@ -43,6 +44,7 @@ struct Screen {
     damage: Option<u32>,
     pointer: Option<(i16, i16, u32)>,
     last: Option<Instant>,
+    waited: Duration,
 }
 
 pub(super) fn open() -> Result<Desktop> {
@@ -86,6 +88,7 @@ pub(super) fn open() -> Result<Desktop> {
         damage,
         pointer: None,
         last: None,
+        waited: Duration::ZERO,
     });
     let (conn, _) = x11rb::connect(None)?;
     conn.xtest_get_version(2, 2)?.reply()?;
@@ -94,9 +97,14 @@ pub(super) fn open() -> Result<Desktop> {
         root,
         size: dimensions,
     });
+    let (conn, _) = x11rb::connect(None)?;
+    let display = display::Monitor::open(conn, root)
+        .inspect_err(|error| eprintln!("the resolution stays as it is: {error:#}"))
+        .ok();
     Ok(Desktop {
         capture,
         input,
+        display: display.map(|monitor| Box::new(monitor) as _),
         clipboard: Default::default(),
     })
 }
@@ -139,6 +147,10 @@ impl Capture for Screen {
 
     fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
         self.wait(wait, true)
+    }
+
+    fn take_waited(&mut self) -> Duration {
+        std::mem::take(&mut self.waited)
     }
 
     #[cfg(ffmpeg)]
@@ -207,8 +219,10 @@ impl Screen {
             .saturating_sub(start.elapsed())
             .as_micros()
             .div_ceil(1000);
+        let idle = Instant::now();
         // The connection keeps this descriptor open throughout the bounded wait.
         let ready = unsafe { libc::poll(&mut socket, 1, ms.min(i32::MAX as u128) as i32) };
+        self.waited += idle.elapsed();
         if ready < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() != std::io::ErrorKind::Interrupted {

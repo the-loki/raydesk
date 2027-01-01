@@ -17,6 +17,7 @@ mod rate;
 pub mod settings;
 mod signal;
 pub mod transfer;
+pub mod video_settings;
 pub mod viewer;
 
 /// Keep successive video sessions from growing the allocator's large-block

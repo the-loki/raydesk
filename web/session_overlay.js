@@ -1,6 +1,6 @@
 import {DEFAULT_FAB_POS, computeOverlayLayout} from './session_layout.js'
 
-export const POPOVER_NAMES = ['files', 'clipboard', 'keys']
+export const POPOVER_NAMES = ['picture', 'files', 'clipboard', 'keys']
 const DRAG_THRESHOLD = 4
 
 // What the floating logo, its menu and popovers show during a control session, and which keys they

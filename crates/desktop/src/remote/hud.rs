@@ -2,13 +2,12 @@
 
 use super::{
     Remote,
-    core::{FAB_RADIUS, FAB_SIZE, Viewport},
+    core::{FAB_RADIUS, FAB_SIZE, PERF_BAR_HEIGHT, PERF_BAR_TOP, Viewport},
+    menu::resolution,
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use std::{borrow::Cow, time::Instant};
-
-const PERF_BAR_HEIGHT: f32 = 24.;
 
 fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
@@ -29,28 +28,44 @@ impl Remote {
     pub(super) fn render_perf_bar(&self, viewport: Viewport) -> Div {
         let pal = palette();
         let stats = self.core.stats();
-        let (width, height) = self.core.dimensions();
-        let network = stats.rtt_ms.map_or_else(|| "—".into(), format_delay);
+        let report = self.core.picture.report();
+        let delay = |ms: Option<f32>| ms.map_or("—".into(), format_delay);
+        let encode = report.map_or("—".into(), |host| {
+            format!("{} {}", format_delay(host.encode_ms), host.encoder).into()
+        });
         let decode = format!("{} {}", format_delay(stats.decode_ms), stats.decoder);
-        // The widths keep the bar still while the digits change.
-        let mut values: Vec<(Cow<str>, f32, Cow<str>)> = vec![
-            (t!("session.route"), 0., self.route_name()),
-            (t!("session.frame_rate"), 20., stats.fps.to_string().into()),
-            (t!("session.network"), 50., network),
-            (t!("session.decode"), 96., decode.into()),
+        let size = report.map_or_else(
+            || resolution(self.core.dimensions()),
+            |host| format!("{} {}", resolution(host.picture), host.codec),
+        );
+        // The widths keep the bar still while the digits change. Narrow windows leave out what the
+        // total contains first.
+        let values: [(Cow<str>, f32, Cow<str>, f32); 8] = [
+            (t!("session.route"), 0., self.route_name(), 0.),
+            (
+                t!("session.frame_rate"),
+                20.,
+                stats.fps.to_string().into(),
+                0.,
+            ),
+            (t!("session.total"), 50., delay(self.core.total_delay()), 0.),
+            (t!("session.network"), 50., delay(stats.rtt_ms), 960.),
+            (t!("session.encode"), 96., encode, 680.),
+            (t!("session.decode"), 96., decode.into(), 680.),
             (
                 t!("session.bitrate"),
                 59.,
                 format_mbps(stats.bitrate_kbps).into(),
+                560.,
             ),
-            (t!("session.size"), 0., format!("{width}×{height}").into()),
+            (t!("session.size"), 0., size.into(), 840.),
         ];
-        if viewport.width < 720. {
-            values.truncate(4);
-        }
+        let values = values
+            .into_iter()
+            .filter(|(.., from)| viewport.width > *from);
         div()
             .absolute()
-            .top(px(10.))
+            .top(px(PERF_BAR_TOP))
             .left_0()
             .w_full()
             .flex()
@@ -64,7 +79,7 @@ impl Remote {
                     .bg(rgba(VEIL))
                     .text_size(px(11.))
                     .whitespace_nowrap()
-                    .children(values.into_iter().map(|(label, width, value)| {
+                    .children(values.map(|(label, width, value, _)| {
                         row()
                             .gap(px(5.))
                             .child(div().text_color(rgb(pal.ink_soft)).child(label))
@@ -77,9 +92,15 @@ impl Remote {
         &self,
         viewport: Viewport,
         direct: bool,
+        drawn_above: bool,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
         let fab = self.core.fab_origin(viewport);
+        let opacity = if drawn_above {
+            0.
+        } else {
+            self.core.fab_opacity(viewport)
+        };
         div()
             .id("session-fab")
             .role(Role::Button)
@@ -91,7 +112,7 @@ impl Remote {
             .size(px(FAB_SIZE))
             .rounded(px(FAB_RADIUS))
             .cursor_pointer()
-            .opacity(self.core.fab_opacity(viewport))
+            .opacity(opacity)
             // The video lies over the window there, and the menu beside the button.
             .when(!direct && !self.core.is_menu_open(), |el| {
                 el.shadow(floating_shadow())

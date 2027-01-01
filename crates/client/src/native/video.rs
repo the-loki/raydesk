@@ -20,32 +20,11 @@ fn xor_into(dst: &mut [u8], src: &[u8]) {
     }
 }
 
+/// Whether the picture starts anew. Its first slice tells, before any pixels.
 pub(crate) fn is_annex_b_idr(data: &[u8]) -> bool {
-    let mut i = 0;
-    while i + 3 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 {
-            if data[i + 2] == 1 {
-                if let Some(&nal) = data.get(i + 3)
-                    && nal & 0x1f == 5
-                {
-                    return true;
-                }
-                i += 3;
-                continue;
-            }
-            if data[i + 2] == 0 && data.get(i + 3) == Some(&1) {
-                if let Some(&nal) = data.get(i + 4)
-                    && nal & 0x1f == 5
-                {
-                    return true;
-                }
-                i += 4;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    false
+    let mut units = data.windows(4).filter(|w| w[..3] == [0, 0, 1]);
+    let slice = units.find(|w| matches!(w[3] & 0x1f, 1..=5));
+    slice.is_some_and(|w| w[3] & 0x1f == 5)
 }
 
 pub(crate) struct VideoSender {
@@ -164,6 +143,7 @@ struct FrameAssembly {
     frag_count: u16,
     next_idx: u16,
     idr: bool,
+    since: Option<Instant>,
     data: Vec<u8>,
 }
 
@@ -184,6 +164,8 @@ impl FrameAssembly {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct AssemblerStep {
     pub frames: Vec<Vec<u8>>,
+    /// From the first packet of the latest frame until it was complete.
+    pub spread: Duration,
     pub nack: Vec<u16>,
     pub send_pli: bool,
     pub wire_bytes: u64,
@@ -337,6 +319,7 @@ impl NativeVideoAssembler {
             self.assembly.frame_id = frag.frame_id;
             self.assembly.frag_count = frag.frag_count;
             self.assembly.next_idx = 0;
+            self.assembly.since = Some(now);
             self.assembly.idr = (frag.flags & VIDEO_FLAG_IDR) != 0;
             self.assembly.data.clear();
         } else if !self.assembly.active()
@@ -384,6 +367,7 @@ impl NativeVideoAssembler {
                 self.wait_idr = false;
                 self.last_good_frame_id = frame_id;
                 step.frames.push(completed);
+                step.spread = self.assembly.since.map_or(Duration::ZERO, |t| now - t);
             } else if self.maybe_pli(now) {
                 step.send_pli = true;
             }
@@ -610,8 +594,9 @@ mod tests {
         let next_p = p_frame(MAX_VIDEO_PAYLOAD + 77);
         let (pf, _) = sender.packetize(next_p.clone(), 4000, false);
         assert!(asm.push_frag(pf[0].clone(), at(276)).frames.is_empty());
-        let done = asm.push_frag(pf[1].clone(), at(276));
+        let done = asm.push_frag(pf[1].clone(), at(279));
         assert_eq!(done.frames, vec![next_p.to_vec()]);
+        assert_eq!(done.spread, Duration::from_millis(3));
     }
 
     #[test]

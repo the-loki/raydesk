@@ -113,6 +113,18 @@
     "add": "Add"
   },
   "session": {
+    "picture": "Picture settings",
+    "picture_old": "Their Raydesk is older, only the display can be changed.",
+    "fit": "Display",
+    "fit_contain": "Fit",
+    "fit_stretch": "Stretch",
+    "fit_original": "Original size",
+    "their_screen": "Their screen",
+    "screen_unchanged": "Unchanged (%{size})",
+    "sent_size": "Resolution",
+    "sent_whole": "Full",
+    "total": "Total delay",
+    "encode": "Encode",
     "route_relay": "Relay",
     "route_direct": "Direct",
     "decode": "Decode",
@@ -294,7 +306,8 @@
     "capture": {
       "video_parameters": "Invalid video parameters",
       "no_picture": "The desktop returned no picture",
-      "mouse_button": "Invalid mouse button"
+      "mouse_button": "Invalid mouse button",
+      "resolution": "Could not change the resolution: %{reason}"
     },
     "transfer": {
       "channel_closed": "The file channel is closed",
@@ -472,7 +485,6 @@
       "empty": "The clipboard is empty",
       "other_format": "The clipboard has another format",
       "path": "Invalid file path",
-      "format": "Invalid clipboard format",
       "nothing": "The clipboard has no text, picture or file",
       "local_only": "Only local files are allowed",
       "tool_missing": "This desktop needs wl-clipboard to exchange the clipboard",

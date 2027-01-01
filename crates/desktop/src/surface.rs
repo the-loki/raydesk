@@ -31,6 +31,8 @@ pub(crate) struct SurfacePlacement {
     pub scale_factor: f32,
     pub source: (u32, u32),
     pub fab_overlay: Option<FabOverlay>,
+    /// The height at the top of the window where it shows the picture itself, under its bar.
+    pub reserved: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,6 +105,34 @@ pub(crate) fn x11_fab_cutout_strips(
     strips
 }
 
+/// How many rows of the picture on the screen stay with the window. At least one is left.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn reserved_rows(
+    placement: SurfacePlacement,
+    rect: SurfaceRect,
+    scale_factor: f32,
+) -> u16 {
+    let rows = (placement.reserved * scale_factor).ceil() - f32::from(rect.y);
+    rows.clamp(0.0, f32::from(rect.height.max(1) - 1)) as u16
+}
+
+/// The parts of the picture where the window shows through.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn x11_cutout(
+    placement: SurfacePlacement,
+    rect: SurfaceRect,
+) -> Vec<(i16, i16, u16, u16)> {
+    let scale = placement.scale_factor;
+    let mut strips = placement
+        .fab_overlay
+        .map_or_else(Vec::new, |fab| x11_fab_cutout_strips(rect, fab, scale));
+    let rows = reserved_rows(placement, rect, scale);
+    if rows > 0 {
+        strips.push((0, 0, rect.width, rows));
+    }
+    strips
+}
+
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn wayland_rect(placement: SurfacePlacement) -> Option<SurfaceRect> {
     if placement.source.0 == 0 || placement.source.1 == 0 {
@@ -165,21 +195,26 @@ pub(crate) fn x11_rect(placement: SurfacePlacement) -> Option<SurfaceRect> {
     })
 }
 
+/// Hands out the picture that was shown last. It may have to be copied.
+pub(crate) type LastPicture<'a> = dyn Fn() -> Option<bytes::Bytes> + 'a;
+
 #[cfg(target_os = "linux")]
 pub(crate) trait Presenter {
     fn frame(&mut self, placement: Option<SurfacePlacement>, image: &bytes::Bytes) -> bool;
     fn targets(&self) -> Option<[raydesk_client::codec::DisplayBuffer; 2]>;
-    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&bytes::Bytes>)
-    -> bool;
+    /// Keeps the picture at its place, or starts with the given one.
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: &LastPicture<'_>) -> bool;
+    /// Whether the button over the picture is drawn here too, over that of the window.
+    fn draws_button(&self) -> bool;
     fn hide_pointer(&mut self, hidden: bool);
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{Presenter, SurfacePlacement, selection, wayland, x11};
+    use super::{LastPicture, Presenter, SurfacePlacement, selection, wayland, x11};
     use bytes::Bytes;
     use gpui::{Platform, Window};
-    use raydesk_client::viewer::{Transfer, Viewer};
+    use raydesk_client::viewer::{Cause, Transfer, Viewer};
     use std::rc::Rc;
 
     #[derive(Default)]
@@ -194,8 +229,8 @@ mod imp {
             }
         }
 
-        pub(crate) fn read_selection(&mut self, paste: Option<u64>) -> Option<Transfer> {
-            self.selection.as_mut().and_then(|s| s.read(paste))
+        pub(crate) fn read_selection(&mut self, cause: Cause) -> Option<Transfer> {
+            self.selection.as_mut().and_then(|s| s.read(cause))
         }
     }
 
@@ -232,16 +267,20 @@ mod imp {
         pub(crate) fn sync_render(
             &mut self,
             placement: Option<SurfacePlacement>,
-            pixels: Option<&Bytes>,
+            image: &LastPicture<'_>,
         ) -> bool {
             self.presenter
                 .as_mut()
-                .is_some_and(|p| p.render(placement, pixels))
+                .is_some_and(|p| p.render(placement, image))
+        }
+
+        pub(crate) fn draws_button(&self) -> bool {
+            self.presenter.as_ref().is_some_and(|p| p.draws_button())
         }
 
         pub(crate) fn hide(&mut self) {
             if let Some(p) = &mut self.presenter {
-                p.render(None, None);
+                p.render(None, &|| None);
                 p.hide_pointer(false);
             }
         }
@@ -274,10 +313,10 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
-    use super::SurfacePlacement;
+    use super::{LastPicture, SurfacePlacement};
     use bytes::Bytes;
     use gpui::{Platform, Window};
-    use raydesk_client::viewer::{Transfer, Viewer};
+    use raydesk_client::viewer::{Cause, Transfer, Viewer};
     use std::rc::Rc;
 
     #[derive(Default)]
@@ -286,7 +325,7 @@ mod imp {
     impl NativeClipboard {
         pub(crate) fn poll(&mut self) {}
 
-        pub(crate) fn read_selection(&mut self, _paste: Option<u64>) -> Option<Transfer> {
+        pub(crate) fn read_selection(&mut self, _: Cause) -> Option<Transfer> {
             None
         }
     }
@@ -311,8 +350,12 @@ mod imp {
         pub(crate) fn sync_render(
             &mut self,
             _placement: Option<SurfacePlacement>,
-            _pixels: Option<&Bytes>,
+            _image: &LastPicture<'_>,
         ) -> bool {
+            false
+        }
+
+        pub(crate) fn draws_button(&self) -> bool {
             false
         }
 
@@ -346,8 +389,9 @@ pub(crate) use imp::{NativeClipboard, NativeSurface, connect_platform};
 mod tests {
     use super::{
         CanvasArea, FabOverlay, NativeClipboard, NativeSurface, SurfacePlacement, SurfaceRect,
-        wayland_rect, x11_fab_cutout_strips, x11_rect,
+        reserved_rows, wayland_rect, x11_cutout, x11_fab_cutout_strips, x11_rect,
     };
+    use raydesk_client::viewer::Cause;
 
     #[test]
     fn x11_surface_accepts_unscaled_odd_width_and_integer_doubled_geometry_only() {
@@ -361,6 +405,7 @@ mod tests {
             scale_factor: 1.0,
             source: (800, 600),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(
             x11_rect(unscaled),
@@ -383,6 +428,7 @@ mod tests {
             scale_factor: 1.0,
             source: (789, 592),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(
             x11_rect(odd_downscaled),
@@ -405,6 +451,7 @@ mod tests {
             scale_factor: 2.0,
             source: (800, 600),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(
             x11_rect(doubled_hidpi),
@@ -427,6 +474,7 @@ mod tests {
             scale_factor: 1.0,
             source: (800, 600),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(x11_rect(fractional), None);
 
@@ -440,6 +488,7 @@ mod tests {
             scale_factor: 1.0,
             source: (800, 600),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(x11_rect(empty), None);
     }
@@ -523,6 +572,7 @@ mod tests {
             scale_factor: 2.0,
             source: (800, 600),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(
             wayland_rect(fractional_hidpi),
@@ -545,19 +595,46 @@ mod tests {
             scale_factor: 1.0,
             source: (0, 0),
             fab_overlay: None,
+            reserved: 0.0,
         };
         assert_eq!(wayland_rect(uninitialized_source), None);
+    }
+
+    #[test]
+    fn the_rows_under_the_performance_bar_stay_with_the_window() {
+        let rect = |y, height| SurfaceRect {
+            x: 0,
+            y,
+            width: 800,
+            height,
+            source: (800, 600),
+        };
+        let bar = SurfacePlacement {
+            reserved: 34.0,
+            scale_factor: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(reserved_rows(bar, rect(0, 600), 1.0), 34);
+        assert_eq!(reserved_rows(bar, rect(0, 1200), 2.0), 68);
+        assert_eq!(reserved_rows(bar, rect(20, 600), 1.0), 14);
+        // The picture starts below the bar, or is hardly larger than it.
+        assert_eq!(reserved_rows(bar, rect(50, 600), 1.0), 0);
+        assert_eq!(reserved_rows(bar, rect(0, 30), 1.0), 29);
+        let bare = SurfacePlacement::default();
+        assert_eq!(reserved_rows(bare, rect(0, 600), 1.0), 0);
+        assert!(x11_cutout(bare, rect(0, 600)).is_empty());
+        assert_eq!(x11_cutout(bar, rect(0, 600)), [(0, 0, 800, 34)]);
     }
 
     #[test]
     fn detached_surface_and_clipboard_degrade_safely_when_unattached() {
         let mut clipboard = NativeClipboard::default();
         clipboard.poll();
-        assert!(clipboard.read_selection(None).is_none());
-        assert!(clipboard.read_selection(Some(7)).is_none());
+        assert!(clipboard.read_selection(Cause::Menu).is_none());
+        assert!(clipboard.read_selection(Cause::Paste(7)).is_none());
 
         let mut surface = NativeSurface::default();
-        assert!(!surface.sync_render(None, None));
+        assert!(!surface.sync_render(None, &|| None));
         surface.hide_pointer(true);
         surface.hide();
     }

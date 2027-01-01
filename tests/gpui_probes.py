@@ -6,6 +6,8 @@ import time
 
 from PIL import Image, ImageChops, ImageGrab
 
+from harness import wait_for
+
 PAGE = (27, 27, 30)
 FLOATING = (37, 37, 41)
 CONTROLLED = (46, 35, 38)
@@ -92,3 +94,19 @@ def check_pointer(drv, directory):
     time.sleep(0.3)
     assert not drawn(), "The pointer did not hide again"
     print("The local pointer hides over the picture only.")
+
+
+def check_bar(drv, is_direct, beside):
+    """The performance bar leaves the video direct. The picture goes on under it and beside it."""
+    drv.toggle_perf_bar(pause=0.6)
+    assert is_direct(), "The performance bar stopped the direct video"
+    for act, channel in ((drv.click_canvas, 1), (lambda: drv.xdo("key", "x"), 0)):
+        act()
+        wait_for(lambda: drv.canvas_has_channel(channel), 4)
+        wait_for(lambda: is_dominant_channel(drv.window_pixel(*beside), channel), 4)
+        under = drv.window_pixel(drv.size[0] // 2, 12)
+        assert 45 < under[channel] < 110, f"The performance bar shows {under}"
+    drv.save_native_screenshot("performance-bar")
+    drv.toggle_perf_bar(pause=0.4)
+    wait_for(is_direct, 4)
+    print("The video stayed direct under the performance bar.")

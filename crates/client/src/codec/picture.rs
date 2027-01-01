@@ -61,35 +61,13 @@ impl Picture {
         matches!((self, other), (Self::Memory(a), Self::Memory(b)) if a == b)
     }
 
-    pub(crate) fn full(&self) -> Self {
+    /// The same picture, to be encoded in another size.
+    pub(crate) fn resized(&self, (width, height): (u32, u32)) -> Self {
         match self {
-            Self::Memory(frame) => Self::Memory(Captured {
-                width: frame.width,
-                height: frame.height,
-                bgra: frame.bgra.clone(),
-            }),
-            Self::Card {
+            Self::Memory(frame) => Self::Memory(frame.resized(width, height)),
+            Self::Card { card, .. } => Self::Card {
                 width,
                 height,
-                card,
-            } => Self::Card {
-                width: *width,
-                height: *height,
-                card: card.clone(),
-            },
-        }
-    }
-
-    pub(crate) fn half(&self) -> Self {
-        match self {
-            Self::Memory(frame) => Self::Memory(frame.half()),
-            Self::Card {
-                width,
-                height,
-                card,
-            } => Self::Card {
-                width: (width / 2) & !1,
-                height: (height / 2) & !1,
                 card: card.clone(),
             },
         }

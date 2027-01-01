@@ -12,10 +12,11 @@ import time
 
 from gpui_driver import GpuiDriver, launch_gpui
 from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
-from gpui_probes import check_pointer
+from gpui_probes import check_bar, check_pointer
 from harness import (
     AccountClient,
     BIN,
+    add_resolution,
     check_drag,
     check_wheel,
     host,
@@ -23,6 +24,7 @@ from harness import (
     process,
     random_password,
     register_host_code,
+    remote_screen,
     server,
     wait_for,
     x11_display,
@@ -90,8 +92,9 @@ def clipboard(drv, work, endpoint):
         wait_for(pasted.exists, 4)
         assert pasted.read_bytes() == b"remote selection", pasted.read_bytes()
         pasted.unlink()
-        assert has(controller, "UTF8_STRING", local)
+        wait_for(lambda: has(controller, "UTF8_STRING", b"remote selection"))
         drv.xdo("windowfocus", "1")
+        put(controller, "UTF8_STRING", local)
         time.sleep(0.1)
         drv.xdo("windowfocus", "--sync", drv.wid, "key", "ctrl+v")
         wait_for(pasted.exists, 4)
@@ -219,6 +222,8 @@ def resize_video(drv, work):
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 4)
     print("Free-form floating logo drag preserved zero-copy X11 cutout with zero click leak.")
+    if os.getenv("EXPECT_XSHM"):
+        check_bar(drv, direct, beside=(770, 20))
     drv.resize_window(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
@@ -253,6 +258,71 @@ def resize_video(drv, work):
     time.sleep(0.25)
     display.close()
     print("Native 1:1 and scaled views kept pointer alignment and live updates.")
+
+
+def picture_settings(drv, work):
+    """Each choice takes effect at once, on the host or in this window, and is remembered."""
+    saved = lambda: json.loads((work / ".config/raydesk/settings.json").read_text())["picture"]
+
+    def points_to(x, y, wanted):
+        drv.move_point(x, y)
+        wait_for(lambda: max(abs(a - b) for a, b in zip(remote_screen(":91")[1], wanted)) <= 2, 4)
+
+    def choose(line, from_right=0):
+        drv.toggle_session_menu()
+        drv.click_session_menu("picture", pause=0.3)
+        drv.choose_picture(line, from_right)
+        drv.close_session_menu()
+
+    drv.resize_window(900, 400)
+    choose("fit", from_right=72)
+    wait_for(lambda: saved()["fit"] == "stretch")
+    points_to(225, 300, (200, 450))
+    drv.save_native_screenshot("stretched")
+
+    drv.resize_window(*HOST_SOURCE_SIZE)
+    choose("fit")
+    wait_for(lambda: saved()["fit"] == "original")
+    drv.resize_window(600, 440)
+    points_to(300, 220, (400, 300))
+    points_to(599, 439, (799, 599))
+    drv.save_native_screenshot("original-size")
+    drv.resize_window(1000, 700)
+    points_to(500, 350, (400, 300))
+    points_to(100, 50, (0, 0))
+
+    drv.resize_window(*HOST_SOURCE_SIZE)
+    drv.toggle_perf_bar()
+    drv.toggle_session_menu()
+    drv.click_session_menu("picture", pause=0.3)
+    drv.choose_picture("fit", from_right=130)
+    drv.choose_picture("fps")
+    drv.choose_picture("mbps", from_right=36)
+    assert saved() == {"fit": "contain", "fps": 120, "mbps": 30, "lines": None}, saved()
+    drv.choose_picture("screen")
+    time.sleep(1.2)
+    drv.save_native_screenshot("picture-settings")
+    drv.close_session_menu()
+    drv.toggle_perf_bar()
+    points_to(400, 300, (400, 300))
+    print("The picture settings changed the display and the host, and are remembered.")
+
+
+def change_remote_screen(drv):
+    """The other screen changes for the session, in which the pointer still meets its target."""
+    drv.toggle_session_menu()
+    drv.click_session_menu("picture", pause=0.3)
+    drv.choose_remote_resolution(2)
+    wait_for(lambda: remote_screen(":91")[0] == HOST_SOURCE_SIZE, 8)
+    drv.save_native_screenshot("other-resolution")
+    drv.close_session_menu()
+
+    def follows():
+        drv.move_point(*drv.canvas_point(0.25, 0.5, source_size=HOST_SOURCE_SIZE))
+        x, y = remote_screen(":91")[1]
+        return abs(x - 200) <= 2 and abs(y - 300) <= 2
+
+    wait_for(follows, 5)
 
 
 def app(work, url, endpoint):
@@ -306,6 +376,7 @@ def app(work, url, endpoint):
         wait_for(lambda: not pressed())
         drv.xdo("keyup", "a")
         drv.xdo("windowfocus", "--sync", drv.wid)
+        picture_settings(drv, work)
         drv.disconnect_shortcut()
         wait_for(lambda: not drv.canvas_has_channel(1))
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
@@ -349,8 +420,12 @@ def fullscreen(work, url):
             time.sleep(0.4)
             drv.toggle_fullscreen()
             wait_window_size(FULLSCREEN_MONITOR_SIZE)
+            drv.size = FULLSCREEN_MONITOR_SIZE
+            time.sleep(0.4)
+            change_remote_screen(drv)
             drv.disconnect_shortcut()
             wait_window_size(LAUNCHER_SIZE)
+            wait_for(lambda: remote_screen(":91")[0] == FULLSCREEN_MONITOR_SIZE, 5)
         except Exception:
             drv.save_native_screenshot("fullscreen-error")
             raise
@@ -418,6 +493,8 @@ def main():
             full = "--fullscreen" in sys.argv
             w, h = FULLSCREEN_MONITOR_SIZE if full else HOST_SOURCE_SIZE
             with x11_display(":91", f"{w}x{h}x24"):
+                if full:
+                    add_resolution(*HOST_SOURCE_SIZE, ":91")
                 with process(
                     sys.executable,
                     "tests/surface.py",

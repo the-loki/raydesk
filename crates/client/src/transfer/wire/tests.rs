@@ -8,6 +8,8 @@ use std::sync::{
 use tokio::sync::{Notify, mpsc, oneshot};
 use webrtc::{api::APIBuilder, peer_connection::configuration::RTCConfiguration};
 
+mod automatic;
+
 #[derive(Clone)]
 struct MemoryLink {
     open: Arc<AtomicBool>,
@@ -110,6 +112,15 @@ fn memory_pair(hold_left_binary: bool) -> (MemoryChannel, MemoryChannel, MemoryL
     (left, right, link)
 }
 
+/// Plays the host that is asked to tell about its clipboard.
+async fn answer_watch(peer: &mut MemoryChannel, answer: &str) {
+    let asked: Value = serde_json::from_slice(&peer.recv().await.unwrap().data).unwrap();
+    assert_eq!(asked, json!({"type":"watch"}));
+    peer.send_text(json!({"type":answer}).to_string())
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn pipelined_sync_checkpoints_are_each_answered_with_the_written_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -186,6 +197,7 @@ async fn upload_past_the_send_limit(limit: usize) {
             .await
     });
 
+    answer_watch(&mut peer_ch, "error").await;
     cmd_tx.send(Transfer::Upload(source_file)).await.unwrap();
     let send_hdr: Value = serde_json::from_slice(&peer_ch.recv().await.unwrap().data).unwrap();
     assert_eq!(send_hdr["type"], "send");
@@ -332,10 +344,15 @@ async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_acr
         .collect();
 
     let mut viewer_clip = Clipboard::memory();
-    assert!(viewer_clip.set_files(&paths).await.is_err());
+    assert!(
+        viewer_clip
+            .set(Contents::Files(paths.clone()))
+            .await
+            .is_err()
+    );
     paths.pop();
     assert_eq!(paths.len(), 32);
-    viewer_clip.set_files(&paths).await.unwrap();
+    viewer_clip.set(Contents::Files(paths)).await.unwrap();
 
     // 1) Delayed Paste(1) held by send backpressure while focus loss advances active paste_id
     // to 2: remote clipboard still receives all 32 files, and ClipboardReady(1) identifies the
@@ -359,7 +376,10 @@ async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_acr
     });
 
     let mut active_paste_id = 1u64;
-    cmd_tx.send(Transfer::Paste(active_paste_id)).await.unwrap();
+    cmd_tx
+        .send(Transfer::Push(Cause::Paste(active_paste_id)))
+        .await
+        .unwrap();
 
     // Wait until the first progress event proves the paste transfer is mid-flight, then
     // simulate window focus loss advancing active_paste_id before draining the channel.
@@ -382,10 +402,14 @@ async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_acr
     assert_ne!(completed_token, active_paste_id);
 
     let mut mirrored = host_clip_verify;
-    assert_eq!(mirrored.read().await.unwrap().len(), 32);
+    let copied = mirrored.read().await.unwrap().unwrap();
+    assert_eq!(copied.contents.offers().unwrap().len(), 32);
 
     // Uninterrupted Paste(2) matches active_paste_id, and Push emits Complete without a token.
-    cmd_tx.send(Transfer::Paste(active_paste_id)).await.unwrap();
+    cmd_tx
+        .send(Transfer::Push(Cause::Paste(active_paste_id)))
+        .await
+        .unwrap();
     let second_token = loop {
         match ev_rx.recv().await.unwrap() {
             TransferEvent::Progress { .. } => link.drain_to(0),
@@ -395,7 +419,7 @@ async fn clipboard_enforces_thirty_two_item_limit_and_preserves_paste_tokens_acr
     };
     assert_eq!(second_token, active_paste_id);
 
-    cmd_tx.send(Transfer::Push).await.unwrap();
+    cmd_tx.send(Transfer::Push(Cause::Menu)).await.unwrap();
     loop {
         match ev_rx.recv().await.unwrap() {
             TransferEvent::Progress { .. } => link.drain_to(0),

@@ -1,33 +1,96 @@
 use super::*;
-use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
-use std::io::Cursor;
+use image::{ImageFormat, ImageReader};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Cursor,
+};
+use tokio::sync::watch;
 
-#[cfg(test)]
-#[derive(Clone, Default)]
-pub(crate) struct FakeClipboard(std::sync::Arc<std::sync::Mutex<FakeClipboardData>>);
-
-#[cfg(test)]
-#[derive(Default)]
-enum FakeClipboardData {
-    #[default]
-    Empty,
+/// What a clipboard has.
+#[derive(Clone)]
+pub enum Contents {
     Memory(Kind, Vec<u8>),
     Files(Vec<PathBuf>),
 }
 
+#[derive(Clone)]
+pub struct Copied {
+    pub contents: Contents,
+    /// Whether an application asks to keep it from spreading.
+    pub secret: bool,
+}
+
+impl Contents {
+    /// Tells contents apart. It is the same for what the other computer sent and for what the
+    /// clipboard here makes of it.
+    pub(super) fn mark(&self) -> u64 {
+        let mut hash = DefaultHasher::new();
+        match self {
+            Self::Memory(Kind::Text, text) => text
+                .split(|byte| *byte == b'\n')
+                .for_each(|line| line.strip_suffix(b"\r").unwrap_or(line).hash(&mut hash)),
+            // This system keeps the pixels of a picture and not its file.
+            Self::Memory(Kind::Png, data) if cfg!(windows) => {
+                image::load_from_memory_with_format(data, ImageFormat::Png)
+                    .map(|picture| picture.into_rgb8().into_raw())
+                    .unwrap_or_default()
+                    .hash(&mut hash)
+            }
+            Self::Memory(_, data) => data.hash(&mut hash),
+            Self::Files(paths) => {
+                for path in paths {
+                    path.canonicalize().ok().hash(&mut hash);
+                    let meta = path.metadata().ok();
+                    meta.map(|meta| (meta.len(), meta.modified().ok()))
+                        .hash(&mut hash);
+                }
+            }
+        }
+        hash.finish()
+    }
+
+    pub fn offers(self) -> Result<Vec<Outgoing>> {
+        let (kind, data) = match self {
+            Self::Files(paths) => return files(paths),
+            Self::Memory(kind, data) => (kind, data),
+        };
+        let offer = Offer {
+            kind,
+            size: data.len() as u64,
+            name: String::new(),
+            more: false,
+            unasked: false,
+        };
+        Ok(vec![Outgoing::new(offer, Cursor::new(data))?])
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct FakeClipboard(watch::Sender<Option<Copied>>);
+
 #[derive(Default)]
 pub struct Clipboard {
-    local: Option<arboard::Clipboard>,
     #[cfg(target_os = "linux")]
-    access: portal::Access,
+    access: linux::Access,
+    #[cfg(windows)]
+    access: windows::Access,
     #[cfg(test)]
     fake: Option<FakeClipboard>,
 }
 
 #[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
 mod tools;
+#[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(any(windows, test))]
+mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
 
 impl Clipboard {
     pub fn new() -> Self {
@@ -36,9 +99,10 @@ impl Clipboard {
 
     pub(crate) fn for_viewer() -> Self {
         Self {
-            local: None,
             #[cfg(target_os = "linux")]
-            access: portal::Access::Controller,
+            access: linux::Access::Controller,
+            #[cfg(windows)]
+            access: Default::default(),
             #[cfg(test)]
             fake: None,
         }
@@ -47,150 +111,94 @@ impl Clipboard {
     #[cfg(test)]
     pub(crate) fn memory() -> Self {
         Self {
-            local: None,
-            #[cfg(target_os = "linux")]
-            access: portal::Access::Local,
             fake: Some(FakeClipboard::default()),
+            ..Self::default()
         }
     }
 
     #[cfg(test)]
     pub(crate) fn share_memory(&self) -> Self {
         Self {
-            local: None,
-            #[cfg(target_os = "linux")]
-            access: portal::Access::Local,
             fake: self.fake.clone(),
+            ..Self::default()
         }
     }
 
-    fn system(&mut self) -> Result<&mut arboard::Clipboard> {
-        if self.local.is_none() {
-            self.local = Some(arboard::Clipboard::new()?);
-        }
-        Ok(self.local.as_mut().unwrap())
+    #[cfg(test)]
+    pub(crate) fn set_secret(&self, contents: Contents) {
+        let secret = true;
+        let fake = self.fake.as_ref().unwrap();
+        fake.0.send_replace(Some(Copied { contents, secret }));
     }
 
-    pub async fn set_files(&mut self, paths: &[PathBuf]) -> Result<()> {
-        ensure!(
-            !paths.is_empty() && paths.len() <= 32,
-            t!("error.clipboard.file_count")
-        );
-        #[cfg(test)]
-        if let Some(fake) = &self.fake {
-            *fake.0.lock().unwrap() = FakeClipboardData::Files(paths.to_vec());
-            return Ok(());
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(selection) = self.selection()? {
-            return selection.set_files(paths).await;
-        }
-        self.system()?.set().file_list(paths)?;
-        Ok(())
-    }
-
-    pub async fn set(&mut self, kind: Kind, data: Vec<u8>) -> Result<()> {
-        match kind {
-            Kind::Text => {
+    pub async fn set(&mut self, contents: Contents) -> Result<()> {
+        match &contents {
+            Contents::Files(paths) => ensure!(
+                !paths.is_empty() && paths.len() <= 32,
+                t!("error.clipboard.file_count")
+            ),
+            Contents::Memory(Kind::Text, data) => {
                 ensure!(
                     data.len() as u64 <= TEXT_MAX,
                     t!("error.clipboard.text_long")
                 );
-                let text = String::from_utf8(data)?;
+                let text = std::str::from_utf8(data)?;
                 ensure!(!text.contains('\0'), t!("error.clipboard.text_null"));
-                #[cfg(test)]
-                if let Some(fake) = &self.fake {
-                    *fake.0.lock().unwrap() =
-                        FakeClipboardData::Memory(Kind::Text, text.into_bytes());
-                    return Ok(());
-                }
-                #[cfg(target_os = "linux")]
-                if let Some(selection) = self.selection()? {
-                    return selection.set(kind, text.into_bytes()).await;
-                }
-                self.system()?.set_text(text)?;
             }
-            Kind::Png => {
+            Contents::Memory(Kind::Png, data) => {
                 ensure!(
                     data.len() as u64 <= PNG_MAX,
                     t!("error.clipboard.picture_large")
                 );
-                let (w, h) = ImageReader::with_format(Cursor::new(&data), ImageFormat::Png)
+                let (w, h) = ImageReader::with_format(Cursor::new(data), ImageFormat::Png)
                     .into_dimensions()?;
                 ensure!(
                     w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= 16_777_216,
                     t!("error.clipboard.picture_pixels")
                 );
-                let rgba =
-                    image::load_from_memory_with_format(&data, ImageFormat::Png)?.into_rgba8();
-                #[cfg(test)]
-                if let Some(fake) = &self.fake {
-                    *fake.0.lock().unwrap() = FakeClipboardData::Memory(Kind::Png, data);
-                    return Ok(());
-                }
-                #[cfg(target_os = "linux")]
-                if let Some(selection) = self.selection()? {
-                    return selection.set(kind, data).await;
-                }
-                self.system()?.set_image(arboard::ImageData {
-                    width: w as usize,
-                    height: h as usize,
-                    bytes: rgba.into_raw().into(),
-                })?;
+                // Applications only get pictures that are known to be complete.
+                image::load_from_memory_with_format(data, ImageFormat::Png)?;
             }
             _ => bail!(t!("error.clipboard.unsupported")),
         }
-        Ok(())
-    }
-
-    pub async fn read(&mut self) -> Result<Vec<Outgoing>> {
         #[cfg(test)]
         if let Some(fake) = &self.fake {
-            let snapshot = match &*fake.0.lock().unwrap() {
-                FakeClipboardData::Empty => bail!(t!("error.clipboard.nothing")),
-                FakeClipboardData::Memory(kind, bytes) => Ok((*kind, bytes.clone())),
-                FakeClipboardData::Files(paths) => Err(paths.clone()),
-            };
-            return match snapshot {
-                Ok((kind, bytes)) => memory(kind, bytes),
-                Err(paths) => files(paths),
-            };
+            let secret = false;
+            fake.0.send_replace(Some(Copied { contents, secret }));
+            return Ok(());
         }
-        #[cfg(target_os = "linux")]
-        if let Some(selection) = self.selection()? {
-            return selection.read().await;
+        self.access.set(contents).await
+    }
+
+    pub async fn read(&mut self) -> Result<Option<Copied>> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return Ok(fake.0.borrow().clone());
         }
-        let system = self.system()?;
-        if let Ok(paths) = system.get().file_list()
-            && !paths.is_empty()
-        {
-            return files(paths);
+        self.access.read().await
+    }
+
+    /// Learns of every change of the clipboard from now on.
+    pub(crate) fn watch(&self) -> Result<watch::Receiver<()>> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            let mut contents = fake.0.subscribe();
+            let (changes, watched) = watch::channel(());
+            tokio::spawn(async move {
+                while contents.changed().await.is_ok() && changes.send(()).is_ok() {}
+            });
+            return Ok(watched);
         }
-        let (kind, data) = if let Ok(pixels) = system.get_image() {
-            ensure!(
-                pixels.width <= 8192
-                    && pixels.height <= 8192
-                    && pixels.width * pixels.height <= 16_777_216,
-                t!("error.clipboard.picture_pixels")
-            );
-            let mut data = vec![];
-            PngEncoder::new(&mut data).write_image(
-                &pixels.bytes,
-                pixels.width as u32,
-                pixels.height as u32,
-                ExtendedColorType::Rgba8,
-            )?;
-            (Kind::Png, data)
-        } else {
-            (
-                Kind::Text,
-                system
-                    .get_text()
-                    .context(t!("error.clipboard.nothing"))?
-                    .into_bytes(),
-            )
-        };
-        memory(kind, data)
+        self.access.watch()
+    }
+
+    /// Whether nobody notices that the clipboard is used.
+    pub(crate) fn is_quiet(&self) -> bool {
+        #[cfg(test)]
+        if self.fake.is_some() {
+            return true;
+        }
+        self.access.is_quiet()
     }
 }
 
@@ -212,12 +220,33 @@ fn files(paths: Vec<PathBuf>) -> Result<Vec<Outgoing>> {
     Ok(result)
 }
 
-fn memory(kind: Kind, data: Vec<u8>) -> Result<Vec<Outgoing>> {
-    let offer = Offer {
-        kind,
-        size: data.len() as u64,
-        name: String::new(),
-        more: false,
-    };
-    Ok(vec![Outgoing::new(offer, Cursor::new(data))?])
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    #[ignore = "needs an isolated clipboard"]
+    async fn the_system_tells_about_changes_and_keeps_contents_recognizable() {
+        let mut clipboard = Clipboard::new();
+        let mut changes = clipboard.watch().unwrap();
+        let mut png = Cursor::new(vec![]);
+        let pixels =
+            image::RgbaImage::from_fn(40, 30, |x, y| image::Rgba([x as u8, y as u8, 9, 255]));
+        pixels.write_to(&mut png, ImageFormat::Png).unwrap();
+        for contents in [
+            Contents::Memory(Kind::Text, b"one\r\ntwo\nthree ".to_vec()),
+            Contents::Memory(Kind::Png, png.into_inner()),
+        ] {
+            let mark = contents.mark();
+            clipboard.set(contents).await.unwrap();
+            let change = timeout(Duration::from_secs(3), changes.changed()).await;
+            change.unwrap().unwrap();
+            let copied = clipboard.read().await.unwrap().unwrap();
+            assert_eq!(copied.contents.mark(), mark);
+        }
+        let more = timeout(Duration::from_secs(1), changes.changed()).await;
+        assert!(more.is_err(), "the same change was told twice");
+    }
 }

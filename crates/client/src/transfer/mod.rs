@@ -1,7 +1,7 @@
 mod clipboard;
 pub(crate) mod wire;
 use anyhow::{Context, Result, bail, ensure};
-pub use clipboard::Clipboard;
+pub use clipboard::{Clipboard, Contents, Copied};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -30,16 +30,25 @@ pub struct IncomingFile {
     pub path: PathBuf,
 }
 
+/// Why the clipboard here goes to the other computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// Someone asked for it in the menu.
+    Menu,
+    /// The session has the focus again. Nobody asked, so nobody hears about it.
+    Return,
+    Paste(u64),
+}
+
 #[derive(Debug)]
 pub enum Transfer {
     Upload(PathBuf),
     Download(String),
     List,
-    Push,
-    Paste(u64),
+    Push(Cause),
     #[cfg(target_os = "linux")]
     Selection {
-        paste: Option<u64>,
+        cause: Cause,
         kind: Kind,
         fd: std::os::fd::OwnedFd,
     },
@@ -56,6 +65,8 @@ pub enum TransferEvent {
     },
     Complete(String),
     ClipboardReady(u64),
+    /// The clipboard of the other computer is the newer one now.
+    RemoteCopied,
     Items(Vec<FileInfo>),
     Error(String),
 }
@@ -121,6 +132,9 @@ pub struct Offer {
     pub size: u64,
     #[serde(default)]
     pub more: bool,
+    /// Gives way to anything newer in the clipboard.
+    #[serde(default)]
+    pub unasked: bool,
 }
 
 impl Offer {
@@ -323,6 +337,7 @@ impl Outgoing {
                 size: meta.len(),
                 name,
                 more: false,
+                unasked: false,
             },
             file,
         )

@@ -10,6 +10,7 @@ use crate::{
     input_wire::Message,
     rate::Rate,
     signal::{Signal, StartNative},
+    video_settings::{SettingsLink, VideoSettings},
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -48,6 +49,7 @@ pub(crate) struct HostControls {
     pub force_keyframe: Arc<AtomicBool>,
     pub target_bitrate: Arc<AtomicU32>,
     pub max_bitrate: u32,
+    pub video: SettingsLink,
 }
 
 /// The host's side of a session without sockets or a clock of its own.
@@ -115,9 +117,21 @@ impl HostSession {
                     .target_bitrate
                     .store(target, Ordering::Relaxed);
             }
+            Frame::VideoSettings(wanted) => self.on_settings(wanted),
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
+        }
+    }
+
+    fn on_settings(&mut self, wanted: VideoSettings) {
+        if self.controls.video.ask(wanted) {
+            let limit = wanted
+                .mbps
+                .map_or(self.controls.max_bitrate, |mbps| mbps * 1_000_000);
+            self.controls
+                .target_bitrate
+                .store(self.rate.set_limit(limit), Ordering::Relaxed);
         }
     }
 
@@ -163,6 +177,10 @@ impl HostSession {
     pub(super) fn poll(&mut self, now: Instant) -> Vec<Frame> {
         self.hand_over_input(now);
         let mut out = std::mem::take(&mut self.urgent);
+        let report = &mut self.controls.video.report;
+        if report.has_changed().unwrap_or(false) {
+            out.push(Frame::VideoReport(report.borrow_and_update().clone()));
+        }
         if now >= self.burst_start + BURST_GAP {
             self.burst_start = now;
             self.burst_sent = 0;
@@ -205,6 +223,7 @@ pub(crate) async fn run_host(
     let mut transport = TransportIo::establish(Role::Host, signal, start).await?;
     let mut session = HostSession::new(Instant::now(), stream, hooks.controls);
     let stream_drained = session.stream.window_notifier();
+    let mut report = session.controls.video.report.clone();
     let mut ready_tx = Some(hooks.ready_tx);
     let mut stream_open = true;
 
@@ -233,6 +252,7 @@ pub(crate) async fn run_host(
                 }
                 None => TransportEvent::Closed,
             },
+            Ok(()) = report.changed(), if ready => TransportEvent::Idle,
             // Input that found the queue full moves on as soon as there is room.
             true = has_room(&session.controls.input_tx), if input_queue_full => TransportEvent::Idle,
             packet = session.stream.app_outbound_mut().recv(), if ready && stream_open => {

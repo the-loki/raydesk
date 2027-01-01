@@ -38,8 +38,7 @@ impl Session {
     pub(super) fn decode_to_display(
         &mut self,
         packet: &[u8],
-        max_w: u32,
-        max_h: u32,
+        room: Room,
         buffers: &[DisplayBuffer],
     ) -> Result<Option<Captured>> {
         let (mut pixels, mut w, mut h) = (ptr::null(), 0, 0);
@@ -63,10 +62,7 @@ impl Session {
         let (y, uv) = frame.split_at(samples);
         self.chroma.resize(samples / 2, 0);
         let (u, v) = self.chroma.split_at_mut(samples / 4);
-        for ((a, b), &[cb, cr]) in u.iter_mut().zip(v.iter_mut()).zip(uv.as_chunks::<2>().0) {
-            *a = cb;
-            *b = cr;
-        }
+        simd::split_pairs(uv, u, v);
         let width = w as usize;
         yuv::present(
             &yuv::I420 {
@@ -77,8 +73,7 @@ impl Session {
                 u,
                 v,
             },
-            max_w,
-            max_h,
+            room,
             buffers,
         )
     }

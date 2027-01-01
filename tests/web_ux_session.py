@@ -1,9 +1,11 @@
 """Interface checks for a running control session."""
+import re
+
 from Xlib import X, display
 from playwright.sync_api import expect
 
 from browser_page import close_session_menu, open_session_inbox, open_session_menu, open_session_popover, pixel
-from harness import wait_for
+from harness import remote_screen, wait_for
 from page_checks import assert_inside_viewport, check_no_inline_styles, drag_fab_to
 
 
@@ -51,7 +53,7 @@ def check_menu(page):
     box = menu.bounding_box()
     assert (box["x"], box["y"], box["width"]) == (58, 14, 220), f"Expected the menu beside the logo, got {box}"
     rows = [row.split("\n")[0] for row in menu.locator(".menu-row").all_inner_texts()]
-    assert rows == ["全屏", "画面信息", "发送文件", "收件箱", "发送剪贴板", "取回剪贴板",
+    assert rows == ["全屏", "画面信息", "画面设置", "发送文件", "收件箱", "发送剪贴板", "取回剪贴板",
                     "发送 Ctrl+Alt+Del", "其他按键", "断开"], rows
     expect(menu.locator(".menu-foot")).to_contain_text("Studio-Node")
     expect(page.locator("#route")).to_contain_text("直连，延迟")
@@ -154,7 +156,9 @@ def check_performance_bar(page):
     look = bar.evaluate("el => [getComputedStyle(el).pointerEvents, getComputedStyle(el).backgroundColor]")
     assert look == ["none", "rgba(20, 20, 22, 0.72)"], look
     expect(page.locator("#perf-route")).to_have_text("直连")
-    expect(page.locator("#perf-res")).to_have_text("1280×800", timeout=5000)
+    expect(page.locator("#perf-res")).to_have_text(re.compile(r"^1280×800 (H\.264|VP8)$"), timeout=5000)
+    expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^\d+\.\d 毫秒 \S+"))
+    expect(page.locator("#perf-total")).to_have_text(re.compile(r"^\d+ 毫秒$"), timeout=5000)
     page.wait_for_function("() => document.getElementById('perf-bitrate').textContent !== '—'", timeout=5000)
     size, bitrate = page.locator(".perf-size"), page.locator(".perf-bitrate")
     page.set_viewport_size({"width": 700, "height": 600})
@@ -175,6 +179,58 @@ def check_performance_bar(page):
     expect(switch.locator(".menu-check")).to_be_hidden()
     switch.click()
     expect(bar).to_be_visible()
+    close_session_menu(page)
+
+
+def check_picture_settings(page):
+    """Each choice takes effect at once, on the host or in this window."""
+    viewport = page.viewport_size
+    settings = page.locator("#popover-picture")
+    line = lambda name: settings.locator(f"[data-setting='{name}']")
+    choose = lambda name, label: line(name).get_by_role("button", name=label, exact=True).click()
+    size = lambda: page.evaluate("() => { const v = document.getElementById('screen'); return [v.videoWidth, v.videoHeight] }")
+
+    def points_to(x, y, wanted):
+        page.mouse.move(x, y)
+        wait_for(lambda: max(abs(a - b) for a, b in zip(remote_screen()[1], wanted)) <= 2, timeout=3)
+
+    open_session_popover(page, "picture")
+    expect(page.locator("#picture-old")).to_be_hidden()
+    expect(line("lines").locator(".segment")).to_have_text(["原始", "720p"])
+    expect(line("fps").locator("[aria-pressed='true']")).to_have_count(1)
+    choose("lines", "720p")
+    wait_for(lambda: size() == [1152, 720], timeout=6)
+    assert remote_screen()[0] == (1280, 800), "A smaller picture changed the screen"
+    choose("lines", "原始")
+    wait_for(lambda: size() == [1280, 800], timeout=6)
+    choose("fps", "30")
+    expect(page.locator("#perf-fps")).to_have_text(re.compile(r"^(\d|[12]\d|3[0-2])$|静止"), timeout=6000)
+    choose("fps", "60")
+
+    line("screen").get_by_role("combobox").select_option("1024×768")
+    wait_for(lambda: remote_screen()[0] == (1024, 768) and size() == [1024, 768], timeout=8)
+    line("screen").get_by_role("combobox").select_option("")
+    wait_for(lambda: remote_screen()[0] == (1280, 800) and size() == [1280, 800], timeout=8)
+    # The session ends with this one, and the screen gets its own back.
+    line("screen").get_by_role("combobox").select_option("1024×768")
+    wait_for(lambda: size() == [1024, 768], timeout=8)
+
+    page.set_viewport_size({"width": 1200, "height": 480})
+    choose("fit", "拉伸")
+    close_session_menu(page)
+    points_to(900, 120, (768, 192))
+    open_session_popover(page, "picture")
+    choose("fit", "原始大小")
+    close_session_menu(page)
+    page.set_viewport_size({"width": 800, "height": 600})
+    points_to(600, 300, (768, 384))
+    points_to(799, 599, (1023, 767))
+    assert page.locator("#screen").bounding_box() == {"x": -224, "y": -168, "width": 1024, "height": 768}
+    check_no_inline_styles(page)
+    page.set_viewport_size(viewport)
+    open_session_popover(page, "picture")
+    choose("fit", "适应窗口")
+    expect(page.locator("#session")).to_have_attribute("data-fit", "contain")
     close_session_menu(page)
 
 
@@ -283,4 +339,5 @@ def verify_session(page, work):
     check_special_keys(page)
     check_file_drop(page, work)
     check_clipboard_by_hand(page)
+    check_picture_settings(page)
     open_session_menu(page)

@@ -40,71 +40,14 @@ pub type Captured = Frame<Bytes>;
 mod display;
 pub use display::DisplayBuffer;
 
-impl Captured {
-    pub(crate) fn half(&self) -> Self {
-        let width = (self.width / 2) & !1;
-        let height = (self.height / 2) & !1;
-        if (width * 2, height * 2) == (self.width, self.height) {
-            // Exact 2:1 scaling has a fixed box for every pixel. The four
-            // channels are independent and can be averaged in parallel.
-            let stride = self.width as usize * 4;
-            let mut bgra = vec![0; (width * height * 4) as usize];
-            for (rows, dst) in self
-                .bgra
-                .chunks_exact(stride * 2)
-                .zip(bgra.chunks_exact_mut(stride / 2))
-            {
-                let (top, bottom) = rows.split_at(stride);
-                let pairs = top.as_chunks::<8>().0.iter().zip(bottom.as_chunks::<8>().0);
-                for ((a, b), pixel) in pairs.zip(dst.as_chunks_mut::<4>().0) {
-                    for c in 0..4 {
-                        let sum = a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16;
-                        pixel[c] = ((sum + 2) / 4) as u8;
-                    }
-                }
-            }
-            return Self {
-                width,
-                height,
-                bgra: bgra.into(),
-            };
-        }
-        let view = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
-            self.width,
-            self.height,
-            self.bgra.as_ref(),
-        )
-        .expect("complete screen buffer");
-        let pixels = image::imageops::thumbnail(&view, width, height);
-        Self {
-            width,
-            height,
-            bgra: pixels.into_raw().into(),
-        }
-    }
-}
-
-#[test]
-fn reduced_capture_averages_pixels_and_keeps_both_edges_on_even_screens() {
-    for (width, height) in [(960, 540), (1366, 768), (1920, 1080)] {
-        let mut bytes = [30, 42, 72, 255].repeat(width * height);
-        bytes[0] = 230;
-        let last = bytes.len() - 2;
-        bytes[last] = 232;
-        let small = Captured {
-            width: width as u32,
-            height: height as u32,
-            bgra: bytes.into(),
-        }
-        .half();
-        assert_eq!(small.width as usize, (width / 2) & !1);
-        assert_eq!(small.height as usize, (height / 2) & !1);
-        assert_eq!(small.bgra.len(), (small.width * small.height * 4) as usize);
-        assert!(small.bgra[0] > 30 && small.bgra[0] <= 80);
-        assert!(small.bgra[small.bgra.len() - 2] > 72);
-        assert_eq!(&small.bgra[100..104], &[30, 42, 72, 255]);
-    }
-}
+mod bgra;
+mod resample;
+mod scale;
+pub use scale::double;
+pub(crate) mod simd;
+#[cfg(test)]
+mod speed;
+pub(crate) use scale::{half, with_lines};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Acceleration {
@@ -150,16 +93,45 @@ pub fn frame_len(width: u32, height: u32) -> Result<usize> {
     Ok((width * height * 4) as usize)
 }
 
-fn fit(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    let scale = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
-    if scale < 1. && scale * width.min(height) as f64 >= 16. {
-        (
-            (width as f64 * scale).round() as u32,
-            (height as f64 * scale).round() as u32,
-        )
-    } else {
-        (width, height)
+/// Where a decoded picture will show. Larger ones are made smaller right away.
+#[derive(Clone, Copy, Default)]
+pub struct Room {
+    pub width: u32,
+    pub height: u32,
+    /// Fill it, even if that changes the shape of the picture.
+    pub stretch: bool,
+}
+
+impl Room {
+    /// The size for a picture. It never grows, as the display does that with less effort.
+    #[allow(dead_code)]
+    fn fit(self, width: u32, height: u32) -> (u32, u32) {
+        if self.stretch && self.width.min(self.height) >= 16 {
+            return (width.min(self.width), height.min(self.height));
+        }
+        let scale = (self.width as f64 / width as f64).min(self.height as f64 / height as f64);
+        if scale < 1. && scale * width.min(height) as f64 >= 16. {
+            (
+                (width as f64 * scale).round() as u32,
+                (height as f64 * scale).round() as u32,
+            )
+        } else {
+            (width, height)
+        }
     }
+}
+
+#[test]
+fn a_picture_keeps_its_shape_unless_it_is_stretched_and_never_grows() {
+    let room = |width, height, stretch| Room {
+        width,
+        height,
+        stretch,
+    };
+    assert_eq!(room(1000, 1000, false).fit(2000, 1000), (1000, 500));
+    assert_eq!(room(1000, 1000, true).fit(2000, 800), (1000, 800));
+    assert_eq!(room(4000, 4000, false).fit(2000, 1000), (2000, 1000));
+    assert_eq!(room(0, 0, true).fit(2000, 1000), (2000, 1000));
 }
 
 impl Encoder {

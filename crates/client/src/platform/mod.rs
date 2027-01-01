@@ -51,15 +51,31 @@ pub trait Capture: Send {
     /// Whether `picture` should leave pixels on the card, if this desktop can do that.
     fn keep_on_card(&mut self, _on: bool) {}
 
+    /// How long the captures since the last call waited for the screen to change.
+    fn take_waited(&mut self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     // Frames replaced by a newer buffer before the capture worker read them.
     fn take_overwritten(&mut self) -> u32 {
         0
     }
 }
 
+/// The resolution of the captured screen. The original one returns when this is dropped.
+pub trait Display: Send {
+    /// What the screen can change to, the largest first.
+    fn sizes(&self) -> Vec<(u32, u32)>;
+
+    /// Changes the resolution, or returns to the original one.
+    fn resize(&mut self, size: Option<(u32, u32)>) -> Result<()>;
+}
+
 pub struct Desktop {
     pub capture: Box<dyn Capture>,
     pub input: Controls,
+    /// Nothing where programs may not change the resolution.
+    pub display: Option<Box<dyn Display>>,
     pub(crate) clipboard: crate::transfer::Clipboard,
 }
 

@@ -36,14 +36,14 @@ url = "2"
 dirs = "6"
 tokio-util = { version = "0.7", features = ["rt"] }
 tempfile = "3"
-arboard = { version = "3.7", features = ["wayland-data-control"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os="linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 openh264 = { version = "0.9", optional = true }
-x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage", "dri3", "render", "sync"] }
+x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage", "dri3", "randr", "render", "sync"] }
 wayland-client = "0.31"
+wl-clipboard-rs = "0.9"
 wayland-protocols-wlr = { version="0.3", features=["client"] }
 wayland-protocols-misc = { version="0.3", features=["client"] }
 xkbcommon = "0.8"
@@ -51,8 +51,9 @@ ashpd = { version = "0.14", default-features = false, features = ["async-io", "r
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+arboard = "3.7"
 windows = { version = "0.62", features = ["Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Registry"] }
 openh264 = "0.9"
 
 [build-dependencies]

@@ -1,12 +1,15 @@
 //! The state of one control session: input rules, overlay geometry, transfers and notices.
 
+use super::picture::Picture;
 use crate::{
     surface::{CanvasArea, FabOverlay, SurfacePlacement},
     ui::{MENU_PADDING, MENU_ROW},
 };
 use gpui::{Modifiers, MouseButton, Point, Window, point};
 use raydesk_client::{
+    codec::Room,
     platform::Input,
+    settings::Fit,
     viewer::{FileInfo, Transfer},
 };
 use std::{
@@ -19,14 +22,21 @@ pub(crate) const FAB_SIZE: f32 = 36.0;
 pub(crate) const FAB_RADIUS: f32 = FAB_SIZE * 9.0 / 64.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
+pub(crate) const PERF_BAR_TOP: f32 = 10.0;
+pub(crate) const PERF_BAR_HEIGHT: f32 = 24.0;
 pub(crate) const OVERLAY_GAP: f32 = 8.0;
 pub(crate) const MENU_WIDTH: f32 = 220.0;
 /// The border and the padding of a menu, above and below its lines.
 const MENU_FRAME: f32 = 2.0 * (1.0 + MENU_PADDING);
 const MENU_LINE: f32 = 9.0;
 pub(crate) const MENU_FOOT: f32 = 40.0;
-pub(crate) const MENU_HEIGHT: f32 = MENU_FRAME + 9.0 * MENU_ROW + 4.0 * MENU_LINE + MENU_FOOT;
+pub(crate) const MENU_HEIGHT: f32 = MENU_FRAME + 10.0 * MENU_ROW + 4.0 * MENU_LINE + MENU_FOOT;
 pub(crate) const KEYS_WIDTH: f32 = 176.0;
+pub(crate) const SETTINGS_WIDTH: f32 = 304.0;
+pub(crate) const SETTINGS_LINE: f32 = 34.0;
+pub(crate) const SETTINGS_NOTE: f32 = 40.0;
+/// How many resolutions of the other screen are in sight before they scroll.
+pub(crate) const SCREEN_ROWS: usize = 5;
 pub(crate) const INBOX_WIDTH: f32 = 264.0;
 /// How many files of the inbox are in sight before it scrolls.
 pub(crate) const INBOX_ROWS: usize = 5;
@@ -35,16 +45,18 @@ const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionPopover {
-    Keys,
+    Picture,
     Files,
+    Keys,
 }
 
 impl SessionPopover {
     /// How far down the menu the line is that opens it.
     fn offset(self) -> f32 {
         match self {
-            Self::Files => 3.0 * MENU_ROW + MENU_LINE,
-            Self::Keys => 7.0 * MENU_ROW + 2.0 * MENU_LINE,
+            Self::Picture => 2.0 * MENU_ROW,
+            Self::Files => 4.0 * MENU_ROW + MENU_LINE,
+            Self::Keys => 8.0 * MENU_ROW + 2.0 * MENU_LINE,
         }
     }
 }
@@ -154,18 +166,60 @@ pub(crate) struct TransferProgress {
 pub(crate) struct StreamStats {
     pub decoder: &'static str,
     pub fps: u32,
+    /// From the first packet of a picture until its decoding starts.
+    pub receive_ms: f32,
     pub decode_ms: f32,
     pub bitrate_kbps: u32,
     pub rtt_ms: Option<f32>,
 }
 
+/// How long keys wait behind a paste whose contents are still on their way.
+const PASTE_WAIT: Duration = Duration::from_secs(2);
+/// How long an application gets to fetch what it pastes before the next key.
+const PASTE_PAUSE: Duration = Duration::from_millis(150);
+
+/// A paste on its way, and the keys that come after it.
+struct Paste {
+    id: u64,
+    state: PasteState,
+    /// When its state ends.
+    until: Instant,
+    keys: Vec<Input>,
+}
+
+impl Paste {
+    fn has_typed_keys(&self) -> bool {
+        self.keys.iter().any(
+            |event| matches!(event, Input::Key { code, .. } if !MODIFIERS.contains(&code.as_str())),
+        )
+    }
+}
+
+const MODIFIERS: [&str; 4] = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft"];
+
+#[derive(PartialEq)]
+enum PasteState {
+    /// The contents may arrive any moment, so keys wait.
+    Soon,
+    /// The contents take long. Anything typed now goes ahead and ends the paste.
+    Late,
+    /// The application fetches the contents.
+    Arrived,
+}
+
 pub(crate) struct SessionCore {
     name: String,
+    pub(super) picture: Picture,
     dimensions: (u32, u32),
+    /// Where the pointer was last.
+    pointer: (f32, f32),
     modifiers: KeyModifiers,
     seq: u32,
     scroll: (f32, f32),
     paste_id: u64,
+    paste: Option<Paste>,
+    /// Terminals paste with Shift held too.
+    paste_shift: bool,
     silent_paste_pending: bool,
     remote_copy: bool,
     held: u8,
@@ -180,6 +234,8 @@ pub(crate) struct SessionCore {
     progress: Option<TransferProgress>,
     toast: Option<(String, bool, Instant)>,
     overlay: SessionOverlay,
+    /// Whether the resolutions of the other screen are listed in the picture settings.
+    screens_open: bool,
     drag_active: bool,
     items: Vec<FileInfo>,
     /// The key whose press was handled here. Its repeats stay local until it is released.
@@ -190,11 +246,15 @@ impl SessionCore {
     pub(crate) fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            picture: Picture::default(),
             dimensions: (0, 0),
+            pointer: (0.0, 0.0),
             modifiers: KeyModifiers::default(),
             seq: 0,
             scroll: (0.0, 0.0),
             paste_id: 0,
+            paste: None,
+            paste_shift: false,
             silent_paste_pending: false,
             remote_copy: false,
             held: 0,
@@ -209,6 +269,7 @@ impl SessionCore {
             progress: None,
             toast: None,
             overlay: SessionOverlay::None,
+            screens_open: false,
             drag_active: false,
             items: Vec::new(),
             local_key: None,
@@ -237,6 +298,18 @@ impl SessionCore {
 
     pub(crate) fn stats(&self) -> &StreamStats {
         &self.stats
+    }
+
+    /// From the capture on the host until the picture is decoded here, in milliseconds. Nothing
+    /// while a part of it is unknown.
+    pub(crate) fn total_delay(&self) -> Option<f32> {
+        let StreamStats {
+            receive_ms,
+            decode_ms,
+            rtt_ms,
+            ..
+        } = self.stats;
+        Some(self.picture.report()?.delay_ms + rtt_ms? / 2.0 + receive_ms + decode_ms)
     }
 
     pub(crate) fn inbox(&self) -> &[FileInfo] {
@@ -326,8 +399,9 @@ impl SessionCore {
     }
 
     pub(crate) fn next_wake_at(&self, now: Instant) -> Option<Instant> {
-        let (_, _, expires_at) = self.toast.as_ref()?;
-        (now < *expires_at).then_some(*expires_at)
+        let toast = self.toast.as_ref().map(|(_, _, expires_at)| *expires_at);
+        let paste = self.paste.as_ref().map(|paste| paste.until);
+        toast.into_iter().chain(paste).filter(|at| now < *at).min()
     }
 
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
@@ -360,11 +434,37 @@ impl SessionCore {
         self.progress.as_ref().filter(|_| !failed)
     }
 
-    pub(crate) fn on_clipboard_ready(&mut self, id: u64, window_active: bool) -> bool {
+    /// Returns the keys that paste what has arrived.
+    pub(crate) fn on_clipboard_ready(
+        &mut self,
+        id: u64,
+        window_active: bool,
+        now: Instant,
+    ) -> Vec<Input> {
         self.silent_paste_pending = false;
         self.progress = None;
         self.toast = None;
-        self.should_synthesize_paste(id, window_active)
+        let Some(paste) = self.paste.as_mut().filter(|paste| paste.id == id) else {
+            return Vec::new();
+        };
+        if !window_active {
+            self.paste = None;
+            return Vec::new();
+        }
+        paste.state = PasteState::Arrived;
+        paste.until = now + PASTE_PAUSE;
+        let shift = self.paste_shift.then_some("ShiftLeft");
+        let held = || std::iter::once("ControlLeft").chain(shift);
+        let mut out = vec![Input::Reset];
+        out.extend(held().map(|code| key_input(code, true)));
+        out.extend([key_input("KeyV", true), key_input("KeyV", false)]);
+        out.extend(held().rev().map(|code| key_input(code, false)));
+        out
+    }
+
+    /// What was copied there is newer than what is here, until the focus was elsewhere.
+    pub(crate) fn on_remote_copied(&mut self, window_active: bool) {
+        self.remote_copy |= window_active;
     }
 
     pub(crate) fn on_transfer_complete(&mut self, msg: String, now: Instant) -> bool {
@@ -378,10 +478,12 @@ impl SessionCore {
         self.items = items;
     }
 
-    pub(crate) fn on_transfer_error(&mut self, err: String, now: Instant) {
+    /// Returns the keys that waited for a paste.
+    pub(crate) fn on_transfer_error(&mut self, err: String, now: Instant) -> Vec<Input> {
         self.silent_paste_pending = false;
         self.progress = None;
         self.show_toast(err, true, now);
+        self.give_up_paste()
     }
 
     pub(crate) fn toggle_perf_bar(&mut self) {
@@ -395,7 +497,16 @@ impl SessionCore {
         };
     }
 
+    pub(crate) fn lists_screens(&self) -> bool {
+        self.screens_open
+    }
+
+    pub(crate) fn toggle_screens(&mut self) {
+        self.screens_open = !self.screens_open;
+    }
+
     pub(crate) fn toggle_popover(&mut self, target: SessionPopover) -> bool {
+        self.screens_open = false;
         match self.overlay {
             SessionOverlay::Menu { popover: Some(cur) } if cur == target => {
                 self.overlay = SessionOverlay::Menu { popover: None };
@@ -486,6 +597,19 @@ impl SessionCore {
 
     pub(crate) fn popover_size(&self, popover: SessionPopover) -> (f32, f32) {
         match popover {
+            SessionPopover::Picture => {
+                let screens = self.picture.screens().len();
+                let lines = self.picture.lines().len() + usize::from(screens > 0);
+                let more = if self.picture.report().is_none() {
+                    SETTINGS_NOTE
+                } else if self.screens_open {
+                    (screens + 1).min(SCREEN_ROWS) as f32 * MENU_ROW
+                } else {
+                    0.0
+                };
+                let height = MENU_FRAME + lines as f32 * SETTINGS_LINE + more;
+                (SETTINGS_WIDTH, height)
+            }
             SessionPopover::Keys => (KEYS_WIDTH, MENU_FRAME + 3.0 * MENU_ROW),
             SessionPopover::Files => {
                 let rows = self.items.len().clamp(1, INBOX_ROWS) + 1;
@@ -565,23 +689,58 @@ impl SessionCore {
         paths.iter().cloned().map(Transfer::Upload).collect()
     }
 
-    pub(crate) fn video_viewport_pixels(viewport: Viewport) -> (u32, u32) {
+    /// What a picture needs to have at most to show as well as it can.
+    pub(crate) fn room(&self, viewport: Viewport) -> Room {
+        let fit = self.picture.kept().fit;
+        if fit == Fit::Original {
+            return Room::default();
+        }
         let (width, height) = viewport.video_region();
         let pixels = |v: f32| (v * viewport.scale_factor).round() as u32;
-        (pixels(width), pixels(height))
+        Room {
+            width: pixels(width),
+            height: pixels(height),
+            stretch: fit == Fit::Stretch,
+        }
     }
 
     pub(crate) fn canvas_area(&self, viewport: Viewport) -> CanvasArea {
         let (width, height) = viewport.video_region();
-        let (x, y) = self.dimensions;
-        let ratio = (width / x.max(1) as f32).min(height / y.max(1) as f32);
-        let (a, b) = (x as f32 * ratio, y as f32 * ratio);
+        let (x, y) = (
+            self.dimensions.0.max(1) as f32,
+            self.dimensions.1.max(1) as f32,
+        );
+        let (a, b) = match self.picture.kept().fit {
+            Fit::Contain => {
+                let ratio = (width / x).min(height / y);
+                ((x * ratio).min(width), (y * ratio).min(height))
+            }
+            Fit::Stretch => (width, height),
+            Fit::Original => (x / viewport.scale_factor, y / viewport.scale_factor),
+        };
+        // The edges of a larger picture come into sight where the pointer reaches those of the
+        // window.
+        let place = |room: f32, length: f32, pointer: f32| {
+            let part = if length <= room {
+                0.5
+            } else {
+                (pointer / room).clamp(0.0, 1.0)
+            };
+            (room - length) * part
+        };
         CanvasArea {
-            x: (width - a) * 0.5,
-            y: (height - b) * 0.5,
+            x: place(width, a, self.pointer.0),
+            y: place(height, b, self.pointer.1),
             width: a,
             height: b,
         }
+    }
+
+    /// Whether the picture is larger than the window and moves with the pointer.
+    pub(crate) fn follows_pointer(&self, viewport: Viewport) -> bool {
+        let (width, height) = viewport.video_region();
+        let area = self.canvas_area(viewport);
+        area.width > width || area.height > height
     }
 
     pub(crate) fn direct_surface_placement(
@@ -593,10 +752,10 @@ impl SessionCore {
             return None;
         }
         let occluded = self.overlay != SessionOverlay::None
-            || self.perf_bar_visible
             || self.drag_active
             || self.has_active_toast(now)
-            || self.is_dragging_fab();
+            || self.is_dragging_fab()
+            || self.follows_pointer(viewport);
         if occluded {
             return None;
         }
@@ -605,7 +764,29 @@ impl SessionCore {
             scale_factor: viewport.scale_factor,
             source: self.dimensions,
             fab_overlay: Some(self.fab_overlay(viewport)),
+            reserved: self.reserved(),
         })
+    }
+
+    /// The height at the top that the window keeps for its performance bar.
+    fn reserved(&self) -> f32 {
+        if self.perf_bar_visible {
+            PERF_BAR_TOP + PERF_BAR_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// How many rows of the picture the window shows itself. Of a direct picture, only those
+    /// under the performance bar.
+    pub(crate) fn window_rows(&self, viewport: Viewport, direct: bool) -> u32 {
+        let rows = self.dimensions.1;
+        if !direct {
+            return rows;
+        }
+        let area = self.canvas_area(viewport);
+        let part = (self.reserved() - area.y) / area.height.max(1.0);
+        (part.clamp(0.0, 1.0) * rows as f32).ceil() as u32
     }
 
     pub(crate) fn map_coords(
@@ -616,6 +797,7 @@ impl SessionCore {
         if self.dimensions.0 == 0 || self.dimensions.1 == 0 {
             return None;
         }
+        self.pointer = pos;
         let area = self.canvas_area(viewport);
         let coord =
             |v: f32, max: f32| ((v / max.max(1.0)).clamp(0.0, 1.0) * 65535.0).round() as u16;
@@ -641,7 +823,6 @@ impl SessionCore {
         let code = button.wire_code();
         let bit = 1 << code;
         if down {
-            self.paste_id = self.paste_id.wrapping_add(1);
             self.held |= bit;
         } else if self.held & bit == 0 {
             return None;
@@ -674,7 +855,7 @@ impl SessionCore {
 
     pub(crate) fn reset_inputs(&mut self) -> Option<Input> {
         self.scroll = (0.0, 0.0);
-        self.paste_id = self.paste_id.wrapping_add(1);
+        self.paste = None;
         self.remote_copy = false;
         self.held = 0;
         self.modifiers = KeyModifiers::default();
@@ -689,35 +870,30 @@ impl SessionCore {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for (key, a, b) in [
-            ("ControlLeft", old.control, next.control),
-            ("ShiftLeft", old.shift, next.shift),
-            ("AltLeft", old.alt, next.alt),
-            ("MetaLeft", old.platform, next.platform),
-        ] {
+        let pressed = [
+            (old.control, next.control),
+            (old.shift, next.shift),
+            (old.alt, next.alt),
+            (old.platform, next.platform),
+        ];
+        for (key, (a, b)) in MODIFIERS.into_iter().zip(pressed) {
             if a != b {
-                out.push(Input::Key {
-                    code: key.to_owned(),
-                    down: b,
-                });
+                out.push(key_input(key, b));
             }
         }
         out
     }
 
     pub(crate) fn is_local_paste(&self, key: &str, mods: KeyModifiers) -> bool {
-        !self.remote_copy && mods.control && !mods.shift && !mods.alt && key == "v"
+        !self.remote_copy && mods.control && !mods.alt && key.eq_ignore_ascii_case("v")
     }
 
     pub(crate) fn key_event(&mut self, key: &str, mods: KeyModifiers, down: bool) -> Vec<Input> {
         if self.is_local_paste(key, mods) {
             return Vec::new();
         }
-        if down {
-            self.paste_id = self.paste_id.wrapping_add(1);
-            if mods.control && !mods.shift && !mods.alt && matches!(key, "c" | "x") {
-                self.remote_copy = true;
-            }
+        if down && mods.control && !mods.alt && matches!(key, "c" | "C" | "x") {
+            self.remote_copy = true;
         }
         let mut out = self.sync_modifiers(mods);
         if self.ready
@@ -756,10 +932,22 @@ impl SessionCore {
             self.local_key = Some(key.to_owned());
             return KeyPress::Handled;
         }
-        match self.is_local_paste(key, mods) {
-            true if held => KeyPress::Handled,
-            true => KeyPress::Paste,
-            false => KeyPress::Remote(self.key_event(key, mods, true)),
+        if !self.is_local_paste(key, mods) {
+            return KeyPress::Remote(self.key_event(key, mods, true));
+        }
+        match &self.paste {
+            Some(paste) if paste.state == PasteState::Late => KeyPress::Handled,
+            // These are still the newest contents, so only the shortcut comes again.
+            Some(paste) if paste.state == PasteState::Soon || paste.has_typed_keys() => {
+                let mut out = self.sync_modifiers(mods);
+                out.extend([key_input("KeyV", true), key_input("KeyV", false)]);
+                KeyPress::Remote(out)
+            }
+            _ if held => KeyPress::Handled,
+            _ => {
+                self.paste_shift = mods.shift;
+                KeyPress::Paste
+            }
         }
     }
 
@@ -774,46 +962,100 @@ impl SessionCore {
         self.key_event(key, mods, false)
     }
 
-    pub(crate) fn begin_clipboard_push(
-        &mut self,
-        paste: bool,
-    ) -> Option<(Option<u64>, Vec<Input>)> {
+    pub(crate) fn begin_paste(&mut self, now: Instant) -> Option<(u64, Vec<Input>)> {
         if !self.ready {
             return None;
         }
-        if paste {
-            self.silent_paste_pending = true;
-            let reset = self.reset_inputs().into_iter().collect();
-            Some((Some(self.paste_id), reset))
-        } else {
-            self.silent_paste_pending = false;
-            Some((None, Vec::new()))
+        self.silent_paste_pending = true;
+        let reset = self.reset_inputs().into_iter().collect();
+        self.paste_id = self.paste_id.wrapping_add(1);
+        self.paste = Some(Paste {
+            id: self.paste_id,
+            state: PasteState::Soon,
+            until: now + PASTE_WAIT,
+            keys: Vec::new(),
+        });
+        Some((self.paste_id, reset))
+    }
+
+    /// Keeps keys behind a paste that is still on its way. A click may change where the paste would
+    /// go, so it goes ahead instead of it.
+    pub(crate) fn in_order(&mut self, event: Input) -> Vec<Input> {
+        let Some(paste) = &mut self.paste else {
+            return vec![event];
+        };
+        let mut out = match event {
+            Input::Key { down, .. } if down || !paste.keys.is_empty() => {
+                if paste.state != PasteState::Late {
+                    paste.keys.push(event);
+                    return Vec::new();
+                }
+                self.give_up_paste()
+            }
+            Input::Button { down: true, .. } => self.give_up_paste(),
+            _ => Vec::new(),
+        };
+        out.push(event);
+        out
+    }
+
+    /// The keys that waited long enough. Another paste among them makes the rest wait again.
+    pub(crate) fn overdue_keys(&mut self, now: Instant) -> Vec<Input> {
+        let Some(paste) = self.paste.as_mut().filter(|paste| now >= paste.until) else {
+            return Vec::new();
+        };
+        if paste.state != PasteState::Arrived {
+            paste.state = PasteState::Late;
+            return match paste.keys.is_empty() {
+                true => Vec::new(),
+                false => self.give_up_paste(),
+            };
+        }
+        let again = paste
+            .keys
+            .iter()
+            .position(|event| matches!(event, Input::Key { code, down: false } if code == "KeyV"));
+        match again {
+            Some(at) if at + 1 < paste.keys.len() => {
+                paste.until = now + PASTE_PAUSE;
+                paste.keys.drain(..=at).collect()
+            }
+            _ => self.give_up_paste(),
         }
     }
 
-    pub(crate) fn should_synthesize_paste(&self, id: u64, window_active: bool) -> bool {
-        self.paste_id == id && window_active
-    }
-
-    pub(crate) fn complete_synthetic_paste(&mut self) -> [Input; 5] {
-        self.modifiers = KeyModifiers::default();
-        let key = |code: &str, down| Input::Key {
-            code: code.to_owned(),
-            down,
+    /// Returns the keys behind the paste. If its contents have not arrived, its repetitions would
+    /// paste old ones and are left out.
+    fn give_up_paste(&mut self) -> Vec<Input> {
+        let Some(mut paste) = self.paste.take() else {
+            return Vec::new();
         };
-        [
-            Input::Reset,
-            key("ControlLeft", true),
-            key("KeyV", true),
-            key("KeyV", false),
-            key("ControlLeft", false),
-        ]
+        if paste.state != PasteState::Arrived {
+            let mut control = false;
+            paste.keys.retain(|event| match event {
+                Input::Key { code, down } if code == "ControlLeft" => {
+                    control = *down;
+                    true
+                }
+                Input::Key { code, .. } => !(control && code == "KeyV"),
+                _ => true,
+            });
+        }
+        paste.keys
     }
 
     pub(crate) fn complete_combo(&mut self, label_name: &str, now: Instant) {
         self.modifiers = KeyModifiers::default();
+        self.paste = None;
         self.overlay = SessionOverlay::None;
         self.show_toast(t!("transfer.sent", name = label_name), false, now);
+    }
+}
+
+fn key_input(code: &str, down: bool) -> Input {
+    Input::Key {
+        code: code.to_owned(),
+        down,
     }
 }
 

@@ -15,6 +15,7 @@ unsafe extern "C" {
         va_device: *const c_char,
     ) -> *mut c_void;
     fn rd_bitrate(c: *mut c_void, bitrate: u32) -> i32;
+    fn rd_canvas(c: *mut c_void, out: *mut Planes) -> i32;
     fn rd_encode(
         c: *mut c_void,
         pixels: *const u8,
@@ -31,15 +32,36 @@ unsafe extern "C" {
         out: *mut *const u8,
     ) -> i32;
     fn rd_decoder() -> *mut c_void;
-    fn rd_decode(
-        c: *mut c_void,
-        data: *const u8,
-        len: i32,
-        width: *mut u32,
-        height: *mut u32,
-    ) -> i32;
-    fn rd_pixels(c: *mut c_void, out: *mut u8, width: u32, height: u32) -> i32;
+    fn rd_decode(c: *mut c_void, data: *const u8, len: i32, out: *mut Planes) -> i32;
     fn rd_video_free(c: *mut c_void);
+}
+
+// The layout of `Planes` in av.c.
+#[repr(C)]
+struct Planes {
+    data: [*mut u8; 3],
+    steps: [i32; 3],
+    count: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Planes {
+    const NONE: Self = Self {
+        data: [ptr::null_mut(); 3],
+        steps: [0; 3],
+        count: 0,
+        width: 0,
+        height: 0,
+    };
+
+    /// The start of a plane, its length and the bytes from one row to the next. All after the
+    /// first have half as many rows.
+    fn plane(&self, index: usize) -> (*mut u8, usize, usize) {
+        let step = self.steps[index] as usize;
+        let rows = self.height as usize >> usize::from(index > 0);
+        (self.data[index], step * rows, step)
+    }
 }
 
 const PLANES: usize = 4;
@@ -134,6 +156,9 @@ impl Codec {
     }
 
     pub(super) fn encode(&mut self, frame: Option<&Bytes>, keyframe: bool) -> Result<Bytes> {
+        if let Some(pixels) = frame {
+            self.draw(pixels)?;
+        }
         let mut out = ptr::null();
         let n = unsafe {
             rd_encode(
@@ -147,6 +172,25 @@ impl Codec {
             )
         };
         packet(out, n)
+    }
+
+    /// Converts a picture for the encoders that do not take BGRA.
+    fn draw(&mut self, pixels: &[u8]) -> Result<()> {
+        let mut canvas = Planes::NONE;
+        let status = unsafe { rd_canvas(self.0, &mut canvas) };
+        ensure!(status == 0, "no memory for the picture");
+        // The planes belong to this encoder, do not overlap and stay until its next call.
+        let plane = |index| {
+            let (data, len, step) = canvas.plane(index);
+            (unsafe { std::slice::from_raw_parts_mut(data, len) }, step)
+        };
+        let width = canvas.width as usize;
+        match canvas.count {
+            2 => bgra::convert(pixels, width, plane(0), &mut [plane(1)]),
+            3 => bgra::convert(pixels, width, plane(0), &mut [plane(1), plane(2)]),
+            _ => {}
+        }
+        Ok(())
     }
 
     pub(super) fn encode_card(&mut self, card: &Card, keyframe: bool) -> Result<Bytes> {
@@ -192,36 +236,34 @@ impl Decoder {
     pub fn decode_to_display(
         &mut self,
         packet: &[u8],
-        max_w: u32,
-        max_h: u32,
+        room: Room,
         buffers: &[DisplayBuffer],
     ) -> Result<Option<Captured>> {
         ensure!(
             !packet.is_empty() && packet.len() <= 8 << 20,
             "invalid video packet length"
         );
-        let (mut width, mut height) = (0, 0);
-        let status = unsafe {
-            rd_decode(
-                self.0.0,
-                packet.as_ptr(),
-                packet.len() as i32,
-                &mut width,
-                &mut height,
-            )
-        };
+        let mut picture = Planes::NONE;
+        let len = packet.len() as i32;
+        let status = unsafe { rd_decode(self.0.0, packet.as_ptr(), len, &mut picture) };
         ensure!(status >= 0, "invalid H.264 packet ({status})");
         if status == 0 {
             return Ok(None);
         }
-        frame_len(width, height)?;
-        let (width, height) = fit(width, height, max_w, max_h);
-        display::convert((width, height), buffers, |bgra| {
-            ensure!(
-                unsafe { rd_pixels(self.0.0, bgra.as_mut_ptr(), width, height) } == height as i32,
-                "failed to convert decoded frame"
-            );
-            Ok(())
-        })
+        // The decoder keeps the planes until its next call.
+        let plane = |index| {
+            let (data, len, step) = picture.plane(index);
+            (unsafe { std::slice::from_raw_parts(data, len) }, step)
+        };
+        let [(y, ys), (u, us), (v, vs)] = [plane(0), plane(1), plane(2)];
+        let picture = yuv::I420 {
+            width: picture.width as usize,
+            height: picture.height as usize,
+            strides: (ys, us, vs),
+            y,
+            u,
+            v,
+        };
+        yuv::present(&picture, room, buffers)
     }
 }

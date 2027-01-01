@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 expect(page.locator("#session")).to_be_hidden(timeout=5000)
                 assert log.read_text().strip() == "start"
                 print(desktop, "denial closed the session")
+                # The host is offline for a moment. The page then offers it again.
+                time.sleep(3)
+                page.reload()
                 connect.click(timeout=12000)
                 choose(True)
                 pixel(page, 2)
@@ -62,6 +65,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 exchange_files(page, work)
                 sp.run(["wl-copy", "-t", "text/plain;charset=utf-8"], input=b"file:///tmp/plain-text-only",
                        check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+                here = "navigator.clipboard.readText()"
+                wait_for(lambda: page.evaluate(here) == "file:///tmp/plain-text-only")
                 open_session_menu(page)
                 disconnect.click()
                 time.sleep(.7)
@@ -73,11 +78,18 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 open_session_popover(page, "clipboard")
                 page.get_by_role("button", name="取回剪贴板", exact=True).click()
                 expect(page.locator("#file-status")).to_have_text("已复制到本机")
-                assert page.evaluate("navigator.clipboard.readText()") == "file:///tmp/plain-text-only"
+                assert page.evaluate(here) == "file:///tmp/plain-text-only"
                 close_session_menu(page)
                 exchange_clipboard(page, work, wayland=True)
                 open_session_menu(page)
                 disconnect.click()
+                time.sleep(1)
+                offered = sp.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5)
+                assert "text/uri-list" in offered.stdout.split(), offered
+                print(desktop, "kept the clipboard after the session.")
+            except BaseException:
+                page.screenshot(path=ART / f"{desktop}-failed.png")
+                raise
             finally:
                 print(log.read_text())
                 browser.close()

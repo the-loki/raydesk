@@ -99,6 +99,159 @@ test('input channel accumulates 3-mode wheel ticks and guards smart remote copy 
         channel.key('keydown', {code: 'KeyV', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, repeat: false}).handled,
         false
     )
+    // So does what was copied there in any other way.
+    channel.remoteCopied()
+    assert.equal(
+        channel.key('keydown', {code: 'KeyV', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, repeat: false}).handled,
+        true
+    )
+    channel.close()
+})
+
+const ctrl = {ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, repeat: false}
+const plain = {...ctrl, ctrlKey: false}
+
+/** An input channel with what it sent, as `+` for a pressed and `-` for a released key. */
+function createTypist() {
+    const clock = createFakeClock()
+    const sent = []
+    const channel = createInputChannel({
+        sendControl: text => {
+            const {type, code, down} = JSON.parse(text)
+            sent.push(type === 'key' ? (down ? '+' : '-') + code : type)
+        },
+        sendPointer: () => {},
+        isPointerOpen: () => false,
+        now: clock.now,
+        schedule: clock.schedule,
+    })
+    const press = (code, mods) => channel.key('keydown', {code, ...mods}).handled
+    const release = (code, mods) => channel.key('keyup', {code, ...mods}).handled
+    const take = () => sent.splice(0).join(' ')
+    /** What the browser does with Ctrl+V: the key is left to it and a paste event follows. */
+    const paste = (mods = ctrl) => {
+        press('ControlLeft', ctrl)
+        assert.equal(press('KeyV', mods), false)
+        return channel.startPaste()
+    }
+    return {channel, clock, press, release, take, paste}
+}
+
+test('keys pressed after a paste follow it, and repeat it', () => {
+    const {channel, clock, press, release, take, paste} = createTypist()
+    const finish = paste()
+    assert.equal(take(), '+ControlLeft reset')
+    release('KeyV', ctrl)
+    assert.equal(press('KeyV', ctrl), true)
+    release('KeyV', ctrl)
+    release('ControlLeft', plain)
+    press('Enter', plain)
+    release('Enter', plain)
+    assert.equal(take(), '')
+    // The application needs a moment to fetch what it pastes before it sees the next key.
+    const shortcut = '+ControlLeft +KeyV -KeyV -ControlLeft'
+    finish(true)
+    assert.equal(take(), shortcut)
+    clock.advance(150)
+    assert.equal(take(), shortcut)
+    press('KeyA', plain)
+    assert.equal(take(), '')
+    clock.advance(150)
+    assert.equal(take(), '-ControlLeft +Enter -Enter +KeyA')
+    press('KeyB', plain)
+    assert.equal(take(), '+KeyB')
+
+    // Once the contents are there, the next paste may be of something newer.
+    paste()(true)
+    paste()
+    channel.close()
+})
+
+test('a modifier that is still held after a paste counts for the next key', () => {
+    const {channel, clock, press, release, take, paste} = createTypist()
+    paste()(true)
+    clock.advance(150)
+    take()
+    press('KeyS', ctrl)
+    release('KeyS', ctrl)
+    release('ControlLeft', plain)
+    assert.equal(take(), '+ControlLeft +KeyS -KeyS -ControlLeft')
+
+    const finish = paste()
+    take()
+    press('KeyS', ctrl)
+    finish(true)
+    clock.advance(150)
+    assert.equal(take(), '+ControlLeft +KeyV -KeyV -ControlLeft +ControlLeft +KeyS')
+    channel.close()
+})
+
+test('keys wait only so long and then go without the paste', () => {
+    const {channel, clock, press, release, take, paste} = createTypist()
+    let finish = paste()
+    release('ControlLeft', plain)
+    press('KeyV', ctrl)
+    press('Enter', plain)
+    take()
+    clock.advance(2000)
+    assert.equal(take(), '+Enter')
+    finish(true)
+    assert.equal(take(), '')
+
+    // Nobody typed during this one, so it still happens whenever it arrives.
+    finish = paste()
+    release('ControlLeft', plain)
+    clock.advance(5000)
+    take()
+    assert.equal(press('KeyV', ctrl), true)
+    finish(true)
+    clock.advance(150)
+    assert.equal(take(), '+ControlLeft +KeyV -KeyV -ControlLeft')
+
+    finish = paste()
+    release('ControlLeft', plain)
+    clock.advance(5000)
+    take()
+    press('KeyA', plain)
+    finish(true)
+    assert.equal(take(), '+KeyA')
+    channel.close()
+})
+
+test('a click, a lost focus and refused contents end a paste', () => {
+    const rect = {left: 0, top: 0, width: 800, height: 600}
+    const {channel, press, take, paste} = createTypist()
+    let finish = paste()
+    press('KeyA', plain)
+    take()
+    channel.pointer('pointerdown', {clientX: 400, clientY: 300, buttons: 1}, rect, 800, 600)
+    finish(true)
+    assert.equal(take(), '+KeyA button')
+
+    finish = paste()
+    press('KeyB', plain)
+    take()
+    channel.reset()
+    finish(true)
+    assert.equal(take(), 'reset')
+
+    finish = paste()
+    press('KeyC', plain)
+    take()
+    finish(false)
+    assert.equal(take(), '+KeyC')
+    channel.close()
+})
+
+test('a terminal is pasted into with Shift', () => {
+    const {channel, press, take, paste} = createTypist()
+    const shifted = {...ctrl, shiftKey: true}
+    const finish = paste(shifted)
+    take()
+    finish(true)
+    assert.equal(take(), '+ControlLeft +ShiftLeft +KeyV -KeyV -ShiftLeft -ControlLeft')
+    press('KeyC', shifted)
+    assert.equal(press('KeyV', shifted), true)
     channel.close()
 })
 
@@ -129,7 +282,7 @@ test('input channel schedules slot-0 coalescing, orderedMotion barriers, adaptiv
     assert.equal(pointers.length, 1)
     clock.advance(20)
     assert.equal(pointers.length, 2)
-    clock.advance(80)
+    clock.advance(150)
     assert.equal(pointers.length, 3)
     // At age=100ms (>=90ms), video stall watch armed; a normal rendered video frame cancels the probe immediately.
     assert.equal(typeof onVideoFrame, 'function')

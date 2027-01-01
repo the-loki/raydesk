@@ -1,13 +1,15 @@
 use super::*;
 use openh264::{
     OpenH264API, decoder, encoder,
-    formats::{BgraSliceU8, YUVBuffer, YUVSource},
+    formats::{YUVSlices, YUVSource},
 };
 
 pub(super) enum Codec {
     OpenH264 {
         codec: Box<encoder::Encoder>,
-        yuv: YUVBuffer,
+        size: (usize, usize),
+        /// The last picture, with all planes behind each other.
+        planes: Vec<u8>,
     },
     #[cfg(direct_nvenc)]
     Nvidia(nvenc::Session),
@@ -70,25 +72,34 @@ impl Codec {
         Ok((
             Self::OpenH264 {
                 codec: Box::new(codec),
-                yuv: YUVBuffer::new(w as usize, h as usize),
+                size: (w as usize, h as usize),
+                planes: vec![0; (w * h * 3 / 2) as usize],
             },
             "OpenH264",
         ))
     }
 
     pub(super) fn encode(&mut self, frame: Option<&Bytes>, keyframe: bool) -> Result<Bytes> {
-        let (codec, yuv) = match self {
-            Self::OpenH264 { codec, yuv } => (codec, yuv),
+        let (codec, (width, height), planes) = match self {
+            Self::OpenH264 {
+                codec,
+                size,
+                planes,
+            } => (codec, *size, planes),
             #[cfg(direct_nvenc)]
             Self::Nvidia(session) => return session.encode(frame, keyframe),
         };
+        let (y, uv) = planes.split_at_mut(width * height);
+        let (u, v) = uv.split_at_mut(width * height / 4);
+        let half = width / 2;
         if let Some(frame) = frame {
-            yuv.read_bgra8(BgraSliceU8::new(frame, yuv.dimensions()));
+            bgra::convert(frame, width, (y, width), &mut [(u, half), (v, half)]);
         }
         if keyframe {
             codec.force_intra_frame()
         }
-        Ok(codec.encode(yuv)?.to_vec().into())
+        let picture = YUVSlices::new((y, u, v), (width, height), (width, half, half));
+        Ok(codec.encode(&picture)?.to_vec().into())
     }
 
     #[cfg(not(ffmpeg))]
@@ -117,15 +128,19 @@ impl Decoder {
         max_w: u32,
         max_h: u32,
     ) -> Result<Option<Frame>> {
+        let room = Room {
+            width: max_w,
+            height: max_h,
+            stretch: false,
+        };
         Ok(self
-            .decode_to_display(packet, max_w, max_h, &[])?
+            .decode_to_display(packet, room, &[])?
             .map(Captured::into_owned))
     }
     pub fn decode_to_display(
         &mut self,
         packet: &[u8],
-        max_w: u32,
-        max_h: u32,
+        room: Room,
         buffers: &[DisplayBuffer],
     ) -> Result<Option<Captured>> {
         ensure!(
@@ -135,7 +150,7 @@ impl Decoder {
         let Some(yuv) = self.0.decode(packet)? else {
             return Ok(None);
         };
-        yuv::present(&planes(&yuv), max_w, max_h, buffers)
+        yuv::present(&planes(&yuv), room, buffers)
     }
 }
 
@@ -176,9 +191,6 @@ fn full_size_and_scaled_pictures_include_the_last_column_on_padded_rows() -> Res
         }
         for max in [width, width / 2, width - 41] {
             let frame = Decoder::new()?.decode_to_fit(&key, max, height)?.unwrap();
-            let mut generic = vec![0; frame.bgra.len()];
-            yuv::render(&planes(&yuv), (frame.width, frame.height), &mut generic);
-            assert_eq!(frame.bgra, generic);
             if max == width {
                 for (&actual, &value) in frame.bgra.iter().zip(&expected) {
                     assert!(

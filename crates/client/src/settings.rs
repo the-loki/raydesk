@@ -33,8 +33,30 @@ pub struct Settings {
     pub login: Option<String>,
     /// Computers that were reached by their number, the latest first.
     pub recent: Vec<Recent>,
+    /// What this computer sends at most while it is shared.
     pub fps: u32,
     pub mbps: u32,
+    pub picture: PictureSettings,
+}
+
+/// How other computers show here, and what is asked of them. What is left out stays as they have it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PictureSettings {
+    pub fit: Fit,
+    pub fps: Option<u32>,
+    pub mbps: Option<u32>,
+    pub lines: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    #[default]
+    Contain,
+    Stretch,
+    /// One pixel of the picture on each of the screen.
+    Original,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +82,7 @@ impl Default for Settings {
             recent: Vec::new(),
             fps: 60,
             mbps: 15,
+            picture: PictureSettings::default(),
         }
     }
 }

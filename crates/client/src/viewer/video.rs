@@ -5,6 +5,13 @@ use std::{
     time::Instant,
 };
 
+/// What the transport counts since the last statistics.
+#[derive(Clone, Default)]
+pub(super) struct Arrivals {
+    pub wire_bytes: Arc<AtomicU64>,
+    pub spread_us: Arc<AtomicU64>,
+}
+
 struct Telemetry {
     started: Instant,
     count: u32,
@@ -31,7 +38,7 @@ impl Telemetry {
         decoder: &'static str,
         (width, height): (u32, u32),
         decode_time: Duration,
-        wire_bytes: &AtomicU64,
+        arrivals: &Arrivals,
         log: bool,
         now: Instant,
     ) -> Option<Event> {
@@ -52,13 +59,16 @@ impl Telemetry {
             );
         }
         let secs = elapsed.as_secs_f64();
-        let bytes = wire_bytes.swap(0, Ordering::Relaxed);
+        let bytes = arrivals.wire_bytes.swap(0, Ordering::Relaxed);
+        let spread = Duration::from_micros(arrivals.spread_us.swap(0, Ordering::Relaxed));
+        let each = |total: Duration| total.as_secs_f32() * 1000. / self.count as f32;
         let event = Event::Stats {
             decoder,
             width,
             height,
             fps: (f64::from(self.count) / secs).round() as u32,
-            decode_ms: (self.decoding.as_secs_f64() * 1000.0 / f64::from(self.count)) as f32,
+            receive_ms: each(spread + self.queue),
+            decode_ms: each(self.decoding),
             bitrate_kbps: (bytes as f64 * 8.0 / (secs * 1000.0)).round() as u32,
         };
         *self = Self::new(now);
@@ -75,7 +85,7 @@ pub(super) struct DecoderHandle {
 pub(super) fn spawn_decoder(
     frame: Arc<Mutex<Picture>>,
     events: mpsc::UnboundedSender<Event>,
-    wire_bytes: Arc<AtomicU64>,
+    arrivals: Arrivals,
 ) -> DecoderHandle {
     let (tx, mut rx) = mpsc::channel::<(Vec<u8>, Instant)>(4);
     let (loss, lost) = mpsc::channel(1);
@@ -86,28 +96,26 @@ pub(super) fn spawn_decoder(
         let mut telemetry = Telemetry::new(Instant::now());
         while let Some((packet, queued)) = rx.blocking_recv() {
             let at = Instant::now();
-            let ((w, h), targets) = {
+            let (room, targets) = {
                 let picture = frame.lock().unwrap();
-                (picture.viewport, picture.targets.clone())
+                (picture.room, picture.targets.clone())
             };
             let decoded = decoder.decode_to_display(
                 &packet,
-                w,
-                h,
+                room,
                 targets.as_ref().map_or(&[], |t| t.as_slice()),
             );
             match decoded {
                 Ok(Some(image)) => {
                     let decode_time = at.elapsed();
-                    if log {
-                        telemetry.queue += at - queued;
-                        if let Some(buffers) = &targets
-                            && buffers[0].byte_len() == image.bgra.len()
-                        {
-                            telemetry.eligible += 1;
-                            if buffers.iter().any(|b| b.contains(&image.bgra)) {
-                                telemetry.direct += 1;
-                            }
+                    telemetry.queue += at - queued;
+                    if log
+                        && let Some(buffers) = &targets
+                        && buffers[0].byte_len() == image.bgra.len()
+                    {
+                        telemetry.eligible += 1;
+                        if buffers.iter().any(|b| b.contains(&image.bgra)) {
+                            telemetry.direct += 1;
                         }
                     }
                     let backend = decoder.backend();
@@ -119,7 +127,7 @@ pub(super) fn spawn_decoder(
                         backend,
                         (image.width, image.height),
                         decode_time,
-                        &wire_bytes,
+                        &arrivals,
                         log,
                         Instant::now(),
                     );
@@ -161,8 +169,8 @@ mod tests {
     async fn decoder_worker_emits_frames_and_periodic_decode_and_bitrate_stats() {
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
         let frame = Arc::new(Mutex::new(Picture::default()));
-        let wire_bytes = Arc::new(AtomicU64::new(0));
-        let handle = spawn_decoder(frame.clone(), events_tx, wire_bytes.clone());
+        let arrivals = Arrivals::default();
+        let handle = spawn_decoder(frame.clone(), events_tx, arrivals.clone());
 
         let mut enc = Encoder::new(320, 240, 60, 2_000_000, Acceleration::Software).unwrap();
         let sample = Captured {
@@ -174,7 +182,9 @@ mod tests {
         let mut got_stats = None;
         for i in 0..20 {
             let encoded = enc.encode(&sample, i == 0).unwrap();
-            wire_bytes.fetch_add(encoded.len() as u64, Ordering::Relaxed);
+            arrivals
+                .wire_bytes
+                .fetch_add(encoded.len() as u64, Ordering::Relaxed);
             handle
                 .frames
                 .send((encoded.to_vec(), Instant::now()))
@@ -210,6 +220,7 @@ mod tests {
             width,
             height,
             fps,
+            receive_ms,
             decode_ms,
             bitrate_kbps,
         }) = got_stats
@@ -223,6 +234,10 @@ mod tests {
             (0.0..200.0).contains(&decode_ms),
             "unexpected decode_ms {decode_ms}"
         );
+        assert!(
+            (0.0..200.0).contains(&receive_ms),
+            "unexpected receive_ms {receive_ms}"
+        );
         assert!(bitrate_kbps > 0, "expected positive bitrate_kbps");
     }
 
@@ -230,17 +245,20 @@ mod tests {
     fn stats_window_reports_once_per_second_and_resets_counters() {
         let start = Instant::now();
         let mut telemetry = Telemetry::new(start);
-        let wire = AtomicU64::new(0);
+        let arrivals = Arrivals::default();
+        let wire = arrivals.wire_bytes.clone();
 
         for i in 1..60 {
             wire.fetch_add(2_500, Ordering::Relaxed);
+            arrivals.spread_us.fetch_add(800, Ordering::Relaxed);
+            telemetry.queue += Duration::from_micros(200);
             assert!(
                 telemetry
                     .sample(
                         "FFmpeg",
                         (1920, 1080),
                         Duration::from_micros(1_500),
-                        &wire,
+                        &arrivals,
                         false,
                         start + Duration::from_millis(i * 16),
                     )
@@ -249,18 +267,21 @@ mod tests {
         }
 
         wire.fetch_add(2_500, Ordering::Relaxed);
+        arrivals.spread_us.fetch_add(800, Ordering::Relaxed);
+        telemetry.queue += Duration::from_micros(200);
         let Some(Event::Stats {
             decoder,
             width,
             height,
             fps,
+            receive_ms,
             decode_ms,
             bitrate_kbps,
         }) = telemetry.sample(
             "FFmpeg",
             (1920, 1080),
             Duration::from_micros(1_500),
-            &wire,
+            &arrivals,
             false,
             start + Duration::from_secs(1),
         )
@@ -270,6 +291,7 @@ mod tests {
         assert_eq!(decoder, "FFmpeg");
         assert_eq!((width, height), (1920, 1080));
         assert_eq!(fps, 60);
+        assert!((receive_ms - 1.).abs() < 0.01);
         assert!((decode_ms - 1.5).abs() < 0.01);
         assert_eq!(bitrate_kbps, 1_200);
         assert_eq!(wire.load(Ordering::Relaxed), 0);
@@ -281,7 +303,7 @@ mod tests {
                     "NVDEC",
                     (2560, 1440),
                     Duration::from_micros(500),
-                    &wire,
+                    &arrivals,
                     false,
                     start + Duration::from_millis(1_500),
                 )
@@ -292,13 +314,14 @@ mod tests {
             width,
             height,
             fps,
+            receive_ms,
             decode_ms,
             bitrate_kbps,
         }) = telemetry.sample(
             "NVDEC",
             (2560, 1440),
             Duration::from_micros(500),
-            &wire,
+            &arrivals,
             false,
             start + Duration::from_secs(2),
         )
@@ -308,6 +331,7 @@ mod tests {
         assert_eq!(decoder, "NVDEC");
         assert_eq!((width, height), (2560, 1440));
         assert_eq!(fps, 2);
+        assert_eq!(receive_ms, 0.);
         assert!((decode_ms - 0.5).abs() < 0.01);
         assert_eq!(bitrate_kbps, 400);
     }

@@ -1,7 +1,10 @@
 use super::wayland::DisplayContext;
 use anyhow::Result;
 use gpui::Platform;
-use raydesk_client::{transfer::Clipboard, viewer::Transfer};
+use raydesk_client::{
+    transfer::Clipboard,
+    viewer::{Cause, Transfer},
+};
 use std::{os::fd::AsFd, rc::Rc};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, event_created_child,
@@ -53,20 +56,22 @@ impl Selection {
         let _ = self.queue.dispatch_pending(&mut self.offers);
     }
 
-    pub(crate) fn read(&mut self, paste: Option<u64>) -> Option<Transfer> {
+    pub(crate) fn read(&mut self, cause: Cause) -> Option<Transfer> {
         self.queue.roundtrip(&mut self.offers).ok()?;
         let current = self.offers.current.as_ref()?;
-        let (kind, mime) = Clipboard::format(|mime| {
-            self.offers
-                .types
-                .iter()
-                .any(|(offer, t)| offer == current && t == mime)
-        })?;
+        let has = |mime: &str| {
+            let mut types = self.offers.types.iter();
+            types.any(|(offer, t)| offer == current && t == mime)
+        };
+        if cause == Cause::Return && Clipboard::is_secret(has) {
+            return None;
+        }
+        let (kind, mime) = Clipboard::format(has)?;
         let (read, write) = std::io::pipe().ok()?;
         current.receive(mime.to_owned(), write.as_fd());
         self.conn.flush().ok()?;
         Some(Transfer::Selection {
-            paste,
+            cause,
             kind,
             fd: read.into(),
         })
@@ -133,7 +138,8 @@ impl Dispatch<WlDataOffer, ()> for Offers {
     ) {
         if let wl_data_offer::Event::Offer { mime_type } = event
             && this.types.len() < 256
-            && Clipboard::format(|mime| mime == mime_type).is_some()
+            && (Clipboard::format(|mime| mime == mime_type).is_some()
+                || Clipboard::is_secret(|mime| mime == mime_type))
         {
             this.types.push((offer.clone(), mime_type));
         }

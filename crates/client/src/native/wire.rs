@@ -1,5 +1,8 @@
 use super::crypto::MAX_PLAINTEXT;
-use crate::platform::Input;
+use crate::{
+    platform::Input,
+    video_settings::{VideoReport, VideoSettings},
+};
 use anyhow::{Result, bail, ensure};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
@@ -26,6 +29,8 @@ const TYPE_VIDEO_FEC: u8 = 0x11;
 const TYPE_VIDEO_NACK: u8 = 0x12;
 const TYPE_VIDEO_PLI: u8 = 0x13;
 const TYPE_VIDEO_ACK: u8 = 0x14;
+const TYPE_VIDEO_SETTINGS: u8 = 0x15;
+const TYPE_VIDEO_REPORT: u8 = 0x16;
 const TYPE_INPUT: u8 = 0x20;
 const TYPE_INPUT_ACK: u8 = 0x21;
 const TYPE_STREAM_DATA: u8 = 0x30;
@@ -104,6 +109,8 @@ pub(crate) enum Frame {
         rtt_us: u32,
         recv_rate_kbps: u32,
     },
+    VideoSettings(VideoSettings),
+    VideoReport(VideoReport),
     Input(InputFrame),
     InputAck {
         ack_order: u64,
@@ -202,6 +209,14 @@ impl Frame {
                 buf.put_u32(*total_lost);
                 buf.put_u32(*rtt_us);
                 buf.put_u32(*recv_rate_kbps);
+            }
+            Frame::VideoSettings(settings) => {
+                buf.put_u8(TYPE_VIDEO_SETTINGS);
+                serde_json::to_writer((&mut buf).writer(), settings)?;
+            }
+            Frame::VideoReport(report) => {
+                buf.put_u8(TYPE_VIDEO_REPORT);
+                serde_json::to_writer((&mut buf).writer(), report)?;
             }
             Frame::Input(ev) => {
                 buf.put_u8(TYPE_INPUT);
@@ -416,6 +431,8 @@ impl Frame {
                     recv_rate_kbps: raw.get_u32(),
                 })
             }
+            TYPE_VIDEO_SETTINGS => Ok(Frame::VideoSettings(serde_json::from_slice(&raw)?)),
+            TYPE_VIDEO_REPORT => Ok(Frame::VideoReport(serde_json::from_slice(&raw)?)),
             TYPE_INPUT => {
                 ensure!(raw.len() >= 18, t!("error.wire.input_short"));
                 let flags = raw.get_u8();
@@ -556,9 +573,10 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::video_settings::MAX_SCREENS;
 
     #[test]
-    fn all_eleven_inner_frames_round_trip_within_mtu_and_reject_malformed_bytes() {
+    fn all_inner_frames_round_trip_within_mtu_and_reject_malformed_bytes() {
         let frames = vec![
             Frame::Ping {
                 probe_id: 7,
@@ -600,6 +618,25 @@ mod tests {
                 rtt_us: 1200,
                 recv_rate_kbps: 15_000,
             },
+            Frame::VideoSettings(VideoSettings {
+                revision: u32::MAX,
+                fps: Some(120),
+                mbps: Some(100),
+                lines: Some(1080),
+                screen: Some((2560, 1440)),
+            }),
+            Frame::VideoReport(VideoReport {
+                revision: u32::MAX,
+                codec: "H.264".into(),
+                encoder: "OpenH264".into(),
+                encode_ms: 1234.567,
+                delay_ms: 1234.567,
+                fps: 120,
+                mbps: 100,
+                picture: (4096, 2304),
+                screen: (4096, 2304),
+                screens: vec![(4096, 2304); MAX_SCREENS],
+            }),
             Frame::Input(InputFrame {
                 flags: INPUT_FLAG_BARRIER,
                 order: 5,

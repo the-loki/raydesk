@@ -3,15 +3,19 @@
 mod core;
 mod hud;
 mod menu;
+mod picture;
 mod view;
 
-use self::core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport};
+use self::{
+    core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
+    picture::{Choice, Picture},
+};
 use crate::{desk::Desk, theme::PICTURE_WIDTH};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
     platform::Input,
-    viewer::{self, Event, Transfer},
+    viewer::{self, Cause, Event, Transfer, Viewer},
 };
 use raydesk_shared::Device;
 use std::{
@@ -20,16 +24,22 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+/// The least time between two drawings of the rows beside a direct picture.
+const ROWS_PAUSE: Duration = Duration::from_millis(50);
+
 pub(crate) struct Remote {
     device: i64,
     _session: Task<()>,
     wake_timer: Option<Task<()>>,
     scheduled_wake: Option<Instant>,
     core: SessionCore,
-    input: mpsc::Sender<Input>,
-    files: mpsc::Sender<Transfer>,
+    view: Viewer,
+    /// The upper rows of the last picture, as far as the window shows them itself.
     image: Option<Arc<RenderImage>>,
+    /// The last picture, unless `image` has taken it over as a whole.
     pixels: Option<bytes::Bytes>,
+    /// Runs after these rows were drawn, until they may be drawn again.
+    rest: Option<Task<()>>,
 }
 
 impl Desk {
@@ -49,16 +59,14 @@ impl Desk {
         };
         self.close_overlay();
         self.surface.ensure_attached(w);
-        let mut view = viewer::connect(user, device.id, secret.clone(), default_inbox_dir());
-        Remote::size_video(&view, w);
-        let input = view.input.clone();
-        let files = view.files.clone();
+        let (view, mut events) =
+            viewer::connect(user, device.id, secret.clone(), default_inbox_dir());
         self.hub.clear_status();
         self.refusal.clear();
         self.focus.focus(w, cx);
         let (number, name) = (device.id, device.name.clone());
         let task = cx.spawn_in(w, async move |this, cx| {
-            while let Some(event) = view.events.recv().await {
+            while let Some(event) = events.recv().await {
                 if this
                     .update_in(cx, |s, w, cx| {
                         let Some(r) = &mut s.remote else { return };
@@ -73,22 +81,22 @@ impl Desk {
                             }
                             Event::Ready { relay } => {
                                 r.core.on_ready(relay);
+                                if w.is_window_active() {
+                                    s.push_clipboard(Cause::Return, cx);
+                                }
                             }
                             Event::Frame => {
-                                let Some(f) = view.take_frame() else { return };
+                                let Some(f) = r.view.take_frame() else { return };
                                 if r.core.on_frame(f.width, f.height) {
                                     log::info!("First video surface {}x{}", f.width, f.height);
                                 }
-                                Remote::size_video(&view, w);
                                 let placement = r
                                     .core
                                     .direct_surface_placement(Viewport::from_window(w), now);
-                                let presented = s.surface.present_frame(placement, &f.bgra, &view);
+                                let presented =
+                                    s.surface.present_frame(placement, &f.bgra, &r.view);
                                 r.pixels = Some(f.bgra);
-                                if let Some(old) = r.image.take() {
-                                    cx.drop_image(old, Some(w))
-                                }
-                                if presented {
+                                if presented && (r.rest.is_some() || r.rows_are_current()) {
                                     return;
                                 }
                             }
@@ -97,17 +105,24 @@ impl Desk {
                                 width,
                                 height,
                                 fps,
+                                receive_ms,
                                 decode_ms,
                                 bitrate_kbps,
                             } => {
                                 let stats = StreamStats {
                                     decoder,
                                     fps,
+                                    receive_ms,
                                     decode_ms,
                                     bitrate_kbps,
-                                    rtt_ms: view.rtt_ms(),
+                                    rtt_ms: r.view.rtt_ms(),
                                 };
                                 r.core.on_stats(stats, (width, height));
+                            }
+                            Event::Report(report) => {
+                                if let Some(wanted) = r.core.picture.on_report(report) {
+                                    r.view.ask(wanted);
+                                }
                             }
                             Event::Closed(message) => {
                                 s.disconnect(w, cx);
@@ -115,10 +130,13 @@ impl Desk {
                                 return;
                             }
                             Event::ClipboardReady(id) => {
-                                if r.core.on_clipboard_ready(id, w.is_window_active()) {
-                                    let _ = r.synthesize_paste();
-                                }
+                                let active = w.is_window_active();
+                                let keys = r.core.on_clipboard_ready(id, active, now);
+                                r.transmit(keys);
                                 r.schedule_wake(now, cx);
+                            }
+                            Event::RemoteCopied => {
+                                r.core.on_remote_copied(w.is_window_active());
                             }
                             Event::Progress {
                                 name,
@@ -131,7 +149,7 @@ impl Desk {
                             }
                             Event::Complete(msg) => {
                                 if r.core.on_transfer_complete(msg, now) {
-                                    let _ = r.files.try_send(Transfer::List);
+                                    let _ = r.view.files.try_send(Transfer::List);
                                 }
                                 r.schedule_wake(now, cx);
                             }
@@ -139,7 +157,8 @@ impl Desk {
                                 r.core.on_inbox_items(items);
                             }
                             Event::Error(e) => {
-                                r.core.on_transfer_error(e, now);
+                                let keys = r.core.on_transfer_error(e, now);
+                                r.transmit(keys);
                                 r.schedule_wake(now, cx);
                             }
                         }
@@ -149,43 +168,50 @@ impl Desk {
                 {
                     break;
                 }
-                if !view.events.is_empty() {
+                if !events.is_empty() {
                     tokio::task::yield_now().await;
                 }
             }
         });
+        let mut core = SessionCore::new(name);
+        core.picture = Picture::new(self.settings.picture);
         self.remote = Some(Remote {
             device: number,
             _session: task,
             wake_timer: None,
             scheduled_wake: None,
-            core: SessionCore::new(name),
-            input,
-            files,
+            core,
+            view,
             image: None,
             pixels: None,
+            rest: None,
         });
     }
 
-    pub fn push_clipboard(&mut self, paste: bool, cx: &mut Context<Self>) {
+    fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(r) = &mut self.remote else { return };
-        let Some((id, resets)) = r.core.begin_clipboard_push(paste) else {
+        let now = Instant::now();
+        let Some((id, resets)) = r.core.begin_paste(now) else {
             return;
         };
-        for ev in resets {
-            r.send(ev);
+        r.transmit(resets);
+        r.schedule_wake(now, cx);
+        self.push_clipboard(Cause::Paste(id), cx);
+    }
+
+    pub(crate) fn push_clipboard(&mut self, cause: Cause, cx: &mut Context<Self>) {
+        let Some(r) = self.remote.as_mut().filter(|r| r.core.is_ready()) else {
+            return;
+        };
+        // Whoever comes back often during a long transfer still gets to ask for other things.
+        if cause == Cause::Return && r.view.files.capacity() < 16 {
+            return;
         }
-        let now = Instant::now();
         let op = self
             .clipboard
-            .read_selection(id)
-            .unwrap_or_else(|| id.map_or(Transfer::Push, Transfer::Paste));
-        if paste {
-            r.request_silent(op, now, cx);
-        } else {
-            r.core.dismiss_all();
-            r.request(op, now, cx);
-        }
+            .read_selection(cause)
+            .unwrap_or(Transfer::Push(cause));
+        r.request(op, Instant::now(), cx);
     }
 
     pub fn session_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
@@ -201,7 +227,7 @@ impl Desk {
                 return;
             }
             KeyPress::Disconnect => self.disconnect(w, cx),
-            KeyPress::Paste => self.push_clipboard(true, cx),
+            KeyPress::Paste => self.paste(cx),
             KeyPress::Handled => w.prevent_default(),
         }
         cx.notify();
@@ -227,10 +253,21 @@ impl Desk {
         }
     }
 
+    fn choose_picture(&mut self, choice: Choice) {
+        let Some(r) = &mut self.remote else { return };
+        if let Some(wanted) = r.core.picture.choose(choice) {
+            r.view.ask(wanted);
+        }
+        self.settings.picture = r.core.picture.kept();
+        if let Err(e) = self.save_settings() {
+            self.hub.set_status(format!("{e:#}"));
+        }
+    }
+
     fn upload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(r) = &mut self.remote else { return };
         r.core.dismiss_all();
-        let files = r.files.clone();
+        let files = r.view.files.clone();
         let request = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -262,18 +299,94 @@ impl Remote {
     /// A small copy of the picture that was shown last, to recognize the computer by.
     fn last_picture(&self) -> Option<Arc<RenderImage>> {
         let (width, height) = self.core.dimensions();
-        let pixels = &self.pixels.as_ref()?[..];
+        let pixels = match &self.pixels {
+            Some(pixels) => &pixels[..],
+            None => self.image.as_ref()?.as_bytes(0)?,
+        };
         let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
         let small_height = (PICTURE_WIDTH * height).div_ceil(width);
         let small = image::imageops::thumbnail(&frame, PICTURE_WIDTH, small_height);
         Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
     }
 
-    fn send(&self, event: Input) {
-        if self.core.is_ready()
-            && (!matches!(event, Input::Move { .. }) || self.input.capacity() > 32)
+    fn last_pixels(&self) -> Option<bytes::Bytes> {
+        self.pixels.clone().or_else(|| {
+            let taken = self.image.as_ref()?.as_bytes(0)?;
+            Some(bytes::Bytes::copy_from_slice(taken))
+        })
+    }
+
+    /// Drawing the window holds up a direct picture, for long where there is no graphics card. So
+    /// it takes a small part of the time only.
+    fn rest_from_drawing(cx: &Context<Desk>) -> Task<()> {
+        let began = Instant::now();
+        cx.spawn(async move |desk, cx| {
+            let drawing = began.elapsed();
+            let pause = (drawing * 4).max(ROWS_PAUSE);
+            cx.background_executor().timer(pause).await;
+            let _ = desk.update(cx, |desk, cx| {
+                if let Some(r) = &mut desk.remote {
+                    r.rest = None;
+                    if !r.rows_are_current() {
+                        cx.notify();
+                    }
+                }
+            });
+        })
+    }
+
+    /// Whether the rows that the window shows itself are those of the last picture.
+    fn rows_are_current(&self) -> bool {
+        let rows = self.image.as_ref().and_then(|rows| rows.as_bytes(0));
+        rows.zip(self.pixels.as_ref())
+            .is_none_or(|(rows, pixels)| pixels.starts_with(rows))
+    }
+
+    /// Has the window show that many rows of the last picture itself.
+    fn show_rows(&mut self, rows: u32, w: &mut Window, cx: &mut Context<Desk>) {
+        let shown = self.image.as_ref().map_or(0, |i| i.size(0).height.0 as u32);
+        if shown == rows && self.rows_are_current() {
+            return;
+        }
+        let (width, height) = self.core.dimensions();
+        let Some(pixels) = self.last_pixels() else {
+            return;
+        };
+        if let Some(old) = self.image.take() {
+            cx.drop_image(old, Some(w));
+        }
+        self.pixels = None;
+        // A whole picture changes its owner. Nothing is copied unless something else holds it.
+        let part = if rows == height {
+            pixels.into()
+        } else {
+            let part = pixels[..(width * rows * 4) as usize].to_vec();
+            self.pixels = Some(pixels);
+            self.rest = Some(Self::rest_from_drawing(cx));
+            part
+        };
+        if rows > 0
+            && let Some(part) = image::RgbaImage::from_raw(width, rows, part)
         {
-            let _ = self.input.try_send(event);
+            self.image = Some(Arc::new(RenderImage::new(vec![image::Frame::new(part)])));
+        }
+    }
+
+    fn send(&mut self, event: Input) {
+        if self.core.is_ready()
+            && (!matches!(event, Input::Move { .. }) || self.view.input.capacity() > 32)
+        {
+            let events = self.core.in_order(event);
+            self.transmit(events);
+        }
+    }
+
+    /// Sends all or nothing, so a full queue can never leave a key pressed.
+    fn transmit(&self, events: Vec<Input>) {
+        if let Ok(slots) = self.view.input.try_reserve_many(events.len()) {
+            for (slot, event) in slots.zip(events) {
+                slot.send(event);
+            }
         }
     }
 
@@ -296,6 +409,8 @@ impl Remote {
                     if r.core.tick(now) {
                         cx.notify();
                     }
+                    let keys = r.core.overdue_keys(now);
+                    r.transmit(keys);
                     r.scheduled_wake = None;
                     r.schedule_wake(now, cx);
                 }
@@ -321,7 +436,7 @@ impl Remote {
         }
         let now = Instant::now();
         let needed = 1 + codes.len() * 2;
-        let Ok(mut slots) = self.input.try_reserve_many(needed) else {
+        let Ok(mut slots) = self.view.input.try_reserve_many(needed) else {
             self.core.show_toast(t!("transfer.queue_busy"), true, now);
             self.schedule_wake(now, cx);
             return;
@@ -350,43 +465,17 @@ impl Remote {
         self.schedule_wake(now, cx);
     }
 
-    fn synthesize_paste(&mut self) -> bool {
-        // Reserve the whole shortcut so backpressure can never leave Ctrl pressed.
-        let Ok(slots) = self.input.try_reserve_many(5) else {
-            return false;
-        };
-        for (slot, event) in slots.zip(self.core.complete_synthetic_paste()) {
-            slot.send(event);
-        }
-        true
-    }
-
     pub fn key_up(&mut self, k: &Keystroke) {
         for ev in self.core.release_key(&k.key, k.modifiers.into()) {
             self.send(ev);
         }
     }
 
-    fn size_video(view: &viewer::Viewer, w: &Window) {
-        let (pw, ph) = SessionCore::video_viewport_pixels(Viewport::from_window(w));
-        view.set_viewport(pw, ph);
-    }
-
     fn request(&mut self, op: Transfer, now: Instant, cx: &mut Context<Desk>) {
         if !self.core.is_ready() {
             return;
         }
-        if self.files.try_send(op).is_err() {
-            self.core.show_toast(t!("transfer.queue_full"), true, now);
-            self.schedule_wake(now, cx);
-        }
-    }
-
-    fn request_silent(&mut self, op: Transfer, now: Instant, cx: &mut Context<Desk>) {
-        if !self.core.is_ready() {
-            return;
-        }
-        if self.files.try_send(op).is_err() {
+        if self.view.files.try_send(op).is_err() {
             self.core.show_toast(t!("transfer.queue_full"), true, now);
             self.schedule_wake(now, cx);
         }

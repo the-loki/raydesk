@@ -1,4 +1,4 @@
-use crate::codec::Picture;
+use crate::codec::{Picture, half, with_lines};
 use anyhow::{Result, ensure};
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,10 @@ pub(crate) struct CaptureScheduler {
     last_change: Instant,
     previous: Option<Picture>,
     refine: u32,
+    /// The most lines of a sent picture.
+    lines: u32,
+    /// Whether the last picture has to be sent again, in the way that is wanted now.
+    outdated: bool,
 }
 
 impl CaptureScheduler {
@@ -83,7 +87,25 @@ impl CaptureScheduler {
             last_change: start,
             previous: None,
             refine: 0,
+            lines: u32::MAX,
+            outdated: false,
         })
+    }
+
+    /// Goes on with other limits. The last picture counts as new, so a still screen follows too.
+    pub fn adjust(&mut self, fps: u32, mbps: u32, lines: Option<u32>) {
+        self.fps = fps;
+        self.limit = mbps * 1_000_000;
+        self.period = Duration::from_secs_f64(1. / f64::from(fps));
+        self.budget.burst = VideoBudget::new(self.last, self.period).burst;
+        self.scale = PictureScale::default();
+        self.lines = lines.unwrap_or(u32::MAX);
+        self.outdated = true;
+    }
+
+    /// The size of the whole screen in the last picture.
+    pub fn screen(&self) -> Option<(u32, u32)> {
+        self.previous.as_ref().map(Picture::size)
     }
 
     pub fn has_picture(&self) -> bool {
@@ -131,7 +153,8 @@ impl CaptureScheduler {
             .zip(self.previous.as_ref())
             .map_or(Some(false), |(new, old)| large_change(new, old));
         let idle = now.saturating_duration_since(self.last_change);
-        let restore = self.scale.restore(idle, desired_bitrate);
+        let restore = self.scale.restore(idle, desired_bitrate) || self.outdated;
+        self.outdated = false;
         let moving = idle < (self.period * 2).max(Duration::from_millis(125));
         if frame.is_some() {
             self.last_change = now;
@@ -151,17 +174,17 @@ impl CaptureScheduler {
             None
         });
         let picture = source.map(|src| {
-            let (width, height) = src.size();
-            if self.scale.reduced() && width.min(height) >= 540 {
-                src.half()
+            let size = with_lines(src.size(), self.lines);
+            if self.scale.reduced() && size.0.min(size.1) >= 540 {
+                src.resized(half(size))
             } else {
-                src.full()
+                src.resized(size)
             }
         });
         let ticket = FrameTicket {
             changed: frame.is_some(),
             repaint,
-            full_size: frame.as_ref().map(Picture::size),
+            full_size: frame.as_ref().map(|f| with_lines(f.size(), self.lines)),
             pending_previous: frame,
         };
         if let Some(picture) = picture {
@@ -602,6 +625,37 @@ mod tests {
         };
         assert!(!up_changed);
         let _ = sched.complete_encode(at(600), ut, false, 1_500);
+    }
+
+    #[test]
+    fn a_still_screen_follows_new_limits_at_once_and_returns_to_the_old_ones() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut sched = CaptureScheduler::new(start, 60, 15, 4_000_000).unwrap();
+        let send = |sched: &mut CaptureScheduler, ms, captured| {
+            sched.begin_capture(at(ms));
+            match sched.plan(at(ms), captured, 4_000_000, false) {
+                CapturePlan::Encode {
+                    picture, ticket, ..
+                } => {
+                    sched.complete_encode(at(ms), ticket, false, 900);
+                    Some(picture.size())
+                }
+                _ => None,
+            }
+        };
+        let screen = solid_frame(1600, 900, 20);
+        assert_eq!(send(&mut sched, 0, Some(screen)), Some((1600, 900)));
+        sched.adjust(30, 5, Some(720));
+        assert_eq!(send(&mut sched, 20, None), Some((1280, 720)));
+        assert_eq!(send(&mut sched, 54, None), None);
+        sched.begin_capture(at(1_000));
+        sched.begin_capture(at(1_000));
+        let period = Duration::from_secs_f64(1. / 30.);
+        assert_eq!(sched.wait_duration(at(1_000)), period);
+        assert_eq!(sched.screen(), Some((1600, 900)));
+        sched.adjust(60, 15, None);
+        assert_eq!(send(&mut sched, 1_100, None), Some((1600, 900)));
     }
 
     #[cfg(ffmpeg)]

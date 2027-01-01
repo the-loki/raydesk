@@ -7,14 +7,15 @@ use crate::{
     codec::VideoFormat,
     input_wire::{Message, Sequence},
     native::{self, HostControls, HostNativeHooks},
-    platform::{self, Capture, Controls},
+    platform::{self, Controls, Display},
     rate::Rate,
     settings::Settings,
     signal::{Signal, StartNative, StartSession},
     transfer::wire::Wire,
+    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings, settings_pair},
 };
 use anyhow::{Context, Result};
-use encode::produce;
+use encode::{Source, produce};
 use raydesk_shared::Enrollment;
 use std::{
     path::PathBuf,
@@ -24,7 +25,7 @@ use std::{
     },
     time::Instant,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 #[derive(Clone)]
@@ -142,7 +143,8 @@ impl Host<'_> {
         ready: oneshot::Receiver<()>,
         input: mpsc::Receiver<Message>,
         wire: impl Future<Output = Result<Wire>> + Send + 'static,
-        video: impl FnOnce(Box<dyn Capture>, std::sync::mpsc::Receiver<Instant>) -> V,
+        desk: SettingsDesk,
+        video: impl FnOnce(Source) -> V,
     ) -> Result<()> {
         let run = async {
             ready.await?;
@@ -155,6 +157,13 @@ impl Host<'_> {
             let stop = CancellationToken::new();
             let _release = stop.clone().drop_guard();
             let (redraw, wake) = std::sync::mpsc::sync_channel(1);
+            let mut screens = Vec::new();
+            if let Some(display) = desktop.display {
+                screens = display.sizes();
+                screens.truncate(MAX_SCREENS);
+                let (settings, stop) = (desk.settings.clone(), stop.clone());
+                tokio::task::spawn_blocking(move || follow_screen(display, settings, stop));
+            }
             let controls = desktop.input;
             let mut inputs =
                 tokio::task::spawn_blocking(move || apply_input(controls, input, stop, redraw));
@@ -173,9 +182,15 @@ impl Host<'_> {
                     .await
             }));
 
+            let source = Source {
+                capture: desktop.capture,
+                wake,
+                desk,
+                screens,
+            };
             tokio::select! {
                 result = &mut inputs => result?,
-                result = video(desktop.capture, wake) => result,
+                result = video(source) => result,
                 result = files => result?,
             }
         };
@@ -194,6 +209,7 @@ impl Host<'_> {
         let max_bitrate = self.options.max_bitrate();
         let force_keyframe = Arc::new(AtomicBool::new(true));
         let target_bitrate = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
+        let (video, desk) = settings_pair();
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
@@ -202,6 +218,7 @@ impl Host<'_> {
                 force_keyframe: force_keyframe.clone(),
                 target_bitrate: target_bitrate.clone(),
                 max_bitrate,
+                video,
             },
         };
         let options = self.options.clone();
@@ -210,14 +227,14 @@ impl Host<'_> {
             ready,
             input,
             std::future::ready(Ok(Wire::from_channel(channel))),
-            |capture, wake| async move {
+            desk,
+            |source| async move {
                 tokio::task::spawn_blocking(move || {
                     produce(
-                        capture,
+                        source,
                         options,
                         encoded_tx,
                         force_keyframe,
-                        wake,
                         target_bitrate,
                         VideoFormat::H264,
                     )
@@ -226,6 +243,28 @@ impl Host<'_> {
             },
         )
         .await
+    }
+}
+
+/// Gives the screen the resolution that the controller wants, and its own one after the session.
+fn follow_screen(
+    mut display: Box<dyn Display>,
+    mut settings: watch::Receiver<VideoSettings>,
+    stop: CancellationToken,
+) {
+    let runtime = tokio::runtime::Handle::current();
+    let mut shown = None;
+    while runtime
+        .block_on(stop.run_until_cancelled(settings.changed()))
+        .is_some_and(|change| change.is_ok())
+    {
+        let wanted = settings.borrow_and_update().screen;
+        if wanted != shown {
+            match display.resize(wanted) {
+                Ok(()) => shown = wanted,
+                Err(error) => eprintln!("{}", t!("error.capture.resolution", reason = error)),
+            }
+        }
     }
 }
 

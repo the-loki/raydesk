@@ -1,4 +1,4 @@
-use super::{Presenter, SurfacePlacement, SurfaceRect, x11_fab_cutout_strips, x11_rect};
+use super::{LastPicture, Presenter, SurfacePlacement, SurfaceRect, x11_cutout, x11_rect};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::Window;
@@ -18,14 +18,12 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-type CutoutKey = Option<(i32, i32, i32, i32)>;
 type CutoutStrips = Arc<[(i16, i16, u16, u16)]>;
 type FramePacket = (Bytes, CutoutStrips);
 
 struct ActivePresenter {
     rect: SurfaceRect,
-    cutout_key: CutoutKey,
-    cutout_strips: CutoutStrips,
+    cutout: CutoutStrips,
     latest: watch::Sender<FramePacket>,
     targets: Vec<DisplayBuffer>,
 }
@@ -36,26 +34,6 @@ pub(crate) struct Output {
     allow_shared: bool,
     surface: Option<ActivePresenter>,
     pointer_hidden: bool,
-}
-
-fn fab_cutout_for(
-    placement: Option<SurfacePlacement>,
-    rect: SurfaceRect,
-) -> (CutoutKey, CutoutStrips) {
-    let Some(p) = placement else {
-        return (None, Arc::from([]));
-    };
-    let Some(fab) = p.fab_overlay else {
-        return (None, Arc::from([]));
-    };
-    let key = Some((
-        (fab.x * p.scale_factor).round() as i32,
-        (fab.y * p.scale_factor).round() as i32,
-        (fab.size * p.scale_factor).round() as i32,
-        (fab.radius * p.scale_factor).round() as i32,
-    ));
-    let strips = x11_fab_cutout_strips(rect, fab, p.scale_factor);
-    (key, Arc::from(strips))
 }
 
 impl Output {
@@ -121,13 +99,8 @@ impl Presenter for Output {
     fn frame(&mut self, placement: Option<SurfacePlacement>, image: &Bytes) -> bool {
         let bounds = placement.and_then(x11_rect);
         if let Some(current) = self.active(bounds) {
-            let rect = current.rect;
-            let (key, strips) = fab_cutout_for(placement, rect);
-            if current.cutout_key != key {
-                current.cutout_key = key;
-                current.cutout_strips = strips;
-            }
-            let packet = (image.clone(), current.cutout_strips.clone());
+            current.cut(placement);
+            let packet = (image.clone(), current.cutout.clone());
             if current.latest.send(packet).is_ok() {
                 return true;
             }
@@ -154,49 +127,56 @@ impl Presenter for Output {
     }
 
     // Publish the first picture with the GPUI frame that installs its input handlers.
-    fn render(&mut self, placement: Option<SurfacePlacement>, image: Option<&Bytes>) -> bool {
+    fn render(&mut self, placement: Option<SurfacePlacement>, image: &LastPicture<'_>) -> bool {
         let bounds = placement.and_then(x11_rect);
         if let Some(current) = self.active(bounds) {
-            let rect = current.rect;
-            let (key, strips) = fab_cutout_for(placement, rect);
-            if current.cutout_key != key {
-                current.cutout_key = key;
-                current.cutout_strips = strips.clone();
-                if let Some(img) = image {
-                    let _ = current.latest.send((img.clone(), strips));
-                }
+            if current.cut(placement) {
+                let cutout = current.cutout.clone();
+                current.latest.send_modify(|packet| packet.1 = cutout);
             }
             return true;
         }
         if self.allow_shared
-            && let Some(rect) = bounds
-            && let Some(image) = image
+            && let Some((placement, rect)) = placement.zip(bounds)
+            && let Some(image) = image()
         {
-            let (key, strips) = fab_cutout_for(placement, rect);
-            if self.start(rect, key, strips, image).is_ok() {
+            if self
+                .start(rect, x11_cutout(placement, rect).into(), image)
+                .is_ok()
+            {
                 return true;
             }
             self.allow_shared = false;
         }
         false
     }
+
+    fn draws_button(&self) -> bool {
+        false
+    }
+}
+
+impl ActivePresenter {
+    /// Follows what lies over the picture. Returns whether that changed.
+    fn cut(&mut self, placement: Option<SurfacePlacement>) -> bool {
+        let cutout = placement.map_or_else(Vec::new, |p| x11_cutout(p, self.rect));
+        let changed = self.cutout[..] != cutout[..];
+        if changed {
+            self.cutout = cutout.into();
+        }
+        changed
+    }
 }
 
 impl Output {
-    fn start(
-        &mut self,
-        rect: SurfaceRect,
-        cutout_key: CutoutKey,
-        cutout_strips: Arc<[(i16, i16, u16, u16)]>,
-        image: &Bytes,
-    ) -> Result<()> {
+    fn start(&mut self, rect: SurfaceRect, cutout: CutoutStrips, image: Bytes) -> Result<()> {
         let prefer_pixmap = std::env::var("RAYDESK_X11_SHM").as_deref() != Ok("put");
-        let mut surface = Surface::new(self.window, rect, &cutout_strips, prefer_pixmap)?;
+        let mut surface = Surface::new(self.window, rect, &cutout, prefer_pixmap)?;
         let mode = match &surface.destination {
             Destination::Swap(_) => "pixmap",
             Destination::Upload { .. } => "image",
         };
-        let (latest, mut frames) = watch::channel((image.clone(), cutout_strips.clone()));
+        let (latest, mut frames) = watch::channel((image, cutout.clone()));
         let targets = surface.targets();
         frames.mark_changed();
         // X11 can block on a slow compositor. Never wait for it on the UI thread,
@@ -215,8 +195,7 @@ impl Output {
         });
         self.surface = Some(ActivePresenter {
             rect,
-            cutout_key,
-            cutout_strips,
+            cutout,
             latest,
             targets,
         });
@@ -451,7 +430,7 @@ impl Surface {
                     target.copy_from_slice(pixels);
                 } else {
                     ensure!(w % 2 == 0 && h % 2 == 0 && target.len() == 4 * pixels.len());
-                    double(pixels, target, usize::from(w) * 4);
+                    raydesk_client::codec::double(pixels, target, usize::from(w) * 4);
                 }
                 Ok(())
             })?
@@ -498,55 +477,6 @@ impl Surface {
         }
         self.shown = true;
         Ok(())
-    }
-}
-
-// Bilinear 2x at pixel centers. Each odd line holds the horizontal result
-// until the next row arrives, so no intermediate image is needed.
-fn double(source: &[u8], target: &mut [u8], stride: usize) {
-    let mix = |a: u8, b: u8| ((3 * u16::from(a) + u16::from(b) + 2) >> 2) as u8;
-    let mut previous: Option<&mut [u8]> = None;
-    for (pixels, rows) in source
-        .chunks_exact(stride / 2)
-        .zip(target.chunks_exact_mut(stride * 2))
-    {
-        let (even, odd) = rows.split_at_mut(stride);
-        odd[..4].copy_from_slice(&pixels[..4]);
-        odd[stride - 4..].copy_from_slice(&pixels[pixels.len() - 4..]);
-        for (pair, neighbors) in odd[4..stride - 4]
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(pixels.windows(8).step_by(4))
-        {
-            for c in 0..4 {
-                pair[c] = mix(neighbors[c], neighbors[c + 4]);
-                pair[c + 4] = mix(neighbors[c + 4], neighbors[c]);
-            }
-        }
-        if let Some(prev) = previous {
-            for ((a, b), out) in prev.iter_mut().zip(odd.iter()).zip(even) {
-                *out = mix(*b, *a);
-                *a = mix(*a, *b);
-            }
-        } else {
-            even.copy_from_slice(odd);
-        }
-        previous = Some(odd);
-    }
-}
-
-#[test]
-fn doubling_preserves_corners_and_interpolates_both_axes() {
-    let pixels = [
-        0, 0, 20, 255, 200, 0, 20, 255, 0, 120, 20, 255, 200, 120, 20, 255,
-    ];
-    let mut out = [0; 64];
-    double(&pixels, &mut out, 16);
-    for (y, row) in out.as_chunks::<16>().0.iter().enumerate() {
-        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
-            assert_eq!(*pixel, [[0, 50, 150, 200][x], [0, 30, 90, 120][y], 20, 255]);
-        }
     }
 }
 

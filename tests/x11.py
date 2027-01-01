@@ -79,6 +79,8 @@ def control(page, wid, note):
     page.wait_for_timeout(350)
     save(page,note,text)
     page.evaluate("navigator.clipboard.writeText('local only')")
+    # Until then, the same contents may come from a clipboard manager.
+    page.wait_for_timeout(1200)
     for command in ("Control+c","Control+x"):
         page.keyboard.press("Control+a")
         page.keyboard.press(command)
@@ -88,7 +90,7 @@ def control(page, wid, note):
         page.keyboard.press("Control+v")
         page.wait_for_timeout(250)
         save(page,note,text)
-        assert page.evaluate("navigator.clipboard.readText()") == "local only"
+        wait_for(lambda: page.evaluate("navigator.clipboard.readText()") == text)
     page.keyboard.press("Control+a")
     page.keyboard.press("Control+c")
     open_session_popover(page, "clipboard")

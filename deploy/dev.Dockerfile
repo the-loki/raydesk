@@ -6,7 +6,7 @@ RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/d
     apt-get -o Acquire::Retries=4 update && apt-get -o Acquire::Retries=4 install --no-install-recommends -y \
     pkg-config clang libclang-dev lld cmake nasm libfontconfig-dev libwayland-dev \
     libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libpipewire-0.3-dev \
-    libavcodec-dev libavutil-dev libswscale-dev libva-dev libxfixes-dev libxtst-dev libx11-dev \
+    libavcodec-dev libavutil-dev libva-dev libxfixes-dev libxtst-dev libx11-dev \
     libssl-dev libasound2-dev libudev-dev libxcb-xfixes0-dev libxcb-shm0-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

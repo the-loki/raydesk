@@ -11,7 +11,7 @@ import time
 
 from gpui_driver import GpuiDriver
 from gpui_geometry import LAUNCHER_SIZE
-from gpui_probes import check_pointer
+from gpui_probes import check_bar, check_pointer
 from harness import (
     ART,
     BIN,
@@ -24,15 +24,17 @@ from harness import (
     x11_display,
 )
 
-WAYLAND_VIEWER_SIZE = (1040, 712)
 desktop = os.environ["XDG_CURRENT_DESKTOP"]
+# Sway gives the window the whole screen, the others put it in the middle.
+WAYLAND_VIEWER_SIZE = (1040, 712) if desktop == "sway" else LAUNCHER_SIZE
+ORIGIN = {"GNOME": (200, 166), "KDE": (200, 167)}.get(desktop)
 prefix = "wl" if desktop == "sway" else desktop.lower() + "-viewer"
 
 
 @contextmanager
 def x11_host(work, url):
     with x11_display(":91", "800x600x24"):
-        wayland = os.environ.pop("WAYLAND_DISPLAY")
+        wayland, xwayland = os.environ.pop("WAYLAND_DISPLAY"), os.environ.get("DISPLAY")
         os.environ.update(DISPLAY=":91", XDG_SESSION_TYPE="x11")
         with process(
             sys.executable,
@@ -40,6 +42,8 @@ def x11_host(work, url):
             env={"TEST_PASTED": str(work / "pasted")},
         ), host(work, url, register_host_code(url)):
             del os.environ["DISPLAY"]
+            if xwayland:
+                os.environ["DISPLAY"] = xwayland
             os.environ.update(WAYLAND_DISPLAY=wayland, XDG_SESSION_TYPE="wayland")
             yield
 
@@ -90,7 +94,7 @@ def clipboard(drv, work):
         stderr=sp.DEVNULL,
         check=True,
     )
-    drv.pull_clipboard()
+    # It arrives by itself.
     wait_for(lambda: reply in sp.run(["wl-paste"], capture_output=True, timeout=2).stdout)
 
     png = BytesIO()
@@ -107,12 +111,19 @@ def clipboard(drv, work):
         return out.stdout and Image.open(BytesIO(out.stdout)).getpixel((4, 7))[:3] == (168, 82, 43)
 
     wait_for(same_image)
-    sp.run(["wl-copy", "--type", "text/plain"], input=b"clear", check=True)
-    drv.pull_clipboard()
+    png = BytesIO()
+    Image.new("RGB", (28, 50), (43, 168, 82)).save(png, "PNG")
+    sp.run(
+        ["xclip", "-display", ":91", "-selection", "clipboard", "-t", "image/png", "-in"],
+        input=png.getvalue(),
+        stdout=sp.DEVNULL,
+        stderr=sp.DEVNULL,
+        check=True,
+    )
 
     def local_png():
         data = sp.run(["wl-paste", "-t", "image/png"], capture_output=True, timeout=2).stdout
-        return data and Image.open(BytesIO(data)).getpixel((4, 7))[:3] == (168, 82, 43)
+        return data and Image.open(BytesIO(data)).getpixel((4, 7))[:3] == (43, 168, 82)
 
     wait_for(local_png)
     local = work / "发送到 X11.txt"
@@ -147,7 +158,7 @@ def clipboard(drv, work):
 
 
 def exercise(app, drv, work):
-    assert "DISPLAY" not in os.environ
+    assert desktop == "GNOME" or "DISPLAY" not in os.environ
     wid = drv.wait_main_window(compositor_min_width=LAUNCHER_SIZE[0])
     print(drv.xdo("getwindowgeometry", wid))
     drv.move_point(*drv.canvas_point())
@@ -156,7 +167,9 @@ def exercise(app, drv, work):
         drv.xdo("key", "Escape")
     time.sleep(3)
     assert app.poll() is None
-    drv.switch_rail_tab("login")
+    # Some nested shells swallow the first click into a window.
+    drv.click_point(400, 440, pause=0.5)
+    drv.switch_rail_tab("login", pause=1)
     drv.capture(ART / f"{prefix}-login.png")
     drv.login_keyboard()
     if desktop == "sway":
@@ -187,6 +200,8 @@ def exercise(app, drv, work):
     assert drv.canvas_has_channel(0), "Returning floating logo leaked click to remote host"
     if os.getenv("EXPECT_WAYLAND_SHM"):
         wait_for(lambda: buffers() == 3, 4)
+    if os.getenv("EXPECT_WAYLAND_SHM"):
+        check_bar(drv, lambda: buffers() == 3, beside=(970, 20))
     drv.capture(ART / f"{prefix}-control.png")
     clipboard(drv, work)
     cycles = int(os.getenv("CYCLES", "3"))
@@ -215,6 +230,7 @@ with tempfile.TemporaryDirectory() as tmp:
     log = work / "viewer.log"
     drv = GpuiDriver(
         display=os.environ["OUTER_DISPLAY"],
+        origin=ORIGIN,
         size=WAYLAND_VIEWER_SIZE,
         wayland_env=os.environ if desktop == "sway" else None,
         use_grim=(desktop == "sway"),

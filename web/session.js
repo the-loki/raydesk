@@ -3,28 +3,23 @@ import {t} from './i18n.js'
 import {createInputChannel, mapViewportPoint} from './input_channel.js'
 import {mountOverlay} from './session_controls.js'
 import {createPeer} from './session_peer.js'
+import {createPicture} from './session_picture.js'
+import {mountPicture} from './session_picture_view.js'
 import {showTelemetry, summarizeTelemetry} from './session_telemetry.js'
 import {transfers} from './transfer.js'
 
-function wireInput({video, on, overlay, inputChannel}) {
+function wireInput({video, on, overlay, inputChannel, area}) {
     on(video, 'contextmenu', e => e.preventDefault())
     // The picture shows the remote pointer already, but not the edges beside it.
     on(video, 'pointermove', e => {
-        const area = video.getBoundingClientRect()
-        const inside = mapViewportPoint(e, area, video.videoWidth, video.videoHeight) !== null
+        const inside = mapViewportPoint(e, ...area()) !== null
         video.toggleAttribute('data-over-picture', inside)
     })
     for (const name of ['pointerdown', 'pointermove', 'pointerup']) {
         on(video, name, e => {
             if (!e.isPrimary) return
             if (name === 'pointerdown') overlay.closeMenu()
-            const {captured} = inputChannel.pointer(
-                name,
-                e,
-                video.getBoundingClientRect(),
-                video.videoWidth,
-                video.videoHeight
-            )
+            const {captured} = inputChannel.pointer(name, e, ...area())
             if (captured) {
                 e.preventDefault()
                 video.focus()
@@ -37,7 +32,7 @@ function wireInput({video, on, overlay, inputChannel}) {
 
     on(video, 'wheel', e => {
         e.preventDefault()
-        inputChannel.wheel(e, video.getBoundingClientRect(), video.videoWidth, video.videoHeight)
+        inputChannel.wheel(e, ...area())
     })
 
     on(video, 'keydown', e => {
@@ -96,6 +91,12 @@ export function connect(device, secret, notice, finish) {
         isPageVisible: () => !document.hidden,
     })
 
+    const picture = createPicture({
+        storage: localStorage,
+        send: text => peer.control.send(text),
+    })
+    const pictureView = mountPicture({view, video, on, picture})
+
     const overlay = mountOverlay({
         view,
         video,
@@ -131,15 +132,24 @@ export function connect(device, secret, notice, finish) {
             video.srcObject = new MediaStream([track])
             video.play().catch(() => notice(t('session.click_to_play')))
         },
+        onReport(text) {
+            if (picture.receive(text)) pictureView.draw()
+        },
         onFiles(channel) {
-            files = transfers(channel, on, notice, ev => inputChannel.send(ev), ended, overlay)
+            files = transfers(channel, on, notice, inputChannel, ended, overlay)
         },
     })
 
     async function status() {
         const stats = await peer.stats()
         if (ended.aborted) return
-        const summary = summarizeTelemetry(stats, lastInbound, video.videoWidth, video.videoHeight)
+        const summary = summarizeTelemetry(
+            stats,
+            lastInbound,
+            video.videoWidth,
+            video.videoHeight,
+            picture.report()
+        )
         if (summary.inbound) lastInbound = summary.inbound
         showTelemetry(summary)
     }
@@ -172,12 +182,12 @@ export function connect(device, secret, notice, finish) {
         inputChannel.close()
         signal.close()
         peer.close()
-        const picture = lastPicture(video)
+        const last = lastPicture(video)
         video.srcObject = null
         resetView()
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
         view.hidden = true
-        finish({message, wrongPassword, picture})
+        finish({message, wrongPassword, picture: last})
     }
 
     view.hidden = false
@@ -215,5 +225,5 @@ export function connect(device, secret, notice, finish) {
     })
     for (const id of ['cancel', 'end']) on($(id), 'click', () => close())
     on(window, 'pagehide', () => close())
-    wireInput({video, on, overlay, inputChannel})
+    wireInput({video, on, overlay, inputChannel, area: pictureView.area})
 }
