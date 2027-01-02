@@ -113,6 +113,7 @@ impl ViewerSession {
     /// feedback report, and the lowest of several ignores a datagram delayed by chance.
     pub(super) fn on_rtt(&mut self, rtt: Duration) {
         (self.sinks.on_rtt)(rtt.as_secs_f32() * 1000.0);
+        self.assembler.on_rtt(rtt);
         self.rtt = Some(self.rtt.map_or(rtt, |lowest| lowest.min(rtt)));
     }
 

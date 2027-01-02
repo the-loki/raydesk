@@ -94,6 +94,37 @@ fn tiles(n: u32) -> Bytes {
     rows.into()
 }
 
+fn is_keyframe(packet: &[u8]) -> bool {
+    let mut units = packet.windows(4);
+    units.any(|unit| unit[..3] == [0, 0, 1] && unit[3] & 31 == 5)
+}
+
+#[cfg(ffmpeg)]
+#[test]
+fn a_new_bitrate_takes_effect_without_a_keyframe() -> Result<()> {
+    let mut encoder = Encoder::new(640, 360, 60, 8_000_000, Acceleration::Software)?;
+    let (mut sizes, mut keyframes) = ([0; 3], 0);
+    for (round, target) in [8_000_000, 1_000_000, 8_000_000].into_iter().enumerate() {
+        assert!(encoder.bitrate(target));
+        for n in 0..60 {
+            let picture = Captured {
+                width: 640,
+                height: 360,
+                bgra: tiles(n),
+            };
+            let packet = encoder.encode(&picture, round == 0 && n == 0)?;
+            keyframes += u32::from(is_keyframe(&packet));
+            sizes[round] += packet.len();
+        }
+    }
+    assert_eq!(keyframes, 1);
+    assert!(
+        sizes[1] * 2 < sizes[0] && sizes[1] * 2 < sizes[2],
+        "{sizes:?}"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "needs an NVIDIA H.264 encoder"]
 fn nvenc_adapts_to_rate_changes_without_padding_idle_frames() -> Result<()> {
@@ -121,6 +152,7 @@ fn nvenc_adapts_to_rate_changes_without_padding_idle_frames() -> Result<()> {
                 false,
             )?;
             assert!(decoder.decode(&packet)?.is_some());
+            assert_eq!(is_keyframe(&packet), rates.is_empty() && n == 0);
             now = (now + period).max(budget.after_frame(now, packet.len(), target));
             if n >= 30 {
                 bytes += packet.len();

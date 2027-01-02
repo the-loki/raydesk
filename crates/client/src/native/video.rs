@@ -1,5 +1,6 @@
 use super::wire::{
-    MAX_FEC_GROUP, MAX_VIDEO_PAYLOAD, VIDEO_FLAG_IDR, VIDEO_FLAG_LAST, VideoFec, VideoFrag,
+    MAX_FEC_GROUP, MAX_NACK_SEQS, MAX_VIDEO_PAYLOAD, VIDEO_FLAG_IDR, VIDEO_FLAG_LAST, VideoFec,
+    VideoFrag,
 };
 use bytes::Bytes;
 use std::{
@@ -9,7 +10,10 @@ use std::{
 
 const HISTORY_WINDOW: usize = 512;
 const REORDER_WINDOW: i16 = 512;
+/// How long a gap is waited for at least. On long ways, a repair takes longer.
 const REORDER_WAIT: Duration = Duration::from_millis(55);
+/// What the other side and the timers add to the way of a repair.
+const REPAIR_SLACK: Duration = Duration::from_millis(5);
 const PLI_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_FRAME_BYTES: usize = 8 << 20;
 const FEC_QUEUE_LIMIT: usize = 16;
@@ -182,7 +186,11 @@ pub(crate) struct NativeVideoAssembler {
     next_reorder: Option<u16>,
     end_reorder: u16,
     pending: HashMap<u16, VideoFrag>,
+    /// When to give up the first gap.
     deadline: Option<Instant>,
+    /// When to ask again for what is missing.
+    next_nack: Option<Instant>,
+    rtt: Duration,
     fec_history: Vec<Option<VideoFrag>>,
     pending_fec: VecDeque<VideoFec>,
     assembly: FrameAssembly,
@@ -204,6 +212,8 @@ impl Default for NativeVideoAssembler {
             end_reorder: 0,
             pending: HashMap::new(),
             deadline: None,
+            next_nack: None,
+            rtt: Duration::from_millis(20),
             fec_history: vec![None; HISTORY_WINDOW],
             pending_fec: VecDeque::new(),
             assembly: FrameAssembly::default(),
@@ -222,7 +232,16 @@ impl Default for NativeVideoAssembler {
 
 impl NativeVideoAssembler {
     pub fn deadline(&self) -> Option<Instant> {
-        self.deadline
+        self.deadline.into_iter().chain(self.next_nack).min()
+    }
+
+    pub fn on_rtt(&mut self, rtt: Duration) {
+        self.rtt = rtt;
+    }
+
+    /// When a repair that is asked for now should have come.
+    fn repaired(&self, now: Instant) -> Instant {
+        now + self.rtt * 5 / 4 + REPAIR_SLACK
     }
 
     pub fn last_good_frame_id(&self) -> u32 {
@@ -387,6 +406,9 @@ impl NativeVideoAssembler {
                 self.end_reorder = next;
             }
             self.deadline = None;
+            self.next_nack = None;
+        } else {
+            self.deadline = Some(self.repaired(now).max(now + REORDER_WAIT));
         }
     }
 
@@ -479,15 +501,28 @@ impl NativeVideoAssembler {
         }
 
         self.pending.insert(seq, frag);
-        self.deadline.get_or_insert(now + REORDER_WAIT);
+        let repaired = self.repaired(now);
+        self.deadline
+            .get_or_insert(repaired.max(now + REORDER_WAIT));
+        self.next_nack.get_or_insert(repaired);
         let gap = seq.wrapping_sub(self.end_reorder) as i16;
         if gap >= 0 {
-            if (1..=32).contains(&gap) {
+            if gap as usize > MAX_NACK_SEQS {
+                self.deadline = Some(now);
+            } else {
                 step.nack
                     .extend((0..gap as u16).map(|i| self.end_reorder.wrapping_add(i)));
             }
             self.end_reorder = seq.wrapping_add(1);
         }
+    }
+
+    /// The first fragments that have not come yet.
+    fn missing(&self) -> Vec<u16> {
+        let first = self.next_reorder.unwrap_or(self.end_reorder);
+        let all = (0..self.end_reorder.wrapping_sub(first)).map(|i| first.wrapping_add(i));
+        let missing = all.filter(|seq| !self.pending.contains_key(seq));
+        missing.take(MAX_NACK_SEQS).collect()
     }
 
     pub fn push_frag(&mut self, frag: VideoFrag, now: Instant) -> AssemblerStep {
@@ -521,6 +556,10 @@ impl NativeVideoAssembler {
             return step;
         };
         if now < deadline {
+            if self.next_nack.is_some_and(|due| now >= due) {
+                self.next_nack = Some(self.repaired(now));
+                step.nack = self.missing();
+            }
             return step;
         }
         while !self.pending.is_empty() {
@@ -659,7 +698,8 @@ mod tests {
         assert!(asm.push_frag(frags[0].clone(), at(0)).nack.is_empty());
         let gap = asm.push_frag(frags[2].clone(), at(2));
         assert_eq!(gap.nack, vec![501]);
-        assert_eq!(asm.deadline(), Some(at(57)));
+        // Without an answer it would ask again after this time.
+        assert_eq!(asm.deadline(), Some(at(32)));
 
         // Sender retransmits from history ring and completes frame cleanly.
         let retx = sender.retransmit(&gap.nack);
@@ -679,6 +719,72 @@ mod tests {
 
         let stats = asm.take_ack_stats(at(250)).unwrap();
         assert_eq!(stats.total_lost, 1);
+    }
+
+    /// A viewer that has shown one picture, and the fragments of some more.
+    fn watching(
+        rtt_ms: u64,
+        pictures: usize,
+        now: Instant,
+    ) -> (NativeVideoAssembler, Vec<VideoFrag>) {
+        let mut sender = VideoSender::new(500);
+        let mut asm = NativeVideoAssembler::default();
+        asm.on_rtt(Duration::from_millis(rtt_ms));
+        let (first, _) = sender.packetize(idr_frame(50), 0, false);
+        assert_eq!(asm.push_frag(first[0].clone(), now).frames.len(), 1);
+        let pictures = (0..pictures).map(|_| sender.packetize(p_frame(50), 0, false).0);
+        (asm, pictures.flatten().collect())
+    }
+
+    #[test]
+    fn a_repair_is_awaited_for_as_long_as_the_way_takes() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (mut asm, frags) = watching(100, 2, start);
+        assert_eq!(asm.push_frag(frags[1].clone(), at(0)).nack, [frags[0].seq]);
+        assert_eq!(asm.on_timeout(at(104)), AssemblerStep::default());
+        let healed = asm.push_frag(frags[0].clone(), at(105));
+        assert_eq!(healed.frames.len(), 2);
+        assert!(asm.deadline().is_none());
+    }
+
+    #[test]
+    fn a_repair_that_got_lost_is_asked_for_again() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (mut asm, frags) = watching(8, 4, start);
+        assert_eq!(asm.push_frag(frags[1].clone(), at(0)).nack, [frags[0].seq]);
+        assert_eq!(asm.push_frag(frags[3].clone(), at(5)).nack, [frags[2].seq]);
+        assert_eq!(asm.deadline(), Some(at(15)));
+        assert_eq!(asm.on_timeout(at(14)), AssemblerStep::default());
+        let again = asm.on_timeout(at(15));
+        assert_eq!(again.nack, [frags[0].seq, frags[2].seq]);
+        assert!(!again.send_pli && again.frames.is_empty());
+        assert_eq!(asm.deadline(), Some(at(30)));
+        assert_eq!(asm.push_frag(frags[0].clone(), at(24)).frames.len(), 2);
+        assert_eq!(asm.push_frag(frags[2].clone(), at(24)).frames.len(), 2);
+    }
+
+    #[test]
+    fn a_later_gap_does_not_inherit_the_waiting_time_of_an_earlier_one() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (mut asm, frags) = watching(40, 4, start);
+        asm.push_frag(frags[1].clone(), at(0));
+        asm.push_frag(frags[3].clone(), at(50));
+        assert_eq!(asm.push_frag(frags[0].clone(), at(53)).frames.len(), 2);
+        assert!(!asm.on_timeout(at(100)).send_pli);
+        assert_eq!(asm.push_frag(frags[2].clone(), at(101)).frames.len(), 2);
+    }
+
+    #[test]
+    fn a_gap_that_is_too_large_to_repair_asks_for_a_keyframe_at_once() {
+        let now = Instant::now();
+        let (mut asm, frags) = watching(8, 40, now);
+        assert!(asm.push_frag(frags[39].clone(), now).nack.is_empty());
+        assert_eq!(asm.deadline(), Some(now));
+        let lost = asm.on_timeout(now);
+        assert!(lost.send_pli && lost.frames.is_empty());
     }
 
     #[test]
