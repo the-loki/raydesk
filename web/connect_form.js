@@ -23,7 +23,8 @@ export function mountConnectForm({workbench, request, find, call, onTyped}) {
     }
 
     function ask(device) {
-        wanted = device
+        // An answer that comes late can tell this question from another one about the same computer.
+        wanted = {...device}
         $('call-title').textContent = t('devices.connect_named', {name: device.name})
         password.value = ''
         say('')
@@ -73,12 +74,14 @@ export function mountConnectForm({workbench, request, find, call, onTyped}) {
             password.focus()
             throw new Error(t('access.missing'))
         }
+        const device = wanted
         if (!workbench.snapshot().account) {
             await request('guest', {serverKey: serverKey || undefined})
             keepKey()
+            if (!dialog.open || wanted !== device) return
         }
         dialog.close()
-        call(wanted, secret)
+        call(device, secret)
     })
 
     /** Computers of the account open at once, others ask for their password first. */

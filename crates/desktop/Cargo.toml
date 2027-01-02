@@ -28,5 +28,6 @@ x11rb = { version = "0.13", features = ["shm", "shape", "xfixes"] }
 memmap2 = "0.9"
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 tray-icon = { version = "0.28.0", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

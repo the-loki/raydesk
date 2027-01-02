@@ -10,10 +10,10 @@ use self::{
     core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
     picture::{Choice, Picture},
 };
-use crate::{desk::Desk, theme::PICTURE_WIDTH};
+use crate::{desk::Desk, pictures::small_height, theme::PICTURE_WIDTH};
 use gpui::{prelude::*, *};
 use raydesk_client::{
-    api::default_inbox_dir,
+    api::{User, default_inbox_dir},
     platform::Input,
     viewer::{self, Cause, Event, Transfer, Viewer},
 };
@@ -60,7 +60,28 @@ fn make_room(fullscreen: bool, w: &mut Window) -> bool {
     !fullscreen
 }
 
+/// Gives back what `make_room` took.
+fn shrink(w: &mut Window) {
+    #[cfg(not(windows))]
+    w.zoom_window();
+    // There `zoom_window` only enlarges.
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+        let handle = HasWindowHandle::window_handle(w).map(|handle| handle.as_raw());
+        if let Ok(RawWindowHandle::Win32(window)) = handle {
+            unsafe { ShowWindowAsync(window.hwnd.get() as _, SW_RESTORE) };
+        }
+    }
+}
+
 impl Desk {
+    /// Who asks the server for other computers, once it has answered.
+    pub(crate) fn caller(&self) -> Option<&User> {
+        self.hub.client().or(self.guest.as_ref())
+    }
+
     pub(crate) fn open_session(
         &mut self,
         device: Device,
@@ -71,7 +92,7 @@ impl Desk {
         if self.remote.is_some() {
             return;
         }
-        let Some(user) = self.hub.client().or(self.guest.as_ref()).cloned() else {
+        let Some(user) = self.caller().cloned() else {
             self.refusal = t!("home.no_number").into();
             return;
         };
@@ -268,14 +289,14 @@ impl Desk {
                 w.toggle_fullscreen();
             }
             if r.enlarged && !fullscreen && w.is_maximized() {
-                w.zoom_window();
+                shrink(w);
             } else if r.enlarged && fullscreen {
                 // Some desktops tell only afterwards that the window is maximized again.
                 cx.spawn_in(w, async move |this, cx| {
                     cx.background_executor().timer(LEAVING).await;
                     let _ = this.update_in(cx, |s, w, _| {
                         if s.remote.is_none() && w.is_maximized() {
-                            w.zoom_window();
+                            shrink(w);
                         }
                     });
                 })
@@ -340,11 +361,10 @@ impl Remote {
             None => self.image.as_ref()?.as_bytes(0)?,
         };
         let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
-        let small_height = (PICTURE_WIDTH * height).div_ceil(width);
         Some(image::imageops::thumbnail(
             &frame,
             PICTURE_WIDTH,
-            small_height,
+            small_height(width, height),
         ))
     }
 

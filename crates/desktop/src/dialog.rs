@@ -144,6 +144,9 @@ impl Desk {
                     if secret.is_empty() {
                         return self.hub.set_status(t!("access.missing"));
                     }
+                    if self.caller().is_none() {
+                        return self.hub.set_status(t!("home.no_number"));
+                    }
                     self.close_overlay();
                     return self.open_session(device, Some(secret), w, cx);
                 }

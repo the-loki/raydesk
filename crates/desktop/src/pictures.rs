@@ -1,5 +1,6 @@
 //! How other computers looked when they were last seen, kept between two starts of the program.
 
+use crate::theme::PICTURE_WIDTH;
 use gpui::RenderImage;
 use raydesk_client::settings::save_privately;
 use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, sync::Arc};
@@ -11,6 +12,14 @@ pub(crate) struct LastPictures {
     folder: Option<PathBuf>,
     shown: HashMap<i64, Arc<RenderImage>>,
     latest: Option<i64>,
+}
+
+/// How high the last picture is kept. The other side chooses the shape, which no screen makes higher
+/// than this.
+pub(crate) fn small_height(width: u32, height: u32) -> u32 {
+    (PICTURE_WIDTH * height)
+        .div_ceil(width)
+        .min(4 * PICTURE_WIDTH)
 }
 
 fn shown(picture: Picture) -> Arc<RenderImage> {
@@ -105,7 +114,15 @@ impl LastPictures {
 
 #[cfg(test)]
 mod tests {
-    use super::{LastPictures, Picture};
+    use super::{LastPictures, Picture, small_height};
+
+    #[test]
+    fn a_picture_keeps_its_shape_unless_no_screen_has_it() {
+        assert_eq!(small_height(1920, 1080), 270);
+        assert_eq!(small_height(1080, 1920), 854);
+        assert_eq!(small_height(8192, 16), 1);
+        assert_eq!(small_height(16, 8192), 1920);
+    }
 
     #[test]
     fn a_picture_looks_the_same_after_a_restart_until_it_is_forgotten() {

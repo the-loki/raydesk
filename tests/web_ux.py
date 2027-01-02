@@ -106,8 +106,22 @@ def check_invitation(page, url):
     page.wait_for_function("() => !location.hash")
     expect(page.locator("#session")).to_be_hidden()
 
-    # The password leaves the address before the server has answered anything.
+    # Nobody is called once the question was left, however late the server answers.
     held = []
+    page.route("**/api/guest", lambda route: held.append(route))
+    other = f"{url}/#670573637.12345678"
+    for leave in (lambda: page.goto(other), lambda: page.keyboard.press("Escape")):
+        connects.click()
+        wait_for(lambda: page.wait_for_timeout(20) or held)
+        leave()
+        with page.expect_response("**/api/guest"):
+            held.pop().continue_()
+        expect(page.locator("#call-submit")).to_be_enabled()
+        expect(page.locator("#session")).to_be_hidden()
+    expect(question(page)).to_have_count(0)
+    page.unroute("**/api/guest")
+
+    # The password leaves the address before the server has answered anything.
     page.route("**/locale.json", lambda route: held.append(route))
     page.goto(f"{url}/?#384272776.29468560", wait_until="commit")
     page.wait_for_function("() => !location.hash")

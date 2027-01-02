@@ -2,9 +2,9 @@ import {groupDigits} from './connect_form.js'
 import {$, button, element, icon} from './dom.js'
 import {t} from './i18n.js'
 import {moreButton} from './menu.js'
+import {isCallable, meant} from './workbench.js'
 
 const remove = run => ({text: t('devices.forget'), run, danger: true})
-const isCallable = ({state}) => state === 'available' || state === 'recent'
 
 /** The wall of computers: those of the account and those that were reached by their number. */
 export function mountComputers({workbench, recent, pictures, edit, addComputer, start}) {
@@ -134,7 +134,6 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
 
     return {
         draw,
-        /** The first one with this part of a name that can be connected to. */
-        find: part => named(part).find(isCallable)?.device,
+        find: part => meant(listed(), part),
     }
 }
