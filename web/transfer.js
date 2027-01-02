@@ -1,8 +1,8 @@
-import {$, element, icon} from './dom.js'
+import {$, element, icon, notice} from './dom.js'
 import {t} from './i18n.js'
 import {CHUNK_BYTES, createTransferProtocol, prettyBytes} from './transfer_protocol.js'
 
-export function transfers(dc, on, notice, inputChannel, session, overlay) {
+export function transfers(dc, on, inputChannel, session, overlay) {
     const view = $('session')
     dc.binaryType = 'arraybuffer'
     dc.bufferedAmountLowThreshold = CHUNK_BYTES
@@ -10,6 +10,20 @@ export function transfers(dc, on, notice, inputChannel, session, overlay) {
     let toastTimer = null
     let transferStartMs = 0
     let transferActive = false
+    clear()
+
+    /** Nothing of a session is left for the next one, nor what the browser kept from an earlier page. */
+    function clear() {
+        clearTimeout(toastTimer)
+        view.dataset.toast = 'hidden'
+        delete $('stage').dataset.drop
+        for (const id of ['file-status', 'transfer-meta', 'inbox-count']) $(id).textContent = ''
+        $('inbox').replaceChildren()
+        $('inbox-empty').hidden = false
+        $('progress').hidden = true
+        $('clip-text').value = ''
+        $('upload').value = ''
+    }
 
     function hideToastLater() {
         clearTimeout(toastTimer)
@@ -181,11 +195,10 @@ export function transfers(dc, on, notice, inputChannel, session, overlay) {
     session.addEventListener(
         'abort',
         () => {
-            clearTimeout(toastTimer)
-            delete $('stage').dataset.drop
             protocol.abort(session.reason)
             dc.onbufferedamountlow?.()
             dc.onmessage = null
+            clear()
         },
         {once: true}
     )

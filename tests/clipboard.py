@@ -160,11 +160,9 @@ class Web(Session):
         self.page.locator("video").focus()
 
     def disconnect(self):
-        from browser_page import open_session_menu
+        from browser_page import disconnect
 
-        open_session_menu(self.page)
-        self.page.get_by_role("button", name="断开连接", exact=True).click()
-        self.page.locator("#session").wait_for(state="hidden")
+        disconnect(self.page)
 
     def screenshot(self, path):
         self.page.screenshot(path=path)
@@ -448,14 +446,14 @@ def desktop(work, url):
 
     with shared_desktop(work, url, register_host_code(url)) as endpoint:
         with launch_gpui(work, url, display=HERE) as drv:
-            wait_for(lambda: drv.canvas_has_channel(2), 15)
+            drv.wait_channel(2, 15)
             run(Desktop(work, endpoint, drv))
 
 
 def web(work, url):
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import sync_playwright
 
-    from browser_page import enroll, pixel
+    from browser_page import connect, enroll, pixel
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -465,10 +463,7 @@ def web(work, url):
             allowed = ["clipboard-read", "clipboard-write"]
             page = browser.new_page(viewport={"width": 1140, "height": 700}, permissions=allowed)
             with shared_desktop(work, url, enroll(page, url)) as endpoint:
-                machine = page.locator("article.machine")
-                connect = machine.locator("button.connect").first
-                expect(connect).to_be_enabled(timeout=10000)
-                connect.click()
+                connect(page)
                 pixel(page, 2)
                 page.locator("video").click()
                 run(Web(work, endpoint, page))
@@ -481,7 +476,7 @@ def main():
         work = Path(tmp)
         os.environ["XDG_RUNTIME_DIR"] = tmp
         with x11_display(HERE, "1152x800x24"), x11_display(THERE, "800x600x24"):
-            with network(work) as ice, server(work, ice) as url:
+            with network() as ice, server(work, ice) as url:
                 (web if "--web" in sys.argv else desktop)(work, url)
 
 

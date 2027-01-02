@@ -1,13 +1,12 @@
-import {groupDigits} from './connect_form.js'
+import {groupDigits, isCallable} from './address.js'
 import {$, button, element, icon} from './dom.js'
 import {t} from './i18n.js'
 import {moreButton} from './menu.js'
-import {isCallable, meant} from './workbench.js'
 
 const remove = run => ({text: t('devices.forget'), run, danger: true})
 
 /** The list of computers: those of the account and those that were reached by their number. */
-export function mountComputers({workbench, recent, pictures, edit, addComputer, start}) {
+export function mountComputers({workbench, recent, pictures, edit, start, redraw}) {
     const rename = device =>
         edit({
             title: t('devices.rename_title'),
@@ -26,27 +25,6 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
             apply: () => workbench.forgetDevice(device.id),
         })
 
-    // Those that are offline come last.
-    function listed() {
-        const {computers} = workbench.snapshot()
-        const known = new Set(computers.map(({device}) => device.id))
-        const others = recent
-            .list()
-            .filter(number => !known.has(number))
-            .map(number => ({device: {id: number, name: groupDigits(number)}, state: 'recent'}))
-        const isOffline = ({state}) => state === 'offline'
-        return [
-            ...computers.filter(computer => !isOffline(computer)),
-            ...others,
-            ...computers.filter(isOffline),
-        ]
-    }
-
-    function named(part) {
-        const wanted = part.toLowerCase()
-        return listed().filter(({device}) => device.name.toLowerCase().includes(wanted))
-    }
-
     function menuOf({device, state, owner}) {
         if (owner) {
             return [
@@ -59,7 +37,7 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
             remove(() => {
                 recent.remove(device.id)
                 pictures.delete(device.id)
-                draw('')
+                redraw()
             }),
         ]
     }
@@ -96,24 +74,18 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
         return item
     }
 
-    /** Shows all of them, or those with a part of the name. */
-    function draw(part) {
-        const {account, organizations} = workbench.snapshot()
-        const adds = organizations.some(org => org.owner)
-        const isEmpty = listed().length === 0
-        $('devices').replaceChildren(...(part ? named(part) : listed()).map(row))
-        $('list-head').hidden = isEmpty
-        $('add').hidden = !adds
-        $('empty').hidden = !isEmpty
-        $('empty-note').textContent = account ? t('home.empty_signed_in') : t('home.empty_note')
-        $('empty-sign-in').hidden = Boolean(account)
-        $('empty-add').hidden = !adds
-    }
-
-    $('add').onclick = $('empty-add').onclick = addComputer
-
     return {
-        draw,
-        find: part => meant(listed(), part),
+        draw({computers, shown}) {
+            const {account, organizations} = workbench.snapshot()
+            const adds = organizations.some(org => org.owner)
+            const isEmpty = computers.length === 0
+            $('devices').replaceChildren(...shown.map(row))
+            $('list-head').hidden = isEmpty
+            $('add').hidden = !adds
+            $('empty').hidden = !isEmpty
+            $('empty-note').textContent = account ? t('home.empty_signed_in') : t('home.empty_note')
+            $('empty-sign-in').hidden = Boolean(account)
+            $('empty-add').hidden = !adds
+        },
     }
 }

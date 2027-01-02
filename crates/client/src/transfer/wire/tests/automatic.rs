@@ -1,5 +1,6 @@
 //! The clipboard exchange that nobody asks for.
 use super::*;
+use crate::transfer::wire::exchange::SETTLED;
 
 /// Long enough for everything that is going to happen.
 const QUIET: Duration = Duration::from_millis(150);

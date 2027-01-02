@@ -2,6 +2,7 @@
 extern crate rust_i18n;
 
 mod attempts;
+mod devices;
 mod language;
 mod orgs;
 pub mod relay;
@@ -29,7 +30,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicI64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -180,6 +181,7 @@ pub fn router(config: Config) -> anyhow::Result<Router> {
         .merge(web::routes())
         .merge(language::routes())
         .merge(orgs::routes())
+        .merge(devices::routes())
         .merge(signal::routes())
         .layer(axum::extract::DefaultBodyLimit::max(8192))
         .layer(axum::middleware::from_fn_with_state(origin, boundary))
@@ -363,7 +365,7 @@ async fn register(
     validate_password(&input.password).map_err(bad_request)?;
     let hash = password_task(app.capacity(name)?, move || hash_password(&input.password)).await?;
     let now = app.now();
-    let mut db = app.db.lock().map_err(|_| INTERNAL)?;
+    let mut db = app.db()?;
     let tx = db.transaction()?;
     if tx.execute(
         "INSERT OR IGNORE INTO accounts(name,password) VALUES (?,?)",
@@ -398,7 +400,7 @@ async fn current_session(app: State<App>, headers: HeaderMap) -> Result<Response
 async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Profile>> {
     let now = app.now();
     let (id, name, mut orgs) = {
-        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let db = app.db()?;
         let id = account(&db, &headers, now)?;
         let name = db.query_row("SELECT name FROM accounts WHERE id=?", [id], |r| r.get(0))?;
         let mut stmt = db.prepare(
@@ -466,9 +468,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
     check_server_key(&app, input.server_key.as_deref())?;
     let permit = app.capacity(&input.name)?;
     let account: Option<(i64, String)> = app
-        .db
-        .lock()
-        .map_err(|_| INTERNAL)?
+        .db()?
         .query_row(
             "SELECT id,password FROM accounts WHERE name=?",
             [input.name.trim()],
@@ -483,7 +483,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
     })
     .await?;
     let now = app.now();
-    let db = app.db.lock().map_err(|_| INTERNAL)?;
+    let db = app.db()?;
     // A concurrent password change can complete while verification runs.
     if !db.query_row(
         "SELECT password=? FROM accounts WHERE id=?",
@@ -492,10 +492,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Result
     )? {
         return Err(AUTH);
     }
-    app.attempts
-        .lock()
-        .map_err(|_| INTERNAL)?
-        .forget(&input.name);
+    app.forget_tries(&input.name)?;
     new_session(&db, id, now, input.remember)
 }
 
@@ -506,7 +503,7 @@ async fn change_password(
 ) -> Result<Response> {
     let now = app.now();
     let (id, name, hash): (_, String, String) = {
-        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let db = app.db()?;
         let id = account(&db, &headers, now)?;
         db.query_row("SELECT name,password FROM accounts WHERE id=?", [id], |r| {
             Ok((id, r.get(0)?, r.get(1)?))
@@ -527,7 +524,7 @@ async fn change_password(
     })
     .await?;
     let now = app.now();
-    let mut db = app.db.lock().map_err(|_| INTERNAL)?;
+    let mut db = app.db()?;
     let tx = db.transaction()?;
     if account(&tx, &headers, now)? != id {
         return Err(AUTH);
@@ -539,13 +536,12 @@ async fn change_password(
     tx.execute("DELETE FROM sessions WHERE account=?", [id])?;
     tx.commit()?;
     app.notify_auth_changed();
+    app.forget_tries(&name)?;
     Ok(clear_cookie())
 }
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
-    app.db
-        .lock()
-        .map_err(|_| INTERNAL)?
+    app.db()?
         .execute("DELETE FROM sessions WHERE token=?", [session(&headers)?])?;
     app.notify_auth_changed();
     Ok(clear_cookie())
@@ -613,6 +609,10 @@ async fn boundary(
 }
 
 impl App {
+    fn db(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.db.lock().map_err(|_| INTERNAL)
+    }
+
     fn pass(&self) -> String {
         URL_SAFE_NO_PAD.encode(digest(self.config.server_key.as_deref().unwrap_or("")))
     }
@@ -643,5 +643,11 @@ impl App {
             return Err(BUSY);
         }
         Ok(permit)
+    }
+
+    /// The password was right, so earlier tries do not count any more.
+    fn forget_tries(&self, name: &str) -> Result<()> {
+        self.attempts.lock().map_err(|_| INTERNAL)?.forget(name);
+        Ok(())
     }
 }

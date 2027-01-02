@@ -1,5 +1,9 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import {createFakeClock} from './web_modules_support.mjs'
 import {createTransferProtocol, prettyBytes} from '../web/transfer_protocol.js'
-import {assert, createFakeClock, test} from './web_modules_support.mjs'
 
 function createFakeTransferChannel() {
     let open = true

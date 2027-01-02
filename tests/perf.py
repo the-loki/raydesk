@@ -244,7 +244,7 @@ def main():
         work=Path(temp)
         transfer=BackgroundFile(work) if "--download" in sys.argv or "--upload" in sys.argv else None
         check_options(engine,transfer)
-        with network(work) as net,server(work,net) as url:
+        with network() as net,server(work,net) as url:
             code=register_host_code(url)
             app,scene,desktop=source_scene(work)
             with process(*app,env=scene), (work/"host.log").open("w") as log, host(work,url,code,flags,log,env=desktop) as endpoint:

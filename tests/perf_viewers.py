@@ -10,7 +10,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import sign_in_here
+from browser_page import connect, sign_in_here
 from gpui_driver import GpuiDriver
 from harness import ART, BIN, process, sway_compositor, x11_display
 from perf_observe import finish_usage, interrupt_link, observe, start_usage
@@ -67,7 +67,7 @@ def browser(url,transfer):
             }""")
         page.goto(url)
         sign_in_here(page)
-        page.locator("article.machine").locator("button.connect").first.click(timeout=15000)
+        connect(page)
         if PORTAL:
             from portal_dialog import choose
             choose(True)

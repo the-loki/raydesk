@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, pixel
+from browser_page import connect, fill_account, pixel, sign_up
 from harness import ART, host, process, verify_assets, wait_for
 from organizations import button, code
 
@@ -42,16 +42,15 @@ def key_pin():
 def exercise(page):
     page.goto(url)
     signup = sys.argv[1] == "register"
-    button(page, "登录").click()
+    key = os.environ["RAYDESK_SERVER_KEY"]
     if signup:
-        button(page, "注册账号").click()
-    form = page.locator("#auth")
-    form.get_by_label("用户名", exact=True).fill("alice")
-    form.get_by_label("密码", exact=True).fill("test-passphrase-long")
-    page.keyboard.press("Enter")
-    form.get_by_label("服务器密钥", exact=True).fill(os.environ["RAYDESK_SERVER_KEY"])
-    page.keyboard.press("Enter")
-    expect(button(page, "添加电脑")).to_be_visible()
+        sign_up(page, "alice", key)
+    else:
+        button(page, "登录").click()
+        form = fill_account(page, "alice")
+        form.get_by_label("服务器密钥", exact=True).fill(key)
+        page.keyboard.press("Enter")
+        expect(button(page, "添加电脑")).to_be_visible()
     cookie = next(c for c in page.context.cookies() if c["name"] == "raydesk")
     assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
     if not signup:

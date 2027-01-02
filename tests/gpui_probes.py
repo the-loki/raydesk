@@ -121,7 +121,7 @@ def check_bar(drv, is_direct):
     assert is_direct(), "The performance bar stopped the direct video"
     for act, channel in ((drv.click_canvas, 1), (lambda: drv.xdo("key", "x"), 0)):
         act()
-        wait_for(lambda: drv.canvas_has_channel(channel), 4)
+        drv.wait_channel(channel, 4)
         # Under the texts, all along the bar, and nothing of it below.
         for aside in (-100, 0, 100):
             wait_for(lambda: is_bar(drv.window_pixel(drv.size[0] // 2 + aside, 23), channel), 4)

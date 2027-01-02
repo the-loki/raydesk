@@ -11,18 +11,12 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, dial, enroll, open_session_menu, pixel, sign_in
+from browser_page import connect, dial, disconnect, enroll, pixel, sign_in
 from harness import ART, AccountClient, BIN, pair_host, process, random_password, server, wait_for
 
 WRONG = "密码不对"
 PASSWORD = "correct horse battery"
 DAY = 24 * 60 * 60
-
-
-def disconnect(page):
-    open_session_menu(page)
-    page.get_by_role("button", name="断开连接", exact=True).click()
-    expect(page.locator("#session")).to_be_hidden()
 
 
 def refused(page, call):

@@ -784,7 +784,7 @@ impl SessionCore {
             area: self.canvas_area(viewport),
             scale_factor: viewport.scale_factor,
             source: self.dimensions,
-            fab_overlay: Some(self.fab_overlay(viewport)),
+            fab_overlay: self.fab_overlay(viewport),
             reserved: self.reserved(),
         })
     }

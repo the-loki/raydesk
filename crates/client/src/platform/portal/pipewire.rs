@@ -13,6 +13,7 @@ use std::{
 
 unsafe extern "C" {
     fn rd_pw_open(fd: i32, node: u32, fps: u32) -> *mut c_void;
+    fn rd_pw_pace(p: *mut c_void, fps: u32) -> i32;
     fn rd_pw_acquire(
         p: *mut c_void,
         wait_ns: i64,
@@ -63,6 +64,11 @@ impl Stream {
             frames: Frames::default(),
             waited: Duration::ZERO,
         })
+    }
+    pub fn pace(&mut self, fps: u32) -> Result<()> {
+        let agreed = unsafe { rd_pw_pace(self.raw.as_ptr(), fps) };
+        ensure!(agreed >= 0, t!("error.pipewire.stopped"));
+        Ok(())
     }
     pub fn read(&mut self, wait: Duration) -> Result<Option<Captured>> {
         let mut data = ptr::null();

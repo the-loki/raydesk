@@ -7,19 +7,22 @@ import tempfile
 from playwright.sync_api import expect, sync_playwright
 
 from browser_input import delayed_drag, delayed_wheel, letterbox
-from browser_page import enroll, exchange_files, open_session_menu, open_session_popover, pixel
+from browser_page import (
+    check_input,
+    connect,
+    disconnect,
+    enroll,
+    exchange_files,
+    open_session_popover,
+    pixel,
+)
 from harness import ART, host, network, process, server
 
 
 def control(page, work):
-    connect = page.locator("article.machine").locator("button.connect").first
-    expect(connect).to_be_enabled(timeout=8000)
-    connect.click()
+    connect(page)
     pixel(page, 2)
-    page.locator("video").click()
-    pixel(page, 1)
-    page.keyboard.press("x")
-    pixel(page, 0)
+    check_input(page)
     print("Firefox video, pointer and keyboard passed.")
     route = "中继" if "--relay" in sys.argv else "直连"
     expect(page.locator("#route")).to_contain_text(route, timeout=5000)
@@ -41,14 +44,12 @@ def control(page, work):
     page.locator("#send-text").click()
     expect(page.locator("#file-status")).to_have_text("已更新远端剪贴板")
     assert sp.check_output(["xclip","-selection","clipboard","-out","-t","UTF8_STRING"]).decode() == text
-    open_session_menu(page)
-    page.get_by_role("button", name="断开连接", exact=True).click()
-    expect(page.locator("#dial")).to_be_visible()
+    disconnect(page)
 
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     work = Path(directory)
-    with network(work) as ice, server(work,ice) as url:
+    with network() as ice, server(work,ice) as url:
         browser = pw.firefox.launch()
         page = browser.new_page(viewport={"width":1380,"height":870})
         errors = []

@@ -24,7 +24,8 @@ impl Rate {
     pub fn new(now: Instant, limit: u32) -> Self {
         Self {
             limit,
-            current: Self::initial(limit),
+            // There is no feedback yet.
+            current: limit.min(4_000_000),
             baseline: u32::MAX,
             recent_min: u32::MAX,
             window: now,
@@ -36,28 +37,17 @@ impl Rate {
         }
     }
 
-    /// Changes the highest bitrate and returns the one to use now.
-    pub fn set_limit(&mut self, limit: u32) -> u32 {
+    pub fn set_limit(&mut self, limit: u32) {
         self.limit = limit;
         self.current = self.current.min(limit);
+    }
+
+    pub fn bitrate(&self) -> u32 {
         self.current
     }
 
-    /// The bitrate to start with before there is any feedback.
-    pub fn initial(limit: u32) -> u32 {
-        limit.min(4_000_000)
-    }
-
-    pub fn feedback(&mut self, now: Instant, report: &ReceptionReport) -> u32 {
-        self.feedback_stats(
-            now,
-            report.last_sequence_number,
-            report.total_lost,
-            round_trip(report),
-        )
-    }
-
-    pub fn feedback_stats(
+    /// Takes the last packet that arrived, all that were lost, and the round trip in milliseconds.
+    pub fn feedback(
         &mut self,
         now: Instant,
         sequence: u32,
@@ -159,7 +149,7 @@ impl Rate {
 }
 
 // RTCP reports carry the middle 32 bits of an NTP timestamp in 1/65536 s.
-fn round_trip(report: &ReceptionReport) -> Option<u32> {
+pub(crate) fn round_trip(report: &ReceptionReport) -> Option<u32> {
     if report.last_sender_report == 0 {
         return None;
     }
@@ -235,23 +225,6 @@ mod tests {
     }
 
     #[test]
-    fn one_lost_packet_in_a_short_report_does_not_collapse_picture_quality() {
-        let mut rate = Rate::new(Instant::now(), 30_000_000);
-        let mut report = ReceptionReport {
-            last_sequence_number: 1000,
-            ..Default::default()
-        };
-        let initial = rate.feedback(Instant::now(), &report);
-        report.last_sequence_number += 3;
-        report.fraction_lost = 85;
-        report.total_lost = 1;
-        assert_eq!(rate.feedback(Instant::now(), &report), initial);
-        report.last_sequence_number += 300;
-        report.fraction_lost = 0;
-        assert_eq!(rate.feedback(Instant::now(), &report), initial);
-    }
-
-    #[test]
     fn feedback_uses_cumulative_loss_and_discounts_recovered_packets() {
         let mut rate = Rate::new(Instant::now(), 15_000_000);
         let mut now = Instant::now();
@@ -265,6 +238,6 @@ mod tests {
         assert_eq!(rate.loss(now, 420, 1), Some(2));
 
         let mut native = Rate::new(Instant::now(), 30_000_000);
-        assert_eq!(native.feedback_stats(now, 100, 0, Some(2)), 30_000_000);
+        assert_eq!(native.feedback(now, 100, 0, Some(2)), 30_000_000);
     }
 }

@@ -8,21 +8,17 @@ use super::{
 };
 use crate::{
     input_wire::Message,
-    rate::Rate,
     signal::{Signal, StartNative},
-    video_settings::{SettingsLink, VideoSettings},
+    steering::Steering,
+    video_settings::VideoReport,
 };
 use anyhow::Result;
 use bytes::Bytes;
 use std::{
     collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// Video leaves in bursts that fit the receive buffer of an ordinary UDP socket.
 pub(crate) const BURST_PACKETS: usize = 32;
@@ -40,24 +36,17 @@ pub(crate) struct EncodedFrame {
 pub(crate) struct HostNativeHooks {
     pub ready_tx: oneshot::Sender<()>,
     pub encoded_rx: mpsc::Receiver<EncodedFrame>,
-    pub controls: HostControls,
-}
-
-/// What the viewer controls on the host.
-pub(crate) struct HostControls {
     pub input_tx: mpsc::Sender<Message>,
-    pub force_keyframe: Arc<AtomicBool>,
-    pub target_bitrate: Arc<AtomicU32>,
-    pub max_bitrate: u32,
-    pub video: SettingsLink,
+    pub steering: Steering,
 }
 
 /// The host's side of a session without sockets or a clock of its own.
 pub(super) struct HostSession {
     stream: StreamEngine,
-    controls: HostControls,
+    input_tx: mpsc::Sender<Message>,
+    steering: Steering,
+    reports: watch::Receiver<VideoReport>,
     inputs: NativeInputReceiver,
-    rate: Rate,
     video: VideoSender,
     repair_until: Option<Instant>,
     urgent: Vec<Frame>,
@@ -68,12 +57,18 @@ pub(super) struct HostSession {
 }
 
 impl HostSession {
-    pub(super) fn new(now: Instant, stream: StreamEngine, controls: HostControls) -> Self {
+    pub(super) fn new(
+        now: Instant,
+        stream: StreamEngine,
+        input_tx: mpsc::Sender<Message>,
+        steering: Steering,
+    ) -> Self {
         Self {
             stream,
+            input_tx,
+            reports: steering.reports(),
+            steering,
             inputs: NativeInputReceiver::default(),
-            rate: Rate::new(now, controls.max_bitrate),
-            controls,
             video: VideoSender::default(),
             repair_until: None,
             urgent: Vec::new(),
@@ -100,9 +95,7 @@ impl HostSession {
                 self.retransmits
                     .extend(self.video.retransmit(&seqs).into_iter().take(room));
             }
-            Frame::VideoPli { .. } => {
-                self.controls.force_keyframe.store(true, Ordering::Relaxed);
-            }
+            Frame::VideoPli { .. } => self.steering.ask_keyframe(),
             Frame::VideoAck {
                 highest_seq,
                 total_lost,
@@ -110,28 +103,12 @@ impl HostSession {
                 ..
             } => {
                 let rtt_ms = (rtt_us > 0).then_some(rtt_us / 1000);
-                let target = self
-                    .rate
-                    .feedback_stats(now, highest_seq, total_lost, rtt_ms);
-                self.controls
-                    .target_bitrate
-                    .store(target, Ordering::Relaxed);
+                self.steering.feedback(now, highest_seq, total_lost, rtt_ms);
             }
-            Frame::VideoSettings(wanted) => self.on_settings(wanted),
+            Frame::VideoSettings(wanted) => self.steering.ask(wanted),
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
-        }
-    }
-
-    fn on_settings(&mut self, wanted: VideoSettings) {
-        if self.controls.video.ask(wanted) {
-            let limit = wanted
-                .mbps
-                .map_or(self.controls.max_bitrate, |mbps| mbps * 1_000_000);
-            self.controls
-                .target_bitrate
-                .store(self.rate.set_limit(limit), Ordering::Relaxed);
         }
     }
 
@@ -154,7 +131,7 @@ impl HostSession {
 
     /// Move events to the input queue while it has room. The rest stay in order.
     fn hand_over_input(&mut self, now: Instant) {
-        while let Ok(slot) = self.controls.input_tx.try_reserve()
+        while let Ok(slot) = self.input_tx.try_reserve()
             && let Some(event) = self.inputs.pop(now)
         {
             slot.send(Message::Ordered(event));
@@ -177,9 +154,9 @@ impl HostSession {
     pub(super) fn poll(&mut self, now: Instant) -> Vec<Frame> {
         self.hand_over_input(now);
         let mut out = std::mem::take(&mut self.urgent);
-        let report = &mut self.controls.video.report;
-        if report.has_changed().unwrap_or(false) {
-            out.push(Frame::VideoReport(report.borrow_and_update().clone()));
+        if self.reports.has_changed().unwrap_or(false) {
+            let report = self.reports.borrow_and_update().clone();
+            out.push(Frame::VideoReport(report));
         }
         if now >= self.burst_start + BURST_GAP {
             self.burst_start = now;
@@ -221,11 +198,9 @@ pub(crate) async fn run_host(
     mut hooks: HostNativeHooks,
 ) -> Result<()> {
     let mut transport = TransportIo::establish(Role::Host, signal, start).await?;
-    let mut session = HostSession::new(Instant::now(), stream, hooks.controls);
-    let stream_drained = session.stream.window_notifier();
-    let mut report = session.controls.video.report.clone();
+    let mut session = HostSession::new(Instant::now(), stream, hooks.input_tx, hooks.steering);
+    let mut reports = session.reports.clone();
     let mut ready_tx = Some(hooks.ready_tx);
-    let mut stream_open = true;
 
     loop {
         let now = Instant::now();
@@ -240,7 +215,7 @@ pub(crate) async fn run_host(
             }
         }
 
-        let input_queue_full = session.controls.input_tx.capacity() == 0;
+        let input_queue_full = session.input_tx.capacity() == 0;
         let event = tokio::select! {
             biased;
             incoming = transport.recv() => transport.process(incoming, Instant::now()).await?,
@@ -252,20 +227,10 @@ pub(crate) async fn run_host(
                 }
                 None => TransportEvent::Closed,
             },
-            Ok(()) = report.changed(), if ready => TransportEvent::Idle,
+            Ok(()) = reports.changed(), if ready => TransportEvent::Idle,
             // Input that found the queue full moves on as soon as there is room.
-            true = has_room(&session.controls.input_tx), if input_queue_full => TransportEvent::Idle,
-            packet = session.stream.app_outbound_mut().recv(), if ready && stream_open => {
-                match packet {
-                    Some(packet) => session.stream.accept_app_packet(packet),
-                    None => stream_open = false,
-                }
-                TransportEvent::Idle
-            }
-            _ = stream_drained.notified(), if ready => {
-                session.stream.on_app_drained();
-                TransportEvent::Idle
-            }
+            true = has_room(&session.input_tx), if input_queue_full => TransportEvent::Idle,
+            () = session.stream.serve_app(), if ready => TransportEvent::Idle,
             _ = tokio::time::sleep_until(wake.into()) => transport.poll(Instant::now()).await?,
         };
         match event {
@@ -276,10 +241,7 @@ pub(crate) async fn run_host(
                 }
             }
             TransportEvent::Frame(frame) => session.on_frame(frame, Instant::now()),
-            TransportEvent::Closed => {
-                session.stream.close();
-                return Ok(());
-            }
+            TransportEvent::Closed => return Ok(()),
         }
     }
 }

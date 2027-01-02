@@ -10,9 +10,7 @@ mod video;
 mod viewer;
 mod wire;
 
-pub(crate) use host::{
-    BURST_GAP, BURST_PACKETS, EncodedFrame, HostControls, HostNativeHooks, run_host,
-};
+pub(crate) use host::{BURST_GAP, BURST_PACKETS, EncodedFrame, HostNativeHooks, run_host};
 pub(crate) use viewer::{ViewerSessionIo, ViewerSinks, run_viewer};
 
 use std::time::Instant;
@@ -34,11 +32,12 @@ mod tests {
         input_wire::Message,
         platform::Input,
         signal::{Signal, StartNative},
+        steering::Steering,
         transfer::{
             Clipboard, Transfer, TransferEvent,
             wire::{Wire, WireChannel},
         },
-        video_settings::{SettingsDesk, VideoReport, VideoSettings, settings_pair},
+        video_settings::{SettingsDesk, VideoReport, VideoSettings},
     };
     use anyhow::Result;
     use bytes::Bytes;
@@ -46,7 +45,7 @@ mod tests {
     use std::{
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+            atomic::{AtomicU64, Ordering},
         },
         time::Duration,
     };
@@ -75,13 +74,8 @@ mod tests {
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
-            controls: HostControls {
-                input_tx,
-                force_keyframe: Arc::new(AtomicBool::new(false)),
-                target_bitrate: Arc::new(AtomicU32::new(4_000_000)),
-                max_bitrate: 15_000_000,
-                video: settings_pair().0,
-            },
+            input_tx,
+            steering: Steering::new(Instant::now(), 15).0,
         };
         HostEnd {
             ready,
@@ -314,26 +308,12 @@ mod tests {
         }
     }
 
-    fn host_session(now: Instant) -> (NativeStream, HostSession, Arc<AtomicU32>) {
-        let (stream, host, target, _) = host_session_with_settings(now);
-        (stream, host, target)
-    }
-
-    fn host_session_with_settings(
-        now: Instant,
-    ) -> (NativeStream, HostSession, Arc<AtomicU32>, SettingsDesk) {
-        let (video, desk) = settings_pair();
+    fn host_session(now: Instant) -> (NativeStream, HostSession, Steering, SettingsDesk) {
         let (stream, engine) = stream_pair();
-        let target_bitrate = Arc::new(AtomicU32::new(0));
-        let controls = HostControls {
-            input_tx: mpsc::channel(8).0,
-            force_keyframe: Arc::new(AtomicBool::new(false)),
-            target_bitrate: target_bitrate.clone(),
-            max_bitrate: 15_000_000,
-            video,
-        };
-        let host = HostSession::new(now, engine, controls);
-        (stream, host, target_bitrate, desk)
+        let (steering, desk) = Steering::new(now, 15);
+        let input_tx = mpsc::channel(8).0;
+        let host = HostSession::new(now, engine, input_tx, steering.clone());
+        (stream, host, steering, desk)
     }
 
     fn picture(packets: usize) -> Bytes {
@@ -359,7 +339,7 @@ mod tests {
     async fn acknowledgements_pass_video_repairs_pass_new_pictures_and_files_go_last() {
         let start = Instant::now();
         let at = |us| start + Duration::from_micros(us);
-        let (mut files, mut host, _) = host_session(start);
+        let (mut files, mut host, _steering, _desk) = host_session(start);
         files.send_binary(vec![1; 1_000].into()).await.unwrap();
         host.on_encoded(picture(40), at(0), 0);
 
@@ -398,7 +378,7 @@ mod tests {
     #[test]
     fn one_delayed_ping_keeps_the_bitrate_and_lasting_delay_reduces_it() {
         let start = Instant::now();
-        let (_files, mut host, target) = host_session(start);
+        let (_files, mut host, steering, _desk) = host_session(start);
         let (_downloads, engine) = stream_pair();
         let (frame_tx, _frames) = mpsc::channel(8);
         let sinks = ViewerSinks {
@@ -429,7 +409,7 @@ mod tests {
                 for frame in viewer.poll(now, ms * 1000) {
                     host.on_frame(frame, now);
                 }
-                let bitrate = target.load(Ordering::Relaxed);
+                let bitrate = steering.bitrate();
                 reduced |= bitrate < last;
                 last = bitrate;
             }
@@ -444,7 +424,7 @@ mod tests {
     fn settings_reach_the_host_despite_losses_and_older_hosts_are_not_asked() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let (_files, mut host, target, mut desk) = host_session_with_settings(start);
+        let (_files, mut host, steering, mut desk) = host_session(start);
         let (_downloads, engine) = stream_pair();
         let reports = Arc::new(Mutex::new(Vec::new()));
         let told = reports.clone();
@@ -494,7 +474,7 @@ mod tests {
             host.on_frame(frame, at(260));
         }
         assert_eq!(*desk.settings.borrow_and_update(), wanted);
-        assert!(target.load(Ordering::Relaxed) <= 2_000_000);
+        assert!(steering.bitrate() <= 2_000_000);
 
         desk.report.send_replace(report(1));
         for frame in host.poll(at(300)) {

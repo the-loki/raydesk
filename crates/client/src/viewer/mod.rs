@@ -1,13 +1,13 @@
 mod video;
 
-pub use crate::transfer::{Cause, FileInfo, Transfer};
+pub use crate::transfer::{Cause, FileInfo, Transfer, TransferEvent};
 use crate::{
     api::User,
     codec::{Captured, Room},
     native::{self, ViewerSessionIo, ViewerSinks},
     platform::Input,
     signal::Signal,
-    transfer::{TransferEvent, wire::Wire},
+    transfer::wire::Wire,
     video_settings::{VideoReport, VideoSettings},
 };
 use anyhow::Result;
@@ -42,18 +42,7 @@ pub enum Event {
     },
     /// What the host does. Older ones never tell, and take no settings either.
     Report(VideoReport),
-    Progress {
-        name: String,
-        transferred: u64,
-        total: u64,
-        upload: bool,
-    },
-    Complete(String),
-    ClipboardReady(u64),
-    RemoteCopied,
-    RemoteEmptied,
-    Items(Vec<FileInfo>),
-    Error(String),
+    Transfer(TransferEvent),
     Closed(String),
 }
 
@@ -171,26 +160,7 @@ impl Session {
         let transfer_events = self.events.clone();
         let mut files =
             AbortOnDropHandle::new(tokio::spawn(wire.client(inbox, self.files, move |event| {
-                let mapped = match event {
-                    TransferEvent::Progress {
-                        name,
-                        transferred,
-                        total,
-                        upload,
-                    } => Event::Progress {
-                        name,
-                        transferred,
-                        total,
-                        upload,
-                    },
-                    TransferEvent::Complete(msg) => Event::Complete(msg),
-                    TransferEvent::ClipboardReady(id) => Event::ClipboardReady(id),
-                    TransferEvent::RemoteCopied => Event::RemoteCopied,
-                    TransferEvent::RemoteEmptied => Event::RemoteEmptied,
-                    TransferEvent::Items(items) => Event::Items(items),
-                    TransferEvent::Error(err) => Event::Error(err),
-                };
-                transfer_events.send(mapped).is_ok()
+                transfer_events.send(Event::Transfer(event)).is_ok()
             })));
 
         let ready_events = self.events.clone();

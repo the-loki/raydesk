@@ -1,8 +1,12 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import './web_modules_support.mjs'
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
 import {createPicture, originalArea} from '../web/session_picture.js'
 import {summarizeTelemetry} from '../web/session_telemetry.js'
-import {assert, test} from './web_modules_support.mjs'
 
 const WINDOW = {width: 1280, height: 800}
 
@@ -121,16 +125,15 @@ test('session overlay tells a jittery click on the logo from a drag', () => {
 })
 
 test('session overlay starts every session from the same state', () => {
-    const overlay = createSessionOverlay()
-    const fresh = overlay.snapshot()
-    overlay.showClipboardText()
-    overlay.togglePerf()
-    overlay.dragStart({x: 0, y: 0})
-    overlay.dragMove({x: 300, y: 300})
-    overlay.keydown({ctrlKey: true, shiftKey: true, code: 'KeyM'})
+    const last = createSessionOverlay()
+    last.showClipboardText()
+    last.togglePerf()
+    last.dragStart({x: 0, y: 0})
+    last.dragMove({x: 300, y: 300})
+    last.keydown({ctrlKey: true, shiftKey: true, code: 'KeyM'})
 
-    overlay.reset()
-    assert.deepEqual(overlay.snapshot(), fresh)
+    const overlay = createSessionOverlay()
+    assert.deepEqual(overlay.snapshot(), {menuOpen: false, popover: 'none', perfVisible: false})
     assert.deepEqual(overlay.layout(WINDOW).fab, {x: 12, y: 12})
     assert.equal(overlay.dragMove({x: 600, y: 600}), false)
     assert.equal(overlay.keyup('KeyM'), false)

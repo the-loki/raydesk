@@ -7,30 +7,28 @@ use crate::{
     input_wire::{self, InboundFrame, Message},
     native::{BURST_GAP, BURST_PACKETS},
     peer::{self, Peer, RemoteOffer},
-    rate::Rate,
+    rate::round_trip,
     signal::{Signal, StartWebRtc},
+    steering::Steering,
     transfer::wire::Wire,
-    video_settings::{SettingsLink, VideoReport, settings_pair},
+    video_settings::VideoReport,
 };
 use anyhow::{Context, Result};
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use webrtc::{
     data_channel::RTCDataChannel,
-    rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
-    rtcp::receiver_report::ReceiverReport,
+    rtcp::{
+        packet::Packet, payload_feedbacks::picture_loss_indication::PictureLossIndication,
+        receiver_report::ReceiverReport,
+    },
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
     rtp_transceiver::rtp_sender::RTCRtpSender,
     track::track_local::track_local_static_rtp::TrackLocalStaticRTP,
 };
-
-const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 impl Host<'_> {
     pub(super) async fn serve_webrtc(self, mut link: Signal, start: StartWebRtc) -> Result<()> {
@@ -46,23 +44,21 @@ impl Host<'_> {
         let sender = peer.pc.add_track(track.clone()).await?;
         let (input_tx, input) = mpsc::channel(256);
         let (file_tx, mut file_rx) = mpsc::channel(1);
-        let (refresh_tx, refresh_rx) = mpsc::channel(1);
-        let (video, desk) = settings_pair();
-        let link_video = video.clone();
+        let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
+        let asked = steering.clone();
         peer.pc.on_data_channel(Box::new(move |dc| {
             let input_tx = input_tx.clone();
             let file_tx = file_tx.clone();
-            let refresh_tx = refresh_tx.clone();
-            let video = link_video.clone();
+            let steering = asked.clone();
             Box::pin(async move {
                 match dc.label() {
                     "files" => {
                         let _ = file_tx.try_send(Wire::open(dc).await);
                     }
-                    "pointer" => receive_input(dc, true, input_tx, refresh_tx, video),
+                    "pointer" => receive_input(dc, true, input_tx, steering),
                     "control" => {
-                        receive_input(dc.clone(), false, input_tx, refresh_tx, video.clone());
-                        send_reports(dc, video);
+                        receive_input(dc.clone(), false, input_tx, steering.clone());
+                        send_reports(dc, steering.reports());
                     }
                     _ => {}
                 }
@@ -82,7 +78,7 @@ impl Host<'_> {
                     .context(t!("error.transfer.channel_closed"))
             },
             desk,
-            |source| stream_webrtc(source, options, track, sender, refresh_rx, format, video),
+            |source| stream_webrtc(source, options, track, sender, format, steering),
         )
         .await
     }
@@ -92,19 +88,18 @@ fn receive_input(
     dc: Arc<RTCDataChannel>,
     pointer: bool,
     input: mpsc::Sender<Message>,
-    refresh: mpsc::Sender<()>,
-    video: SettingsLink,
+    steering: Steering,
 ) {
     let reply = Arc::downgrade(&dc);
     dc.on_message(Box::new(move |msg| {
         let (message, ack) = match input_wire::decode_frame(pointer, msg.is_string, &msg.data) {
             Some(InboundFrame::Event { message, ack }) => (message, ack),
             Some(InboundFrame::RefreshVideo) => {
-                let _ = refresh.try_send(());
+                steering.refresh(Instant::now());
                 return Box::pin(async {});
             }
             Some(InboundFrame::Video(wanted)) => {
-                video.ask(wanted);
+                steering.ask(wanted);
                 return Box::pin(async {});
             }
             None => return Box::pin(async {}),
@@ -126,13 +121,13 @@ fn receive_input(
 }
 
 /// Tells the browser what the host does, over the channel that loses nothing.
-fn send_reports(dc: Arc<RTCDataChannel>, mut video: SettingsLink) {
+fn send_reports(dc: Arc<RTCDataChannel>, mut reports: watch::Receiver<VideoReport>) {
     let channel = Arc::downgrade(&dc);
     dc.on_open(Box::new(move || {
         Box::pin(async move {
             tokio::spawn(async move {
-                while video.report.changed().await.is_ok() {
-                    let report = video.report.borrow_and_update().clone();
+                while reports.changed().await.is_ok() {
+                    let report = reports.borrow_and_update().clone();
                     let Ok(text) = serde_json::to_string(&ReportMessage::Report(report)) else {
                         return;
                     };
@@ -152,16 +147,28 @@ enum ReportMessage {
     Report(VideoReport),
 }
 
+/// Passes on what the browser tells about the pictures that arrived.
+fn on_rtcp(packets: &[Box<dyn Packet + Send + Sync>], steering: &Steering, now: Instant) {
+    for packet in packets.iter().map(|packet| packet.as_any()) {
+        if let Some(receiver) = packet.downcast_ref::<ReceiverReport>()
+            && let Some(report) = receiver.reports.first()
+        {
+            let (last, lost) = (report.last_sequence_number, report.total_lost);
+            steering.feedback(now, last, lost, round_trip(report));
+        } else if packet.is::<PictureLossIndication>() {
+            steering.ask_keyframe();
+        }
+    }
+}
+
 async fn stream_webrtc(
     source: Source,
     options: HostOptions,
     track: Arc<TrackLocalStaticRTP>,
     sender: Arc<RTCRtpSender>,
-    mut refresh: mpsc::Receiver<()>,
     format: VideoFormat,
-    video: SettingsLink,
+    steering: Steering,
 ) -> Result<()> {
-    let mut next_refresh = Instant::now();
     let codec = peer::video_codec(format);
     let mut packets = rtp::packetizer::new_packetizer(
         1200,
@@ -171,46 +178,17 @@ async fn stream_webrtc(
         Box::new(rtp::sequence::new_random_sequencer()),
         codec.clock_rate,
     );
-    let keyframe = Arc::new(AtomicBool::new(true));
-    let force = keyframe.clone();
     let (tx, mut rx) = mpsc::channel(1);
-    let max_bitrate = options.max_bitrate();
-    let mut rate = Rate::new(Instant::now(), max_bitrate);
-    let target = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
-    let bitrate = target.clone();
+    let encoder = steering.clone();
     let mut worker =
-        tokio::task::spawn_blocking(move || produce(source, options, tx, force, bitrate, format));
-    let mut settings = video.subscribe();
+        tokio::task::spawn_blocking(move || produce(source, options, tx, encoder, format));
     loop {
         tokio::select! {
             result=&mut worker=>return result?,
-            Ok(())=settings.changed()=>{
-                let mbps = settings.borrow_and_update().mbps;
-                let limit = mbps.map_or(max_bitrate, |mbps| mbps * 1_000_000);
-                target.store(rate.set_limit(limit), Ordering::Relaxed);
-            }
-            Some(())=refresh.recv()=>{
-                let now = Instant::now();
-                if now >= next_refresh {
-                    next_refresh = now + REFRESH_INTERVAL;
-                    keyframe.store(true, Ordering::Relaxed);
-                }
-            }
-            incoming=sender.read_rtcp()=>{
-                let (packets,_)=incoming?;
-                for p in &packets {
-                    if let Some(rr)=p.as_any().downcast_ref::<ReceiverReport>()
-                        && let Some(report)=rr.reports.first() {
-                        target.store(rate.feedback(Instant::now(), report),Ordering::Relaxed);
-                    }
-                }
-                if packets.iter().any(|p|p.as_any().is::<PictureLossIndication>()) {
-                    keyframe.store(true,Ordering::Relaxed);
-                }
-            },
+            incoming=sender.read_rtcp()=>on_rtcp(&incoming?.0, &steering, Instant::now()),
             Some(sample)=rx.recv()=>{
                 if track.all_binding_paused().await {
-                    keyframe.store(true,Ordering::Relaxed);
+                    steering.ask_keyframe();
                     continue;
                 }
                 // Timestamp this picture at capture time, including gaps between repaints.
@@ -238,5 +216,43 @@ async fn stream_webrtc(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use webrtc::rtcp::reception_report::ReceptionReport;
+
+    #[test]
+    fn a_browser_lowers_the_bitrate_by_lasting_losses_only_and_asks_for_keyframes() {
+        let mut now = Instant::now();
+        let (steering, _desk) = Steering::new(now, 30);
+        let initial = steering.bitrate();
+        let mut report = ReceptionReport::default();
+        let mut tell = |packets, lost, fraction| {
+            report.last_sequence_number += packets;
+            report.total_lost += lost;
+            report.fraction_lost = fraction;
+            now += Duration::from_millis(250);
+            let report = ReceiverReport {
+                reports: vec![report.clone()],
+                ..Default::default()
+            };
+            on_rtcp(&[Box::new(report)], &steering, now);
+            steering.bitrate()
+        };
+        assert_eq!(tell(1000, 0, 0), initial);
+        // One packet out of three is a large fraction, but says little.
+        assert_eq!(tell(3, 1, 85), initial);
+        assert_eq!(tell(300, 0, 0), initial);
+        assert!(tell(300, 60, 51) < initial);
+
+        assert!(steering.take_keyframe());
+        on_rtcp(&[], &steering, now);
+        assert!(!steering.take_keyframe());
+        let lost = PictureLossIndication::default();
+        on_rtcp(&[Box::new(lost)], &steering, now);
+        assert!(steering.take_keyframe());
     }
 }

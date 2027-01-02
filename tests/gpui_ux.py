@@ -9,7 +9,7 @@ import time
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, sign_in
+from browser_page import connect, open_session_inbox, sign_in
 from gpui_driver import GpuiDriver
 from gpui_geometry import LAUNCHER_SIZE, centered_origin, title_point
 from gpui_probes import is_hub_background
@@ -22,7 +22,6 @@ from harness import (
     ART,
     AccountClient,
     BIN,
-    DEFAULT_PASSWORD,
     host,
     network,
     process,
@@ -34,20 +33,6 @@ from harness import (
 
 LIVE_DIR = Path(os.environ.get("RAYDESK_SHOT_DIR", str(ART / "gpui")))
 SCREEN_SIZE = (1280, 800)
-
-
-def web_upload_file(page, file_payload):
-    menu_btn = page.get_by_role("button", name="会话菜单", exact=True)
-    if menu_btn.count() and menu_btn.first.is_visible():
-        menu_btn.first.click()
-        files_row = page.locator("#menu-files")
-        if files_row.count() and files_row.first.is_visible():
-            files_row.first.click()
-    else:
-        files_btn = page.get_by_role("button", name="文件", exact=True)
-        if files_btn.count() and files_btn.first.is_visible():
-            files_btn.first.click()
-    page.get_by_label("发送文件…", exact=True).set_input_files(file_payload)
 
 
 def shared_video_buffers(pid):
@@ -235,13 +220,13 @@ def check_host_sharing(work, url, browser):
             )
 
             hdrv.capture(LIVE_DIR / "11-controlled.png")
-            web_upload_file(
-                alice_page,
+            open_session_inbox(alice_page)
+            alice_page.get_by_label("发送文件…", exact=True).set_input_files(
                 {
                     "name": "设计交付清单.pdf",
                     "mimeType": "application/pdf",
                     "buffer": b"%PDF-1.7 live test" * 1024,
-                },
+                }
             )
             wait_for(
                 lambda: (host_home / "Raydesk" / "设计交付清单.pdf").exists(), 6
@@ -256,7 +241,7 @@ def check_host_sharing(work, url, browser):
 def main():
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         work = Path(tmp)
-        with network(work) as ice, server(work, ice) as url:
+        with network() as ice, server(work, ice) as url:
             alice = AccountClient.register(url, "alice")
             bobby = AccountClient.register(url, "bobby")
 

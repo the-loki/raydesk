@@ -5,20 +5,6 @@ export function computerState({online, busy}) {
     return busy ? 'busy' : 'available'
 }
 
-export const isCallable = ({state}) => state === 'available' || state === 'recent'
-
-/**
- * The computer that someone means who typed this much of its name: the one with exactly this name,
- * or else the first that can be connected to.
- */
-export function meant(computers, part) {
-    const wanted = part.toLowerCase()
-    const named = computers.filter(({device}) => device.name.toLowerCase().includes(wanted))
-    const exact = named.filter(({device}) => device.name.toLowerCase() === wanted)
-    const online = named.filter(({state}) => state !== 'offline')
-    return (exact.find(isCallable) || exact[0] || online.find(isCallable) || online[0])?.device
-}
-
 /** What the server says about the account, the page that is open, and every request behind them. */
 export function createWorkbench({request} = {}) {
     let profile
@@ -120,7 +106,7 @@ export function createWorkbench({request} = {}) {
             request(signup ? 'register' : 'login', {
                 name: name.trim(),
                 password,
-                serverKey: serverKey || undefined,
+                serverKey,
                 remember,
             }),
         logout: () => request('logout', {}),

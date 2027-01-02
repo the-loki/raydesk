@@ -83,7 +83,9 @@ impl Desk {
                         .when(done, |el| el.text_color(rgb(pal.ink))),
                 )
             })
-            .child(submit(button("auth", label, Look::Next, cx, Self::auth)))
+            .child(submit(button("auth", label, Look::Next, cx, |s, _, cx| {
+                s.auth(cx)
+            })))
             .child(
                 row()
                     .gap(px(6.))
@@ -101,9 +103,11 @@ impl Desk {
                 "change-account-password",
                 t!("account.change_password"),
                 cx,
-                |s, w, cx| s.edit(Action::Password, w, cx),
+                |s, _, cx| s.edit(Action::Password, cx),
             ))
-            .child(text_link("logout", t!("auth.sign_out"), cx, Self::logout));
+            .child(text_link("logout", t!("auth.sign_out"), cx, |s, _, cx| {
+                s.logout(cx)
+            }));
         let org = profile.orgs.get(self.hub.active_org_index());
         col()
             .child(setting(
@@ -116,11 +120,11 @@ impl Desk {
                 row()
                     .pt(px(12.))
                     .gap(px(16.))
-                    .child(text_link("create", t!("org.create"), cx, |s, w, cx| {
-                        s.edit(Action::Create, w, cx)
+                    .child(text_link("create", t!("org.create"), cx, |s, _, cx| {
+                        s.edit(Action::Create, cx)
                     }))
-                    .child(text_link("join", t!("org.join"), cx, |s, w, cx| {
-                        s.edit(Action::Join, w, cx)
+                    .child(text_link("join", t!("org.join"), cx, |s, _, cx| {
+                        s.edit(Action::Join, cx)
                     })),
             )
     }
@@ -162,7 +166,7 @@ impl Desk {
                             "invite",
                             t!("members.invite"),
                             cx,
-                            move |s, w, cx| s.edit(Action::Invite(id), w, cx),
+                            move |s, _, cx| s.edit(Action::Invite(id), cx),
                         ))
                     }),
             )
@@ -208,9 +212,9 @@ impl Desk {
                         ("remove", id as usize),
                         t!("members.remove"),
                         cx,
-                        move |s, w, cx| {
+                        move |s, _, cx| {
                             let name = name.clone();
-                            s.edit(Action::Remove { org, id, name }, w, cx)
+                            s.edit(Action::Remove { org, id, name }, cx)
                         },
                     )
                     .ml(px(12.)),

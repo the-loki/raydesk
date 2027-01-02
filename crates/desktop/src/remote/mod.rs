@@ -10,12 +10,12 @@ use self::{
     core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
     picture::{Choice, Picture},
 };
-use crate::{desk::Desk, frame::draw_own_frame, pictures::small_height, theme::PICTURE_WIDTH};
+use crate::{alarm::Alarm, desk::Desk, frame::Room, pictures::small_height, theme::PICTURE_WIDTH};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{User, default_inbox_dir},
     platform::Input,
-    viewer::{self, Cause, Event, Transfer, Viewer},
+    viewer::{self, Cause, Event, Transfer, TransferEvent, Viewer},
 };
 use raydesk_shared::Device;
 use std::{
@@ -27,14 +27,10 @@ use tokio::sync::mpsc;
 /// The least time between two drawings of the rows beside a direct picture.
 const ROWS_PAUSE: Duration = Duration::from_millis(50);
 
-/// How long a desktop takes at most to end the full screen of a window.
-const LEAVING: Duration = Duration::from_millis(250);
-
 pub(crate) struct Remote {
     pub(crate) device: i64,
     _session: Task<()>,
-    wake_timer: Option<Task<()>>,
-    scheduled_wake: Option<Instant>,
+    alarm: Alarm,
     core: SessionCore,
     view: Viewer,
     /// The upper rows of the last picture, as far as the window shows them itself.
@@ -45,37 +41,8 @@ pub(crate) struct Remote {
     pixels: Option<bytes::Bytes>,
     /// Runs after these rows were drawn, until they may be drawn again.
     rest: Option<Task<()>>,
-    /// Whether the window became larger for the picture and has to shrink again.
-    enlarged: bool,
-}
-
-/// Gives the first picture the room of the screen. Tells whether the window was maximized for it.
-fn make_room(fullscreen: bool, w: &mut Window) -> bool {
-    if w.is_fullscreen() || (!fullscreen && w.is_maximized()) {
-        return false;
-    }
-    if fullscreen {
-        w.toggle_fullscreen();
-    } else {
-        w.zoom_window();
-    }
-    !fullscreen
-}
-
-/// Gives back what `make_room` took.
-fn shrink(w: &mut Window) {
-    #[cfg(not(windows))]
-    w.zoom_window();
-    // There `zoom_window` only enlarges.
-    #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
-        let handle = HasWindowHandle::window_handle(w).map(|handle| handle.as_raw());
-        if let Ok(RawWindowHandle::Win32(window)) = handle {
-            unsafe { ShowWindowAsync(window.hwnd.get() as _, SW_RESTORE) };
-        }
-    }
+    /// What the window took for the picture.
+    room: Room,
 }
 
 impl Desk {
@@ -95,15 +62,13 @@ impl Desk {
             return;
         }
         let Some(user) = self.caller().cloned() else {
-            self.refusal = t!("home.no_number").into();
-            return;
+            return self.hub.refuse(t!("home.no_number"));
         };
         self.close_overlay();
         self.surface.ensure_attached(w);
         let (view, mut events) =
             viewer::connect(user, device.id, secret.clone(), default_inbox_dir());
-        self.hub.clear_status();
-        self.refusal.clear();
+        self.hub.clear_notice();
         self.focus.focus(w, cx);
         let (number, name) = (device.id, device.name.clone());
         let task = cx.spawn_in(w, async move |this, cx| {
@@ -117,8 +82,8 @@ impl Desk {
                                 s.call_accepted(&device, name, secret.as_ref(), cx);
                             }
                             Event::Refused => {
-                                s.disconnect(w, cx);
-                                return s.password_refused(number, w, cx);
+                                s.disconnect(cx);
+                                return s.password_refused(number, cx);
                             }
                             Event::Ready { relay } => {
                                 r.core.on_ready(relay);
@@ -130,8 +95,7 @@ impl Desk {
                                 let Some(f) = r.view.take_frame() else { return };
                                 if r.core.on_frame(f.width, f.height) {
                                     log::info!("First video surface {}x{}", f.width, f.height);
-                                    draw_own_frame(false, w);
-                                    r.enlarged = make_room(s.settings.fullscreen, w);
+                                    r.room = Room::take(s.settings.fullscreen, w);
                                 }
                                 let placement = r
                                     .core
@@ -168,42 +132,11 @@ impl Desk {
                                 }
                             }
                             Event::Closed(message) => {
-                                s.disconnect(w, cx);
-                                s.refusal = message;
-                                return;
+                                s.disconnect(cx);
+                                return s.hub.refuse(message);
                             }
-                            Event::ClipboardReady(id) => {
-                                let active = w.is_window_active();
-                                let keys = r.core.on_clipboard_ready(id, active, now);
-                                r.transmit(keys);
-                                r.schedule_wake(now, cx);
-                            }
-                            Event::RemoteCopied => {
-                                r.core.on_remote_copied(w.is_window_active());
-                            }
-                            Event::RemoteEmptied => r.core.on_remote_emptied(),
-                            Event::Progress {
-                                name,
-                                transferred,
-                                total,
-                                upload,
-                            } => {
-                                r.core
-                                    .on_transfer_progress(name, transferred, total, upload);
-                            }
-                            Event::Complete(msg) => {
-                                if r.core.on_transfer_complete(msg, now) {
-                                    let _ = r.view.files.try_send(Transfer::List);
-                                }
-                                r.schedule_wake(now, cx);
-                            }
-                            Event::Items(items) => {
-                                r.core.on_inbox_items(items);
-                            }
-                            Event::Error(e) => {
-                                let keys = r.core.on_transfer_error(e, now);
-                                r.transmit(keys);
-                                r.schedule_wake(now, cx);
+                            Event::Transfer(event) => {
+                                r.on_transfer(event, w.is_window_active(), now, cx);
                             }
                         }
                         cx.notify();
@@ -222,15 +155,14 @@ impl Desk {
         self.remote = Some(Remote {
             device: number,
             _session: task,
-            wake_timer: None,
-            scheduled_wake: None,
+            alarm: Alarm::default(),
             core,
             view,
             image: None,
             over_bar: false,
             pixels: None,
             rest: None,
-            enlarged: false,
+            room: Room::default(),
         });
     }
 
@@ -241,7 +173,7 @@ impl Desk {
             return;
         };
         r.transmit(resets);
-        r.schedule_wake(now, cx);
+        r.keep_time(now, cx);
         self.push_clipboard(Cause::Paste(id), cx);
     }
 
@@ -272,56 +204,38 @@ impl Desk {
                 }
                 return;
             }
-            KeyPress::Disconnect => self.disconnect(w, cx),
+            KeyPress::Disconnect => self.disconnect(cx),
             KeyPress::Paste => self.paste(cx),
             KeyPress::Handled => w.prevent_default(),
         }
         cx.notify();
     }
 
-    /// Ends the session, if there is one, and keeps its last picture. The window stays as it is,
-    /// because X11 cannot change one that is about to close. Tells whether it was enlarged.
-    pub(crate) fn end_session(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+    /// Ends the session, if there is one, and keeps its last picture. Returns what the window has
+    /// to give back.
+    pub(crate) fn end_session(&mut self, cx: &mut Context<Self>) -> Option<Room> {
         let mut r = self.remote.take()?;
         self.surface.hide();
         r.reset();
         let last = r.last_picture();
         let outdated = last.and_then(|last| self.pictures.keep(r.device, last));
         for old in r.image.take().into_iter().chain(outdated) {
-            cx.drop_image(old, Some(w))
+            // The window that shows it may be the one that is updated now.
+            cx.defer(move |cx| cx.drop_image(old, None));
         }
-        self.hub.clear_status();
-        Some(r.enlarged)
+        Some(r.room)
     }
 
     /// Ends the session and shows the first page again, as large as it was.
-    pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(enlarged) = self.end_session(w, cx) {
-            let fullscreen = w.is_fullscreen();
-            if fullscreen {
-                w.toggle_fullscreen();
-            }
-            if enlarged && !fullscreen && w.is_maximized() {
-                shrink(w);
-            } else if enlarged && fullscreen {
-                // Some desktops tell only afterwards that the window is maximized again.
-                cx.spawn_in(w, async move |this, cx| {
-                    cx.background_executor().timer(LEAVING).await;
-                    let _ = this.update_in(cx, |s, w, _| {
-                        if s.remote.is_none() && w.is_maximized() {
-                            shrink(w);
-                        }
-                    });
-                })
-                .detach();
-            }
-            // In the opposite order of the beginning, so that the frame adds nothing to the size.
-            draw_own_frame(true, w);
-            // The computer counts as busy until it has noticed that nobody is there.
-            self.refresh = Some(self.refresh_profile(Duration::from_secs(1), w, cx));
-            self.page_focus(cx).focus(w, cx);
-            cx.notify();
-        }
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        let Some(room) = self.end_session(cx) else {
+            return;
+        };
+        self.in_window(cx, |_, w, cx| room.give_back(w, cx));
+        // The computer counts as busy until it has noticed that nobody is there.
+        self.refresh = Some(self.refresh_profile(Duration::from_secs(1), cx));
+        self.focus_page(cx);
+        cx.notify();
     }
 
     fn choose_picture(&mut self, choice: Choice) {
@@ -356,7 +270,7 @@ impl Desk {
                         let now = Instant::now();
                         r.core
                             .show_toast(t!("error.transfer.file_picker"), true, now);
-                        r.schedule_wake(now, cx);
+                        r.keep_time(now, cx);
                         cx.notify()
                     }
                 });
@@ -364,6 +278,20 @@ impl Desk {
         })
         .detach();
     }
+}
+
+/// A listener for the session, which is drawn again when `handle` says so.
+fn listener<E: ?Sized>(
+    cx: &Context<Desk>,
+    handle: impl Fn(&mut Remote, &E, &mut Window, &mut Context<Desk>) -> bool + 'static,
+) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+    cx.listener(move |s, e, w, cx| {
+        if let Some(r) = &mut s.remote
+            && handle(r, e, w, cx)
+        {
+            cx.notify();
+        }
+    })
 }
 
 impl Remote {
@@ -468,32 +396,58 @@ impl Remote {
         }
     }
 
-    pub(crate) fn schedule_wake(&mut self, now: Instant, cx: &mut Context<Desk>) {
-        let Some(deadline) = self.core.next_wake_at(now) else {
-            self.scheduled_wake = None;
-            self.wake_timer = None;
-            return;
-        };
-        if self.scheduled_wake == Some(deadline) {
-            return;
-        }
-        self.scheduled_wake = Some(deadline);
-        let delay = deadline.saturating_duration_since(now);
-        self.wake_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |s, cx| {
-                if let Some(r) = &mut s.remote {
-                    let now = Instant::now();
-                    if r.core.tick(now) {
-                        cx.notify();
-                    }
-                    let keys = r.core.overdue_keys(now);
-                    r.transmit(keys);
-                    r.scheduled_wake = None;
-                    r.schedule_wake(now, cx);
+    fn on_transfer(
+        &mut self,
+        event: TransferEvent,
+        window_active: bool,
+        now: Instant,
+        cx: &mut Context<Desk>,
+    ) {
+        match event {
+            TransferEvent::ClipboardReady(id) => {
+                let keys = self.core.on_clipboard_ready(id, window_active, now);
+                self.transmit(keys);
+                self.keep_time(now, cx);
+            }
+            TransferEvent::RemoteCopied => self.core.on_remote_copied(window_active),
+            TransferEvent::RemoteEmptied => self.core.on_remote_emptied(),
+            TransferEvent::Progress {
+                name,
+                transferred,
+                total,
+                upload,
+            } => {
+                self.core
+                    .on_transfer_progress(name, transferred, total, upload);
+            }
+            TransferEvent::Complete(msg) => {
+                if self.core.on_transfer_complete(msg, now) {
+                    let _ = self.view.files.try_send(Transfer::List);
                 }
-            });
-        }));
+                self.keep_time(now, cx);
+            }
+            TransferEvent::Items(items) => self.core.on_inbox_items(items),
+            TransferEvent::Error(e) => {
+                let keys = self.core.on_transfer_error(e, now);
+                self.transmit(keys);
+                self.keep_time(now, cx);
+            }
+        }
+    }
+
+    /// Does what is due by now and comes back for the rest.
+    fn keep_time(&mut self, now: Instant, cx: &mut Context<Desk>) {
+        if self.core.tick(now) {
+            cx.notify();
+        }
+        let keys = self.core.overdue_keys(now);
+        self.transmit(keys);
+        let next = self.core.next_wake_at(now);
+        self.alarm.set(next, cx, |s, cx| {
+            if let Some(r) = &mut s.remote {
+                r.keep_time(Instant::now(), cx);
+            }
+        });
     }
 
     pub fn reset(&mut self) {
@@ -516,7 +470,7 @@ impl Remote {
         let needed = 1 + codes.len() * 2;
         let Ok(mut slots) = self.view.input.try_reserve_many(needed) else {
             self.core.show_toast(t!("transfer.queue_busy"), true, now);
-            self.schedule_wake(now, cx);
+            self.keep_time(now, cx);
             return;
         };
         if let Some(slot) = slots.next() {
@@ -540,7 +494,7 @@ impl Remote {
         }
         drop(slots);
         self.core.complete_combo(label_name, now);
-        self.schedule_wake(now, cx);
+        self.keep_time(now, cx);
     }
 
     pub fn key_up(&mut self, k: &Keystroke) {
@@ -555,35 +509,33 @@ impl Remote {
         }
         if self.view.files.try_send(op).is_err() {
             self.core.show_toast(t!("transfer.queue_full"), true, now);
-            self.schedule_wake(now, cx);
+            self.keep_time(now, cx);
         }
     }
 
-    fn handle_pointer_button(
+    /// Returns whether something beside the picture has changed.
+    fn pointer_button(
         &mut self,
-        pos: Point<Pixels>,
+        at: Point<Pixels>,
         button: MouseButton,
         down: bool,
         w: &Window,
-        cx: &mut Context<Desk>,
-    ) {
+    ) -> bool {
         if self.core.is_fab_pressed() {
-            return;
+            return false;
         }
-        if down && self.core.dismiss_all() {
-            cx.notify();
-        }
-        let Some(btn) = PointerButton::from_gpui(button) else {
-            return;
-        };
-        if let Some(ev) = self.core.pointer_button(
-            (f32::from(pos.x), f32::from(pos.y)),
-            btn,
-            down,
-            Viewport::from_window(w),
-        ) {
+        let dismissed = down && self.core.dismiss_all();
+        if let Some(button) = PointerButton::from_gpui(button)
+            && let Some(ev) = self.core.pointer_button(
+                (f32::from(at.x), f32::from(at.y)),
+                button,
+                down,
+                Viewport::from_window(w),
+            )
+        {
             self.send(ev);
         }
+        dismissed
     }
 }
 

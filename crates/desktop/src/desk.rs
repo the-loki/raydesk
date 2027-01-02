@@ -1,7 +1,7 @@
 use crate::{
     field::{Field, Kind},
     frame::{edges, has_own_frame, side_grip, title_bar, window_corner},
-    hub::{DesktopHub, Overlay},
+    hub::{DesktopHub, Overlay, Page},
     invitation::Invitation,
     pictures::LastPictures,
     presence::MainWindow,
@@ -20,17 +20,6 @@ use raydesk_client::{
 use std::{rc::Rc, time::Duration};
 
 const RETRY: Duration = Duration::from_secs(10);
-
-/// What the main window shows while no computer is controlled. All but the first belong to the
-/// settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Page {
-    Home,
-    Sharing,
-    Account,
-    Program,
-    Server,
-}
 
 pub(crate) struct Desk {
     pub(crate) platform: Rc<dyn Platform>,
@@ -52,17 +41,13 @@ pub(crate) struct Desk {
     pub(crate) surface: surface::NativeSurface,
     pub(crate) clipboard: surface::NativeClipboard,
     pub(crate) sharing: Sharing,
-    pub(crate) page: Page,
     /// The number or the name of another computer.
     pub(crate) dial: Entity<Field>,
     /// What `dial` held when it was last looked at.
     pub(crate) dialed: String,
-    /// Why the last call went nowhere.
-    pub(crate) refusal: String,
     /// Came with the address of this server, which is not reached yet.
     pub(crate) invited: Option<(Invitation, String)>,
     pub(crate) pictures: LastPictures,
-    pub(crate) code_copied: bool,
     /// Calls computers by their number while nobody is signed in.
     pub(crate) guest: Option<User>,
     joining: Option<Task<()>>,
@@ -70,16 +55,20 @@ pub(crate) struct Desk {
 
 impl Desk {
     pub(crate) fn new(platform: Rc<dyn Platform>, tray: Tray, cx: &mut Context<Self>) -> Self {
-        let mut hub = DesktopHub::new();
-        let saved = settings_path().and_then(|path| Settings::load(&path));
-        let readable = saved.is_ok();
-        let mut settings = saved.unwrap_or_else(|e| {
-            hub.set_status(format!("{e:#}"));
-            Settings::default()
-        });
+        let (mut settings, problem) = match settings_path().and_then(|path| Settings::load(&path)) {
+            Ok(settings) => (settings, None),
+            Err(e) => (Settings::default(), Some(format!("{e:#}"))),
+        };
+        let readable = problem.is_none();
         if let Ok(address) = std::env::var("RAYDESK_SERVER") {
             settings.choose_server(address);
         }
+        let mut hub = DesktopHub::new(if settings.server.is_empty() {
+            Page::Server
+        } else {
+            Page::Home
+        });
+        hub.set_status(problem.unwrap_or_default());
         let account = settings.account.clone();
         let (name, secret) = account.map_or_else(Default::default, |a| (a.name, a.password));
         let user = Field::new("auth.username", "auth.username_hint", name, Kind::Text, cx);
@@ -132,17 +121,10 @@ impl Desk {
             password,
             server,
             server_key,
-            page: if settings.server.is_empty() {
-                Page::Server
-            } else {
-                Page::Home
-            },
             dial,
             dialed: String::new(),
-            refusal: String::new(),
             invited: None,
             pictures: LastPictures::load(pictures_path().ok()),
-            code_copied: false,
             guest: None,
             joining: None,
             settings,
@@ -179,25 +161,15 @@ impl Desk {
                             true
                         }
                         Err(e) if Refused::is(&e, StatusCode::FORBIDDEN) => {
-                            if s.page != Page::Server {
-                                s.page = Page::Server;
-                                s.fill_in_server(
-                                    s.settings.server.clone(),
-                                    s.settings.key.clone(),
-                                    cx,
-                                );
+                            if s.hub.page() != Page::Server {
+                                s.open_page(Page::Server, cx);
                             }
                             s.hub.set_status(e.to_string());
-                            if let MainWindow::Open(window) = s.main_window {
-                                let field = s.page_focus(cx);
-                                let _ = cx.update_window(window, |_, w, cx| field.focus(w, cx));
-                            }
+                            s.focus_page(cx);
                             true
                         }
                         Err(e) => {
-                            s.report_sharing(
-                                t!("error.server.unreachable", reason = e : {:#}).into(),
-                            );
+                            s.server_unreachable(&e);
                             false
                         }
                     }
@@ -331,16 +303,20 @@ impl Desk {
         }
     }
 
-    pub(crate) fn show_page(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a page without anything from the last one.
+    pub(crate) fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.close_overlay();
-        self.hub.clear_status();
-        self.refusal.clear();
-        self.page = page;
+        self.hub.open_page(page);
         if page == Page::Server {
             // Beside the state of the connection stands what is connected, not what someone typed.
             self.fill_in_server(self.settings.server.clone(), self.settings.key.clone(), cx);
+            self.invited = None;
         }
-        self.page_focus(cx).focus(w, cx);
+    }
+
+    pub(crate) fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.open_page(page, cx);
+        self.focus_page(cx);
     }
 
     fn fill_in_server(&self, address: String, key: String, cx: &mut Context<Self>) {
@@ -348,68 +324,133 @@ impl Desk {
         self.server_key.update(cx, |f, cx| f.set(key, cx));
     }
 
-    /// Where someone who opens the page wants to type.
-    pub(crate) fn page_focus(&self, cx: &App) -> FocusHandle {
-        let field = match self.page {
+    /// What someone who opens the page wants to fill in.
+    fn page_field(&self) -> Option<&Entity<Field>> {
+        match self.hub.page() {
             Page::Home => Some(&self.dial),
             // The server has just refused the key.
             Page::Server if !self.hub.status().is_empty() => Some(&self.server_key),
             Page::Server => Some(&self.server),
             Page::Account if !self.hub.is_authenticated() => Some(&self.user),
             Page::Account | Page::Sharing | Page::Program => None,
-        };
-        field.map_or_else(|| self.focus.clone(), |f| f.read(cx).focus_handle())
+        }
     }
 
-    pub(crate) fn choose_server(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.is_locked() || !self.hub.begin_auth() {
+    /// Where the keyboard goes for a field. As long as there is a session, it belongs to that.
+    fn keyboard(&self, field: Option<&Entity<Field>>, cx: &App) -> FocusHandle {
+        field
+            .filter(|_| self.remote.is_none())
+            .map_or_else(|| self.focus.clone(), |f| f.read(cx).focus_handle())
+    }
+
+    /// Whether the page for the server tells why that never let this program in.
+    pub(crate) fn needs_another_key(&self) -> bool {
+        self.hub.page() == Page::Server && self.guest.is_none() && !self.hub.status().is_empty()
+    }
+
+    pub(crate) fn page_focus(&self, cx: &App) -> FocusHandle {
+        self.keyboard(self.page_field(), cx)
+    }
+
+    /// Goes on in the main window, if it is open, as soon as nothing else updates it.
+    pub(crate) fn in_window(
+        &self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let MainWindow::Open(window) = self.main_window else {
+            return;
+        };
+        let desk = cx.entity();
+        cx.defer(move |cx| {
+            let _ = cx.update_window(window, |_, w, cx| desk.update(cx, |s, cx| then(s, w, cx)));
+        });
+    }
+
+    /// Lets someone type into the field, or only use the keys for the whole window.
+    pub(crate) fn focus_on(&self, field: Option<&Entity<Field>>, cx: &mut Context<Self>) {
+        let field = field.cloned();
+        self.in_window(cx, move |s, w, cx| {
+            s.keyboard(field.as_ref(), cx).focus(w, cx);
+        });
+    }
+
+    pub(crate) fn focus_page(&self, cx: &mut Context<Self>) {
+        self.focus_on(self.page_field(), cx);
+    }
+
+    /// Goes on in a field of this page, unless it was left.
+    fn focus_in(&self, page: Page, field: &Entity<Field>, cx: &mut Context<Self>) {
+        if self.hub.page() == page {
+            self.focus_on(Some(field), cx);
+        }
+    }
+
+    /// Asks a server for something that the page waits for. The answer counts even if the window
+    /// was closed meanwhile, as it can change whether this computer is shared.
+    pub(crate) fn request<T: Send + 'static>(
+        &mut self,
+        work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+        cx: &mut Context<Self>,
+        answer: impl FnOnce(&mut Self, anyhow::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        if !self.hub.begin_request() {
             return;
         }
-        let address = self.server.read(cx).value.trim().to_owned();
-        let key = self.server_key.read(cx).value.trim().to_owned();
-        let task = tokio::spawn({
-            let (address, key) = (address.clone(), key.clone());
-            async move { Server::new(&address)?.guest(&key).await }
-        });
-        cx.spawn_in(w, async move |this, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.into()));
-            let _ = this.update_in(cx, |s, w, cx| {
-                s.hub.set_busy(false);
-                match result {
-                    Ok(_) => {
-                        let known = &s.settings.server;
-                        if !known.is_empty() && !is_same_server(known, &address) {
-                            s.stop_sharing_any(cx);
-                            s.disconnect(w, cx);
-                            s.forget_pictures(cx);
-                            for typed in [&s.user, &s.password] {
-                                typed.update(cx, |f, cx| f.clear(cx));
-                            }
-                            s.hub.sign_out("");
-                            s.guest = None;
-                        }
-                        s.settings.choose_server(address);
-                        s.settings.key = key;
-                        s.page_after_server(w, cx);
-                        s.keep_settings();
-                        s.join_server(cx);
-                    }
-                    Err(e) => {
-                        // The reason stands beside what it is about, even if the page was left.
-                        s.fill_in_server(address, key, cx);
-                        let field = if Refused::is(&e, StatusCode::FORBIDDEN) {
-                            &s.server_key
-                        } else {
-                            &s.server
-                        };
-                        field.read(cx).focus_handle().focus(w, cx);
-                        s.hub.set_status(format!("{e:#}"));
-                    }
-                }
+        let work = tokio::spawn(work);
+        cx.spawn(async move |this, cx| {
+            let result = work.await.unwrap_or_else(|e| Err(e.into()));
+            let _ = this.update(cx, |s, cx| {
+                s.hub.end_request();
+                answer(s, result, cx);
+                s.ask_for_code(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub(crate) fn choose_server(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() {
+            return;
+        }
+        let address = self.server.read(cx).value.trim().to_owned();
+        let key = self.server_key.read(cx).value.trim().to_owned();
+        let work = {
+            let (address, key) = (address.clone(), key.clone());
+            async move { Server::new(&address)?.guest(&key).await }
+        };
+        self.request(work, cx, |s, result, cx| match result {
+            Ok(_) => {
+                let known = &s.settings.server;
+                if !known.is_empty() && !is_same_server(known, &address) {
+                    s.stop_sharing_any(cx);
+                    s.disconnect(cx);
+                    s.forget_pictures(cx);
+                    for typed in [&s.user, &s.password] {
+                        typed.update(cx, |f, cx| f.clear(cx));
+                    }
+                    s.hub.sign_out();
+                    s.guest = None;
+                }
+                s.settings.choose_server(address);
+                s.settings.key = key;
+                s.page_after_server(cx);
+                s.keep_settings();
+                s.join_server(cx);
+            }
+            Err(e) => {
+                // The reason stands beside what it is about, even if the page was left.
+                s.fill_in_server(address, key, cx);
+                let field = if Refused::is(&e, StatusCode::FORBIDDEN) {
+                    &s.server_key
+                } else {
+                    &s.server
+                };
+                s.focus_in(Page::Server, field, cx);
+                s.hub.set_status(format!("{e:#}"));
+            }
+        });
     }
 
     /// Saves the settings and says so when that fails.
@@ -421,13 +462,8 @@ impl Desk {
     }
 
     /// Keeps the account shown in the window up to date, beginning after a while.
-    pub(crate) fn refresh_profile(
-        &self,
-        mut wait: Duration,
-        w: &Window,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn_in(w, async move |this, cx| {
+    pub(crate) fn refresh_profile(&self, mut wait: Duration, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(wait).await;
                 wait = Duration::from_secs(3);
@@ -440,13 +476,13 @@ impl Desk {
                 };
                 if let Some((user, revision)) = poll_target
                     && let Ok(Ok(data)) =
-                        tokio::spawn(DesktopHub::fetch_current_profile(user)).await
+                        tokio::spawn(async move { user.current_profile().await }).await
                 {
-                    let _ = this.update_in(cx, |s, w, cx| {
+                    let _ = this.update(cx, |s, cx| {
                         if s.hub
                             .apply_polled_profile(revision, data, s.remote.is_some())
                         {
-                            s.sign_in_again(w, cx);
+                            s.sign_in_again(cx);
                         }
                         cx.notify();
                     });
@@ -455,22 +491,21 @@ impl Desk {
         })
     }
 
-    pub(crate) fn auth(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.hub.begin_auth() {
+    pub(crate) fn auth(&mut self, cx: &mut Context<Self>) {
+        if self.hub.is_busy() {
             return;
         }
         let url = self.settings.server.clone();
         let asked = url.clone();
-        let name = self.user.read(cx).value.trim().to_owned();
-        let password = self.password.read(cx).value.clone();
+        let account = SavedAccount {
+            name: self.user.read(cx).value.trim().to_owned(),
+            password: self.password.read(cx).value.clone(),
+        };
+        let SavedAccount { name, password } = account.clone();
         let key = self.settings.key.clone();
         let registering = self.hub.is_registering();
-        let account = SavedAccount {
-            name: name.clone(),
-            password: password.clone(),
-        };
-        self.focus.focus(w, cx);
-        let task = tokio::spawn(async move {
+        self.focus_on(None, cx);
+        let work = async move {
             let server = Server::new(&url)?;
             let user = if registering {
                 server.register(&name, &password, &key).await?
@@ -478,64 +513,56 @@ impl Desk {
                 server.login(&name, &password, &key).await?
             };
             let profile = user.profile().await?;
-            Ok::<_, anyhow::Error>((user, profile))
+            Ok((user, profile))
+        };
+        self.request(work, cx, move |s, result, cx| {
+            // The login and the password are none of the business of another server.
+            let known = &s.settings.server;
+            if asked != *known && !is_same_server(&asked, known) {
+                return;
+            }
+            match result {
+                Ok((user, profile)) => {
+                    let saved = s.settings.account.as_ref();
+                    let goes_on = saved.is_some_and(|saved| saved.name == account.name);
+                    if s.settings.login.is_some() && !goes_on {
+                        s.leave_account(cx);
+                    }
+                    s.settings.login = Some(user.login());
+                    s.hub.sign_in(user, profile);
+                    s.settings.account = s.settings.keep_password.then_some(account);
+                    if s.settings.account.is_none() {
+                        s.password.update(cx, |f, cx| f.clear(cx));
+                    }
+                    s.show_page(Page::Home, cx);
+                    s.keep_settings();
+                }
+                Err(e) => {
+                    let key_refused = Refused::is(&e, StatusCode::FORBIDDEN);
+                    if s.settings.account.as_ref() == Some(&account)
+                        && Refused::is(&e, StatusCode::UNAUTHORIZED)
+                    {
+                        s.forget_account(cx);
+                    }
+                    if key_refused {
+                        s.open_page(Page::Server, cx);
+                    }
+                    s.hub.set_status(e.to_string());
+                    if key_refused {
+                        s.focus_page(cx);
+                    } else {
+                        s.focus_in(Page::Account, &s.password, cx);
+                    }
+                }
+            }
         });
-        cx.spawn_in(w, async move |this, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.into()));
-            let _ = this.update_in(cx, |s, w, cx| {
-                // The login and the password are none of the business of another server.
-                let known = &s.settings.server;
-                if asked != *known && !is_same_server(&asked, known) {
-                    return;
-                }
-                match result {
-                    Ok((user, profile)) => {
-                        let saved = s.settings.account.as_ref();
-                        let goes_on = saved.is_some_and(|saved| saved.name == account.name);
-                        if s.settings.login.is_some() && !goes_on {
-                            s.leave_account(cx);
-                        }
-                        s.settings.login = Some(user.login());
-                        s.hub.sign_in(user, profile);
-                        s.settings.account = s.settings.keep_password.then_some(account);
-                        if s.settings.account.is_none() {
-                            s.password.update(cx, |f, cx| f.clear(cx));
-                        }
-                        s.show_page(Page::Home, w, cx);
-                        s.keep_settings();
-                    }
-                    Err(e) => {
-                        let key_refused = Refused::is(&e, StatusCode::FORBIDDEN);
-                        if s.settings.account.as_ref() == Some(&account)
-                            && Refused::is(&e, StatusCode::UNAUTHORIZED)
-                        {
-                            s.forget_account(cx);
-                        }
-                        if key_refused {
-                            s.show_page(Page::Server, w, cx);
-                        }
-                        s.hub.fail_auth(e.to_string());
-                        let field = if key_refused {
-                            &s.server_key
-                        } else {
-                            &s.password
-                        };
-                        field.read(cx).focus_handle().focus(w, cx);
-                    }
-                }
-                cx.notify()
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn switch_language(&mut self, locale: &str, cx: &mut Context<Self>) {
         rust_i18n::set_locale(locale);
         self.settings.language = Some(locale.to_owned());
-        self.hub.clear_status();
-        if let Err(e) = self.save_settings() {
-            self.hub.set_status(format!("{e:#}"));
-        }
+        let problem = self.save_settings().err().map(|e| format!("{e:#}"));
+        self.hub.set_status(problem.unwrap_or_default());
         cx.notify();
         cx.refresh_windows();
     }
@@ -544,28 +571,27 @@ impl Desk {
         self.settings.save(&settings_path()?)
     }
 
-    pub(crate) fn logout(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn logout(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.hub.take_client_for_logout() {
-            tokio::spawn(DesktopHub::revoke_session(user));
+            tokio::spawn(async move { user.logout().await });
         }
+        self.hub.sign_out();
+        self.show_page(Page::Home, cx);
+        // Comes last, because it says when it could not be saved.
         self.leave_account(cx);
-        self.hub.sign_out("");
-        self.show_page(Page::Home, w, cx);
     }
 
-    /// The account has to sign in again, which takes nobody when its password is saved. The reason
-    /// stays readable over the password.
-    pub(crate) fn sign_in_again(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.close_overlay();
-        self.page = Page::Account;
+    /// The account has to sign in again, which takes nobody when its password is saved.
+    pub(crate) fn sign_in_again(&mut self, cx: &mut Context<Self>) {
+        self.overlay_fields.clear();
         if let Some(account) = self.settings.account.clone() {
             self.user.update(cx, |f, cx| f.set(account.name, cx));
             self.password
                 .update(cx, |f, cx| f.set(account.password, cx));
-            return self.auth(w, cx);
+            return self.auth(cx);
         }
         self.forget_account(cx);
-        self.password.read(cx).focus_handle().focus(w, cx);
+        self.focus_on(Some(&self.password), cx);
     }
 
     /// Closes whatever covers the hub and drops the inputs that belonged to it.
@@ -610,42 +636,30 @@ impl Desk {
             }
             Overlay::None => {}
         }
-        let fields: &[&Entity<Field>] = match self.page {
+        let fields: &[&Entity<Field>] = match self.hub.page() {
             Page::Server => &[&self.server, &self.server_key],
             Page::Account if !self.hub.is_authenticated() => &[&self.user, &self.password],
             _ => &[],
         };
         match k.key.as_str() {
             "tab" if !fields.is_empty() => Self::tab(fields, k.modifiers.shift, w, cx),
-            "enter" if !e.is_held => match self.page {
+            "enter" if !e.is_held => match self.hub.page() {
                 Page::Home => self.dial(w, cx),
-                Page::Server => self.choose_server(w, cx),
-                Page::Account if !fields.is_empty() => self.auth(w, cx),
+                Page::Server => self.choose_server(cx),
+                Page::Account if !fields.is_empty() => self.auth(cx),
                 _ => return,
             },
-            "escape" if self.page != Page::Home && !self.settings.server.is_empty() => {
-                self.show_page(Page::Home, w, cx)
+            "escape" if self.hub.page() != Page::Home && !self.settings.server.is_empty() => {
+                self.show_page(Page::Home, cx)
             }
             _ => return,
         }
         cx.notify()
     }
 
-    /// What went wrong, over the page it happened on. Forms and dialogs say it themselves.
+    /// What went wrong, over the page.
     fn notice(&self, cx: &Context<Self>) -> Option<Div> {
-        let in_form = match self.page {
-            Page::Account => !self.hub.is_authenticated(),
-            Page::Server => true,
-            _ => false,
-        };
-        let message = if !self.refusal.is_empty() {
-            &self.refusal
-        } else if in_form || matches!(self.hub.overlay(), Overlay::Dialog(_)) {
-            return None;
-        } else {
-            self.hub.status()
-        };
-        (!message.is_empty()).then(|| {
+        self.hub.notice().map(|message| {
             let bubble = floating("notice")
                 .flex_row()
                 .items_center()
@@ -660,10 +674,7 @@ impl Desk {
                     t!("dialog.close"),
                     "close",
                     cx,
-                    |s, _, _| {
-                        s.refusal.clear();
-                        s.hub.clear_status();
-                    },
+                    |s, _, _| s.hub.clear_notice(),
                 ));
             row()
                 .absolute()
@@ -703,7 +714,7 @@ impl Render for Desk {
                 .child(div().flex_1().min_h_0().child(view))
                 .into_any_element()
         } else {
-            let content = match self.page {
+            let content = match self.hub.page() {
                 Page::Home => self.home(cx).into_any_element(),
                 Page::Sharing => self.sharing_page(cx).into_any_element(),
                 Page::Account => self.account_page(cx).into_any_element(),

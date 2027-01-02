@@ -1,11 +1,7 @@
 //! The side of the main window. On the first page it is about this computer and leads to the
 //! server, the account and the settings. In the settings it lists their pages.
 
-use crate::{
-    desk::{Desk, Page},
-    theme::*,
-    ui::*,
-};
+use crate::{desk::Desk, hub::Page, sharing::Connection, theme::*, ui::*};
 use gpui::{prelude::*, *};
 
 /// An entry of the side with a sign in front of its name.
@@ -21,10 +17,21 @@ fn entry(
     choice(id, label.clone(), chosen)
         .child(sign)
         .child(div().flex_1().min_w_0().pb(px(1.)).truncate().child(label))
-        .on_click(cx.listener(move |s, _, w, cx| {
-            s.show_page(page, w, cx);
+        .on_click(cx.listener(move |s, _, _, cx| {
+            s.show_page(page, cx);
             cx.notify();
         }))
+}
+
+impl Connection {
+    /// The color of the dot beside the server.
+    pub(crate) fn light(self) -> u32 {
+        match self {
+            Self::None => palette().ink_faint,
+            Self::Up => palette().online,
+            Self::Lost => palette().danger,
+        }
+    }
 }
 
 fn sign(glyph: &'static str) -> Svg {
@@ -49,7 +56,7 @@ impl Desk {
                 .child(div().flex_1())
                 .child(row().child(Self::language_choice(cx)));
         }
-        if self.page == Page::Home {
+        if self.hub.page() == Page::Home {
             return side
                 .child(logo(24.))
                 .child(self.sharing.panel(cx))
@@ -89,20 +96,13 @@ impl Desk {
                 ))
                 .child(div().h(px(10.)))
                 .children(pages.map(|(id, glyph, label, page)| {
-                    entry(id, sign(glyph), label, self.page == page, page, cx)
+                    entry(id, sign(glyph), label, self.hub.page() == page, page, cx)
                 })),
         )
     }
 
     fn links(&self, cx: &Context<Self>) -> [Stateful<Div>; 3] {
         let pal = palette();
-        let light = if !self.sharing.view().status.is_empty() {
-            pal.danger
-        } else if self.guest.is_some() {
-            pal.online
-        } else {
-            pal.ink_faint
-        };
         let server = entry(
             "server",
             sign("server"),
@@ -111,7 +111,7 @@ impl Desk {
             Page::Server,
             cx,
         )
-        .child(dot(6., light));
+        .child(dot(6., self.connection().light()));
         let account = match self.hub.profile() {
             Some(profile) => {
                 let initial: String = profile

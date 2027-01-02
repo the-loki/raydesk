@@ -1,40 +1,48 @@
-import {$} from './dom.js'
+import {$, notice} from './dom.js'
 
-const SERVER_KEY = 'raydesk-server-key'
-/** Every field that takes the key of the server. */
-const KEY_FIELDS = ['server-key', 'call-key', 'own-key']
+/**
+ * A form that sends what was filled in, once at a time, and says why that failed. The form of a
+ * dialog asks one thing after the other. What comes back for a question that was left by then is
+ * told outside of the dialog, which may already ask something else. An error can name the `field`
+ * that has to be filled in.
+ */
+export function mountForm({form, submit, error, dialog}) {
+    let asked
 
-export const savedKey = () => localStorage.getItem(SERVER_KEY) || ''
+    function say(message) {
+        $(error).textContent = message
+    }
 
-/** Most servers need no key, so its fields wait in other forms until the server asks for it. */
-export function revealKeys() {
-    for (const id of KEY_FIELDS) $(id + '-field').hidden = false
-}
-
-function keep(serverKey) {
-    localStorage.setItem(SERVER_KEY, serverKey)
-    for (const id of KEY_FIELDS) $(id).value = serverKey
-}
-
-/** Submits a form that works without an account. The key is kept once the server took it. */
-export function onSubmit({form, submit, key}, showError, send) {
-    $(key).value = savedKey()
-    $(form).addEventListener('input', () => showError(''))
+    $(form).addEventListener('input', () => say(''))
     $(form).addEventListener('submit', async event => {
         event.preventDefault()
-        showError('')
+        if ($(submit).disabled) return
+        const send = asked
+        const isAsked = () => asked === send && (!dialog || $(dialog).open)
+        say('')
         $(submit).disabled = true
         try {
-            const serverKey = $(key).value.trim()
-            await send(serverKey, () => keep(serverKey))
+            await send(isAsked)
         } catch (e) {
-            showError(e.message)
-            if (e.status === 403) {
-                revealKeys()
-                $(key).focus()
+            if (isAsked()) {
+                say(e.message)
+                if (e.field) $(e.field).focus()
+            } else {
+                notice(e.message)
             }
         } finally {
-            $(submit).disabled = false
+            if (asked === send) $(submit).disabled = false
         }
     })
+
+    return {
+        say,
+        /** Has the form run a new `send` from now on. That learns whether it is still waited for. */
+        ask(send) {
+            asked = send
+            say('')
+            $(submit).disabled = false
+            if (dialog && !$(dialog).open) $(dialog).showModal()
+        },
+    }
 }

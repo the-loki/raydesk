@@ -1,4 +1,5 @@
 import {mountAccount} from './account.js'
+import {lookUp} from './address.js'
 import {api} from './api.js'
 import {mountComputers} from './computers_view.js'
 import {mountConnectForm} from './connect_form.js'
@@ -21,30 +22,37 @@ const VIEWS = {computers: 'computers', account: 'account', server: 'server-page'
 const pictures = new Map()
 let signedIn = false
 
-const {edit, addComputer} = mountDialogs({workbench, refresh, showView})
+const {edit} = mountDialogs({workbench, refresh, showView})
 const computers = mountComputers({
     workbench,
     recent,
     pictures,
     edit,
-    addComputer,
     start: device => form.start(device),
+    redraw: drawComputers,
 })
 const server = mountServer({request: api})
 const form = mountConnectForm({
     workbench,
     server,
-    request: api,
-    find: computers.find,
+    lookUp: find,
     call: startSession,
-    onTyped: () => computers.draw(form.typed()),
+    onTyped: drawComputers,
 })
 const organization = mountOrganization({workbench, edit, render})
 const account = mountAccount({workbench, server, refresh, showView})
 
+function find(text) {
+    return lookUp(text, {computers: workbench.snapshot().computers, recent: recent.list()})
+}
+
+function drawComputers() {
+    computers.draw(find(form.typed()))
+}
+
 function startSession(device, secret) {
     $('app').hidden = true
-    connect(device, secret, notice, ({message, wrongPassword, picture}) => {
+    connect(device, secret, ({message, wrongPassword, picture}) => {
         $('app').hidden = false
         if (picture) {
             pictures.set(device.id, picture)
@@ -70,7 +78,7 @@ function render() {
         $(page).hidden = view !== snap.view
         $('open-' + view).setAttribute('aria-current', view === snap.view ? 'page' : 'false')
     }
-    computers.draw(form.typed())
+    drawComputers()
     organization.render(snap)
     account.render(snap)
 }

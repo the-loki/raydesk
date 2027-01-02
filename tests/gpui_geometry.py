@@ -36,7 +36,6 @@ _MENU_GROUPS = (
 # How many lines of a list are in sight before it scrolls.
 LIST_ROWS = 7
 _CLIPBOARD = ("push", "pull")
-_KEYS = ("key-cad", "key-win", "key-alttab", "key-prtsc")
 # Each list opens beside its line of the menu. The inbox grows with its files, and the lists with
 # what the other computer offers.
 POPOVER_SIZES = {
@@ -143,12 +142,9 @@ def session_popover_point(
     height=LAUNCHER_SIZE[1],
     screen=True,
 ):
-    """A line of the list about the clipboard or the keys."""
-    for popover, lines in (("clipboard", _CLIPBOARD), ("keys", _KEYS)):
-        if control in lines:
-            layout = compute_overlay_layout(fab_pos, (width, height), popover=popover, screen=screen)
-            return _line(layout["popover"], lines.index(control) * MENU_ROW, POPOVER_SIZES[popover][0])
-    raise ValueError(f"unknown session popover control: {control}")
+    """A line of the list about the clipboard."""
+    layout = compute_overlay_layout(fab_pos, (width, height), popover="clipboard", screen=screen)
+    return _line(layout["popover"], _CLIPBOARD.index(control) * MENU_ROW, POPOVER_SIZES["clipboard"][0])
 
 
 def inbox_download_point(
@@ -202,9 +198,6 @@ def side_point(control, height=LAUNCHER_SIZE[1]):
         "account": (80, height - 55),
         "settings": (80, height - 26),
         "back": (80, 28),
-        "sharing-page": (80, 68),
-        "account-page": (80, 97),
-        "server-page": (80, 126),
         "program-page": (80, 155),
     }
     if control not in points:
@@ -219,7 +212,7 @@ def title_probe_point(width=LAUNCHER_SIZE[0]):
 
 def title_point(control, width=LAUNCHER_SIZE[0]):
     """The buttons of a window that draws its own frame, and what moves it."""
-    return {"close": (width - 18, 13), "minimize": (width - 40, 13), "move": (width - 200, 13)}[control]
+    return {"close": (width - 18, 13), "move": (width - 200, 13)}[control]
 
 
 def address_point():
@@ -252,8 +245,6 @@ def computer_point(action, index=0, width=LAUNCHER_SIZE[0]):
         "more": (right - 12, middle),
         "rename": (right - 60, menu + MENU_ROW // 2),
         "remove": (right - 60, menu + MENU_ROW * 3 // 2),
-        # The only entry in the menu of a computer that was reached by its number.
-        "remove-recent": (right - 60, menu + MENU_ROW // 2),
     }
     if action not in points:
         raise ValueError(f"unknown action on a computer: {action}")
@@ -317,14 +308,9 @@ def removal_confirm_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
     return (width // 2 + 99, height // 2 + 36)
 
 
-def sharing_pill_button_point(action="stop", screen_width=None):
-    points = {"stop": (210, 17), "main": (18, 17)}
-    if action not in points:
-        raise ValueError(f"unknown sharing pill action: {action}")
-    lx, ly = points[action]
-    if screen_width is None:
-        return (lx, ly)
-    return (screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0] + lx, SHARING_PILL_TOP_MARGIN + ly)
+def sharing_pill_stop_point(screen_width):
+    left = screen_width - FLOATING_RIGHT_MARGIN - SHARING_PILL_SIZE[0]
+    return (left + 210, SHARING_PILL_TOP_MARGIN + 17)
 
 
 def hub_surface_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):

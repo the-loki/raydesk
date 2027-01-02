@@ -9,7 +9,7 @@ const DIRECT_TIE_BREAK: Duration = Duration::from_millis(60);
 const DIRECT_FAST_PROBE: Duration = Duration::from_millis(40);
 const DIRECT_FAST_WINDOW: Duration = Duration::from_millis(500);
 const DIRECT_SLOW_PROBE: Duration = Duration::from_millis(500);
-const DIRECT_UPGRADE_WINDOW: Duration = Duration::from_secs(10);
+const DIRECT_UPGRADE_WINDOW: Duration = Duration::from_secs(30);
 const DIRECT_CANDIDATE_BOOST: Duration = Duration::from_secs(3);
 const RELAY_CONNECT_PROBE: Duration = Duration::from_millis(60);
 const RELAY_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
@@ -538,12 +538,33 @@ mod tests {
         path.set_relay_mode(RelayMode::Udp, at(0));
         path.add_candidate("198.51.100.4:40000".parse().unwrap(), at(0));
         assert!(path.on_relay_pong(12_000, at(0)).is_none());
-        for ms in (400..9_900).step_by(50) {
+        for ms in (400..29_900).step_by(50) {
             path.on_relay_recv(at(ms));
             path.poll(at(ms), ms * 1000);
         }
-        path.on_relay_recv(at(12_000));
-        path.poll(at(12_000), 12_000_000);
-        assert!(path.next_deadline() > at(12_000));
+        path.on_relay_recv(at(32_000));
+        path.poll(at(32_000), 32_000_000);
+        assert!(path.next_deadline() > at(32_000));
+    }
+
+    #[test]
+    fn a_session_over_the_relay_looks_for_a_direct_path_for_thirty_seconds() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut path = PathState::new(start, false);
+        path.set_relay_mode(RelayMode::Udp, at(0));
+        path.add_candidate("198.51.100.4:40000".parse().unwrap(), at(0));
+        assert!(path.on_relay_pong(12_000, at(0)).is_none());
+        let mut probes = Vec::new();
+        for ms in (0..40_000).step_by(50) {
+            path.on_relay_recv(at(ms));
+            let actions = path.poll(at(ms), ms * 1000);
+            let direct = |action: &PathAction| matches!(action, PathAction::SendDirect { .. });
+            probes.extend(actions.iter().any(direct).then_some(ms));
+        }
+        let pause = probes.windows(2).map(|pair| pair[1] - pair[0]).max();
+        assert_eq!(pause, Some(500));
+        let last = probes.last().unwrap();
+        assert!((29_500..=30_000).contains(last), "stopped after {last} ms");
     }
 }

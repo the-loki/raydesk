@@ -54,7 +54,7 @@ fn external_file_drag_yields_direct_surface_and_restores_on_leave_or_drop() {
             height: 600.0
         }
     );
-    let fab = placement.fab_overlay.expect("floating emblem overlay");
+    let fab = placement.fab_overlay;
     assert_eq!(
         (fab.x, fab.y, fab.size),
         (FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN, FAB_SIZE)
@@ -142,7 +142,7 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     assert!(!core.is_perf_bar_visible());
     let opacity = |core: &SessionCore, viewport| {
         let placement = core.direct_surface_placement(viewport, t0).unwrap();
-        placement.fab_overlay.unwrap().opacity
+        placement.fab_overlay.opacity
     };
     assert!(opacity(&core, full) < 0.5 && opacity(&core, win) == 1.0);
     core.set_fab_hovered(true);
@@ -206,11 +206,7 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     assert!(core.end_fab_press(point(425.0, 285.0), win));
     assert!(!core.is_dragging_fab());
     assert_eq!(core.fab_origin(win), point(412.0, 272.0));
-    let moved = core
-        .direct_surface_placement(win, t0)
-        .unwrap()
-        .fab_overlay
-        .unwrap();
+    let moved = core.direct_surface_placement(win, t0).unwrap().fab_overlay;
     assert_eq!((moved.x, moved.y), (412.0, 272.0));
 
     // Dragging past bottom-right corner clamps cleanly inside 8px margin.

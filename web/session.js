@@ -1,4 +1,4 @@
-import {$} from './dom.js'
+import {$, notice} from './dom.js'
 import {t} from './i18n.js'
 import {createInputChannel, mapViewportPoint} from './input_channel.js'
 import {mountOverlay} from './session_controls.js'
@@ -63,9 +63,11 @@ function lastPicture(video) {
  * Runs one session. At its end, finish gets the last picture if there was one, a message if the
  * user did not end it, and whether a wrong password was the reason.
  */
-export function connect(device, secret, notice, finish) {
+export function connect(device, secret, finish) {
     const view = $('session')
     const video = $('screen')
+    // Its parts measure the page as soon as they are mounted.
+    view.hidden = false
     const url = new URL('/api/control/' + device.id, location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const signal = new WebSocket(url)
@@ -101,7 +103,6 @@ export function connect(device, secret, notice, finish) {
         view,
         video,
         on,
-        notice,
         showChoices: pictureView.show,
         onOpened({menuOpen}) {
             refreshStatus()
@@ -139,7 +140,7 @@ export function connect(device, secret, notice, finish) {
             overlay.relayout()
         },
         onFiles(channel) {
-            files = transfers(channel, on, notice, inputChannel, ended, overlay)
+            files = transfers(channel, on, inputChannel, ended, overlay)
         },
     })
 
@@ -155,40 +156,23 @@ export function connect(device, secret, notice, finish) {
         status().catch(() => {})
     }
 
-    // Leaves nothing of one session behind for the next.
-    function resetView() {
-        overlay.reset()
-        showTelemetry(summarizeTelemetry(null, null))
-        view.dataset.toast = 'hidden'
-        delete $('stage').dataset.drop
-        video.removeAttribute('data-over-picture')
-        for (const id of ['waiting-name', 'device-title', 'file-status', 'transfer-meta', 'inbox-count']) {
-            $(id).textContent = ''
-        }
-        $('inbox').replaceChildren()
-        $('inbox-empty').hidden = false
-        $('progress').hidden = true
-        $('clip-text').value = ''
-        $('upload').value = ''
-    }
-
     function close(message, wrongPassword = false) {
         if (ended.aborted) return
+        const last = lastPicture(video)
         lifecycle.abort()
         clearInterval(statusTimer)
         inputChannel.close()
         signal.close()
         peer.close()
-        const last = lastPicture(video)
         video.srcObject = null
-        resetView()
+        video.removeAttribute('data-over-picture')
+        showTelemetry(summarizeTelemetry(null, null))
+        $('waiting-name').textContent = $('device-title').textContent = ''
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
         view.hidden = true
         finish({message, wrongPassword, picture: last})
     }
 
-    view.hidden = false
-    resetView()
     $('waiting-name').textContent = device.name
     $('waiting').textContent = t('session.waiting_host')
     $('connecting').hidden = false

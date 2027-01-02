@@ -34,9 +34,8 @@ from gpui_geometry import (
     session_popover_point,
     session_release_point,
     settings_point,
-    title_point,
     title_probe_point,
-    sharing_pill_button_point,
+    sharing_pill_stop_point,
     side_point,
 )
 from gpui_probes import (
@@ -458,7 +457,7 @@ class GpuiDriver:
         wait_for(lambda: not self.find_aux_window(title), timeout)
 
     def stop_sharing_pill(self, screen_width, pause=0.0):
-        sx, sy = sharing_pill_button_point("stop", screen_width=screen_width)
+        sx, sy = sharing_pill_stop_point(screen_width)
         self.click_screen(sx, sy, pause=pause)
 
     def drag_session_fab(self, target_x, target_y, pause=0.25):
@@ -648,6 +647,16 @@ class GpuiDriver:
     def canvas_has_channel(self, index, xy=DEFAULT_SCREEN_CANVAS_PROBE):
         ox, oy = self.origin or (0, 0)
         return is_dominant_channel(self.screen_pixel((ox + xy[0], oy + xy[1])), index)
+
+    def wait_channel(self, index, timeout=10):
+        wait_for(lambda: self.canvas_has_channel(index), timeout)
+
+    def check_input(self, timeout=10, **click):
+        """A click turns the test surface green, and a key turns it red."""
+        self.click_canvas(**click)
+        self.wait_channel(1, timeout)
+        self.xdo("key", "x")
+        self.wait_channel(0, timeout)
 
     def hub_is_visible(self):
         return is_hub_background(self.window_pixel(*hub_surface_probe_point(*self.size)))

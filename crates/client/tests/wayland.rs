@@ -27,7 +27,7 @@ fn color(desktop: &mut Desktop, channel: usize) -> Captured {
             start.elapsed() < Duration::from_secs(2),
             "no desktop response"
         );
-        if let Some(frame) = desktop.capture.frame().unwrap()
+        if let Some(frame) = support::frame(&mut *desktop.capture, Duration::from_millis(20))
             && frame.bgra[channel] > 150
         {
             assert_eq!((frame.width, frame.height), (800, 600));
@@ -49,12 +49,7 @@ fn capture_retains_the_old_screen_while_the_next_one_is_written() {
     let started = Instant::now();
     let mut unchanged = 0;
     for _ in 0..8 {
-        if desktop
-            .capture
-            .frame_timeout(Duration::from_millis(25))
-            .unwrap()
-            .is_none()
-        {
+        if support::frame(&mut *desktop.capture, Duration::from_millis(25)).is_none() {
             unchanged += 1;
         }
     }
@@ -72,16 +67,12 @@ fn capture_retains_the_old_screen_while_the_next_one_is_written() {
         })
         .unwrap();
     let moved = (0..12).any(|_| {
-        desktop
-            .capture
-            .frame_timeout(Duration::from_millis(30))
-            .unwrap()
-            .is_some_and(|f| {
-                (139..180).any(|y| {
-                    let offset = (y * 800 + 190) * 4;
-                    f.bgra[offset..offset + 160] != original[offset..offset + 160]
-                })
+        support::frame(&mut *desktop.capture, Duration::from_millis(30)).is_some_and(|f| {
+            (139..180).any(|y| {
+                let offset = (y * 800 + 190) * 4;
+                f.bgra[offset..offset + 160] != original[offset..offset + 160]
             })
+        })
     });
     assert!(moved, "moving only the cursor left the picture stale");
     for down in [true, false] {

@@ -114,7 +114,7 @@ impl Render for SharingPillWindow {
         if let Some(pill) = &pill
             && (f32::from(w.viewport_size().height) - pill.height).abs() > 1.5
         {
-            w.resize(size(px(pill.width), px(pill.height)));
+            w.resize(size(px(PILL_WIDTH), px(pill.height)));
         }
         let desk_for_key = self.desk.clone();
         col()

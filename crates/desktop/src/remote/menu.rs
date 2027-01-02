@@ -110,6 +110,17 @@ fn line(
     ))
 }
 
+/// Something that a line does to the session itself.
+fn to_session(
+    action: impl Fn(&mut Remote, &mut Window, &mut Context<Desk>) + 'static,
+) -> impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static {
+    move |s, w, cx| {
+        if let Some(r) = &mut s.remote {
+            action(r, w, cx);
+        }
+    }
+}
+
 impl Remote {
     pub(super) fn render_menu(
         &self,
@@ -146,20 +157,15 @@ impl Remote {
                 } else {
                     ("maximize", t!("session.full_screen"))
                 };
-                line("full", Some(glyph), label, cx, |s, w, _| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.dismiss_all();
-                    }
+                let toggle = to_session(|r, w, _| {
+                    r.core.dismiss_all();
                     w.toggle_fullscreen();
-                })
+                });
+                line("full", Some(glyph), label, cx, toggle)
             }
             Entry::Info => {
                 let shown = self.core.is_perf_bar_visible();
-                let toggle = |s: &mut Desk, _: &mut Window, _: &mut Context<Desk>| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.toggle_perf_bar();
-                    }
-                };
+                let toggle = to_session(|r, _, _| r.core.toggle_perf_bar());
                 line("info", Some("activity"), t!("session.info"), cx, toggle)
                     .aria_toggled(if shown { Toggled::True } else { Toggled::False })
                     .child(if shown {
@@ -184,7 +190,7 @@ impl Remote {
                 palette().danger_ink,
             )
             .child(hint("Ctrl+Alt+Esc"))
-            .on_click(cx.listener(|s, _, w, cx| s.disconnect(w, cx))),
+            .on_click(cx.listener(|s, _, _, cx| s.disconnect(cx))),
         }
     }
 
@@ -203,22 +209,21 @@ impl Remote {
             }
             SessionPopover::Clipboard | SessionPopover::Keys => None,
         };
-        line(id, Some(glyph), label, cx, move |s, _, cx| {
-            if let Some(r) = &mut s.remote
-                && r.core.toggle_popover(popover)
-            {
+        let toggle = to_session(move |r, _, cx| {
+            if r.core.toggle_popover(popover) {
                 r.request(Transfer::List, Instant::now(), cx);
             }
-        })
-        .aria_expanded(open)
-        .when(open, |el| el.bg(rgba(palette().fill_strong)))
-        .child(
-            row()
-                .flex_none()
-                .gap(px(5.))
-                .children(value.map(hint))
-                .child(icon("chevron", 9., palette().ink_faint)),
-        )
+        });
+        line(id, Some(glyph), label, cx, toggle)
+            .aria_expanded(open)
+            .when(open, |el| el.bg(rgba(palette().fill_strong)))
+            .child(
+                row()
+                    .flex_none()
+                    .gap(px(5.))
+                    .children(value.map(hint))
+                    .child(icon("chevron", 9., palette().ink_faint)),
+            )
     }
 
     fn route(&self) -> Cow<'static, str> {
@@ -271,19 +276,14 @@ impl Remote {
                     None,
                     t!("session.fetch_clipboard"),
                     cx,
-                    |s, _, cx| {
-                        if let Some(r) = &mut s.remote {
-                            r.core.dismiss_all();
-                            r.request(Transfer::Pull, Instant::now(), cx);
-                        }
-                    },
+                    to_session(|r, _, cx| {
+                        r.core.dismiss_all();
+                        r.request(Transfer::Pull, Instant::now(), cx);
+                    }),
                 )),
             SessionPopover::Keys => list.children(KEYS.map(|(id, name, codes)| {
-                line(id, None, name, cx, move |s, _, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.send_combo(codes, name, cx);
-                    }
-                })
+                let send = to_session(move |r, _, cx| r.send_combo(codes, name, cx));
+                line(id, None, name, cx, send)
             })),
         }
     }
@@ -333,14 +333,13 @@ impl Remote {
 
     fn inbox_row(i: usize, file: &FileInfo, cx: &Context<Desk>) -> Stateful<Div> {
         let name = file.name.clone();
-        line(("download", i), None, name.clone(), cx, move |s, _, cx| {
-            if let Some(r) = &mut s.remote {
-                r.request(Transfer::Download(name.clone()), Instant::now(), cx);
-            }
-        })
-        .aria_label(t!("session.download", name = file.name))
-        .child(hint(format_bytes(file.size)))
-        .child(icon("download", 12., palette().ink_faint))
+        let fetch = to_session(move |r, _, cx| {
+            r.request(Transfer::Download(name.clone()), Instant::now(), cx);
+        });
+        line(("download", i), None, file.name.clone(), cx, fetch)
+            .aria_label(t!("session.download", name = file.name))
+            .child(hint(format_bytes(file.size)))
+            .child(icon("download", 12., palette().ink_faint))
     }
 }
 

@@ -3,6 +3,7 @@
 use super::{
     Remote,
     core::{FAB_RADIUS, FAB_SIZE, PERF_BAR_HEIGHT, PERF_BAR_TOP, Viewport},
+    listener,
 };
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
@@ -125,11 +126,9 @@ impl Remote {
         let bar = row()
             .id("perf-bar")
             .relative()
-            .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.over_bar = *over;
-                    cx.notify();
-                }
+            .on_hover(listener(cx, |r, over: &bool, _, _| {
+                r.over_bar = *over;
+                true
             }))
             .h(px(PERF_BAR_HEIGHT))
             .px(px(12.))
@@ -177,41 +176,35 @@ impl Remote {
             .when(!direct && !self.core.is_menu_open(), |el| {
                 el.shadow(floating_shadow())
             })
-            .on_hover(cx.listener(|s, over: &bool, _, cx| {
-                if let Some(r) = &mut s.remote
-                    && r.core.set_fab_hovered(*over)
-                {
-                    cx.notify();
-                }
+            .on_hover(listener(cx, |r, over: &bool, _, _| {
+                r.core.set_fab_hovered(*over)
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, w, cx| {
-                    if let Some(r) = &mut s.remote {
-                        r.core.begin_fab_press(
-                            point(f32::from(e.position.x), f32::from(e.position.y)),
-                            Viewport::from_window(w),
-                        );
-                    }
+                listener(cx, |r, e: &MouseDownEvent, w, cx| {
+                    let pointer = e.position.map(f32::from);
+                    r.core.begin_fab_press(pointer, Viewport::from_window(w));
                     cx.stop_propagation();
-                    cx.notify();
+                    true
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                    if let Some(r) = &mut s.remote
-                        && r.core.end_fab_press(
-                            point(f32::from(e.position.x), f32::from(e.position.y)),
-                            Viewport::from_window(w),
-                        )
-                    {
+                listener(cx, |r, e, w, cx| {
+                    let released = r.release_fab(e, w);
+                    if released {
                         cx.stop_propagation();
-                        cx.notify();
                     }
+                    released
                 }),
             )
             .child(logo(FAB_SIZE))
+    }
+
+    /// Ends a press of the floating button, wherever the pointer has gone with it.
+    pub(super) fn release_fab(&mut self, e: &MouseUpEvent, w: &Window) -> bool {
+        let pointer = e.position.map(f32::from);
+        self.core.end_fab_press(pointer, Viewport::from_window(w))
     }
 
     pub(super) fn render_notice(&self, viewport: Viewport, now: Instant) -> Option<Stateful<Div>> {

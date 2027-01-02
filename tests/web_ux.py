@@ -1,12 +1,13 @@
 """Walk through the web interface in Chromium: connect card, sign-in, organizations, computers and a live session."""
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, open_session_menu, pixel
+from browser_page import connect, disconnect, open_session_menu, pixel, sign_up
 from harness import (
     add_resolution,
     host,
@@ -17,7 +18,7 @@ from harness import (
     verify_assets,
     wait_for,
 )
-from page_checks import check_look, check_no_horizontal_overflow, picture, register_account
+from page_checks import check_look, check_no_horizontal_overflow, picture
 from web_ux_session import verify_session
 
 
@@ -115,6 +116,7 @@ def check_invitation(page, url):
         leave()
         with page.expect_response("**/api/guest"):
             held.pop().continue_()
+        page.wait_for_timeout(100)
         expect(page.locator("#call-submit")).to_be_enabled()
         expect(page.locator("#session")).to_be_hidden()
     expect(question(page)).to_have_count(0)
@@ -149,7 +151,8 @@ def check_invitation(page, url):
 
 
 def check_desktop_pages(owner, url):
-    register_account(owner, url, "alice")
+    owner.goto(url, wait_until="networkidle")
+    sign_up(owner, "alice")
     check_look(owner, "computers without any")
     expect(owner.locator("#empty")).to_be_visible()
     button(owner, "alice").click()
@@ -209,7 +212,7 @@ def enroll_machines(owner, work, url):
         first = read_code(owner, "登记码")
         if org != "4K 渲染集群":
             owner.get_by_role("dialog").get_by_label("组织", exact=True).select_option(label=org)
-            expect(field).not_to_have_value(first)
+            expect(field).not_to_have_value(re.compile(f"^({first})?$"))
         code_off = field.input_value()
         owner.keyboard.press("Escape")
         off_dir = work / f"offline_host_{idx}"
@@ -222,7 +225,8 @@ def enroll_machines(owner, work, url):
 
 
 def check_phone_member(member, url, invite_code):
-    register_account(member, url, "bobby")
+    member.goto(url, wait_until="networkidle")
+    sign_up(member, "bobby")
     check_look(member, "phone computers without any")
     button(member, "bobby").click()
     button(member, "加入组织").click()
@@ -295,12 +299,78 @@ def check_menu_and_rename(owner):
     expect(owner.get_by_role("heading", name="Studio-Node")).to_be_visible()
 
 
+def check_late_answers(owner):
+    """What comes back for a question that was left changes nothing in the next one."""
+    held = []
+
+    def answer():
+        wait_for(lambda: owner.wait_for_timeout(20) or held)
+        held.pop().continue_()
+
+    dialog, name = question(owner), owner.get_by_label("电脑名称", exact=True)
+    owner.route("**/api/devices/*", lambda route: held.append(route))
+    choose_action(owner, "Render-Node-02", "重命名")
+    name.press("Enter")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    owner.keyboard.press("Escape")
+    choose_action(owner, "Studio-Node", "重命名")
+    expect(button(dialog, "保存")).to_be_enabled()
+    with owner.expect_response("**/api/session"):
+        answer()
+    owner.wait_for_timeout(100)
+    expect(name).to_have_value("Studio-Node")
+    owner.keyboard.press("Escape")
+    owner.unroute("**/api/devices/*")
+
+    button(owner, "添加电脑").click()
+    read_code(owner, "登记码")
+    owner.route("**/api/orgs/*/pairings", lambda route: held.append(route))
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    expect(owner.get_by_label("登记码", exact=True)).to_have_value("")
+    expect(button(dialog, "复制登记码")).to_be_disabled()
+    owner.keyboard.press("Escape")
+    with owner.expect_response("**/api/orgs/*/pairings"):
+        answer()
+    owner.wait_for_timeout(100)
+    expect(dialog).to_have_count(0)
+
+    button(owner, "添加电脑").click()
+    answer()
+    read_code(owner, "登记码")
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    owner.keyboard.press("Escape")
+    button(owner, "alice").click()
+    button(owner, "邀请成员").click()
+    invite = read_code(owner, "邀请码")
+    with owner.expect_response("**/api/orgs/*/pairings"):
+        answer()
+    owner.wait_for_timeout(100)
+    assert read_code(owner, "邀请码") == invite
+    owner.keyboard.press("Escape")
+    owner.keyboard.press("Escape")
+
+    # Without the code there is nothing to copy, and the next try begins with the button.
+    button(owner, "添加电脑").click()
+    answer()
+    read_code(owner, "登记码")
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    held.pop().abort()
+    expect(dialog).to_have_count(0)
+    expect(message(owner)).to_be_visible()
+    owner.unroute("**/api/orgs/*/pairings")
+
+
 def check_last_picture(owner):
     """The card of a computer shows how it looked when the session ended, until the page is closed."""
     connect(owner, name="Studio-Node")
     pixel(owner, 2)
+    owner.keyboard.press("Control+Shift+M")
     open_session_menu(owner)
-    button(owner, "断开连接").click()
+    owner.mouse.move(640, 12)
+    expect(owner.locator("#perf-bar")).to_have_attribute("data-hovered", "")
+    owner.keyboard.press("Control+Alt+Escape")
     picture(owner, "web-last-picture")
     last = card(owner, "Studio-Node").locator("canvas")
     expect(last).to_be_visible()
@@ -336,8 +406,7 @@ def check_member_password(member, log):
     member.wait_for_function("() => document.querySelector('video').videoWidth === 1280")
     open_session_menu(member)
     picture(member, "web-phone-menu")
-    button(member, "断开连接").click()
-    expect(member.locator("#dial")).to_be_visible()
+    disconnect(member)
 
 
 def check_recent(guest, url, number, log):
@@ -345,8 +414,7 @@ def check_recent(guest, url, number, log):
     guest.goto(f"{url}/#{number}.{random_password(log)}")
     button(question(guest), "连接").click()
     guest.wait_for_function("() => document.querySelector('video').videoWidth === 1280")
-    open_session_menu(guest)
-    button(guest, "断开连接").click()
+    disconnect(guest)
     grouped = f"{number[:-6]} {number[-6:-3]} {number[-3:]}".strip()
     expect(card(guest, grouped)).to_be_visible()
     expect(guest.locator("#empty")).to_be_hidden()
@@ -380,7 +448,7 @@ def verify_all_ux_flows(pw, work, url):
 
         guest = open_page(browser, problems, 1024, 700, permissions=clipboard)
         check_invitation(guest, url)
-        owner = open_page(browser, problems, 1280, 800, permissions=clipboard)
+        owner = open_page(browser, problems, 1280, 800, expected="net::ERR_FAILED", permissions=clipboard)
         check_desktop_pages(owner, url)
         invite_code = create_org_and_invite(owner)
         code_live = enroll_machines(owner, work, url)
@@ -396,6 +464,7 @@ def verify_all_ux_flows(pw, work, url):
             check_machine_cards(owner)
             number = card(owner, "Studio Linux 工作站").get_attribute("data-device-id")
             check_menu_and_rename(owner)
+            check_late_answers(owner)
             check_last_picture(owner)
             wait_until_free(owner)
             check_member_password(member, log)
@@ -407,8 +476,7 @@ def verify_all_ux_flows(pw, work, url):
             connect(owner, name="Studio-Node")
             pixel(owner, 2)
             verify_session(owner, work)
-            button(owner, "断开连接").click()
-            expect(owner.locator("#dial")).to_be_visible()
+            disconnect(owner)
             wait_for(lambda: remote_screen()[0] == (1280, 800), timeout=5)
             check_forget(owner)
 

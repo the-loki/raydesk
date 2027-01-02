@@ -2,16 +2,18 @@
 from pathlib import Path
 import json
 import os
+import signal
 import subprocess as sp
 import tempfile
 import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import sign_in_here
+from browser_page import connect, connect_button, sign_in_here
 from gpui_driver import GpuiDriver, MAIN_WINDOW_PATTERN, SHARING_PILL_TITLE, close_window
 from harness import ART, BIN, AccountClient, process, server, wait_for
 from tray_host import tray_host
+from usage import named
 
 OPEN, SHARE, QUIT = "打开 Raydesk", "共享这台电脑", "退出"
 
@@ -30,8 +32,8 @@ def start(env, *args):
 
 def check_tray(work, url, page):
     env = {"HOME": str(work), "RAYDESK_SERVER": url}
-    connect = page.locator("article.machine").locator("button.connect").first
     settings = work / ".config/raydesk/settings.json"
+    machine = settings.with_name("machine.json")
     with tray_host() as tray, process(BIN / "raydesk", "--tray", env=env) as app:
         wait_for(lambda: tray.items, 15)
         time.sleep(1)
@@ -55,13 +57,13 @@ def check_tray(work, url, page):
         print("The program started in the tray and stayed there when its window closed.")
 
         tray.choose(SHARE)
-        expect(connect).to_be_enabled(timeout=10000)
+        expect(connect_button(page)).to_be_visible(timeout=10000)
         assert json.loads(settings.read_text())["share"]
         wait_for(lambda: tray.menu()[SHARE]["toggle-state"] == 1, 5)
         assert tray.property("IconPixmap") != idle, "The icon does not show that this machine is shared"
         tray.save_icon(ART / "tray-shared.png")
         assert not drv.find_aux_window(SHARING_PILL_TITLE), "Idle sharing covers the desktop"
-        connect.click()
+        connect(page)
         page.wait_for_function("() => document.querySelector('video').videoWidth === 1152", timeout=8000)
         drv.wait_aux_window(SHARING_PILL_TITLE, timeout=5)
         wait_for(lambda: any("alice" in label for label in tray.menu()), 5)
@@ -82,6 +84,23 @@ def check_tray(work, url, page):
         wait_for(drv.is_signed_in, 5)
         assert len(tray.items) == 1
         print("A second start opened the window of the running program, still signed in.")
+
+        # The answer to what was asked last comes while no window is open, and still counts.
+        tray.choose(SHARE)
+        wait_for(lambda: tray.menu()[SHARE]["toggle-state"] == 1, 5)
+        number = json.loads(machine.read_text())["enrollment"]["id"]
+        drv.leave_organization()
+        (broker,) = named("raydesk-server")
+        os.kill(broker, signal.SIGSTOP)
+        try:
+            drv.confirm_removal()
+            close_window(drv.wid)
+            wait_for(lambda: not main_window(), 5)
+        finally:
+            os.kill(broker, signal.SIGCONT)
+        wait_for(lambda: machine.exists() and json.loads(machine.read_text())["enrollment"]["id"] != number, 8)
+        wait_for(lambda: tray.menu()[SHARE]["toggle-state"] == 1, 5)
+        print("The machine left its organization while the window closed, and is shared again.")
 
         tray.choose(QUIT)
         assert app.wait(5) == 0

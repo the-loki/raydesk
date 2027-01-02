@@ -6,16 +6,14 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import enroll, open_session_inbox, pixel
+from browser_page import connect, disconnect, enroll, open_session_inbox, pixel
 from harness import host, network, process, server
 
 NAME = "大文件.dat"
 
 
 def exercise(page, work):
-    connect = page.locator("article.machine").locator("button.connect").first
-    expect(connect).to_be_enabled(timeout=8000)
-    connect.click()
+    connect(page)
     pixel(page, 2)
     source = work / NAME
     digest = hashlib.sha256()
@@ -89,13 +87,13 @@ def exercise(page, work):
     with page.expect_download(timeout=3000) as event:
         small.click()
     assert event.value.path().read_bytes() == tiny.read_bytes()
-    page.get_by_role("button", name="断开连接", exact=True).click()
+    disconnect(page)
     print("Chromium 65 MiB upload, slow writable stream, keyboard, content and retry checks passed.")
 
 
 with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     work = Path(directory)
-    with network(work) as settings, server(work, settings) as url:
+    with network() as settings, server(work, settings) as url:
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium")
         page = browser.new_page(viewport={"width":1380,"height":870})
         errors = []

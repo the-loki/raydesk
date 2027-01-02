@@ -2,8 +2,8 @@
 //! number, each with its last picture.
 
 use crate::{
-    desk::{Desk, Page},
-    hub::{Action, Overlay},
+    desk::Desk,
+    hub::{Action, Overlay, Page},
     theme::*,
     ui::*,
 };
@@ -163,12 +163,12 @@ impl Desk {
     }
 
     /// Takes this computer in first, because only a program with a window can offer that.
-    fn add_computer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn add_computer(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let action = match self.owned_org().map(|org| org.id) {
             Some(org) if !self.can_adopt() => Action::Pair(org),
             _ => Action::Adopt,
         };
-        self.edit(action, w, cx);
+        self.edit(action, cx);
     }
 
     fn no_computers(&self, cx: &Context<Self>) -> Div {
@@ -186,7 +186,7 @@ impl Desk {
                     t!("home.sign_in"),
                     Look::Plain,
                     cx,
-                    |s, w, cx| s.show_page(Page::Account, w, cx),
+                    |s, _, cx| s.show_page(Page::Account, cx),
                 ),
             )
         };
@@ -357,16 +357,16 @@ impl Desk {
             entries = entries
                 .child(
                     entry("rename", t!("devices.rename"), pal.ink).on_click(cx.listener(
-                        move |s, _, w, cx| {
-                            s.edit(Action::Rename(renamed.clone()), w, cx);
+                        move |s, _, _, cx| {
+                            s.edit(Action::Rename(renamed.clone()), cx);
                             cx.notify();
                         },
                     )),
                 )
                 .child(
                     entry("remove", t!("devices.forget"), pal.danger_ink).on_click(cx.listener(
-                        move |s, _, w, cx| {
-                            s.edit(Action::Forget(removed.clone()), w, cx);
+                        move |s, _, _, cx| {
+                            s.edit(Action::Forget(removed.clone()), cx);
                             cx.notify();
                         },
                     )),

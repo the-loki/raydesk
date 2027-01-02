@@ -204,9 +204,7 @@ pub(crate) async fn run_viewer(
 ) -> Result<()> {
     let mut transport = TransportIo::establish(Role::Viewer, signal, start).await?;
     let mut session = ViewerSession::new(Instant::now(), stream, io.sinks);
-    let stream_drained = session.stream.window_notifier();
     let mut loss_open = true;
-    let mut stream_open = true;
 
     loop {
         let now = Instant::now();
@@ -240,17 +238,7 @@ pub(crate) async fn run_viewer(
                 session.set_video(*io.settings.borrow_and_update(), Instant::now());
                 TransportEvent::Idle
             }
-            packet = session.stream.app_outbound_mut().recv(), if ready && stream_open => {
-                match packet {
-                    Some(packet) => session.stream.accept_app_packet(packet),
-                    None => stream_open = false,
-                }
-                TransportEvent::Idle
-            }
-            _ = stream_drained.notified(), if ready => {
-                session.stream.on_app_drained();
-                TransportEvent::Idle
-            }
+            () = session.stream.serve_app(), if ready => TransportEvent::Idle,
             _ = tokio::time::sleep_until(wake.into()) => transport.poll(Instant::now()).await?,
         };
         match event {
@@ -264,10 +252,7 @@ pub(crate) async fn run_viewer(
                 let now = Instant::now();
                 session.on_frame(frame, now, transport.now_us(now));
             }
-            TransportEvent::Closed => {
-                session.stream.close();
-                return Ok(());
-            }
+            TransportEvent::Closed => return Ok(()),
         }
     }
 }

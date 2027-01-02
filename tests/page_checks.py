@@ -1,6 +1,4 @@
 """Visual and layout assertions shared by the web interface tests."""
-from playwright.sync_api import expect
-
 from harness import ART
 
 PAGE_BG = "rgb(236, 236, 238)"
@@ -74,13 +72,3 @@ def drag_fab_to(page, target_x, target_y, steps=6):
     page.mouse.move(cx + dx, cy + dy, steps=steps)
     page.mouse.up()
     return fab.bounding_box()
-
-
-def register_account(page, url, username, password="test-passphrase-long"):
-    page.goto(url, wait_until="networkidle")
-    page.get_by_role("button", name="登录或注册", exact=True).click()
-    page.get_by_role("button", name="注册账号", exact=True).click()
-    page.get_by_label("用户名", exact=True).fill(username)
-    page.get_by_label("密码", exact=True).fill(password)
-    page.locator("#auth").get_by_role("button", name="创建账号", exact=True).click()
-    expect(page.get_by_role("button", name="添加电脑", exact=True)).to_be_visible()

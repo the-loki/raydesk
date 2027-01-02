@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::frame_len;
+use crate::codec::{Captured, frame_len};
 use anyhow::{Context, bail};
 use windows::{
     Win32::{
@@ -202,7 +202,8 @@ impl Screen {
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Captured>> {
+    /// Does not wait, as the encoder comes back for the next picture anyway.
+    fn picture(&mut self, _wait: Duration) -> Result<Option<Picture>> {
         let _dpi = PhysicalPixels::enter();
         if resolution() != self.shown {
             // The last picture may still be in use. It keeps its own memory.
@@ -231,7 +232,7 @@ impl Capture for Screen {
         if cursor {
             canvas.cursor()
         }
-        Ok(Some(canvas.frame()?))
+        Ok(Some(Picture::Memory(canvas.frame()?)))
     }
 }
 

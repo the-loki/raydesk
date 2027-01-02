@@ -23,6 +23,8 @@ export DOCKER_BUILDKIT=0
 
 `./dev`、服务镜像构建、网络模拟、独立安装和测试用 Compose 配置都读取 `RAYDESK_CPUSET`。生产环境的 Compose 配置独立于测试限制。
 
+`./dev` 把容器的 `/tmp` 放在内存里，测试用的数据库也在其中。其他程序占满磁盘时，写入不会停顿，也就不会超过下文的 2 秒等待。
+
 ## 登录与连接权限
 
 `tests/organizations.py` 先检查网页在服务器需要密钥时给出提示、拒绝错误的密钥并记住正确的密钥，再在独立 Chromium 用户配置中实际注册、邀请和移除成员，切换控制者，再从手机尺寸的视口改密。原连接必须断开，已登记的机器应在重新登录后保留。`tests/management.py` 覆盖 GPUI 的改密、保存的密码（登录过期后自动重新登录、退出后再次登录、在别处改密后不再使用）、关闭「保存密码」和另一台主控改密时的退出。被控程序在会话结束后重新登记，信令服务在机器短暂离线时最多等待 2 秒，这段时间内仍把它列为在线，遇到占用立即返回。
@@ -140,7 +142,7 @@ SAMPLES=20 REPEATS=1 tests/benchmarks.sh repaint
 
 ## 复测桌面门户
 
-每个镜像均启动专用的 D-Bus、虚拟显示器、合成器和 PipeWire 实例。浏览器连接后先取消系统授权，检查连接关闭和远端没有输入。第二次同意共享并记住选择，验证 Chromium 收到 1024×768 画面、点击坐标、大小写与颜色变化。传输 2 MiB 文件时并发操作桌面，确认那里复制的文字自动到达主控端。断开重连后确认授权可恢复，双向交换文本、PNG 与文件，断开后仍能粘贴收到的内容。只对临时桌面的授权对话框发送测试操作。
+每个镜像均启动专用的 D-Bus、虚拟显示器、合成器和 PipeWire 实例。浏览器连接后先取消系统授权，检查连接关闭和远端没有输入。第二次同意共享并记住选择，验证 Chromium 收到 1024×768 画面、点击坐标、大小写与颜色变化。传输 2 MiB 文件时并发操作桌面，确认那里复制的文字自动到达主控端。断开重连后确认授权可恢复，双向交换文本、PNG 与文件，断开后仍能粘贴收到的内容。被控端以 30 FPS 启动，主控在会话中改选 60 FPS 后，确认门户每秒送来的画面随之增多。只对临时桌面的授权对话框发送测试操作。
 
 ```sh
 for name in gnome kde; do
@@ -169,7 +171,7 @@ RAYDESK_IMAGE=raydesk-gnome ./dev env BIN=target/trixie/release MBPS=15 MIN_SSIM
 
 虚拟输出并不总有外层可截图窗口。这两组以原始背景图为画质参照，依据主控窗口中的帧编号还原横向位移。应用绘制、合成器采样、编码和窗口显示的时刻可能不同。测试记录的 `sourceFps` 是应用画面编号变化频率，`distinctFps` 是主控窗口画面编号变化频率。延迟从主控实际按键计到该窗口出现对应像素。
 
-遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 40% 的余量。60 FPS 档请求最高 84 FPS，只保留最新的未读画面，编码仍按所选档位限速。桌面可以协商更低的值。Mutter 48 从[输出模式读取刷新率](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-monitor-stream-src.c)，在[录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)中按协商结果检查相邻帧间隔。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 FPS 两档。
+遇到空缓冲区时，采集线程使用 [PipeWire 条件等待](https://docs.pipewire.org/group__pw__thread__loop.html) 释放锁，最多等一帧，有新画面就唤醒。向门户协商最高采集频率时预留约 40% 的余量。60 FPS 档请求最高 84 FPS，只保留最新的未读画面，编码仍按所选档位限速。主控端在会话中换了帧率时，按新的档位重新协商，画面不中断。桌面可以协商更低的值。Mutter 48 从[输出模式读取刷新率](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-monitor-stream-src.c)，在[录屏调度](https://raw.githubusercontent.com/GNOME/mutter/48.7/src/backends/meta-screen-cast-stream-src.c)中按协商结果检查相邻帧间隔。GNOME 组还在 120 Hz 输出下分别测试 60 和 120 FPS 两档。
 
 在与本次测量相近的 GNOME 120 Hz 环境中，可以用以下命令检查默认档的动画帧率和分辨率。54 FPS 是本次对照的验证目标。60 Hz 虚拟屏幕上的结果单独列出。
 

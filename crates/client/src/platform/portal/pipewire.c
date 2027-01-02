@@ -86,6 +86,22 @@ void rd_pw_close(PortalStream *p) {
 
 static void initialize(void) { pw_init(NULL,NULL); }
 
+static const struct spa_pod *wanted_format(struct spa_pod_builder *b, uint32_t fps) {
+    // Give the compositor 40% headroom for uneven refreshes. At 60 fps this
+    // allows a new sample after 11.9 ms. Keep only the latest buffer and let
+    // the capture worker pace encoding at the requested rate.
+    uint32_t source_fps = fps + (fps * 2 + 4) / 5;
+    return spa_pod_builder_add_object(b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
+            SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(source_fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(source_fps,1)));
+}
+
 PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, initialize);
@@ -103,20 +119,8 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
     if (!p->stream) goto fail;
     pw_stream_add_listener(p->stream, &p->listener, &events, p);
     uint8_t storage[1024];
-    // Give the compositor 40% headroom for uneven refreshes. At 60 fps this
-    // allows a new sample after 11.9 ms. Keep only the latest buffer and let
-    // the capture worker pace encoding at the requested rate.
-    uint32_t source_fps = fps + (fps * 2 + 4) / 5;
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
-    const struct spa_pod *param = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
-            SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(source_fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(source_fps,1)));
+    const struct spa_pod *param = wanted_format(&b, fps);
     if (pw_stream_connect(p->stream, PW_DIRECTION_INPUT, node,
             PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT, &param, 1) < 0)
         goto fail;
@@ -127,6 +131,17 @@ fail:
     if (fd>=0) close(fd);
     rd_pw_close(p);
     return NULL;
+}
+
+// The compositor agrees on the format anew, and the stream goes on meanwhile.
+int rd_pw_pace(PortalStream *p, uint32_t fps) {
+    uint8_t storage[1024];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
+    const struct spa_pod *param = wanted_format(&b, fps);
+    pw_thread_loop_lock(p->loop);
+    int result = pw_stream_update_params(p->stream, &param, 1);
+    pw_thread_loop_unlock(p->loop);
+    return result;
 }
 
 // Hold the loop lock only while the Rust owner copies one frame. No borrowed

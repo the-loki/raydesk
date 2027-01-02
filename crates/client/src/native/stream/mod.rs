@@ -5,8 +5,8 @@ mod sender;
 
 use super::wire::{Frame, StreamAck, StreamData};
 use crate::transfer::wire::WirePacket;
+pub(crate) use channel::NativeStream;
 use channel::StreamShared;
-pub(crate) use channel::{NativeStream, StreamSharedHandle};
 use receiver::StreamReceiver;
 use sender::StreamSender;
 use std::{sync::Arc, time::Instant};
@@ -46,24 +46,14 @@ pub(crate) fn pair(now: Instant) -> (NativeStream, StreamEngine) {
 }
 
 impl StreamEngine {
-    pub fn window_notifier(&self) -> Arc<StreamSharedHandle> {
-        Arc::new(StreamSharedHandle::new(self.shared.clone()))
-    }
-
-    pub fn close(&self) {
-        self.shared.close();
-    }
-
-    pub fn app_outbound_mut(&mut self) -> &mut mpsc::UnboundedReceiver<WirePacket> {
-        &mut self.app_rx
-    }
-
-    pub fn accept_app_packet(&mut self, pkt: WirePacket) {
-        self.sender.accept(pkt);
-    }
-
-    pub fn on_app_drained(&mut self) {
-        self.receiver.on_app_drained();
+    /// Waits until the application sends something or makes room, and takes note of it.
+    /// Dropping the wait loses nothing. Without an application it never ends.
+    pub async fn serve_app(&mut self) {
+        tokio::select! {
+            biased;
+            Some(packet) = self.app_rx.recv() => self.sender.accept(packet),
+            () = self.shared.drained() => self.receiver.on_app_drained(),
+        }
     }
 
     pub fn on_data(&mut self, data: StreamData, now: Instant) {

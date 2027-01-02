@@ -2,6 +2,7 @@
 //! that answers it.
 mod channel;
 mod client;
+mod exchange;
 
 use super::{
     clipboard::{Mark, PLACE},
@@ -9,6 +10,7 @@ use super::{
 };
 use channel::RtcChannel;
 pub(crate) use channel::{WireChannel, WirePacket};
+use exchange::{Answer, Exchange};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -19,9 +21,6 @@ use tokio::{sync::watch, time::timeout};
 use webrtc::data_channel::RTCDataChannel;
 
 const TIMEOUT: Duration = Duration::from_secs(40);
-/// The same contents within this time after an exchange are no new copy. Clipboard managers, for
-/// example, take over whatever arrives.
-const SETTLED: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 struct Cancelled;
@@ -38,26 +37,15 @@ pub(crate) struct Wire {
     news: Option<Value>,
     /// Whether the host tells about its clipboard.
     watched: bool,
-    /// What the clipboard of the viewer had at the last look.
-    here: Option<Mark>,
     /// Hears of every copy on the computer of the viewer, where that is possible.
     copies: Option<watch::Receiver<()>>,
-    /// Whether the host has something newer that is not here.
-    is_behind: bool,
-    /// What came here from the host at last.
-    brought: Option<Mark>,
 }
 
 struct Receiver {
     inbox: Inbox,
     clipboard: Clipboard,
     batch: Vec<PathBuf>,
-    /// What both clipboards had after the last exchange.
-    seen: Option<Mark>,
-    /// When that was.
-    exchanged: Option<Instant>,
-    /// What the clipboard had when contents set out that nobody asked for.
-    before: Option<Mark>,
+    both: Exchange,
     /// Where the files are that only the clipboard knows about.
     copied: Option<TempDir>,
 }
@@ -83,9 +71,7 @@ impl Receiver {
             inbox: Inbox::new(root),
             clipboard,
             batch: vec![],
-            seen: None,
-            exchanged: None,
-            before: None,
+            both: Exchange::default(),
             copied: None,
         }
     }
@@ -97,11 +83,6 @@ impl Receiver {
         self.clipboard.read().await.unwrap_or(unreadable)
     }
 
-    /// Whether the same contents are a new copy, and not an echo of the last exchange.
-    fn is_settled(&self) -> bool {
-        self.exchanged.is_none_or(|at| at.elapsed() >= SETTLED)
-    }
-
     async fn mark(&mut self) -> Option<Mark> {
         Some(self.look().await?.contents.mark())
     }
@@ -110,9 +91,7 @@ impl Receiver {
     async fn copy(&mut self, contents: Contents, unasked: bool) -> Result<bool> {
         // Contents that nobody asked for give way to anything copied since they set out.
         let now = if unasked { self.mark().await } else { None };
-        if let Some(now) = now
-            && self.before.is_none_or(|before| before.copied != now.copied)
-        {
+        if now.is_some_and(|now| self.both.is_newer(now)) {
             return Ok(false);
         }
         let mark = contents.mark();
@@ -120,8 +99,7 @@ impl Receiver {
         if now != Some(mark) {
             self.clipboard.set(contents).await?;
         }
-        self.seen = Some(mark);
-        self.exchanged = Some(Instant::now());
+        self.both.arrived(mark, Instant::now());
         Ok(true)
     }
 
@@ -157,10 +135,7 @@ impl Wire {
             channel: Box::new(channel),
             news: None,
             watched: false,
-            here: None,
             copies: None,
-            is_behind: false,
-            brought: None,
         }
     }
 
@@ -296,8 +271,7 @@ impl Wire {
             Some("send") => {
                 let offer: Offer = serde_json::from_value(request)?;
                 let bytes = offer.size;
-                // A change that the viewer does not know of yet is newer too.
-                receiver.before = receiver.seen;
+                receiver.both.sets_out_there();
                 let done = self.receive(receiver, offer, |_, _| {}).await?;
                 if let Some(path) = done.path {
                     let name = done.name;
@@ -343,11 +317,9 @@ impl Wire {
     async fn announce(&mut self, receiver: &mut Receiver) -> Result<()> {
         let copied = receiver.look().await;
         let mark = copied.as_ref().map(|copied| copied.contents.mark());
-        if mark.is_some() && mark == receiver.seen && !receiver.is_settled() {
+        if !receiver.both.is_news(mark, Instant::now()) {
             return Ok(());
         }
-        receiver.seen = mark;
-        receiver.exchanged = Some(Instant::now());
         let mut news = json!({"type":"changed"});
         if copied.is_none() {
             news["empty"] = json!(true);
@@ -402,7 +374,8 @@ impl Wire {
             if value["type"] == "watch" {
                 changes = changes.or_else(|| receiver.clipboard.watch().ok());
                 if changes.is_some() {
-                    receiver.seen = receiver.mark().await;
+                    let here = receiver.mark().await;
+                    receiver.both.starts(here);
                     self.message(json!({"type":"watching"})).await?;
                     continue;
                 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::frame_len;
+use crate::codec::{Captured, frame_len};
 use bytes::Bytes;
 use memmap2::MmapMut;
 use std::{
@@ -137,78 +137,16 @@ fn shared_memory(conn: &RustConnection, size: usize) -> Result<Segment> {
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Captured>> {
-        self.frame_timeout(Duration::ZERO)
-    }
-
-    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
-        Ok(self.wait(wait, false)?.and_then(Picture::memory))
-    }
-
     fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
-        self.wait(wait, true)
-    }
-
-    fn take_waited(&mut self) -> Duration {
-        std::mem::take(&mut self.waited)
-    }
-
-    #[cfg(ffmpeg)]
-    fn keep_on_card(&mut self, on: bool) {
-        if on == self.card.is_some() {
-            return;
-        }
-        if let Some(copy) = self.card.take() {
-            let _ = copy.free(&self.conn);
-        }
-        if on {
-            self.open_card();
-        }
-        self.last = None;
-    }
-}
-
-impl Screen {
-    #[cfg(ffmpeg)]
-    fn open_card(&mut self) {
-        // Pictures on the card are not compared, so the server has to report the changes.
-        if self.card_failed || self.damage.is_none() {
-            return;
-        }
-        let size = *self.size.lock().unwrap();
-        match card::Copy::new(&self.conn, self.root, self.depth, size) {
-            Ok(copy) => self.card = Some(copy),
-            Err(error) => self.leave_card(&error),
-        }
-    }
-
-    #[cfg(ffmpeg)]
-    fn leave_card(&mut self, error: &anyhow::Error) {
-        eprintln!("the screen is read back into memory: {error:#}");
-        self.card_failed = true;
-        self.keep_on_card(false);
-    }
-
-    #[cfg(ffmpeg)]
-    fn on_card(&self) -> bool {
-        self.card.is_some()
-    }
-
-    #[cfg(not(ffmpeg))]
-    fn on_card(&self) -> bool {
-        false
-    }
-
-    fn wait(&mut self, wait: Duration, card: bool) -> Result<Option<Picture>> {
         let start = Instant::now();
         let event = self.conn.poll_for_event()?;
-        let current = self.capture(event, card)?;
+        let current = self.capture(event)?;
         if current.is_some() || self.damage.is_none() || wait.is_zero() {
             return Ok(current);
         }
         // Reading the cursor reply can already have queued the next Damage event.
         if let Some(event) = self.conn.poll_for_event()? {
-            return self.capture(Some(event), card);
+            return self.capture(Some(event));
         }
         let mut socket = libc::pollfd {
             fd: self.conn.stream().as_raw_fd(),
@@ -231,16 +169,66 @@ impl Screen {
         }
         if ready > 0 {
             let event = self.conn.poll_for_event()?;
-            return self.capture(event, card);
+            return self.capture(event);
         }
         Ok(None)
     }
 
-    fn capture(&mut self, mut pending: Option<Event>, card: bool) -> Result<Option<Picture>> {
+    fn take_waited(&mut self) -> Duration {
+        std::mem::take(&mut self.waited)
+    }
+
+    #[cfg(ffmpeg)]
+    fn keep_on_card(&mut self, on: bool) {
+        if on == self.card.is_some() {
+            return;
+        }
+        if let Some(copy) = self.card.take() {
+            let _ = copy.free(&self.conn);
+        }
+        if on {
+            self.open_card();
+        }
+        self.last = None;
+    }
+
+    #[cfg(ffmpeg)]
+    fn leave_card(&mut self, reason: anyhow::Error) {
+        eprintln!("the screen is read back into memory: {reason:#}");
+        self.card_failed = true;
+        self.keep_on_card(false);
+    }
+}
+
+impl Screen {
+    #[cfg(ffmpeg)]
+    fn open_card(&mut self) {
+        // Pictures on the card are not compared, so the server has to report the changes.
+        if self.card_failed || self.damage.is_none() {
+            return;
+        }
+        let size = *self.size.lock().unwrap();
+        match card::Copy::new(&self.conn, self.root, self.depth, size) {
+            Ok(copy) => self.card = Some(copy),
+            Err(error) => self.leave_card(error),
+        }
+    }
+
+    #[cfg(ffmpeg)]
+    fn on_card(&self) -> bool {
+        self.card.is_some()
+    }
+
+    #[cfg(not(ffmpeg))]
+    fn on_card(&self) -> bool {
+        false
+    }
+
+    fn capture(&mut self, mut pending: Option<Event>) -> Result<Option<Picture>> {
         // Look again now and then, unless every look counts as a change.
         let mut changed = self
             .last
-            .is_none_or(|t| t.elapsed().as_secs() >= 2 && !(card && self.on_card()));
+            .is_none_or(|t| t.elapsed().as_secs() >= 2 && !self.on_card());
         let mut size = *self.size.lock().unwrap();
         while let Some(event) = pending {
             match event {
@@ -251,7 +239,7 @@ impl Screen {
             pending = self.conn.poll_for_event()?;
         }
         changed |= self.resize(size)?;
-        match self.read_frame(size, changed, card) {
+        match self.read_frame(size, changed) {
             Ok(frame) => Ok(frame),
             Err(err) => {
                 // A shrink between the event poll and GetImage invalidates the rectangle.
@@ -288,12 +276,7 @@ impl Screen {
         Ok(true)
     }
 
-    fn read_frame(
-        &mut self,
-        (w, h): (u16, u16),
-        changed: bool,
-        #[cfg_attr(not(ffmpeg), allow(unused_variables))] card: bool,
-    ) -> Result<Option<Picture>> {
+    fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Picture>> {
         let len = usize::from(w) * usize::from(h) * 4;
         let cursor = if self.cursor {
             Some(self.conn.xfixes_get_cursor_image()?)
@@ -315,14 +298,14 @@ impl Screen {
             self.conn.damage_subtract(damage, 0u32, 0u32)?;
         }
         #[cfg(ffmpeg)]
-        if card && let Some(copy) = &mut self.card {
+        if let Some(copy) = &mut self.card {
             if let Some(reply) = cursor.map(|cookie| cookie.reply()).transpose()? {
                 image = Some(reply);
             }
             let card = match copy.update(&self.conn, self.root, image.as_ref()) {
                 Ok(card) => card,
                 Err(error) => {
-                    self.leave_card(&error);
+                    self.leave_card(error);
                     return Ok(None);
                 }
             };

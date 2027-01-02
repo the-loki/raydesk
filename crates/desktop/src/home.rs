@@ -5,7 +5,6 @@ use crate::{
     desk::Desk,
     hub::Action,
     invitation::Invitation,
-    presence::MainWindow,
     theme::*,
     ui::*,
 };
@@ -63,7 +62,7 @@ impl Desk {
         if typed == self.dialed {
             return;
         }
-        self.refusal.clear();
+        self.hub.clear_refusal();
         self.dialed.clone_from(&typed);
         cx.notify();
         let Some((invitation, server)) = Invitation::find(&typed) else {
@@ -71,33 +70,19 @@ impl Desk {
         };
         // The password in it is none of the business of another server.
         if !server.is_empty() && !is_same_server(server, &self.settings.server) {
-            self.refusal = t!("home.other_server", server = server).into();
-            return;
+            return self.hub.refuse(t!("home.other_server", server = server));
         }
-        let MainWindow::Open(window) = self.main_window else {
-            return;
-        };
-        let desk = cx.entity();
-        cx.defer(move |cx| {
-            let _ = cx.update_window(window, |_, w, cx| {
-                desk.update(cx, |s, cx| s.accept(invitation, w, cx));
-            });
-        });
+        self.accept(invitation, cx);
     }
 
     /// Fills in what someone sent. Connecting stays the decision of whoever reads it.
-    pub(crate) fn accept(
-        &mut self,
-        invitation: Invitation,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn accept(&mut self, invitation: Invitation, cx: &mut Context<Self>) {
         self.fill_dial(spaced_number(invitation.number), cx);
         if self.sharing.number() == Some(invitation.number) {
-            self.refusal = t!("home.dial_self").into();
+            self.hub.refuse(t!("home.dial_self"));
             return cx.notify();
         }
-        self.edit(Action::Call(self.device(invitation.number)), w, cx);
+        self.edit(Action::Call(self.device(invitation.number)), cx);
         if let Some(secret) = self.overlay_fields.first() {
             secret.update(cx, |f, cx| f.set(invitation.password, cx));
         }
@@ -119,21 +104,19 @@ impl Desk {
         }
         match typed.replace([' ', '-'], "").parse() {
             Ok(number) => self.call(number, w, cx),
-            Err(_) => self.refusal = t!("home.dial_missing").into(),
+            Err(_) => self.hub.refuse(t!("home.dial_missing")),
         }
     }
 
     /// Connects to a computer by its number, and asks for its password when none is known.
     pub(crate) fn call(&mut self, number: i64, w: &mut Window, cx: &mut Context<Self>) {
-        self.refusal.clear();
+        self.hub.clear_refusal();
         if self.sharing.number() == Some(number) {
-            self.refusal = t!("home.dial_self").into();
-            return;
+            return self.hub.refuse(t!("home.dial_self"));
         }
         let device = self.device(number);
         if device.busy {
-            self.refusal = t!("devices.busy_notice").into();
-            return;
+            return self.hub.refuse(t!("devices.busy_notice"));
         }
         if device.own {
             return self.open_session(device, None, w, cx);
@@ -144,7 +127,7 @@ impl Desk {
                 let password = known.password.clone();
                 self.open_session(device, Some(password), w, cx);
             }
-            None => self.edit(Action::Call(device), w, cx),
+            None => self.edit(Action::Call(device), cx),
         }
     }
 
@@ -188,14 +171,14 @@ impl Desk {
     }
 
     /// Asks again after a computer did not take a password.
-    pub(crate) fn password_refused(&mut self, number: i64, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn password_refused(&mut self, number: i64, cx: &mut Context<Self>) {
         for known in &mut self.settings.recent {
             if known.id == number {
                 known.password.clear();
             }
         }
         self.keep_settings();
-        self.edit(Action::Call(self.device(number)), w, cx);
+        self.edit(Action::Call(self.device(number)), cx);
         self.hub.set_status(t!("error.access.refused"));
     }
 }

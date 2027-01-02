@@ -25,7 +25,6 @@
 
   /* Under text that lies on a picture, which shines through. The text on it is brighter than
      elsewhere, because the picture may be white. */
-  --veil: rgba(20, 20, 22, 0.74);
   --veil-ink: #f6f6f8;
   --veil-soft: #cdcdd2;
   /* Under the performance bar while the pointer is over it, and otherwise. */

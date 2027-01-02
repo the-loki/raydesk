@@ -1,14 +1,16 @@
 import {$, action, button} from './dom.js'
-import {onSubmit} from './forms.js'
+import {mountForm} from './forms.js'
 import {languages, locale, switchLanguage, t} from './i18n.js'
 
 /** Who is signed in, or the form to do that, and the language. */
 export function mountAccount({workbench, server, refresh, showView}) {
     let registration = false
 
+    const form = mountForm({form: 'auth', submit: 'submit', error: 'auth-error'})
+
     function setMode(signup) {
         registration = signup
-        showError('')
+        form.say('')
         const title = signup ? t('auth.create_account') : t('auth.sign_in')
         $('auth-title').textContent = title
         $('submit').textContent = title
@@ -19,34 +21,26 @@ export function mountAccount({workbench, server, refresh, showView}) {
         $('switch-auth').textContent = signup ? t('auth.back_to_sign_in') : t('auth.register')
     }
 
-    function showError(message) {
-        $('auth-error').textContent = message
-    }
-
     setMode(false)
     $('switch-auth').onclick = () => {
         setMode(!registration)
         $('username').focus()
     }
-    onSubmit(
-        {form: 'auth', submit: 'submit', key: 'server-key'},
-        showError,
-        async (serverKey, keepKey) => {
-            await workbench.authenticate({
+    form.ask(async () => {
+        await server.admit('server-key', serverKey =>
+            workbench.authenticate({
                 signup: registration,
                 name: $('username').value,
                 password: $('password').value,
                 serverKey,
                 remember: $('remember').checked,
             })
-            keepKey()
-            server.accepted()
-            $('username').value = $('password').value = ''
-            setMode(false)
-            await refresh()
-            showView('computers')
-        }
-    )
+        )
+        $('username').value = $('password').value = ''
+        setMode(false)
+        await refresh()
+        showView('computers')
+    })
 
     action('logout', async () => {
         await workbench.logout()

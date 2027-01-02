@@ -27,6 +27,7 @@ pub(super) fn routes() -> Router<App> {
         "/pages.css" => "pages.css", CSS;
         "/session.css" => "session.css", CSS;
         "/account.js" => "account.js", JS;
+        "/address.js" => "address.js", JS;
         "/api.js" => "api.js", JS;
         "/app.js" => "app.js", JS;
         "/computers_view.js" => "computers_view.js", JS;

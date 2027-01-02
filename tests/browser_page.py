@@ -13,16 +13,39 @@ def fill_account(page, user):
     return form
 
 
+def sign_up(page, user, key=None):
+    """Creates an account on a page of the server that is open already. A server with a key says so
+    when somebody tries without it."""
+    page.get_by_role("button", name="登录或注册", exact=True).click(timeout=3000)
+    page.get_by_role("button", name="注册账号", exact=True).click()
+    form = fill_account(page, user)
+    create = form.get_by_role("button", name="创建账号", exact=True)
+    if key:
+        field = form.get_by_label("服务器密钥", exact=True)
+        expect(field).to_be_visible()
+        create.click()
+        expect(page.get_by_text("服务器密钥不正确")).to_be_visible()
+        expect(field).to_be_focused()
+        page.keyboard.type(key)
+        page.keyboard.press("Enter")
+    else:
+        create.click()
+    expect(page.get_by_role("button", name="添加电脑", exact=True)).to_be_visible()
+
+
+def sign_in_here(page, user="alice"):
+    """Signs in on a page of the server that is open already."""
+    page.get_by_role("button", name="登录", exact=True).click()
+    fill_account(page, user).get_by_role("button", name="登录", exact=True).click()
+
+
 def enroll(page, url):
     page.goto(url, wait_until="networkidle")
     page.screenshot(path=ART / "login.png")
-    page.get_by_role("button", name="登录或注册", exact=True).click(timeout=3000)
-    page.get_by_role("button", name="注册账号", exact=True).click()
-    fill_account(page, "alice").get_by_role("button", name="创建账号", exact=True).click()
+    sign_up(page, "alice")
     page.get_by_role("button", name="alice", exact=True).click()
     page.get_by_role("button", name="退出登录", exact=True).click()
-    page.get_by_role("button", name="登录", exact=True).click()
-    fill_account(page, "alice").get_by_role("button", name="登录", exact=True).click()
+    sign_in_here(page)
     page.get_by_role("button", name="添加电脑", exact=True).click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_label("登记码", exact=True)).to_be_visible()
@@ -30,12 +53,6 @@ def enroll(page, url):
     assert len(code)>=32
     page.keyboard.press("Escape")
     return code
-
-
-def sign_in_here(page, user="alice"):
-    """Signs in on a page of the server that is open already."""
-    page.get_by_role("button", name="登录", exact=True).click()
-    fill_account(page, user).get_by_role("button", name="登录", exact=True).click()
 
 
 def sign_in(browser, url, user="alice"):
@@ -59,15 +76,25 @@ def leave_question(page):
         page.keyboard.press("Escape")
 
 
+def connect_button(page, name=None):
+    """What a click on a machine in the list hits. Only those that are online have it."""
+    return page.locator("article.machine", has_text=name).locator("button.connect").first
+
+
 def connect(page, secret=None, name=None):
     """Connects to a machine in the list. Machines of other accounts ask for a password first."""
     leave_question(page)
-    card = page.locator("article.machine", has_text=name)
-    start = card.locator("button.connect").first
-    expect(start).to_be_visible(timeout=12000)
-    start.click()
+    expect(connect_button(page, name)).to_be_visible(timeout=12000)
+    connect_button(page, name).click()
     if secret is not None:
         enter_password(page, secret)
+
+
+def disconnect(page):
+    open_session_menu(page)
+    page.get_by_role("button", name="断开连接", exact=True).click()
+    expect(page.locator("#session")).to_be_hidden()
+    expect(page.locator("#dial")).to_be_visible()
 
 
 def dial(page, number, password):
@@ -87,6 +114,14 @@ def pixel(page, channel):
         const p = ctx.getImageData(0,0,1,1).data
         return p[channel] > 140 && p[(channel+1)%3] < 125 && p[(channel+2)%3] < 125
     }""", arg=channel, timeout=15000)
+
+
+def check_input(page):
+    """A click turns the test surface green, and a key turns it red."""
+    page.locator("video").click()
+    pixel(page, 1)
+    page.keyboard.press("x")
+    pixel(page, 0)
 
 
 def open_session_menu(page):

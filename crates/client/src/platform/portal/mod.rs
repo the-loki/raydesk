@@ -186,15 +186,15 @@ struct Screen {
     stream: pipewire::Stream,
 }
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Captured>> {
-        self.frame_timeout(Duration::ZERO)
-    }
-    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
+    fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
         ensure!(
             !self.grant.stopped.load(Ordering::Acquire),
             t!("error.portal.withdrawn")
         );
-        self.stream.read(wait)
+        Ok(self.stream.read(wait)?.map(Picture::Memory))
+    }
+    fn pace(&mut self, fps: u32) -> Result<()> {
+        self.stream.pace(fps)
     }
     fn take_waited(&mut self) -> Duration {
         std::mem::take(&mut self.stream.waited)

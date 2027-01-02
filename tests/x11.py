@@ -7,7 +7,7 @@ import time
 from PIL import ImageGrab
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import close_session_menu, enroll, open_session_menu, open_session_popover
+from browser_page import close_session_menu, connect, disconnect, enroll, open_session_popover
 from gpui_driver import launch_gpui, xdo
 from gpui_probes import is_dominant_channel
 from harness import (
@@ -46,9 +46,7 @@ def save(page, note, text):
 
 
 def control(page, wid, note):
-    connect = page.locator("article.machine").locator("button.connect").first
-    expect(connect).to_be_enabled(timeout=12000)
-    connect.click()
+    connect(page)
     page.wait_for_function("() => document.querySelector('video').videoWidth === 1280",timeout=14000)
     route="中继" if "--relay" in sys.argv else "直连"
     expect(page.locator("#route")).to_contain_text(route,timeout=500)
@@ -102,8 +100,7 @@ def control(page, wid, note):
     if "--handoff" in sys.argv:
         from handoff import upload
         upload(page,work,note,wid,desktop)
-    open_session_menu(page)
-    page.get_by_role("button",name="断开连接",exact=True).click()
+    disconnect(page)
     print(desktop,wm,editor[0],"click, typing, Unicode paste, save, copy and disconnect passed.")
 
 
@@ -126,14 +123,12 @@ def web(url):
 
 def native(url):
     code = register_host_code(url)
-    local = os.environ["DISPLAY"]
     os.environ["VK_ICD_FILENAMES"] = "/dev/null"
     with x11_display(":91", "800x600x24"):
-        os.environ["DISPLAY"] = ":91"
+        there = {"DISPLAY": ":91"}
         with process(
-            sys.executable, "tests/surface.py", env={"TEST_PASTED": str(work / "paste")}
-        ), host(work, url, code):
-            os.environ["DISPLAY"] = local
+            sys.executable, "tests/surface.py", env={**there, "TEST_PASTED": str(work / "paste")}
+        ), host(work, url, code, env=there):
             with launch_gpui(work, url) as drv:
                 drv.xdo("windowactivate", "--sync", drv.wid)
                 probe = drv.canvas_point(0.4, 0.6)
@@ -169,7 +164,7 @@ with process(session) as environment:
     try:
         wait_for(wm_ready,20)
         time.sleep(1.5)
-        with network(work) as ice, server(work,ice) as url:
+        with network() as ice, server(work,ice) as url:
             (native if "--native" in sys.argv else web)(url)
     except Exception:
         ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(ART/f"{desktop}-failure.png")

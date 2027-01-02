@@ -1,14 +1,21 @@
 import {$, action, notice} from './dom.js'
+import {mountForm} from './forms.js'
 import {t} from './i18n.js'
 
 export function mountDialogs({workbench, refresh, showView}) {
+    const question = mountForm({
+        form: 'edit-form',
+        submit: 'edit-go',
+        error: 'edit-error',
+        dialog: 'edit',
+    })
+
     function edit({title, label, submit, value, note, apply, danger, password}) {
         const dialog = $('edit')
         const input = $('edit-value')
         $('edit-title').textContent = title
         $('edit-note').textContent = note || ''
         $('edit-note').hidden = !note
-        $('edit-error').textContent = ''
         $('edit-field').hidden = !label
         $('edit-label').textContent = label || ''
         $('password-fields').hidden = $('password-fields').disabled = !password
@@ -16,34 +23,20 @@ export function mountDialogs({workbench, refresh, showView}) {
         input.value = value || ''
         $('edit-go').textContent = submit
         $('edit-go').className = 'button ' + (danger ? 'button-danger' : 'button-action')
-        $('edit-form').onsubmit = async event => {
-            event.preventDefault()
-            if ($('edit-go').disabled) return
-            $('edit-go').disabled = true
-            try {
-                const result = await apply(input.value)
-                dialog.close()
-                await refresh(result?.id)
-            } catch (err) {
-                if (dialog.open) $('edit-error').textContent = err.message
-                else notice(err.message)
-            } finally {
-                $('edit-go').disabled = false
-            }
-        }
-        dialog.showModal()
+        question.ask(async isAsked => {
+            const result = await apply(input.value)
+            if (isAsked()) dialog.close()
+            await refresh(result?.id)
+        })
         if (label) input.select()
         else if (password) $('current-password').focus()
         else $('edit-cancel').focus()
     }
 
     $('edit-cancel').onclick = () => $('edit').close()
-    $('edit-form').oninput = () => {
-        $('edit-error').textContent = ''
-    }
+    // The event comes late enough for the next question to be open by then.
     $('edit').onclose = () => {
-        $('edit-form').reset()
-        $('edit-form').onsubmit = null
+        if (!$('edit').open) $('edit-form').reset()
     }
 
     $('change-password').onclick = () => {
@@ -88,21 +81,36 @@ export function mountDialogs({workbench, refresh, showView}) {
         $('code-value').value = code
         copyLabel = copy
         $('copy-code').textContent = copy
+        $('copy-code').disabled = false
         if (!$('code').open) $('code').showModal()
         $('copy-code').focus()
     }
 
-    async function issuePairing(organizationId) {
-        showCode({
-            title: t('home.add'),
-            help: t('code.pairing_help'),
-            label: t('code.pairing'),
-            copy: t('code.copy_pairing'),
-            code: await workbench.issuePairing(organizationId),
-        })
+    let asked
+    /** Shows a new code, unless another one was asked for or whoever asked went on meanwhile. */
+    async function offerCode(words, issue) {
+        const question = (asked = {})
+        try {
+            const code = await issue()
+            if (asked === question && !$('app').hidden) showCode({...words, code})
+        } catch (e) {
+            if (asked === question) $('code').close()
+            notice(e.message)
+        }
     }
 
-    async function addComputer() {
+    const offerPairing = organizationId =>
+        offerCode(
+            {
+                title: t('home.add'),
+                help: t('code.pairing_help'),
+                label: t('code.pairing'),
+                copy: t('code.copy_pairing'),
+            },
+            () => workbench.issuePairing(organizationId)
+        )
+
+    function addComputer() {
         const {organizations, organization} = workbench.snapshot()
         const owned = organizations.filter(org => org.owner)
         const chosen = owned.find(org => org.id === organization.id) || owned[0]
@@ -110,22 +118,32 @@ export function mountDialogs({workbench, refresh, showView}) {
         $('code-org').replaceChildren(
             ...owned.map(({id, name}) => new Option(name, id, false, id === chosen.id))
         )
-        await issuePairing(chosen.id).catch(e => notice(e.message))
+        offerPairing(chosen.id)
     }
-    $('code-org').onchange = event =>
-        issuePairing(Number(event.target.value)).catch(e => notice(e.message))
-    action('invite', async () => {
+    $('add').onclick = $('empty-add').onclick = addComputer
+    $('code-org').onchange = event => {
+        // The code of the other organization would take the computer there.
+        $('code-value').value = ''
+        $('copy-code').disabled = true
+        offerPairing(Number(event.target.value))
+    }
+    action('invite', () => {
         $('code-org-field').hidden = true
-        showCode({
-            title: t('members.invite'),
-            help: t('code.invite_help'),
-            label: t('code.invite'),
-            copy: t('code.copy_invite'),
-            code: await workbench.issueInvite(),
-        })
+        return offerCode(
+            {
+                title: t('members.invite'),
+                help: t('code.invite_help'),
+                label: t('code.invite'),
+                copy: t('code.copy_invite'),
+            },
+            () => workbench.issueInvite()
+        )
     })
     $('code').onclose = () => {
+        // The event comes late enough for the next code to be asked for by then.
+        if ($('code').open) return
         $('code-value').value = ''
+        asked = null
     }
     $('copy-code').onclick = async () => {
         $('code-value').select()
@@ -140,5 +158,5 @@ export function mountDialogs({workbench, refresh, showView}) {
         }
     }
 
-    return {edit, addComputer}
+    return {edit}
 }

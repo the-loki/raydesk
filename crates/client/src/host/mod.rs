@@ -3,26 +3,22 @@ mod encode;
 
 use crate::{
     access::Access,
-    api::{Machine, Server, default_inbox_dir},
+    api::{Machine, Refused, Server, StatusCode, default_inbox_dir},
     codec::VideoFormat,
     input_wire::{Message, Sequence},
-    native::{self, HostControls, HostNativeHooks},
+    native::{self, HostNativeHooks},
     platform::{self, Controls, Display},
-    rate::Rate,
     settings::Settings,
     signal::{Signal, StartNative, StartSession},
+    steering::Steering,
     transfer::wire::Wire,
-    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings, settings_pair},
+    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings},
 };
 use anyhow::{Context, Result};
 use encode::{Source, produce};
 use raydesk_shared::Enrollment;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32},
-    },
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -49,12 +45,6 @@ impl Default for HostOptions {
     }
 }
 
-impl HostOptions {
-    fn max_bitrate(&self) -> u32 {
-        self.mbps.clamp(1, 100) * 1_000_000
-    }
-}
-
 #[derive(Debug)]
 pub enum HostEvent {
     /// Waiting for a caller, with what the server knows about this machine when that is new.
@@ -67,13 +57,32 @@ pub enum HostEvent {
     },
 }
 
+/// How the time on the server ended, unless the server could not be reached or went away.
+#[derive(Debug)]
+pub enum Ended {
+    /// After a caller, who may also have been turned away. The machine can go online again.
+    Served,
+    /// The session with a caller broke, which says nothing about the server.
+    Failed(anyhow::Error),
+    /// The server does not know the machine any more, which belongs to no organization.
+    Forgotten,
+}
+
+/// Goes online and serves one caller.
 pub async fn serve_once(
     machine: &Machine,
     options: HostOptions,
     events: mpsc::UnboundedSender<HostEvent>,
-) -> Result<()> {
+) -> Result<Ended> {
     let server = Server::new(&machine.server)?;
-    let mut link = Signal::connect_host(&server, &machine.enrollment.token).await?;
+    let mut link = match Signal::connect_host(&server, &machine.enrollment.token).await {
+        // A server that has lost its data may get it back, so a machine leaves its organization
+        // only when its user says so.
+        Err(e) if machine.is_free() && Refused::is(&e, StatusCode::UNAUTHORIZED) => {
+            return Ok(Ended::Forgotten);
+        }
+        link => link?,
+    };
     let news = link
         .wait_host_ready()
         .await?
@@ -107,7 +116,7 @@ pub async fn serve_once(
         // Callers who are already gone must not make this look like a broken connection, which
         // would keep the machine away for a while.
         let _ = link.refuse().await;
-        return Ok(());
+        return Ok(Ended::Served);
     }
     let user = match user.as_str() {
         "" => t!("access.guest").into(),
@@ -120,10 +129,11 @@ pub async fn serve_once(
         events,
         user,
     };
-    match start {
+    let served = match start {
         StartSession::Native(start) => host.serve_native(link, start).await,
         StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
-    }
+    };
+    Ok(served.map_or_else(Ended::Failed, |()| Ended::Served))
 }
 
 /// An accepted session on this machine.
@@ -206,20 +216,12 @@ impl Host<'_> {
         let (ready_tx, ready) = oneshot::channel();
         let (encoded_tx, encoded_rx) = mpsc::channel(1);
         let (input_tx, input) = mpsc::channel(256);
-        let max_bitrate = self.options.max_bitrate();
-        let force_keyframe = Arc::new(AtomicBool::new(true));
-        let target_bitrate = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
-        let (video, desk) = settings_pair();
+        let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
-            controls: HostControls {
-                input_tx,
-                force_keyframe: force_keyframe.clone(),
-                target_bitrate: target_bitrate.clone(),
-                max_bitrate,
-                video,
-            },
+            input_tx,
+            steering: steering.clone(),
         };
         let options = self.options.clone();
         self.share(
@@ -230,14 +232,7 @@ impl Host<'_> {
             desk,
             |source| async move {
                 tokio::task::spawn_blocking(move || {
-                    produce(
-                        source,
-                        options,
-                        encoded_tx,
-                        force_keyframe,
-                        target_bitrate,
-                        VideoFormat::H264,
-                    )
+                    produce(source, options, encoded_tx, steering, VideoFormat::H264)
                 })
                 .await?
             },
@@ -300,7 +295,7 @@ fn apply_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     type Changes = Arc<Mutex<Vec<(Option<(u32, u32)>, Instant)>>>;
 

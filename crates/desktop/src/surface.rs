@@ -16,7 +16,7 @@ pub(crate) struct CanvasArea {
     pub height: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FabOverlay {
     pub x: f32,
     pub y: f32,
@@ -30,7 +30,7 @@ pub(crate) struct SurfacePlacement {
     pub area: CanvasArea,
     pub scale_factor: f32,
     pub source: (u32, u32),
-    pub fab_overlay: Option<FabOverlay>,
+    pub fab_overlay: FabOverlay,
     /// The height at the top of the window where it shows the picture itself, under its bar.
     pub reserved: f32,
 }
@@ -123,9 +123,7 @@ pub(crate) fn x11_cutout(
     rect: SurfaceRect,
 ) -> Vec<(i16, i16, u16, u16)> {
     let scale = placement.scale_factor;
-    let mut strips = placement
-        .fab_overlay
-        .map_or_else(Vec::new, |fab| x11_fab_cutout_strips(rect, fab, scale));
+    let mut strips = x11_fab_cutout_strips(rect, placement.fab_overlay, scale);
     let rows = reserved_rows(placement, rect, scale);
     if rows > 0 {
         strips.push((0, 0, rect.width, rows));
@@ -404,7 +402,7 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (800, 600),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(
@@ -427,7 +425,7 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (789, 592),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(
@@ -450,7 +448,7 @@ mod tests {
             },
             scale_factor: 2.0,
             source: (800, 600),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(
@@ -473,7 +471,7 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (800, 600),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(x11_rect(fractional), None);
@@ -487,7 +485,7 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (800, 600),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(x11_rect(empty), None);
@@ -571,7 +569,7 @@ mod tests {
             },
             scale_factor: 2.0,
             source: (800, 600),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(
@@ -594,7 +592,7 @@ mod tests {
             },
             scale_factor: 1.0,
             source: (0, 0),
-            fab_overlay: None,
+            fab_overlay: FabOverlay::default(),
             reserved: 0.0,
         };
         assert_eq!(wayland_rect(uninitialized_source), None);

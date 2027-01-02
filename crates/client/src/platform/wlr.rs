@@ -1,5 +1,5 @@
 use super::*;
-use crate::codec::{frame_len, simd::swap_red_and_blue};
+use crate::codec::{Captured, frame_len, simd::swap_red_and_blue};
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use memmap2::Mmap;
@@ -7,7 +7,7 @@ use std::{
     io::{Seek, Write},
     os::fd::{AsFd, AsRawFd},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
@@ -294,15 +294,11 @@ impl Screen {
 }
 
 impl Capture for Screen {
-    fn frame(&mut self) -> Result<Option<Captured>> {
-        self.frame_timeout(Duration::from_millis(20))
-    }
-
     fn take_waited(&mut self) -> Duration {
         std::mem::take(&mut self.waited)
     }
 
-    fn frame_timeout(&mut self, wait: Duration) -> Result<Option<Captured>> {
+    fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
         let timeout = Duration::from_secs(2);
         let (copy, index) = match self.pending.take() {
             Some(pending) => pending,
@@ -347,11 +343,11 @@ impl Capture for Screen {
         let len = frame_len(width, height)?;
         let swap = matches!(layout.format, Format::Abgr8888 | Format::Xbgr8888);
         if !self.events.flip && !swap && layout.stride == width * 4 {
-            return Ok(Some(Captured {
+            return Ok(Some(Picture::Memory(Captured {
                 width,
                 height,
                 bgra: Bytes::from_owner(Pixels(bytes.clone())).slice(..len),
-            }));
+            })));
         }
         let mut bgra = Vec::with_capacity(len);
         for row in 0..height {
@@ -366,11 +362,11 @@ impl Capture for Screen {
         if swap {
             swap_red_and_blue(&mut bgra);
         }
-        Ok(Some(Captured {
+        Ok(Some(Picture::Memory(Captured {
             width,
             height,
             bgra: bgra.into(),
-        }))
+        })))
     }
 }
 

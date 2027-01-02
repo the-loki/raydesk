@@ -11,6 +11,8 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser_page import (
     close_session_menu,
+    connect,
+    disconnect,
     enroll,
     open_session_inbox,
     open_session_popover,
@@ -25,9 +27,7 @@ def read(fmt, env=None):
 
 
 def exercise(page, work, viewer):
-    connect = page.locator("article.machine").locator("button.connect").first
-    expect(connect).to_be_enabled(timeout=10000)
-    connect.click()
+    connect(page)
     pixel(page, 2)
     page.locator("video").click()
     pixel(page, 1)
@@ -108,8 +108,7 @@ def exercise(page, work, viewer):
         target = work / "inbox" / ("batch-" + p.name)
         wait_for(target.exists)
         assert target.read_bytes() == p.read_bytes()
-    page.get_by_role("button", name="断开连接", exact=True).click()
-    expect(page.locator("#dial")).to_be_visible()
+    disconnect(page)
     print("Independent X11 text, remote copy, PNG, file paste and multi-file upload passed.")
 
 
@@ -118,7 +117,7 @@ with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
     viewer = {**os.environ, "DISPLAY": ":92"}
     assert os.environ["DISPLAY"] != viewer["DISPLAY"]
     with x11_display(":92", "1480x980x24"):
-        with network(work) as ice, server(work, ice) as url:
+        with network() as ice, server(work, ice) as url:
             if "--firefox" in sys.argv:
                 browser = pw.firefox.launch(headless=False, env=viewer)
             else:

@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from gpui_driver import GpuiDriver
 from gpui_geometry import settings_point
-from harness import ART, BIN, AccountClient, DEFAULT_PASSWORD, process, server, wait_for
+from harness import ART, BIN, DEFAULT_PASSWORD, process, server, wait_for
 from tray_host import tray_host
 
 CHINESE = re.compile("[\u4e00-\u9fff]")

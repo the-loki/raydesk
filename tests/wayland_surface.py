@@ -25,6 +25,9 @@ def update(color,entry):
 
 def key(window,e):
     update("#e52f2f","key "+Gdk.keyval_name(e.keyval))
+    if e.keyval == Gdk.KEY_m:
+        # From now on there is a new picture at every refresh.
+        window.add_tick_callback(lambda *_: window.queue_draw() or True)
     if e.state & Gdk.ModifierType.CONTROL_MASK:
         if e.keyval in (Gdk.KEY_c, Gdk.KEY_x):
             clipboard.set_text("remote selection",-1)
