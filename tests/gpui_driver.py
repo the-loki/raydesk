@@ -13,6 +13,7 @@ from gpui_geometry import (
     FULLSCREEN_TOP_PROBE,
     LAUNCHER_SIZE,
     SHEET_GAP,
+    SILENT,
     TITLE_HEIGHT,
     POPOVER_SIZES,
     account_point,
@@ -124,8 +125,8 @@ class GpuiDriver:
         self.use_grim = use_grim or (wayland_env is not None)
         self._xdo_runner = xdo_runner
         self.fab_pos = (FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN)
-        # Whether the other computer offers resolutions, which adds a line to the menu.
-        self.offers_screen = True
+        # The lines of a session's menu for which the other computer offers nothing.
+        self.missing = set(SILENT)
         self._popover_open = False
         self._own_frame = None
 
@@ -495,7 +496,7 @@ class GpuiDriver:
     def _overlay(self):
         """What the places in the menu of a session depend on."""
         width, height = self.size
-        return {"fab_pos": self.fab_pos, "width": width, "height": height, "screen": self.offers_screen}
+        return {"fab_pos": self.fab_pos, "width": width, "height": height, "missing": self.missing}
 
     def toggle_session_menu(self, fullscreen=False, pos=None, pause=0.25):
         fab = self.fab_pos if pos is None else pos
@@ -678,7 +679,7 @@ class GpuiDriver:
 
     def popover_is_visible(self, popover):
         x, y = compute_overlay_layout(
-            self.fab_pos, self.size, popover, screen=self.offers_screen
+            self.fab_pos, self.size, popover, missing=self.missing
         )["popover"]
         return is_floating_surface(self.window_pixel(x + 3, y + 20))
 

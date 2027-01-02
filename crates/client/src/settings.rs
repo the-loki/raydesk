@@ -62,6 +62,8 @@ pub struct PictureSettings {
     pub fps: Option<u32>,
     pub mbps: Option<u32>,
     pub lines: Option<u32>,
+    /// Whether the other computer keeps its sound to itself.
+    pub muted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

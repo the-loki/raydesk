@@ -92,6 +92,7 @@ export function connect(device, secret, finish) {
     const ended = lifecycle.signal
     const on = (target, type, handler, opts) =>
         target.addEventListener(type, handler, {signal: ended, ...opts})
+    const sound = new Audio()
     let statusTimer, lastInbound, files
 
     const inputChannel = createInputChannel({
@@ -174,6 +175,17 @@ export function connect(device, secret, finish) {
         },
         onFailed: () => close(t('error.session.media_failed')),
         onTrack(track) {
+            if (track.kind === 'audio') {
+                // Together with the picture, each would wait for the other one.
+                sound.srcObject = new MediaStream([track])
+                // Some browsers play sound only from within a click or a key press.
+                const play = () => sound.play()
+                play().catch(() => {
+                    for (const type of ['pointerdown', 'keydown'])
+                        on(document, type, () => play().catch(() => {}), {once: true, capture: true})
+                })
+                return
+            }
             video.srcObject = new MediaStream([track])
             video.play().catch(() => notice(t('session.click_to_play')))
         },
@@ -209,7 +221,7 @@ export function connect(device, secret, finish) {
         inputChannel.close()
         signal.close()
         peer.close()
-        video.srcObject = null
+        video.srcObject = sound.srcObject = null
         video.removeAttribute('data-over-picture')
         showTelemetry(summarizeTelemetry(null, null))
         $('waiting-name').textContent = $('device-title').textContent = ''

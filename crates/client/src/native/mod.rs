@@ -78,6 +78,7 @@ mod tests {
             input_tx,
             steering: Steering::new(Instant::now(), 15).0,
             gamepads: gamepad_pair().0,
+            sound_rx: mpsc::channel(1).1,
         };
         HostEnd {
             ready,
@@ -123,6 +124,7 @@ mod tests {
                 on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
                 on_report: Box::new(|_| {}),
                 on_rumble: Box::new(|_| {}),
+                on_sound: Box::new(|_| {}),
             },
         };
         ViewerEnd {
@@ -392,6 +394,7 @@ mod tests {
             on_rtt: Box::new(|_| {}),
             on_report: Box::new(|_| {}),
             on_rumble: Box::new(|_| {}),
+            on_sound: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
 
@@ -440,6 +443,7 @@ mod tests {
             on_rtt: Box::new(|_| {}),
             on_report: Box::new(move |report| told.lock().unwrap().push(report)),
             on_rumble: Box::new(|_| {}),
+            on_sound: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
         let asked = |frames: Vec<Frame>| {
@@ -507,6 +511,7 @@ mod tests {
             on_rtt: Box::new(|_| {}),
             on_report: Box::new(|_| {}),
             on_rumble: Box::new(move |rumble| motors.lock().unwrap().push(rumble)),
+            on_sound: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
         let states = |viewer: &mut ViewerSession, ms| {

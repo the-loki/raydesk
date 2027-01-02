@@ -222,6 +222,10 @@ def check_picture_settings(page):
         expect(choices.get_by_role("radio", name=label, exact=True)).to_be_checked()
         expect(page.locator(f"#menu-{name} small")).to_have_text(value or label)
 
+    open_session_menu(page)
+    for row in page.locator("[aria-controls=popover-choices]:visible").all():
+        open_session_popover(page, row.get_attribute("id").removeprefix("menu-"))
+
     def points_to(x, y, wanted):
         page.mouse.move(x, y)
         wait_for(lambda: max(abs(a - b) for a, b in zip(remote_screen()[1], wanted)) <= 2, timeout=3)

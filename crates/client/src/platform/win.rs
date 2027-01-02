@@ -16,6 +16,7 @@ use windows::{
 };
 
 mod display;
+pub(super) mod sound;
 
 pub(super) fn open() -> Result<Desktop> {
     let _dpi = PhysicalPixels::enter();

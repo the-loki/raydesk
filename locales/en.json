@@ -130,6 +130,9 @@
     "mouse_free": "Free",
     "mouse_hint": "The mouse is captured. Ctrl+Shift+O frees it.",
     "no_gamepads": "The other computer does not support gamepads",
+    "sound": "Sound",
+    "sound_on": "On",
+    "sound_off": "Muted",
     "their_screen": "Their screen",
     "screen_unchanged": "Unchanged (%{size})",
     "sent_size": "Resolution",
@@ -268,6 +271,10 @@
       "devices": "The keyboard and the mouse are emulated devices",
       "desktop": "The keyboard and the mouse go through the desktop, %{reason}",
       "no_gamepads": "Gamepads are not available, %{reason}"
+    },
+    "sound": {
+      "mute": "The sound of the other computer cannot be played, %{reason}",
+      "silent": "The sound of this computer cannot be captured, %{reason}"
     }
   },
   "error": {
@@ -415,6 +422,11 @@
       "lost": "The relay connection was lost",
       "no_credential": "The credential for the relay is missing"
     },
+    "sound": {
+      "no_answer": "The sound server does not answer",
+      "no_output": "There is no sound output",
+      "not_output": "What was offered is not the sound of an output"
+    },
     "wire": {
       "video_length": "Invalid video part length",
       "video_index": "Invalid video part index",
@@ -426,6 +438,7 @@
       "empty_offset": "Invalid offset of an empty stream message",
       "stream_range": "Invalid stream part range",
       "sack_count": "Too many SACKs",
+      "sound": "Invalid sound data",
       "frame_large": "The frame is larger than the MTU allows",
       "frame_length": "Invalid frame length",
       "ping": "Invalid Ping length",

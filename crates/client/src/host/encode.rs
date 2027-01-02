@@ -19,6 +19,7 @@ pub(super) struct Source {
     pub desk: SettingsDesk,
     pub screens: Vec<(u32, u32)>,
     pub gamepads: bool,
+    pub sound: bool,
 }
 
 /// Between two changes of the settings, which may need a new encoder each time.
@@ -41,6 +42,7 @@ pub(super) fn produce(
         },
         screens,
         gamepads,
+        sound,
     } = source;
     let start = Instant::now();
     let mut scheduler =
@@ -183,6 +185,7 @@ pub(super) fn produce(
                 full_mouse: true,
                 pointer_hidden: capture.pointer_hidden(),
                 gamepads,
+                sound,
             });
             recent = Meter::new(Instant::now());
         }
@@ -334,6 +337,7 @@ mod tests {
                 desk,
                 screens: vec![],
                 gamepads: false,
+                sound: false,
             };
             produce(source, options, tx, encoder, VideoFormat::H264)
         });

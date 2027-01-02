@@ -19,35 +19,36 @@ FAB_SIZE = 30
 FAB_DEFAULT_ORIGIN = 12
 EDGE_MARGIN = 8
 OVERLAY_GAP = 8
-MENU_ROW = 26
+MENU_ROW = 24
 MENU_WIDTH = 212
-MENU_HEIGHT = 412
-# Nothing leads to the resolutions of a computer that has only one.
-MENU_HEIGHT_WITHOUT_SCREEN = MENU_HEIGHT - MENU_ROW
+MENU_HEIGHT = 410
 # Around the lines of a menu, and between its groups.
 _MENU_FRAME = 5
 _MENU_LINE = 7
 _MENU_GROUPS = (
     ("fullscreen", "perf"),
-    ("screen", "lines", "fps", "mbps", "fit", "mouse"),
+    ("screen", "lines", "fps", "mbps", "fit", "sound", "mouse"),
     ("upload", "files", "clipboard", "keys"),
     ("disconnect",),
 )
 # How many lines of a list are in sight before it scrolls.
 LIST_ROWS = 7
 _CLIPBOARD = ("push", "pull")
+# The computers in most tests are silent.
+SILENT = frozenset(["sound"])
 # Each list opens beside its line of the menu. The inbox grows with its files, and the lists with
 # what the other computer offers.
 POPOVER_SIZES = {
-    "screen": (188, 62),
-    "lines": (136, 36),
-    "fps": (136, 88),
-    "mbps": (136, 114),
-    "fit": (136, 88),
-    "mouse": (136, 88),
-    "files": (252, 71),
-    "clipboard": (176, 62),
-    "keys": (152, 114),
+    "screen": (188, 58),
+    "lines": (136, 34),
+    "fps": (136, 82),
+    "mbps": (136, 106),
+    "fit": (136, 82),
+    "sound": (136, 58),
+    "mouse": (136, 82),
+    "files": (252, 67),
+    "clipboard": (176, 58),
+    "keys": (152, 106),
 }
 SHARING_PILL_SIZE = (248, 34)
 FLOATING_RIGHT_MARGIN = 12
@@ -71,10 +72,10 @@ def compute_overlay_layout(
     viewport=LAUNCHER_SIZE,
     popover="files",
     lines=None,
-    screen=True,
+    missing=SILENT,
 ):
-    """`lines` is how many the list has, where that differs from the usual. `screen` tells whether
-    the other computer offers resolutions."""
+    """`lines` is how many the list has, where that differs from the usual. `missing` are the
+    lines of the menu for which the other computer offers nothing."""
     width, height = viewport
 
     def beside(left, own, needed):
@@ -87,7 +88,7 @@ def compute_overlay_layout(
         return round(min(max(top, EDGE_MARGIN), max(EDGE_MARGIN, height - needed - EDGE_MARGIN)))
 
     fab = clamp_fab_pos(*raw_fab, width, height)
-    menu = (beside(fab[0], FAB_SIZE, MENU_WIDTH), level(fab[1], MENU_HEIGHT if screen else MENU_HEIGHT_WITHOUT_SCREEN))
+    menu = (beside(fab[0], FAB_SIZE, MENU_WIDTH), level(fab[1], MENU_HEIGHT - len(missing) * MENU_ROW))
     pop_w, pop_h = POPOVER_SIZES[popover]
     if lines is not None:
         pop_h = 2 * _MENU_FRAME + max(1, min(lines, LIST_ROWS)) * MENU_ROW
@@ -96,7 +97,7 @@ def compute_overlay_layout(
     return {
         "fab": fab,
         "menu": menu,
-        "popover": (beside(menu[0], MENU_WIDTH, pop_w), level(menu[1] + _above(popover, screen), pop_h)),
+        "popover": (beside(menu[0], MENU_WIDTH, pop_w), level(menu[1] + _above(popover, missing), pop_h)),
     }
 
 
@@ -110,11 +111,11 @@ def session_fab_point(
     return (ox + half, oy + half)
 
 
-def _above(control, screen=True):
+def _above(control, missing):
     """The lines of the menu over this one."""
     above = 0
     for group in _MENU_GROUPS:
-        group = [each for each in group if screen or each != "screen"]
+        group = [each for each in group if each not in missing]
         if control in group:
             return above + group.index(control) * MENU_ROW
         above += len(group) * MENU_ROW + _MENU_LINE
@@ -130,10 +131,10 @@ def session_menu_point(
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
-    screen=True,
+    missing=SILENT,
 ):
-    menu = compute_overlay_layout(fab_pos, (width, height), screen=screen)["menu"]
-    return _line(menu, _above(control, screen), MENU_WIDTH)
+    menu = compute_overlay_layout(fab_pos, (width, height), missing=missing)["menu"]
+    return _line(menu, _above(control, missing), MENU_WIDTH)
 
 
 def session_popover_point(
@@ -141,10 +142,10 @@ def session_popover_point(
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
-    screen=True,
+    missing=SILENT,
 ):
     """A line of the list about the clipboard."""
-    layout = compute_overlay_layout(fab_pos, (width, height), popover="clipboard", screen=screen)
+    layout = compute_overlay_layout(fab_pos, (width, height), popover="clipboard", missing=missing)
     return _line(layout["popover"], _CLIPBOARD.index(control) * MENU_ROW, POPOVER_SIZES["clipboard"][0])
 
 
@@ -154,9 +155,9 @@ def inbox_download_point(
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
-    screen=True,
+    missing=SILENT,
 ):
-    layout = compute_overlay_layout(fab_pos, (width, height), "files", files, screen)
+    layout = compute_overlay_layout(fab_pos, (width, height), "files", files, missing)
     return _line(layout["popover"], row * MENU_ROW, POPOVER_SIZES["files"][0])
 
 
@@ -167,10 +168,10 @@ def picture_choice_point(
     fab_pos=(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
     width=LAUNCHER_SIZE[0],
     height=LAUNCHER_SIZE[1],
-    screen=True,
+    missing=SILENT,
 ):
     """A line of the list with that many choices for a setting of the picture."""
-    layout = compute_overlay_layout(fab_pos, (width, height), setting, choices, screen)
+    layout = compute_overlay_layout(fab_pos, (width, height), setting, choices, missing)
     return _line(layout["popover"], row * MENU_ROW, POPOVER_SIZES[setting][0])
 
 

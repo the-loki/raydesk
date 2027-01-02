@@ -17,6 +17,7 @@ pub mod platform;
 mod rate;
 pub mod settings;
 mod signal;
+mod sound;
 mod steering;
 pub mod transfer;
 pub mod video_settings;

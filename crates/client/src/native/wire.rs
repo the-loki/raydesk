@@ -2,6 +2,7 @@ use super::crypto::MAX_PLAINTEXT;
 use crate::{
     gamepads::{Gamepads, Rumble},
     platform::Input,
+    sound::{MAX_PIECE, MAX_PIECES, Packet},
     video_settings::{VideoReport, VideoSettings},
 };
 use anyhow::{Result, bail, ensure};
@@ -32,6 +33,7 @@ const TYPE_VIDEO_PLI: u8 = 0x13;
 const TYPE_VIDEO_ACK: u8 = 0x14;
 const TYPE_VIDEO_SETTINGS: u8 = 0x15;
 const TYPE_VIDEO_REPORT: u8 = 0x16;
+const TYPE_SOUND: u8 = 0x17;
 const TYPE_INPUT: u8 = 0x20;
 const TYPE_INPUT_ACK: u8 = 0x21;
 const TYPE_GAMEPADS: u8 = 0x22;
@@ -114,6 +116,7 @@ pub(crate) enum Frame {
     },
     VideoSettings(VideoSettings),
     VideoReport(VideoReport),
+    Sound(Packet),
     Input(InputFrame),
     InputAck {
         ack_order: u64,
@@ -222,6 +225,14 @@ impl Frame {
             Frame::VideoReport(report) => {
                 buf.put_u8(TYPE_VIDEO_REPORT);
                 serde_json::to_writer((&mut buf).writer(), report)?;
+            }
+            Frame::Sound(packet) => {
+                buf.put_u8(TYPE_SOUND);
+                buf.put_u32(packet.seq);
+                for piece in &packet.pieces {
+                    buf.put_u16(piece.len() as u16);
+                    buf.put_slice(piece);
+                }
             }
             Frame::Input(ev) => {
                 buf.put_u8(TYPE_INPUT);
@@ -466,6 +477,21 @@ impl Frame {
             }
             TYPE_VIDEO_SETTINGS => Ok(Frame::VideoSettings(serde_json::from_slice(&raw)?)),
             TYPE_VIDEO_REPORT => Ok(Frame::VideoReport(serde_json::from_slice(&raw)?)),
+            TYPE_SOUND => {
+                ensure!(raw.len() >= 4, t!("error.wire.sound"));
+                let seq = raw.get_u32();
+                let mut pieces = Vec::with_capacity(MAX_PIECES);
+                while !raw.is_empty() {
+                    let fits = pieces.len() < MAX_PIECES && raw.len() >= 2;
+                    let len = if fits { raw.get_u16().into() } else { 0 };
+                    ensure!(
+                        (1..=MAX_PIECE).contains(&len) && len <= raw.len(),
+                        t!("error.wire.sound")
+                    );
+                    pieces.push(raw.split_to(len));
+                }
+                Ok(Frame::Sound(Packet { seq, pieces }))
+            }
             TYPE_INPUT => {
                 ensure!(raw.len() >= 18, t!("error.wire.input_short"));
                 let flags = raw.get_u8();
@@ -685,6 +711,7 @@ mod tests {
                 mbps: Some(100),
                 lines: Some(1080),
                 screen: Some((2560, 1440)),
+                sound: true,
             }),
             Frame::VideoReport(VideoReport {
                 revision: u32::MAX,
@@ -700,6 +727,7 @@ mod tests {
                 full_mouse: false,
                 gamepads: false,
                 pointer_hidden: Some(false),
+                sound: false,
             }),
             Frame::Input(InputFrame {
                 flags: INPUT_FLAG_BARRIER,
@@ -793,6 +821,10 @@ mod tests {
             Frame::Rumble(Rumble {
                 motors: [[255; 2]; MAX_GAMEPADS],
             }),
+            Frame::Sound(Packet {
+                seq: 5,
+                pieces: vec![Bytes::from(vec![7; MAX_PIECE]); MAX_PIECES],
+            }),
             Frame::StreamData(StreamData {
                 msg_seq: 99,
                 offset: 0,
@@ -819,6 +851,14 @@ mod tests {
             assert_eq!(decoded.encode().unwrap(), encoded);
         }
 
+        // Numbers that are cut off, a piece without an end, an empty one, and too many.
+        let piece = [0, 1, 9];
+        let many = piece.repeat(MAX_PIECES + 1);
+        for wrong in [&[0, 0][..], &[0, 9, 1], &[0, 0], &[0], &many] {
+            let whole = [&[TYPE_SOUND, 0, 0, 0, 1], wrong].concat();
+            assert!(Frame::decode(whole.into()).is_err(), "{wrong:?}");
+        }
+        assert!(Frame::decode(Bytes::from_static(&[TYPE_SOUND, 0])).is_err());
         assert!(Frame::decode(Bytes::new()).is_err());
         assert!(Frame::decode(Bytes::from_static(&[0xFF])).is_err());
         assert!(Frame::decode(Bytes::from_static(&[TYPE_VIDEO_NACK, 0])).is_err());

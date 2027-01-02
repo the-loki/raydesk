@@ -270,7 +270,7 @@ def picture_settings(drv, work):
     drv.choose_picture("fit", 0)
     drv.choose_picture("fps", 2)
     drv.choose_picture("mbps", 2, choices=4)
-    assert saved() == {"fit": "contain", "mouse": "auto", "fps": 120, "mbps": 30, "lines": None}, saved()
+    assert saved() == {"fit": "contain", "mouse": "auto", "fps": 120, "mbps": 30, "lines": None, "muted": False}, saved()
     drv.click_session_menu("screen")
     time.sleep(1.2)
     drv.save_native_screenshot("picture-settings")

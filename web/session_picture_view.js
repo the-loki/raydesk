@@ -23,6 +23,7 @@ const LABELS = {
     fps: fps => `${fps} FPS`,
     mbps: mbps => `${mbps} Mbps`,
     fit: fit => t(FITS[fit]),
+    sound: on => t(on ? 'session.sound_on' : 'session.sound_off'),
     mouse: mouse => t(MOUSE[mouse]),
 }
 

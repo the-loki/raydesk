@@ -18,7 +18,7 @@ export WINEPREFIX=$(mktemp -d) WINEDEBUG=-all WINEDLLOVERRIDES="d3dcompiler_47=n
     done
 )
 export CXXSTDLIB_x86_64_pc_windows_gnu=""
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,-Bstatic,--start-group,-lstdc++,-lwinpthread,-lgcc,-lgcc_eh,-lmingwex,-lmsvcrt,-lkernel32,--end-group"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,-Bstatic,--start-group,-lstdc++,-lwinpthread,-lssp,-lgcc,-lgcc_eh,-lmingwex,-lmsvcrt,-ladvapi32,-lkernel32,--end-group"
 cargo build --locked --release --target x86_64-pc-windows-gnu -p raydesk
 path=target/x86_64-pc-windows-gnu/release/raydesk.exe
 test -s "$path"

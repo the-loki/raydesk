@@ -399,7 +399,7 @@ pub(crate) fn floating(id: &'static str) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-pub(crate) const MENU_ROW: f32 = 26.;
+pub(crate) const MENU_ROW: f32 = 24.;
 /// Between the edge of a menu and its lines.
 pub(crate) const MENU_PADDING: f32 = 4.;
 /// A hairline between two groups, with the room around it.

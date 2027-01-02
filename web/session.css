@@ -233,7 +233,9 @@
     [data-popover="lines"],
     [data-popover="fps"],
     [data-popover="mbps"],
-    [data-popover="fit"]
+    [data-popover="fit"],
+    [data-popover="sound"],
+    [data-popover="mouse"]
   )
   #popover-choices,
 .session[data-popover="files"] #popover-files,

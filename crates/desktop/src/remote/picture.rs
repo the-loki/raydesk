@@ -19,6 +19,7 @@ pub(crate) enum Setting {
     Fps,
     Mbps,
     Fit,
+    Sound,
     Mouse,
 }
 
@@ -32,6 +33,7 @@ pub(crate) enum Choice {
     Mouse(Mouse),
     Fps(u32),
     Mbps(u32),
+    Sound(bool),
 }
 
 /// The settings of one session. All but the resolution of the other screen are remembered for the
@@ -70,6 +72,10 @@ impl Picture {
         self.report.as_ref().is_some_and(|report| report.gamepads)
     }
 
+    fn takes_sound(&self) -> bool {
+        self.report.as_ref().is_some_and(|report| report.sound)
+    }
+
     /// Whether the other computer is to get movements of the mouse instead of places.
     pub(crate) fn captures_mouse(&self) -> bool {
         let hidden = self
@@ -92,7 +98,8 @@ impl Picture {
         }
         self.original = screen;
         let wishes = [self.kept.fps, self.kept.mbps, self.kept.lines];
-        wishes.iter().any(Option::is_some).then(|| self.ask())
+        let hears = self.takes_sound() && !self.kept.muted;
+        (hears || wishes.iter().any(Option::is_some)).then(|| self.ask())
     }
 
     /// Returns what the host is to be asked, if it has a part in the choice.
@@ -102,6 +109,7 @@ impl Picture {
             Choice::Lines(lines) => self.kept.lines = lines,
             Choice::Fps(fps) => self.kept.fps = Some(fps),
             Choice::Mbps(mbps) => self.kept.mbps = Some(mbps),
+            Choice::Sound(on) => self.kept.muted = !on,
             Choice::Fit(fit) => {
                 self.kept.fit = fit;
                 return None;
@@ -122,6 +130,7 @@ impl Picture {
             mbps: self.kept.mbps,
             lines: self.kept.lines,
             screen: self.screen,
+            sound: self.takes_sound() && !self.kept.muted,
         }
     }
 
@@ -137,8 +146,10 @@ impl Picture {
         };
         let screen = (!report.screens.is_empty()).then_some(Setting::Screen);
         let mouse = self.takes_full_mouse().then_some(Setting::Mouse);
+        let sound = self.takes_sound().then_some(Setting::Sound);
         let others = [Setting::Lines, Setting::Fps, Setting::Mbps, Setting::Fit];
-        screen.into_iter().chain(others).chain(mouse).collect()
+        let all = screen.into_iter().chain(others);
+        all.chain(sound).chain(mouse).collect()
     }
 
     /// What there is to choose from, and the choice that holds.
@@ -173,6 +184,10 @@ impl Picture {
             Setting::Fit => {
                 let all = [Fit::Contain, Fit::Stretch, Fit::Original];
                 (all.map(Choice::Fit).into(), Choice::Fit(self.kept.fit))
+            }
+            Setting::Sound => {
+                let all = [true, false].map(Choice::Sound);
+                (all.into(), Choice::Sound(!self.kept.muted))
             }
             Setting::Mouse => {
                 let all = [Mouse::Auto, Mouse::Captured, Mouse::Free];
@@ -244,6 +259,29 @@ mod tests {
 
         let mut untouched = Picture::default();
         assert_eq!(untouched.on_report(report()), None);
+    }
+
+    #[test]
+    fn the_sound_is_wanted_unless_the_user_switched_it_off() {
+        let loud = VideoReport {
+            sound: true,
+            ..report()
+        };
+        let mut picture = Picture::default();
+        let first = picture.on_report(loud.clone()).unwrap();
+        assert!(first.sound);
+        assert!(picture.settings().contains(&Setting::Sound));
+        assert!(!picture.choose(Choice::Sound(false)).unwrap().sound);
+
+        let mut next = Picture::new(picture.kept());
+        assert_eq!(next.on_report(loud), None);
+        assert_eq!(next.choices(Setting::Sound).1, Choice::Sound(false));
+
+        // One that cannot send any is not asked, and there is nothing to set.
+        let mut silent = Picture::default();
+        silent.on_report(report());
+        assert!(!silent.choose(Choice::Fps(30)).unwrap().sound);
+        assert!(!silent.settings().contains(&Setting::Sound));
     }
 
     #[test]
