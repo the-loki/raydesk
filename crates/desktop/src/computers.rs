@@ -107,6 +107,22 @@ pub(crate) fn is_named(computer: &Computer, part: &str) -> bool {
     name.contains(&part.to_lowercase())
 }
 
+/// The computer that someone means who typed this much of its name: the one with exactly this name,
+/// or else the first that can be connected to.
+pub(crate) fn meant<'a>(computers: &'a [Computer], part: &str) -> Option<&'a Computer> {
+    let is_exact = |computer: &Computer| computer.device.name.to_lowercase() == part.to_lowercase();
+    let rank = |computer: &Computer| match computer.state {
+        State::Online | State::Unknown => 0,
+        State::Busy => 1,
+        State::Offline => 2,
+        State::Here => 3,
+    };
+    computers
+        .iter()
+        .filter(|c| is_exact(c) || (is_named(c, part) && rank(c) < 2))
+        .min_by_key(|c| (!is_exact(c), rank(c)))
+}
+
 /// Stands for a computer whose picture nobody has seen yet. Its screen is dark while it is offline.
 fn monitor(on: bool, height: f32) -> Div {
     let name = if on {
@@ -467,7 +483,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{State, computers, is_named, name_part};
+    use super::{State, computers, is_named, meant, name_part};
     use raydesk_client::settings::Recent;
     use raydesk_shared::{Device, Org, Profile, Role};
 
@@ -550,5 +566,32 @@ mod tests {
         assert_eq!(name_part(" 渲染 3 "), Some("渲染 3"));
         let all = computers(None, &[recent(21, "Studio Linux")], None, None);
         assert!(is_named(&all[0], "LINUX") && !is_named(&all[0], "mac"));
+    }
+
+    #[test]
+    fn a_name_that_fits_several_computers_means_the_one_with_exactly_that_name() {
+        let devices = vec![
+            device(11, "PC-Office", true, false),
+            device(12, "PC", true, true),
+            device(13, "Studio old", false, false),
+            device(14, "Studio 1", true, true),
+            device(15, "Studio 2", true, false),
+            device(16, "Here", true, false),
+            device(17, "Here too", true, false),
+        ];
+        let profile = Profile {
+            id: 1,
+            name: "alice".into(),
+            orgs: vec![org(1, Role::Owner, devices)],
+        };
+        let all = computers(Some(&profile), &[], Some(16), Some(11));
+        let meant = |part| meant(&all, part).map(|computer| computer.device.id);
+        assert_eq!(meant("pc"), Some(12));
+        assert_eq!(meant("pc-"), Some(11));
+        assert_eq!(meant("studio"), Some(15));
+        assert_eq!(meant("studio old"), Some(13));
+        assert_eq!(meant("old"), None);
+        assert_eq!(meant("here"), Some(16));
+        assert_eq!(meant("her"), Some(17));
     }
 }

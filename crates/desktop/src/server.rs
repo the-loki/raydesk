@@ -67,8 +67,8 @@ impl Desk {
         let typed = self.server.read(cx).value.clone();
         if let Some((invitation, server)) = Invitation::find(&typed) {
             let server = server.to_owned();
-            self.server.update(cx, |f, cx| f.set(server, cx));
-            self.invited = Some(invitation);
+            self.server.update(cx, |f, cx| f.set(server.clone(), cx));
+            self.invited = Some((invitation, server));
             return cx.notify();
         }
         // The key of one server is not sent to another one.
@@ -84,7 +84,10 @@ impl Desk {
 
     pub(crate) fn page_after_server(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.show_page(Page::Home, w, cx);
-        if let Some(invitation) = self.invited.take() {
+        // The password in it is none of the business of another server.
+        if let Some((invitation, server)) = self.invited.take()
+            && (server.is_empty() || is_same_server(&server, &self.settings.server))
+        {
             self.accept(invitation, w, cx);
         }
     }

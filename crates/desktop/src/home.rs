@@ -2,7 +2,7 @@
 //! about this one.
 
 use crate::{
-    computers::{State, is_named, name_part},
+    computers::{meant, name_part},
     desk::Desk,
     hub::Action,
     invitation::Invitation,
@@ -77,13 +77,10 @@ impl Desk {
     /// Connects to whatever the address bar says.
     pub(crate) fn dial(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let typed = self.dial.read(cx).value.clone();
-        if let Some(part) = name_part(&typed) {
-            let named = self.computers().into_iter().find(|computer| {
-                is_named(computer, part) && !matches!(computer.state, State::Here | State::Offline)
-            });
-            if let Some(computer) = named {
-                return self.call(computer.device.id, w, cx);
-            }
+        if let Some(part) = name_part(&typed)
+            && let Some(computer) = meant(&self.computers(), part)
+        {
+            return self.call(computer.device.id, w, cx);
         }
         match typed.replace([' ', '-'], "").parse() {
             Ok(number) => self.call(number, w, cx),

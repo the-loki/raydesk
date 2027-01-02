@@ -69,7 +69,7 @@
   "code": {
     "invite": "Invite code",
     "invite_hint": "One-time invite code",
-    "invite_help": "Send this code. The other person pastes it under Organization, Join an organization. It works once, within 10 minutes.",
+    "invite_help": "Send this code. The other person pastes it under Settings, Join organization. It works once, within 10 minutes.",
     "copy_pairing": "Copy enrollment code",
     "copy_invite": "Copy invite code",
     "pairing": "Enrollment code",

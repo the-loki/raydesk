@@ -1,4 +1,4 @@
-import {computerState, createWorkbench} from '../web/workbench.js'
+import {computerState, createWorkbench, meant} from '../web/workbench.js'
 import {assert, test} from './web_modules_support.mjs'
 
 function sampleProfile() {
@@ -64,6 +64,23 @@ test('workbench lists the computers of all organizations, those that are online 
     wb.setProfile(profile)
     assert.equal(wb.snapshot().computers[0].organization, '', 'A single organization needs no name')
     assert.equal(computerState({online: false, busy: true}), 'offline')
+})
+
+test('a name that fits several computers means the one with exactly that name', () => {
+    const computer = (id, name, state) => ({device: {id, name}, state})
+    const all = [
+        computer(11, 'PC-Office', 'available'),
+        computer(12, 'PC', 'busy'),
+        computer(14, 'Studio 1', 'busy'),
+        computer(15, 'Studio 2', 'available'),
+        computer(13, 'Studio old', 'offline'),
+    ]
+    const number = part => meant(all, part)?.id
+    assert.equal(number('pc'), 12)
+    assert.equal(number('PC-'), 11)
+    assert.equal(number('studio'), 15)
+    assert.equal(number('studio old'), 13)
+    assert.equal(number('old'), undefined)
 })
 
 test('workbench keeps the page through a refresh and after the account has gone', () => {

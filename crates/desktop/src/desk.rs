@@ -58,8 +58,8 @@ pub(crate) struct Desk {
     pub(crate) dialed: String,
     /// Why the last call went nowhere.
     pub(crate) refusal: String,
-    /// Came with the address of a server that is not reached yet.
-    pub(crate) invited: Option<Invitation>,
+    /// Came with the address of this server, which is not reached yet.
+    pub(crate) invited: Option<(Invitation, String)>,
     pub(crate) pictures: LastPictures,
     pub(crate) code_copied: bool,
     /// Calls computers by their number while nobody is signed in.
@@ -363,6 +363,7 @@ impl Desk {
                         let known = &s.settings.server;
                         if !known.is_empty() && !is_same_server(known, &address) {
                             s.stop_sharing_any(cx);
+                            s.disconnect(w, cx);
                             s.forget_pictures(cx);
                             for typed in [&s.user, &s.password] {
                                 typed.update(cx, |f, cx| f.clear(cx));
@@ -440,6 +441,7 @@ impl Desk {
             return;
         }
         let url = self.settings.server.clone();
+        let asked = url.clone();
         let name = self.user.read(cx).value.trim().to_owned();
         let password = self.password.read(cx).value.clone();
         let key = self.settings.key.clone();
@@ -462,6 +464,10 @@ impl Desk {
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
             let _ = this.update_in(cx, |s, w, cx| {
+                // The login and the password are none of the business of another server.
+                if !is_same_server(&asked, &s.settings.server) {
+                    return;
+                }
                 match result {
                     Ok((user, profile)) => {
                         let saved = s.settings.account.as_ref();
