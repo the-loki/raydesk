@@ -109,7 +109,7 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Mouse {
             ..
         } = event
         {
-            let _ = this.0.send((dx_unaccel, dy_unaccel));
+            this.0.tell((dx_unaccel, dy_unaccel));
         }
     }
 }

@@ -839,7 +839,8 @@ impl SessionCore {
     }
 
     pub(crate) fn pointer_move(&mut self, pos: (f32, f32), viewport: Viewport) -> Option<Input> {
-        if self.captured {
+        // A game would turn its view after the pointer on its way to the menu.
+        if self.captured || self.is_menu_open() && self.picture.captures_mouse() {
             return None;
         }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
@@ -848,7 +849,13 @@ impl SessionCore {
 
     /// Whether the mouse has to be captured, as far as the session goes.
     pub(crate) fn wants_mouse(&self) -> bool {
-        self.has_picture() && !self.is_menu_open() && self.picture.captures_mouse()
+        // The logo moves with the pointer while it is pressed.
+        let is_free = self.is_menu_open() || self.is_fab_pressed();
+        self.has_picture() && !is_free && self.picture.captures_mouse()
+    }
+
+    pub(crate) fn is_captured(&self) -> bool {
+        self.captured
     }
 
     pub(crate) fn set_captured(&mut self, captured: bool) {

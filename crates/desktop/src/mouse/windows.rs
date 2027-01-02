@@ -2,10 +2,10 @@
 
 use super::Moved;
 use anyhow::{Context, Result, ensure};
-use std::{mem::size_of, ptr::null_mut, sync::mpsc};
+use std::{mem::size_of, ptr::null_mut, sync::mpsc, thread::JoinHandle};
 use windows_sys::{
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HWND, POINT, RECT},
         System::Threading::GetCurrentThreadId,
         UI::{
             Input::{
@@ -13,9 +13,9 @@ use windows_sys::{
                 RIDEV_INPUTSINK, RIDEV_REMOVE, RIM_TYPEMOUSE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
-                ClipCursor, CreateWindowExW, DestroyWindow, GetMessageW, GetSystemMetrics,
-                GetWindowRect, HWND_MESSAGE, MSG, PostThreadMessageW, SM_CXSCREEN, SM_CYSCREEN,
-                WM_INPUT, WM_QUIT,
+                ClipCursor, CreateWindowExW, DestroyWindow, GetCursorPos, GetMessageW,
+                GetSystemMetrics, GetWindowRect, HWND_MESSAGE, MSG, PostThreadMessageW,
+                SM_CXSCREEN, SM_CYSCREEN, SetCursorPos, WM_INPUT, WM_QUIT,
             },
         },
     },
@@ -26,7 +26,10 @@ use windows_sys::{
 const MOVE_ABSOLUTE: u16 = 1;
 
 pub(crate) struct Hold {
-    thread: u32,
+    number: u32,
+    thread: Option<JoinHandle<()>>,
+    /// Where the pointer was before, and is again afterwards.
+    before: POINT,
 }
 
 pub(crate) fn capture(window: HWND, moved: Moved) -> Result<Hold> {
@@ -35,12 +38,20 @@ pub(crate) fn capture(window: HWND, moved: Moved) -> Result<Hold> {
         unsafe { GetWindowRect(window, &mut area) } != 0,
         "the window has no place"
     );
+    let mut before = POINT::default();
+    ensure!(
+        unsafe { GetCursorPos(&mut before) } != 0,
+        "the pointer has no place"
+    );
     let (started, ready) = mpsc::channel();
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("mouse".into())
         .spawn(move || read(&moved, &started))?;
-    let thread = ready.recv().context("the mouse cannot be read")?;
-    let hold = Hold { thread };
+    let hold = Hold {
+        number: ready.recv().context("the mouse cannot be read")?,
+        thread: Some(thread),
+        before,
+    };
     let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
     let middle = RECT {
         left: x,
@@ -93,7 +104,7 @@ fn read(moved: &Moved, started: &mpsc::Sender<u32>) {
         while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
             if message.message == WM_INPUT
                 && let Some(by) = movement(message.lParam as HRAWINPUT, &mut place)
-                && moved.send(by).is_err()
+                && !moved.tell(by)
             {
                 break;
             }
@@ -133,7 +144,13 @@ impl Drop for Hold {
     fn drop(&mut self) {
         unsafe {
             ClipCursor(std::ptr::null());
-            PostThreadMessageW(self.thread, WM_QUIT, 0, 0);
+            SetCursorPos(self.before.x, self.before.y);
+            PostThreadMessageW(self.number, WM_QUIT, 0, 0);
+        }
+        // The program can read the mouse once at a time, so the thread has to give that up
+        // before the next one asks for it.
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }

@@ -270,23 +270,15 @@ export function createInputChannel({
         },
         send,
         pointer(kind, event, rect, videoWidth, videoHeight) {
-            if (event.isPrimary === false) return {captured: false}
+            if (event.isPrimary === false) return {isHeld: false}
             const pos = mapViewportPoint(event, rect, videoWidth, videoHeight, held !== 0)
-            if (!pos) return {captured: false}
+            if (!pos) return {isHeld: false}
             const buttons = (event.buttons || 0) & known
-            let captured = false
-            if (kind === 'pointerdown' && buttons) {
-                captured = true
-            } else if (!held && buttons) {
-                // Ignore drags that began outside the remote screen.
-                return {captured: false}
-            }
-            if (held === buttons) {
-                if (kind === 'pointermove') send({type: 'move', ...pos, seq: ++seq >>> 0})
-                return {captured}
-            }
-            sendButtons('button', pos, buttons)
-            return {captured}
+            // Ignore drags that began outside the remote screen.
+            if (kind !== 'pointerdown' && !held && buttons) return {isHeld: false}
+            if (held !== buttons) sendButtons('button', pos, buttons)
+            else if (kind === 'pointermove') send({type: 'move', ...pos, seq: ++seq >>> 0})
+            return {isHeld: held !== 0}
         },
         // Any event of a mouse that has no place, only movements and buttons.
         captured(event) {
@@ -300,6 +292,7 @@ export function createInputChannel({
             else if (now.x !== before.x || now.y !== before.y) {
                 send({type: 'moveBy', ...now, seq: ++seq >>> 0})
             }
+            return {isHeld: held !== 0}
         },
         lostPointerCapture() {
             if (held) reset()

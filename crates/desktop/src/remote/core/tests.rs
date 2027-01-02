@@ -456,9 +456,20 @@ fn the_mouse_is_wanted_while_the_picture_is_all_there_is_to_control() {
     assert!(!core.wants_mouse());
     core.on_frame(800, 400);
     assert!(core.wants_mouse());
+    let vp = windowed_viewport();
     core.toggle_menu();
     assert!(!core.wants_mouse());
+    // A game would turn its view after the pointer on its way to the menu.
+    assert!(core.pointer_move((400.0, 300.0), vp).is_none());
     core.toggle_menu();
+    assert!(core.wants_mouse());
+
+    // The pointer would take the logo along to where it is held.
+    core.toggle_menu();
+    core.begin_fab_press(point(20.0, 20.0), vp);
+    core.update_fab_drag(point(200.0, 200.0), vp);
+    assert!(!core.is_menu_open() && !core.wants_mouse());
+    core.end_fab_press(point(200.0, 200.0), vp);
     assert!(core.wants_mouse());
 }
 

@@ -11,7 +11,11 @@ use self::{
     picture::{Choice, Picture},
 };
 use crate::{
-    alarm::Alarm, desk::Desk, frame::Room, mouse::Hold, pictures::small_height,
+    alarm::Alarm,
+    desk::Desk,
+    frame::Room,
+    mouse::{Hold, Moved, Sum},
+    pictures::small_height,
     theme::PICTURE_WIDTH,
 };
 use gpui::{prelude::*, *};
@@ -57,6 +61,7 @@ struct HeldMouse {
     /// The size of the window that the mouse was wanted in when that was decided last.
     wanted: Option<Size<Pixels>>,
     hold: Option<(Hold, Task<()>)>,
+    moved: Sum,
     /// Whether the user knows how to free it.
     explained: bool,
 }
@@ -203,13 +208,13 @@ impl Desk {
         }
         let wanted = self.wanted_mouse(w);
         let Some(r) = &mut self.remote else { return };
+        r.free_mouse();
         r.mouse.wanted = wanted;
-        r.mouse.hold = None;
-        r.core.set_captured(false);
+        cx.notify();
         if wanted.is_none() {
             return;
         }
-        let (moved, mut steps) = mpsc::unbounded_channel();
+        let (moved, mut news) = Moved::new(r.mouse.moved.clone());
         let hold = match self.surface.hold_mouse(w, moved) {
             Ok(hold) => hold,
             Err(error) => return log::warn!("The mouse stays free: {error:#}"),
@@ -217,30 +222,31 @@ impl Desk {
         self.surface.hide_pointer(true);
         r.core.set_captured(true);
         let reader = cx.spawn(async move |desk, cx| {
-            while let Some((mut x, mut y)) = steps.recv().await {
-                while let Ok(more) = steps.try_recv() {
-                    (x, y) = (x + more.0, y + more.1);
-                }
+            while news.recv().await.is_some() {
                 let sent = desk.update(cx, |desk, _| {
-                    if let Some(r) = &mut desk.remote
-                        && let Some(event) = r.core.mouse_moved((x, y))
-                    {
-                        r.send(event);
+                    if let Some(r) = &mut desk.remote {
+                        r.send_movement();
                     }
                 });
                 if sent.is_err() {
-                    break;
+                    return;
                 }
                 // What a fast mouse tells within this time goes out together.
                 cx.background_executor().timer(MOUSE_PAUSE).await;
             }
+            // A mouse that cannot be read must not stay held.
+            let _ = desk.update(cx, |desk, cx| {
+                if let Some(r) = &mut desk.remote {
+                    r.free_mouse();
+                    cx.notify();
+                }
+            });
         });
         r.mouse.hold = Some((hold, reader));
         if !std::mem::replace(&mut r.mouse.explained, true) {
             let now = Instant::now();
             r.core.show_toast(t!("session.mouse_hint"), false, now);
             r.keep_time(now, cx);
-            cx.notify();
         }
     }
 
@@ -592,6 +598,20 @@ impl Remote {
         }
     }
 
+    fn free_mouse(&mut self) {
+        self.mouse.hold = None;
+        self.mouse.moved.take();
+        self.core.set_captured(false);
+    }
+
+    /// Tells how far the captured mouse has moved by now.
+    fn send_movement(&mut self) {
+        let by = self.mouse.moved.take();
+        if let Some(event) = self.core.mouse_moved(by) {
+            self.send(event);
+        }
+    }
+
     /// Returns whether something beside the picture has changed.
     fn pointer_button(
         &mut self,
@@ -604,6 +624,8 @@ impl Remote {
             return false;
         }
         let dismissed = down && self.core.dismiss_all();
+        // A click happens where the movements before it lead.
+        self.send_movement();
         if let Some(button) = PointerButton::from_gpui(button)
             && let Some(ev) = self.core.pointer_button(
                 (f32::from(at.x), f32::from(at.y)),

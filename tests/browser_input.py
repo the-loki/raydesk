@@ -203,6 +203,22 @@ def captured_mouse(page,work):
     place=f"{start[0]+50} {start[1]-20}"
     assert log.read_text().splitlines()[2:]==[f"ButtonPress {place}",f"ButtonRelease {place}"]
 
+    # The view of some games turns only while a button is down, which hides the pointer too.
+    page.keyboard.press("Escape")
+    page.wait_for_function(lock%"false",timeout=3000)
+    page.mouse.move(x,y)
+    check_final_pointer(None,400)
+    log.write_text("")
+    page.mouse.down(button="right")
+    page.keyboard.press("h")
+    page.wait_for_function(lock%"true",timeout=3000)
+    page.mouse.move(x+20,y)
+    wait_for(lambda:abs(remote_screen()[1][0]-420)<=2,2)
+    page.wait_for_timeout(300)
+    assert len(log.read_text().splitlines())==1,log.read_text()
+    page.mouse.up(button="right")
+    wait_for(lambda:len(log.read_text().splitlines())==2,2)
+
     # The browser frees the mouse when Esc is pressed, which opens the menu of a game there.
     page.evaluate("document.exitPointerLock()")
     page.wait_for_function(lock%"false",timeout=3000)

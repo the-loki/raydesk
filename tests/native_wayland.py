@@ -166,7 +166,7 @@ def connect(drv, channel):
     wait_for(lambda: is_yellow(drv.window_pixel(15, 27)) and drv.canvas_has_channel(channel), 12)
 
 
-def captured_mouse(drv):
+def captured_mouse(drv, work):
     """A program that hides the pointer gets movements instead of places until it shows it again."""
     def is_at(x, y):
         now = remote_screen(":91")[1]
@@ -180,6 +180,15 @@ def captured_mouse(drv):
     drv.xdo("mousemove_relative", "--", 200, -20)
     if desktop == "sway":
         wait_for(lambda: is_at(400, 130), 3)
+        # The pointer is held over the logo now, which must not take the clicks.
+        drv.xdo("key", "ctrl+shift+o")
+        time.sleep(0.5)
+        drv.toggle_session_menu(pause=1)
+        log = work / "buttons"
+        log.write_text("")
+        drv.xdo("click", 1)
+        wait_for(lambda: len(log.read_text().splitlines()) == 2, 3)
+        assert is_at(400, 130), remote_screen(":91")
     else:
         # A nested KWin locks the pointer, but does not tell how far the mouse moves.
         time.sleep(0.5)
@@ -216,7 +225,7 @@ def exercise(app, drv, work):
     drv.check_input(5)
     # A nested GNOME cannot do it at all.
     if desktop != "GNOME":
-        captured_mouse(drv)
+        captured_mouse(drv, work)
         drv.xdo("key", "x")
         drv.wait_channel(0)
 

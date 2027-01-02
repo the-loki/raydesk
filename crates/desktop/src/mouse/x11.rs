@@ -26,6 +26,9 @@ pub(crate) struct Hold {
     /// Gets a message when the thread has to end.
     bell: xproto::Window,
     barriers: Vec<Barrier>,
+    root: xproto::Window,
+    /// Where the pointer was before, and is again afterwards.
+    before: (i16, i16),
 }
 
 pub(crate) fn capture(window: xproto::Window, moved: Moved) -> Result<Hold> {
@@ -55,11 +58,14 @@ pub(crate) fn capture(window: xproto::Window, moved: Moved) -> Result<Hold> {
     let (x, y) = ((size.width / 2) as i16, (size.height / 2) as i16);
     let middle = conn.translate_coordinates(window, root, x, y)?.reply()?;
     let (x, y) = (middle.dst_x, middle.dst_y);
+    let pointer = conn.query_pointer(root)?.reply()?;
     conn.warp_pointer(NONE, root, 0, 0, 0, 0, x, y)?.check()?;
     let mut hold = Hold {
         conn: Arc::new(conn),
         bell,
         barriers: Vec::new(),
+        root,
+        before: (pointer.root_x, pointer.root_y),
     };
     let conn = &hold.conn;
     let near = |place: i16, by: i16| place.saturating_add(by).max(0) as u16;
@@ -113,13 +119,17 @@ fn read(conn: &RustConnection, screen: [f64; 2], moved: &Moved) -> Result<()> {
         let source = event.sourceid;
         let device = match devices.entry(source) {
             Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(new) => new.insert(Places::of(conn, source, screen)?),
+            // It may be gone already.
+            Entry::Vacant(new) => match Places::of(conn, source, screen) {
+                Ok(places) => new.insert(places),
+                Err(_) => continue,
+            },
         };
         let by = match device {
             None => now.map(Option::unwrap_or_default),
             Some(places) => places.step(now),
         };
-        if by != [0.0; 2] && moved.send((by[0], by[1])).is_err() {
+        if by != [0.0; 2] && !moved.tell((by[0], by[1])) {
             return Ok(());
         }
     }
@@ -170,6 +180,8 @@ impl Hold {
         for &barrier in &self.barriers {
             self.conn.xfixes_delete_pointer_barrier(barrier)?;
         }
+        let (x, y) = self.before;
+        self.conn.warp_pointer(NONE, self.root, 0, 0, 0, 0, x, y)?;
         let bell = ClientMessageEvent::new(32, self.bell, AtomEnum::CARDINAL, [0u32; 5]);
         self.conn
             .send_event(false, self.bell, EventMask::NO_EVENT, bell)?;

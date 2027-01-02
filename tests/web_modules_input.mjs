@@ -25,7 +25,7 @@ test('input channel maps letterbox coordinates, clamps active drags, and tracks 
 
     // Click and drag starting outside active desktop are ignored.
     assert.equal(
-        channel.pointer('pointerdown', {clientX: 120, clientY: 540, buttons: 1}, rect, 800, 600).captured,
+        channel.pointer('pointerdown', {clientX: 120, clientY: 540, buttons: 1}, rect, 800, 600).isHeld,
         false
     )
     channel.pointer('pointermove', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600)
@@ -33,7 +33,7 @@ test('input channel maps letterbox coordinates, clamps active drags, and tracks 
 
     // Chorded left + right click inside active desktop, then drag release clamped in letterbox margin.
     assert.equal(
-        channel.pointer('pointerdown', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600).captured,
+        channel.pointer('pointerdown', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600).isHeld,
         true
     )
     channel.pointer('pointermove', {clientX: 960, clientY: 540, buttons: 3}, rect, 800, 600)

@@ -360,6 +360,7 @@ def captured_mouse(drv, work):
 
     drv.click_canvas(0.25, 0.25)
     wait_for(lambda: pointer(":91") == (200, 150), 2)
+    before = pointer(None)
     drv.xdo("key", "h")
     wait_for(is_held, 3)
     drv.save_native_screenshot("captured-mouse")
@@ -374,9 +375,10 @@ def captured_mouse(drv, work):
 
     # The menu frees it for as long as it is open.
     drv.xdo("key", "ctrl+shift+o")
-    time.sleep(0.3)
+    wait_for(lambda: pointer(None) == before, 2)
     drv.xdo("mousemove_relative", "--", 0, 120)
-    assert not is_held()
+    time.sleep(0.3)
+    assert pointer(":91") == (600, 110), "The way to the menu moved the pointer there"
     drv.xdo("key", "ctrl+shift+o")
     wait_for(is_held, 3)
 

@@ -26,21 +26,25 @@ function wireInput({video, on, overlay, mouse, inputChannel, area}) {
         on(video, name, e => {
             if (!e.isPrimary) return
             if (name === 'pointerdown') overlay.closeMenu()
-            if (mouse.isWanted()) {
-                e.preventDefault()
-                inputChannel.captured(e)
-                return
-            }
-            const {captured} = inputChannel.pointer(name, e, ...area())
-            if (captured) {
+            if (mouse.isIdle(e)) return
+            // Fingers and pens always have a place.
+            const {isHeld} =
+                mouse.isWanted() && e.pointerType === 'mouse'
+                    ? inputChannel.captured(e)
+                    : inputChannel.pointer(name, e, ...area())
+            if (isHeld) {
                 e.preventDefault()
                 video.focus()
                 if (video.paused) video.play()
-                video.setPointerCapture(e.pointerId)
+                // So the release arrives from outside the picture as well.
+                if (!mouse.isLocked()) video.setPointerCapture(e.pointerId)
             }
         })
     }
-    on(video, 'lostpointercapture', () => inputChannel.lostPointerCapture())
+    // A lock takes over from it while the buttons stay down.
+    on(video, 'lostpointercapture', () => {
+        if (!mouse.isLocked()) inputChannel.lostPointerCapture()
+    })
 
     on(video, 'wheel', e => {
         e.preventDefault()
@@ -139,7 +143,8 @@ export function connect(device, secret, finish) {
     const mouse = mountMouse({
         video,
         on,
-        isWanted: () => picture.capturesMouse() && view.dataset.menu !== 'open',
+        isWanted: () => picture.capturesMouse(),
+        isMenuOpen: () => view.dataset.menu === 'open',
         onEscape() {
             for (const down of [true, false]) inputChannel.send({type: 'key', code: 'Escape', down})
         },
