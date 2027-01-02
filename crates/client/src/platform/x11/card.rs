@@ -110,7 +110,7 @@ impl Copy {
         let card = Card {
             width: width.into(),
             height: height.into(),
-            device,
+            device: Some(device),
             modifier: shared.modifier,
             planes,
         };

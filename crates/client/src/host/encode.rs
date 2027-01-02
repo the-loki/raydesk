@@ -287,7 +287,7 @@ mod tests {
                 let card = crate::codec::Card {
                     width,
                     height,
-                    device: 0,
+                    device: Some(1),
                     modifier: 0,
                     planes: vec![],
                 };

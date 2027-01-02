@@ -14,8 +14,8 @@ pub struct Plane {
 pub struct Card {
     pub width: u32,
     pub height: u32,
-    /// The number of the device node. Another card cannot read the layout.
-    pub device: u64,
+    /// The number of the device node, if only that card can read the layout.
+    pub device: Option<u64>,
     pub modifier: u64,
     pub planes: Vec<Plane>,
 }

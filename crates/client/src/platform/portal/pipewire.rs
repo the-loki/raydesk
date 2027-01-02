@@ -1,19 +1,32 @@
 use crate::codec::{
-    Captured, frame_len,
+    Captured, Picture, frame_len,
     simd::{add_alpha, swap_red_and_blue},
 };
+#[cfg(ffmpeg)]
+use crate::codec::{Card, Plane, render_nodes};
 use anyhow::{Result, ensure};
 use bytes::{Bytes, BytesMut};
 use std::{
     ffi::c_void,
-    os::fd::{IntoRawFd, OwnedFd},
+    os::fd::{FromRawFd, IntoRawFd, OwnedFd},
     ptr::{self, NonNull},
     time::{Duration, Instant},
 };
 
+/// The layout of `Shared` in pipewire.c.
+#[repr(C)]
+#[derive(Default)]
+struct Shared {
+    modifier: u64,
+    count: u32,
+    fds: [i32; 4],
+    offsets: [u32; 4],
+    strides: [u32; 4],
+}
+
 unsafe extern "C" {
     fn rd_pw_open(fd: i32, node: u32, fps: u32) -> *mut c_void;
-    fn rd_pw_pace(p: *mut c_void, fps: u32) -> i32;
+    fn rd_pw_agree(p: *mut c_void, fps: u32, layouts: u32) -> i32;
     fn rd_pw_acquire(
         p: *mut c_void,
         wait_ns: i64,
@@ -21,15 +34,21 @@ unsafe extern "C" {
         w: *mut u32,
         h: *mut u32,
         stride: *mut i32,
+        shared: *mut Shared,
     ) -> i32;
     fn rd_pw_release(p: *mut c_void);
     fn rd_pw_take_overwritten(p: *mut c_void) -> u32;
     fn rd_pw_close(p: *mut c_void);
 }
 
+#[cfg(ffmpeg)]
+const ON_CARD: i32 = 6;
+
 pub(super) struct Stream {
     raw: NonNull<c_void>,
     frames: Frames,
+    fps: u32,
+    layouts: u32,
     pub waited: Duration,
 }
 
@@ -62,16 +81,36 @@ impl Stream {
         Ok(Self {
             raw: NonNull::new(stream).ok_or_else(|| anyhow::anyhow!(t!("error.pipewire.open")))?,
             frames: Frames::default(),
+            fps,
+            layouts: 0,
             waited: Duration::ZERO,
         })
     }
     pub fn pace(&mut self, fps: u32) -> Result<()> {
-        let agreed = unsafe { rd_pw_pace(self.raw.as_ptr(), fps) };
+        self.agree(fps, self.layouts)
+    }
+    /// Asks for pictures that stay on the graphics card. Others may come all the same.
+    #[cfg(ffmpeg)]
+    pub fn keep_on_card(&mut self, on: bool) -> Result<()> {
+        // With one card the picture is surely read by the card that drew it.
+        let layouts = match render_nodes().len() {
+            _ if !on => 0,
+            1 => 2,
+            _ => 1,
+        };
+        if layouts == self.layouts {
+            return Ok(());
+        }
+        self.agree(self.fps, layouts)
+    }
+    fn agree(&mut self, fps: u32, layouts: u32) -> Result<()> {
+        (self.fps, self.layouts) = (fps, layouts);
+        let agreed = unsafe { rd_pw_agree(self.raw.as_ptr(), fps, layouts) };
         ensure!(agreed >= 0, t!("error.pipewire.stopped"));
         Ok(())
     }
-    pub fn read(&mut self, wait: Duration) -> Result<Option<Captured>> {
-        let mut data = ptr::null();
+    pub fn read(&mut self, wait: Duration) -> Result<Option<Picture>> {
+        let (mut data, mut shared) = (ptr::null(), Shared::default());
         let (mut w, mut h, mut stride) = (0, 0, 0);
         let wait_ns = wait.as_nanos().min(i64::MAX as u128) as i64;
         let idle = Instant::now();
@@ -83,18 +122,42 @@ impl Stream {
                 &mut w,
                 &mut h,
                 &mut stride,
+                &mut shared,
             )
         };
         self.waited += idle.elapsed();
         if format == 0 {
             return Ok(None);
         }
+        let fds = shared.fds.into_iter().take(shared.count as usize);
+        // The native side made these copies for this call.
+        let fds: Vec<_> = fds.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) }).collect();
         ensure!(format > 0, t!("error.pipewire.stopped"));
+        #[cfg(ffmpeg)]
+        if format == ON_CARD {
+            let places = shared.offsets.into_iter().zip(shared.strides);
+            let planes = fds.into_iter().zip(places);
+            let card = Card {
+                width: w,
+                height: h,
+                device: None,
+                modifier: shared.modifier,
+                planes: planes
+                    .map(|(fd, (offset, stride))| Plane { fd, offset, stride })
+                    .collect(),
+            };
+            return Ok(Some(Picture::Card {
+                width: w & !1,
+                height: h & !1,
+                card: card.into(),
+            }));
+        }
         let _buffer = Borrowed(&mut self.raw);
         let step = stride.unsigned_abs() as usize;
         // The native side checks the full extent and holds the loop lock until release.
         let pixels = unsafe { std::slice::from_raw_parts(data, step * h as usize) };
-        self.frames.copy(pixels, w, h, stride, format).map(Some)
+        let frame = self.frames.copy(pixels, w, h, stride, format)?;
+        Ok(Some(frame.into()))
     }
 }
 

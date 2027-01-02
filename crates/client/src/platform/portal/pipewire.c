@@ -6,6 +6,10 @@
 #include <string.h>
 #include <pthread.h>
 #include <errno.h>
+#include <fcntl.h>
+
+// Every card reads rows of pixels. Only the card that drew a picture can read a layout without a name.
+static const int64_t layouts[] = {0 /* rows */, 0x00ffffffffffffff /* without a name */};
 
 typedef struct {
     struct pw_thread_loop *loop;
@@ -15,29 +19,45 @@ typedef struct {
     struct spa_hook listener;
     struct spa_video_info_raw info;
     struct pw_buffer *held;
-    uint32_t overwritten;
+    // A picture on the graphics card that the encoder may still read.
+    struct pw_buffer *lent;
+    // How many of the layouts on the card are wanted; none reads from memory.
+    uint32_t overwritten, fps, layouts;
     bool running, streaming, failed;
 } PortalStream;
+
+// Of a BGRX picture in the memory of the graphics card.
+typedef struct {
+    uint64_t modifier;
+    uint32_t count;
+    int fds[4];
+    uint32_t offsets[4], strides[4];
+} Shared;
+
+static void give_back(PortalStream *p, struct pw_buffer **buffer) {
+    if (*buffer) pw_stream_queue_buffer(p->stream, *buffer);
+    *buffer = NULL;
+}
 
 static void format(void *data, uint32_t id, const struct spa_pod *param) {
     PortalStream *p = data;
     if (id != SPA_PARAM_Format) return;
-    if (p->held) {
-        pw_stream_queue_buffer(p->stream, p->held);
-        p->held = NULL;
-    }
+    give_back(p, &p->held);
+    give_back(p, &p->lent);
     if (!param) return;
     if (spa_format_video_raw_parse(param, &p->info) < 0) {
         p->failed = true;
         pw_thread_loop_signal(p->loop, false);
         return;
     }
+    bool on_card = spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_modifier);
+    int kinds = on_card ? 1<<SPA_DATA_DmaBuf : (1<<SPA_DATA_MemFd)|(1<<SPA_DATA_MemPtr);
     uint8_t storage[512];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
     const struct spa_pod *mem = spa_pod_builder_add_object(&b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4,2,16),
-        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1<<SPA_DATA_MemFd)|(1<<SPA_DATA_MemPtr)));
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(kinds));
     pw_stream_update_params(p->stream, &mem, 1);
 }
 
@@ -60,10 +80,8 @@ static void process(void *data) {
             pw_stream_queue_buffer(p->stream, buf);
             continue;
         }
-        if (p->held) {
-            p->overwritten++;
-            pw_stream_queue_buffer(p->stream, p->held);
-        }
+        p->overwritten += p->held != NULL;
+        give_back(p, &p->held);
         p->held = buf;
     }
     if (p->held) pw_thread_loop_signal(p->loop, false);
@@ -76,7 +94,8 @@ static const struct pw_stream_events events = {
 void rd_pw_close(PortalStream *p) {
     if (!p) return;
     if (p->running) pw_thread_loop_stop(p->loop);
-    if (p->held) pw_stream_queue_buffer(p->stream, p->held);
+    give_back(p, &p->held);
+    give_back(p, &p->lent);
     if (p->stream) pw_stream_destroy(p->stream);
     if (p->core) pw_core_disconnect(p->core);
     if (p->context) pw_context_destroy(p->context);
@@ -86,20 +105,40 @@ void rd_pw_close(PortalStream *p) {
 
 static void initialize(void) { pw_init(NULL,NULL); }
 
-static const struct spa_pod *wanted_format(struct spa_pod_builder *b, uint32_t fps) {
+// Pictures on the card come first if they are of use, so the compositor prefers them.
+static uint32_t wanted_formats(PortalStream *p, struct spa_pod_builder *b, const struct spa_pod **params) {
     // Give the compositor 40% headroom for uneven refreshes. At 60 fps this
     // allows a new sample after 11.9 ms. Keep only the latest buffer and let
     // the capture worker pace encoding at the requested rate.
-    uint32_t source_fps = fps + (fps * 2 + 4) / 5;
-    return spa_pod_builder_add_object(b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
-            SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(source_fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(source_fps,1)));
+    uint32_t source_fps = p->fps + (p->fps * 2 + 4) / 5, count = 0;
+    for (int card = p->layouts > 0; card >= 0; card--) {
+        struct spa_pod_frame format;
+        spa_pod_builder_push_object(b, &format, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+        spa_pod_builder_add(b,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+            SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw), 0);
+        if (card) {
+            spa_pod_builder_add(b, SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3,
+                SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA), 0);
+            spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier,
+                SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+            struct spa_pod_frame choice;
+            spa_pod_builder_push_choice(b, &choice, SPA_CHOICE_Enum, 0);
+            spa_pod_builder_long(b, layouts[0]);
+            for (uint32_t i = 0; i < p->layouts; i++) spa_pod_builder_long(b, layouts[i]);
+            spa_pod_builder_pop(b, &choice);
+        } else {
+            spa_pod_builder_add(b, SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
+                SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+                SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR), 0);
+        }
+        spa_pod_builder_add(b,
+            SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1920,1080), &SPA_RECTANGLE(16,16), &SPA_RECTANGLE(8192,8192)),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(0,1), &SPA_FRACTION(0,1), &SPA_FRACTION(240,1)),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(source_fps,1), &SPA_FRACTION(1,1), &SPA_FRACTION(source_fps,1)), 0);
+        params[count++] = spa_pod_builder_pop(b, &format);
+    }
+    return count;
 }
 
 PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
@@ -107,6 +146,7 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
     pthread_once(&once, initialize);
     PortalStream *p = calloc(1,sizeof(*p));
     if (!p) goto fail;
+    p->fps = fps;
     p->loop = pw_thread_loop_new("raydesk-screen", NULL);
     if (!p->loop) goto fail;
     p->context = pw_context_new(pw_thread_loop_get_loop(p->loop), NULL, 0);
@@ -118,11 +158,12 @@ PortalStream *rd_pw_open(int fd, uint32_t node, uint32_t fps) {
         PW_KEY_MEDIA_TYPE,"Video", PW_KEY_MEDIA_CATEGORY,"Capture", PW_KEY_MEDIA_ROLE,"Screen",NULL));
     if (!p->stream) goto fail;
     pw_stream_add_listener(p->stream, &p->listener, &events, p);
-    uint8_t storage[1024];
+    uint8_t storage[2048];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
-    const struct spa_pod *param = wanted_format(&b, fps);
+    const struct spa_pod *params[2];
+    uint32_t count = wanted_formats(p, &b, params);
     if (pw_stream_connect(p->stream, PW_DIRECTION_INPUT, node,
-            PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT, &param, 1) < 0)
+            PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT, params, count) < 0)
         goto fail;
     if (pw_thread_loop_start(p->loop) < 0) goto fail;
     p->running = true;
@@ -134,19 +175,23 @@ fail:
 }
 
 // The compositor agrees on the format anew, and the stream goes on meanwhile.
-int rd_pw_pace(PortalStream *p, uint32_t fps) {
-    uint8_t storage[1024];
+int rd_pw_agree(PortalStream *p, uint32_t fps, uint32_t layouts) {
+    uint8_t storage[2048];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage,sizeof(storage));
-    const struct spa_pod *param = wanted_format(&b, fps);
+    const struct spa_pod *params[2];
     pw_thread_loop_lock(p->loop);
-    int result = pw_stream_update_params(p->stream, &param, 1);
+    p->fps = fps;
+    p->layouts = layouts;
+    uint32_t count = wanted_formats(p, &b, params);
+    int result = pw_stream_update_params(p->stream, params, count);
     pw_thread_loop_unlock(p->loop);
     return result;
 }
 
 // Hold the loop lock only while the Rust owner copies one frame. No borrowed
 // pointers escape to the encoder, and stale buffers never accumulate.
-int rd_pw_acquire(PortalStream *p, int64_t wait_ns, const uint8_t **data, uint32_t *w, uint32_t *h, int32_t *stride) {
+// A picture on the card is lent without the lock until the next one.
+int rd_pw_acquire(PortalStream *p, int64_t wait_ns, const uint8_t **data, uint32_t *w, uint32_t *h, int32_t *stride, Shared *shared) {
     pw_thread_loop_lock(p->loop);
     if (!p->held && !p->failed && wait_ns > 0) {
         struct timespec deadline;
@@ -175,10 +220,28 @@ int rd_pw_acquire(PortalStream *p, int64_t wait_ns, const uint8_t **data, uint32
     }
     *w = p->info.size.width;
     *h = p->info.size.height;
+    if (*w<16 || *h<16 || *w>8192 || *h>8192 || (uint64_t)*w * *h>4096*2304) goto error;
+    if (d->type == SPA_DATA_DmaBuf) {
+        uint32_t count = p->held->buffer->n_datas;
+        if (format != 4 || count > 4) goto error;
+        // The owner closes its own descriptors, as the compositor may take the buffer away.
+        *shared = (Shared){.modifier = p->info.modifier};
+        for (uint32_t i = 0; i < count; i++) {
+            int fd = fcntl(d[i].fd, F_DUPFD_CLOEXEC, 3);
+            if (fd < 0) goto error;
+            shared->fds[shared->count++] = fd;
+            shared->offsets[i] = d[i].chunk->offset;
+            shared->strides[i] = d[i].chunk->stride;
+        }
+        give_back(p, &p->lent);
+        p->lent = p->held;
+        p->held = NULL;
+        pw_thread_loop_unlock(p->loop);
+        return 6;
+    }
     *stride = c->stride;
     int64_t row = llabs((int64_t)c->stride);
-    if (!d->data || *w<16 || *h<16 || *w>8192 || *h>8192 ||
-        (uint64_t)*w * *h>4096*2304 || row<*w*(format<4?3:4) || row>65536 ||
+    if (!d->data || row<*w*(format<4?3:4) || row>65536 ||
         c->offset>d->maxsize || c->size>d->maxsize-c->offset || row * *h>c->size) goto error;
     *data = (const uint8_t *)d->data + c->offset;
     return format;
@@ -188,8 +251,7 @@ error:
 }
 
 void rd_pw_release(PortalStream *p) {
-    pw_stream_queue_buffer(p->stream, p->held);
-    p->held = NULL;
+    give_back(p, &p->held);
     pw_thread_loop_unlock(p->loop);
 }
 

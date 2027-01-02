@@ -343,7 +343,7 @@ fn the_screen_is_encoded_without_leaving_the_graphics_card() {
         card: std::sync::Arc::new(Card {
             width,
             height,
-            device: 0,
+            device: Some(1),
             modifier: 0,
             planes: vec![],
         }),

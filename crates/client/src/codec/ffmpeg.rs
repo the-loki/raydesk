@@ -98,10 +98,8 @@ impl Drop for Codec {
     }
 }
 
-fn render_nodes() -> Vec<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("RAYDESK_RENDER_NODE") {
-        return vec![path.into()];
-    }
+/// The cards of this computer that can render.
+pub(crate) fn render_nodes() -> Vec<std::path::PathBuf> {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri")
         .into_iter()
         .flatten()
@@ -135,7 +133,8 @@ impl Codec {
             ensure!(acceleration != Acceleration::Nvidia, "NVENC unavailable");
         }
         if acceleration != Acceleration::Software {
-            for node in render_nodes() {
+            let chosen = std::env::var_os("RAYDESK_RENDER_NODE");
+            for node in chosen.map_or_else(render_nodes, |path| vec![path.into()]) {
                 let Some(node) = node.to_str().and_then(|path| CString::new(path).ok()) else {
                     continue;
                 };
@@ -196,7 +195,7 @@ impl Codec {
     pub(super) fn encode_card(&mut self, card: &Card, keyframe: bool) -> Result<Bytes> {
         ensure!(card.planes.len() <= PLANES, "unsupported picture layout");
         let mut buffers = CardBuffers {
-            device: card.device,
+            device: card.device.unwrap_or(0),
             modifier: card.modifier,
             width: card.width,
             height: card.height,
