@@ -3,7 +3,7 @@ mod encode;
 
 use crate::{
     access::Access,
-    api::{Machine, Server, default_inbox_dir},
+    api::{Machine, Refused, Server, StatusCode, default_inbox_dir},
     codec::VideoFormat,
     input_wire::{Message, Sequence},
     native::{self, HostNativeHooks},
@@ -57,13 +57,30 @@ pub enum HostEvent {
     },
 }
 
+/// How the time on the server ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// After a caller, who may also have been turned away. The machine can go online again.
+    Served,
+    /// The server does not know the machine any more, which belongs to no organization.
+    Forgotten,
+}
+
+/// Goes online and serves one caller.
 pub async fn serve_once(
     machine: &Machine,
     options: HostOptions,
     events: mpsc::UnboundedSender<HostEvent>,
-) -> Result<()> {
+) -> Result<Ended> {
     let server = Server::new(&machine.server)?;
-    let mut link = Signal::connect_host(&server, &machine.enrollment.token).await?;
+    let mut link = match Signal::connect_host(&server, &machine.enrollment.token).await {
+        // A server that has lost its data may get it back, so a machine leaves its organization
+        // only when its user says so.
+        Err(e) if machine.is_free() && Refused::is(&e, StatusCode::UNAUTHORIZED) => {
+            return Ok(Ended::Forgotten);
+        }
+        link => link?,
+    };
     let news = link
         .wait_host_ready()
         .await?
@@ -97,7 +114,7 @@ pub async fn serve_once(
         // Callers who are already gone must not make this look like a broken connection, which
         // would keep the machine away for a while.
         let _ = link.refuse().await;
-        return Ok(());
+        return Ok(Ended::Served);
     }
     let user = match user.as_str() {
         "" => t!("access.guest").into(),
@@ -111,9 +128,10 @@ pub async fn serve_once(
         user,
     };
     match start {
-        StartSession::Native(start) => host.serve_native(link, start).await,
-        StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
+        StartSession::Native(start) => host.serve_native(link, start).await?,
+        StartSession::WebRtc(start) => host.serve_webrtc(link, start).await?,
     }
+    Ok(Ended::Served)
 }
 
 /// An accepted session on this machine.

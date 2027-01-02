@@ -276,6 +276,29 @@ async fn login_attempts_are_bounded_and_a_needless_server_key_is_ignored() {
 }
 
 #[tokio::test]
+async fn the_right_current_password_ends_the_count_of_wrong_ones() {
+    let clock = ManualClock::new(1_700_000_000);
+    let s = Server::configured(Config::local(Path::new(":memory:")).with_clock(clock)).await;
+    let account = s.register("alice").await;
+    let old = "test-passphrase-long";
+    let new = "another-passphrase-long";
+    let change = async |current: &str| {
+        let input = json!({"currentPassword":current,"newPassword":new});
+        s.post("/api/password", &account, input).await.status()
+    };
+    // Together with the registration these are seven tries of eight.
+    for _ in 0..6 {
+        assert_eq!(change("wrong password").await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(change(old).await, StatusCode::NO_CONTENT);
+    let login = json!({"name":"alice","password":new});
+    assert_eq!(
+        s.post("/api/login", "", login).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn login_rate_limit_recovers_after_sixty_seconds() {
     let clock = ManualClock::new(1_700_000_000);
     let s =

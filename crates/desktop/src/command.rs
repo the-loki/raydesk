@@ -4,8 +4,8 @@ use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use raydesk_client::{
     access::{Access, ROTATION_CHECK, hash_password},
-    api::{Machine, Refused, Server, StatusCode, machine_path},
-    host::{self, HostEvent, HostOptions},
+    api::{Machine, Server, machine_path},
+    host::{self, Ended, HostEvent, HostOptions},
     settings::{Settings, settings_path},
 };
 use std::{
@@ -268,15 +268,12 @@ async fn share(mut machine: Machine, path: &Path, options: &HostOptions) -> Mach
             }
         };
         match result {
-            // A machine leaves its organization only when its user says so.
-            Err(e) if machine.is_free() && Refused::is(&e, StatusCode::UNAUTHORIZED) => {
-                return machine;
-            }
+            Ok(Ended::Forgotten) => return machine,
             Err(e) => {
                 eprintln!("{}", t!("cli.connection_ended", reason = e : {:#}));
                 sleep(Duration::from_secs(3)).await;
             }
-            Ok(()) => {
+            Ok(Ended::Served) => {
                 eprintln!("{}", t!("cli.disconnected"));
                 sleep(Duration::from_millis(250)).await;
             }

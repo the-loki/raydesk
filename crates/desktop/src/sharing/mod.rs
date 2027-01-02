@@ -16,8 +16,8 @@ use crate::{desk::Desk, hub::Action, invitation::Invitation, tray::TrayState};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     access::{ROTATION_CHECK, RandomPassword, hash_password},
-    api::{Machine, Refused, StatusCode, machine_path},
-    host::{HostEvent, serve_once},
+    api::{Machine, machine_path},
+    host::{Ended, HostEvent, serve_once},
     settings::Settings,
     transfer::keep_secret,
 };
@@ -328,7 +328,7 @@ impl Desk {
                 let connection = tokio::spawn(async move {
                     tokio::select! {
                         biased;
-                        _=tx.closed()=>Ok(()),
+                        _=tx.closed()=>Ok(Ended::Served),
                         result=serve_once(&m,opt,tx.clone())=>result,
                     }
                 });
@@ -359,10 +359,7 @@ impl Desk {
                     }
                 }
                 let result = connection.await.unwrap_or_else(|e| Err(e.into()));
-                // A server that has lost its data may get it back, so a machine leaves its
-                // organization only when its user says so.
-                let removed = |e: &anyhow::Error| Refused::is(e, StatusCode::UNAUTHORIZED);
-                if machine.is_free() && result.as_ref().is_err_and(removed) {
+                if matches!(result, Ok(Ended::Forgotten)) {
                     let _ = this.update(cx, |s, cx| s.replace_machine(&machine, cx));
                     return;
                 }

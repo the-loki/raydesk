@@ -4,9 +4,8 @@ use axum::extract::{
     ws::{Message, WebSocket},
 };
 use raydesk_shared::{
-    Enrollment, Named,
+    relay::RelayRole,
     signal::{SignalMessage, TransportMode},
-    validate_label,
 };
 use serde::Deserialize;
 use std::collections::{HashMap, hash_map::Entry};
@@ -19,7 +18,6 @@ use tokio::{
 const RECONNECT_WAIT: Duration = Duration::from_secs(2);
 const OWNER_LEAD: Duration = Duration::from_millis(100);
 const SECRET_WAIT: Duration = Duration::from_secs(10);
-const REGISTRATIONS_PER_MINUTE: u32 = 60;
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const ACTIVE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -230,25 +228,10 @@ impl HostRegistry {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PeerSide {
-    Host,
-    Viewer,
-}
-
-impl PeerSide {
-    fn index(self) -> usize {
-        match self {
-            Self::Host => 0,
-            Self::Viewer => 1,
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum RelayStep {
     Approved,
-    Forward(PeerSide, SignalMessage),
+    Forward(RelayRole, SignalMessage),
 }
 
 struct SignalRelay {
@@ -276,8 +259,8 @@ impl SignalRelay {
         }
     }
 
-    fn touch(&mut self, side: PeerSide, now: Instant) {
-        self.last_seen[side.index()] = now;
+    fn touch(&mut self, side: RelayRole, now: Instant) {
+        self.last_seen[side as usize] = now;
     }
 
     fn alive(&self, now: Instant) -> bool {
@@ -293,19 +276,22 @@ impl SignalRelay {
         consent_ok && heartbeat_ok
     }
 
-    fn handle(&mut self, from: PeerSide, message: SignalMessage) -> Option<RelayStep> {
+    fn handle(&mut self, from: RelayRole, message: SignalMessage) -> Option<RelayStep> {
         if self.terminated {
             return None;
         }
         if !self.accepted {
             return match (from, message) {
-                (PeerSide::Host, SignalMessage::Accept) => {
+                (RelayRole::Host, SignalMessage::Accept) => {
                     self.accepted = true;
                     Some(RelayStep::Approved)
                 }
-                (PeerSide::Host, SignalMessage::Refused) => {
+                (RelayRole::Host, SignalMessage::Refused) => {
                     self.terminated = true;
-                    Some(RelayStep::Forward(PeerSide::Viewer, SignalMessage::Refused))
+                    Some(RelayStep::Forward(
+                        RelayRole::Viewer,
+                        SignalMessage::Refused,
+                    ))
                 }
                 _ => {
                     self.terminated = true;
@@ -318,128 +304,32 @@ impl SignalRelay {
             self.terminated = true;
             return None;
         }
-        match (self.transport, from, message) {
-            (TransportMode::WebRtc, PeerSide::Viewer, msg @ SignalMessage::Offer { .. })
-                if !self.offer_seen =>
-            {
-                self.offer_seen = true;
-                Some(RelayStep::Forward(PeerSide::Host, msg))
+        let expected = match (self.transport, from, &message) {
+            (TransportMode::WebRtc, RelayRole::Viewer, SignalMessage::Offer { .. })
+            | (TransportMode::Native, RelayRole::Viewer, SignalMessage::NativeOffer { .. }) => {
+                !std::mem::replace(&mut self.offer_seen, true)
             }
-            (TransportMode::WebRtc, PeerSide::Host, msg @ SignalMessage::Answer { .. })
-                if !self.answer_seen =>
-            {
-                self.answer_seen = true;
-                Some(RelayStep::Forward(PeerSide::Viewer, msg))
+            (TransportMode::WebRtc, RelayRole::Host, SignalMessage::Answer { .. })
+            | (TransportMode::Native, RelayRole::Host, SignalMessage::NativeAnswer { .. }) => {
+                !std::mem::replace(&mut self.answer_seen, true)
             }
-            (TransportMode::WebRtc, PeerSide::Viewer, msg @ SignalMessage::Candidate { .. }) => {
-                Some(RelayStep::Forward(PeerSide::Host, msg))
-            }
-            (TransportMode::WebRtc, PeerSide::Host, msg @ SignalMessage::Candidate { .. }) => {
-                Some(RelayStep::Forward(PeerSide::Viewer, msg))
-            }
-            (TransportMode::Native, PeerSide::Viewer, msg @ SignalMessage::NativeOffer { .. })
-                if !self.offer_seen =>
-            {
-                self.offer_seen = true;
-                Some(RelayStep::Forward(PeerSide::Host, msg))
-            }
-            (TransportMode::Native, PeerSide::Host, msg @ SignalMessage::NativeAnswer { .. })
-                if !self.answer_seen =>
-            {
-                self.answer_seen = true;
-                Some(RelayStep::Forward(PeerSide::Viewer, msg))
-            }
-            (
-                TransportMode::Native,
-                PeerSide::Viewer,
-                msg @ SignalMessage::NativeCandidate { .. },
-            ) => Some(RelayStep::Forward(PeerSide::Host, msg)),
-            (
-                TransportMode::Native,
-                PeerSide::Host,
-                msg @ SignalMessage::NativeCandidate { .. },
-            ) => Some(RelayStep::Forward(PeerSide::Viewer, msg)),
-            _ => {
-                self.terminated = true;
-                None
-            }
-        }
+            (TransportMode::WebRtc, _, SignalMessage::Candidate { .. })
+            | (TransportMode::Native, _, SignalMessage::NativeCandidate { .. }) => true,
+            _ => false,
+        };
+        self.terminated = !expected;
+        expected.then(|| RelayStep::Forward(from.opposite(), message))
     }
 }
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .route("/api/host", get(host).post(register).delete(unpair))
+        .route("/api/host", get(host))
         .route("/api/control/{device}", get(control))
 }
 
 fn upgrade(ws: WebSocketUpgrade) -> WebSocketUpgrade {
     ws.max_message_size(65536).max_frame_size(65536)
-}
-
-pub(super) fn host_key(headers: &HeaderMap) -> Result<&str> {
-    headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .filter(|s| !s.is_empty())
-        .ok_or(AUTH)
-}
-
-/// Gives a machine a number without asking for an account.
-async fn register(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Json(input): Json<Named>,
-) -> Result<Json<Enrollment>> {
-    let now = app.now();
-    let name = validate_label(&input.name).map_err(bad_request)?;
-    let db = app.db.lock().map_err(|_| INTERNAL)?;
-    if account(&db, &headers, now).is_err() {
-        app.check_pass(&headers)?;
-    }
-    {
-        let mut registered = app.registered.lock().map_err(|_| INTERNAL)?;
-        if registered.0 != now / 60 {
-            *registered = (now / 60, 0);
-        }
-        if registered.1 == REGISTRATIONS_PER_MINUTE {
-            return Err(Error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "error.server.attempts",
-            ));
-        }
-        registered.1 += 1;
-    }
-    db.execute(
-        "DELETE FROM devices WHERE org IS NULL AND seen<?",
-        [now - 365 * DAY],
-    )?;
-    let (id, token) = orgs::add_device(&db, None, name, None, now)?;
-    Ok(Json(Enrollment {
-        id,
-        token,
-        organization: String::new(),
-        account: String::new(),
-    }))
-}
-
-async fn unpair(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode> {
-    let token = digest(host_key(&headers)?);
-    let deleted: Option<i64> = app
-        .db
-        .lock()
-        .map_err(|_| INTERNAL)?
-        .query_row(
-            "DELETE FROM devices WHERE token=? RETURNING id",
-            [token],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(device) = deleted {
-        app.hosts.evict(device);
-    }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn host(
@@ -448,20 +338,9 @@ async fn host(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response> {
-    let key = host_key(&headers)?;
-    let now = app.now();
     let (device, organization, account) = {
-        let db = app.db.lock().map_err(|_| INTERNAL)?;
-        let known = db
-            .query_row(
-                "UPDATE devices SET seen=? WHERE token=? RETURNING id,
-                coalesce((SELECT name FROM orgs WHERE id=org),''),
-                coalesce((SELECT name FROM accounts WHERE id=account),'')",
-                params![now, digest(key)],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        known.ok_or(Error(StatusCode::UNAUTHORIZED, "error.device.unknown"))?
+        let key = devices::machine_key(&headers)?;
+        devices::arrives(&*app.db()?, key, app.now())?
     };
     Ok(upgrade(ws).on_upgrade(move |mut socket| async move {
         let Some(mut registration) = app.hosts.register(device, query.guests) else {
@@ -566,7 +445,7 @@ async fn control(
         }
     };
     let (session, caller) = {
-        let db = app.db.lock().map_err(|_| INTERNAL)?;
+        let db = app.db()?;
         let session = session(&headers).ok();
         match caller(&db, device, session, app.now())? {
             Some(caller) if session.is_some() => (session, caller),
@@ -650,7 +529,7 @@ impl HostSession {
     }
 
     fn device_name(&self) -> Option<String> {
-        let db = self.app.db.lock().ok()?;
+        let db = self.app.db().ok()?;
         db.query_row("SELECT name FROM devices WHERE id=?", [self.device], |r| {
             r.get(0)
         })
@@ -659,7 +538,7 @@ impl HostSession {
 
     fn allowed(&self, call: &Call) -> Option<()> {
         let now = self.app.now();
-        let db = self.app.db.lock().ok()?;
+        let db = self.app.db().ok()?;
         let caller = caller(&db, self.device, call.session, now).ok()??;
         (caller == call.caller).then_some(())
     }
@@ -693,8 +572,8 @@ impl HostSession {
                     self.allowed(call)?;
                     continue;
                 }
-                msg = host.recv() => (PeerSide::Host, msg),
-                msg = call.socket.recv() => (PeerSide::Viewer, msg),
+                msg = host.recv() => (RelayRole::Host, msg),
+                msg = call.socket.recv() => (RelayRole::Viewer, msg),
                 _ = ticks.tick() => {
                     self.allowed(call)?;
                     if !relay.alive(Instant::now()) {
@@ -710,7 +589,7 @@ impl HostSession {
             let Some(signal) = decode_frame(msg)? else {
                 continue;
             };
-            if side == PeerSide::Viewer && matches!(signal, SignalMessage::Unlock { .. }) {
+            if side == RelayRole::Viewer && matches!(signal, SignalMessage::Unlock { .. }) {
                 // The machine opened by itself, or judges the first secret.
                 continue;
             }
@@ -725,10 +604,10 @@ impl HostSession {
                     send_signal(host, &host_start).await?;
                     send_signal(&mut call.socket, &viewer_start).await?;
                 }
-                RelayStep::Forward(PeerSide::Host, outbound) => {
+                RelayStep::Forward(RelayRole::Host, outbound) => {
                     send_signal(host, &outbound).await?;
                 }
-                RelayStep::Forward(PeerSide::Viewer, outbound) => {
+                RelayStep::Forward(RelayRole::Viewer, outbound) => {
                     send_signal(&mut call.socket, &outbound).await?;
                 }
             }
@@ -823,19 +702,19 @@ mod tests {
 
         for step in [15, 30, 45, 60] {
             let t = t0 + Duration::from_secs(step);
-            relay.touch(PeerSide::Host, t);
-            relay.touch(PeerSide::Viewer, t);
+            relay.touch(RelayRole::Host, t);
+            relay.touch(RelayRole::Viewer, t);
         }
         assert!(relay.alive(t0 + Duration::from_secs(60)));
         assert!(!relay.alive(t0 + Duration::from_secs(61)));
 
         let mut relay = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
-            relay.handle(PeerSide::Host, SignalMessage::Accept),
+            relay.handle(RelayRole::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
         );
-        relay.touch(PeerSide::Host, t0 + Duration::from_secs(65));
-        relay.touch(PeerSide::Viewer, t0 + Duration::from_secs(65));
+        relay.touch(RelayRole::Host, t0 + Duration::from_secs(65));
+        relay.touch(RelayRole::Viewer, t0 + Duration::from_secs(65));
         assert!(relay.alive(t0 + Duration::from_secs(70)));
 
         let offer = SignalMessage::Offer {
@@ -844,18 +723,18 @@ mod tests {
         };
         let mut wrong_offer_sender = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
-            wrong_offer_sender.handle(PeerSide::Host, SignalMessage::Accept),
+            wrong_offer_sender.handle(RelayRole::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
         );
         assert!(
             wrong_offer_sender
-                .handle(PeerSide::Host, offer.clone())
+                .handle(RelayRole::Host, offer.clone())
                 .is_none()
         );
 
         assert_eq!(
-            relay.handle(PeerSide::Viewer, offer.clone()),
-            Some(RelayStep::Forward(PeerSide::Host, offer))
+            relay.handle(RelayRole::Viewer, offer.clone()),
+            Some(RelayStep::Forward(RelayRole::Host, offer))
         );
 
         let answer = SignalMessage::Answer {
@@ -864,18 +743,18 @@ mod tests {
         };
         let mut wrong_answer_sender = SignalRelay::new(t0, TransportMode::WebRtc);
         assert_eq!(
-            wrong_answer_sender.handle(PeerSide::Host, SignalMessage::Accept),
+            wrong_answer_sender.handle(RelayRole::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
         );
         assert!(
             wrong_answer_sender
-                .handle(PeerSide::Viewer, answer.clone())
+                .handle(RelayRole::Viewer, answer.clone())
                 .is_none()
         );
 
         assert_eq!(
-            relay.handle(PeerSide::Host, answer.clone()),
-            Some(RelayStep::Forward(PeerSide::Viewer, answer))
+            relay.handle(RelayRole::Host, answer.clone()),
+            Some(RelayStep::Forward(RelayRole::Viewer, answer))
         );
 
         let candidate = SignalMessage::Candidate {
@@ -887,14 +766,14 @@ mod tests {
             },
         };
         for _ in 0..254 {
-            assert!(relay.handle(PeerSide::Viewer, candidate.clone()).is_some());
+            assert!(relay.handle(RelayRole::Viewer, candidate.clone()).is_some());
         }
-        assert!(relay.handle(PeerSide::Viewer, candidate).is_none());
+        assert!(relay.handle(RelayRole::Viewer, candidate).is_none());
 
         // Native transport forwards only native variants and enforces single offer/answer.
         let mut native = SignalRelay::new(t0, TransportMode::Native);
         assert_eq!(
-            native.handle(PeerSide::Host, SignalMessage::Accept),
+            native.handle(RelayRole::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
         );
         let n_offer = SignalMessage::NativeOffer {
@@ -903,8 +782,8 @@ mod tests {
             candidates: vec![],
         };
         assert_eq!(
-            native.handle(PeerSide::Viewer, n_offer.clone()),
-            Some(RelayStep::Forward(PeerSide::Host, n_offer.clone()))
+            native.handle(RelayRole::Viewer, n_offer.clone()),
+            Some(RelayStep::Forward(RelayRole::Host, n_offer.clone()))
         );
         let n_answer = SignalMessage::NativeAnswer {
             public_key: "h-pk".into(),
@@ -912,31 +791,31 @@ mod tests {
             candidates: vec![],
         };
         assert_eq!(
-            native.handle(PeerSide::Host, n_answer.clone()),
-            Some(RelayStep::Forward(PeerSide::Viewer, n_answer))
+            native.handle(RelayRole::Host, n_answer.clone()),
+            Some(RelayStep::Forward(RelayRole::Viewer, n_answer))
         );
         let n_cand = SignalMessage::NativeCandidate {
             addr: "198.51.100.1:40000".into(),
         };
         assert_eq!(
-            native.handle(PeerSide::Viewer, n_cand.clone()),
-            Some(RelayStep::Forward(PeerSide::Host, n_cand.clone()))
+            native.handle(RelayRole::Viewer, n_cand.clone()),
+            Some(RelayStep::Forward(RelayRole::Host, n_cand.clone()))
         );
         assert_eq!(
-            native.handle(PeerSide::Host, n_cand.clone()),
-            Some(RelayStep::Forward(PeerSide::Viewer, n_cand))
+            native.handle(RelayRole::Host, n_cand.clone()),
+            Some(RelayStep::Forward(RelayRole::Viewer, n_cand))
         );
-        assert!(native.handle(PeerSide::Viewer, n_offer).is_none());
+        assert!(native.handle(RelayRole::Viewer, n_offer).is_none());
 
         let mut cross = SignalRelay::new(t0, TransportMode::Native);
         assert_eq!(
-            cross.handle(PeerSide::Host, SignalMessage::Accept),
+            cross.handle(RelayRole::Host, SignalMessage::Accept),
             Some(RelayStep::Approved)
         );
         assert!(
             cross
                 .handle(
-                    PeerSide::Viewer,
+                    RelayRole::Viewer,
                     SignalMessage::Offer {
                         sdp: "v=0".into(),
                         capabilities: SessionCapabilities::default(),
