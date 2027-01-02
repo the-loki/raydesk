@@ -262,6 +262,10 @@
     },
     "session": {
       "ended": "连接已结束"
+    },
+    "input": {
+      "devices": "键盘和鼠标使用模拟设备",
+      "desktop": "键盘和鼠标经由桌面输入，%{reason}"
     }
   },
   "error": {
@@ -524,7 +528,18 @@
       "password": "固定密码需要 8 到 64 个字符",
       "in_control": "有人正在控制这台电脑，断开后才能更改"
     },
-    "access.refused": "密码不对，可能已经换了。连错几次要等一会儿"
+    "access.refused": "密码不对，可能已经换了。连错几次要等一会儿",
+    "input": {
+      "changed": "本机的屏幕有变化",
+      "chosen": "由 RAYDESK_INPUT 指定",
+      "elsewhere": "这个桌面不在本机自己的屏幕上",
+      "layout": "无法把键盘布局交给模拟键盘",
+      "place": "桌面没有告知共享的屏幕在哪里",
+      "screen": "%{name} 不是本机的屏幕",
+      "settings": "无法得知这个桌面怎样设置鼠标",
+      "turned": "它会对调鼠标按键或滚轮方向",
+      "unheard": "桌面没有读取模拟设备"
+    }
   },
   "home": {
     "title": "电脑",

@@ -41,8 +41,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os="linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 openh264 = { version = "0.9", optional = true }
-x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage", "dri3", "randr", "render", "sync"] }
+x11rb = { version = "0.13", features = ["xtest", "xfixes", "shm", "damage", "dri3", "randr", "render", "sync", "xinput"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wl-clipboard-rs = "0.9"
 wayland-protocols-wlr = { version="0.3", features=["client"] }
 wayland-protocols-misc = { version="0.3", features=["client"] }

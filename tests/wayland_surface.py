@@ -35,10 +35,15 @@ def key(window,e):
             clipboard.request_text(pasted,None)
 
 def click(window,e):
-    update("#12bb54",f"click {round(e.x)} {round(e.y)}")
+    kind="click" if e.button == 1 else f"button {e.button}"
+    update("#12bb54",f"{kind} {round(e.x)} {round(e.y)}")
 
-window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+def scroll(window,e):
+    update("#12bb54","scroll "+e.direction.value_nick)
+
+window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.SCROLL_MASK)
 window.connect("button-press-event",click)
+window.connect("scroll-event",scroll)
 window.connect("key-press-event",key)
 window.connect("destroy",Gtk.main_quit)
 update("#204cdb","start")

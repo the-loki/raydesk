@@ -5596,6 +5596,7 @@ dependencies = [
  "tokio-util",
  "url",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "webrtc",

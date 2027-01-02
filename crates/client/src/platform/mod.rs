@@ -6,6 +6,10 @@ use std::{collections::BTreeSet, time::Duration};
 mod modes;
 #[cfg(target_os = "linux")]
 mod portal;
+#[cfg(target_os = "linux")]
+mod screens;
+#[cfg(target_os = "linux")]
+mod uinput;
 #[cfg(windows)]
 mod win;
 #[cfg(target_os = "linux")]
@@ -100,7 +104,8 @@ pub(crate) async fn start(_grant: &str, _fps: u32) -> Result<Desktop> {
     if wayland() {
         use wayland_client::globals::BindError;
         if std::env::var("RAYDESK_CAPTURE").as_deref() != Ok("portal") {
-            match tokio::task::spawn_blocking(wlr::open).await? {
+            let terminal = screens::terminal().await;
+            match tokio::task::spawn_blocking(|| wlr::open(terminal)).await? {
                 Err(e) if e.is::<BindError>() => {}
                 result => return result,
             }
@@ -114,7 +119,7 @@ pub fn open() -> Result<Desktop> {
     #[cfg(target_os = "linux")]
     {
         if wayland() {
-            return wlr::open();
+            return wlr::open(Err(anyhow::anyhow!("nobody asked for the session")));
         }
         x11::open()
     }
@@ -188,6 +193,8 @@ trait Inject: Send {
     fn button(&mut self, button: u8, down: bool) -> Result<()>;
     fn key(&mut self, code: u16, down: bool) -> Result<()>;
     fn scroll(&mut self, dx: i16, dy: i16) -> Result<()>;
+    /// Called now and then while there is no input.
+    fn watch(&mut self) {}
 }
 
 pub struct Controls {
@@ -200,9 +207,9 @@ pub struct Controls {
 }
 
 impl Controls {
-    fn new(inject: impl Inject + 'static) -> Self {
+    fn new(inject: Box<dyn Inject>) -> Self {
         Self {
-            inject: Box::new(inject),
+            inject,
             seq: None,
             moved: (0, 0),
             buttons: BTreeSet::new(),
@@ -227,6 +234,11 @@ impl Controls {
         }
         self.inject.button(button, down)?;
         Ok(down)
+    }
+
+    /// To be called now and then while there is no input.
+    pub(crate) fn watch(&mut self) {
+        self.inject.watch();
     }
 
     /// Return true when an applied input should bring the next capture forward.
@@ -458,7 +470,7 @@ mod tests {
     #[test]
     fn a_captured_mouse_makes_up_for_lost_movements_with_the_next_one() {
         let log = MemoryInject::default();
-        let mut controls = Controls::new(log.clone());
+        let mut controls = Controls::new(Box::new(log.clone()));
         let mut moved = |x, y, seq| {
             let refresh = controls.apply(Input::MoveBy { x, y, seq }).unwrap();
             (refresh, log.take())
@@ -511,7 +523,7 @@ mod tests {
         let v_key = keycode("KeyV").unwrap();
 
         {
-            let mut controls = Controls::new(log.clone());
+            let mut controls = Controls::new(Box::new(log.clone()));
 
             // Sequence wraparound across u32::MAX gates motion and positioned wheel/button placement.
             assert!(

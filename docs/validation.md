@@ -155,6 +155,30 @@ RAYDESK_IMAGE=raydesk-kde RAYDESK_RENDER_NODE=/dev/dri/renderD129 ./dev render e
 
 KWin 虚拟显示需要可用的 OpenGL 合成。将 `RAYDESK_RENDER_NODE` 改成当前机器上 Mesa 支持的渲染节点。这里的 AMD 节点通过，NVIDIA 容器的虚拟合成器在开启录屏时退出。GNOME 使用软件渲染。该组镜像基于 Debian 13，FFmpeg 主版本与默认测试镜像不同，使用单独的构建目录。
 
+### 模拟设备
+
+容器里的桌面没有自己的屏幕，收不到[模拟设备](adr/0008-emulated-devices.md)的事件，上面的命令因此走桌面自己的输入通道。下面的命令在虚拟机中启动真实的 Xorg、Sway、Plasma 和 GNOME 会话，用模拟设备重复同样的检查。运行它需要 `/dev/kvm`，不会接触本机正在使用的桌面。第一条命令用容器镜像制作虚拟机的磁盘，只需运行一次。
+
+```sh
+tests/seat.sh image
+RAYDESK_IMAGE=raydesk-gnome ./dev env CARGO_TARGET_DIR=target/trixie cargo build --locked
+for desktop in x11 sway kde gnome; do
+    BIN=target/trixie/debug tests/seat.sh "$desktop"
+done
+```
+
+每次运行都确认桌面收到的按键、按钮和位置来自模拟设备。X11 还检查键盘布局，以及屏幕切换到另一个终端后输入不会跟过去。X11 和 Sway 检查左手鼠标，Sway 也检查自然滚动。命令可以写在桌面名称之后，日志和全部输入事件在 `target/seat/out`。
+
+Plasma 同时共享全部屏幕，GNOME 共享其中一个，测试选择第二个。下面的命令为虚拟机接上第二个屏幕，检查点击落在正确的屏幕和位置。GNOME 给它的默认分辨率太大，软件编码跟不上，所以先改小。
+
+```sh
+export SEAT_KERNEL=video=Virtual-2:1024x768e BIN=target/trixie/debug
+check="python -u tests/seat/screens.py && python tests/seat/devices.py"
+tests/seat.sh kde "$check"
+tests/seat.sh gnome "gdctl set -L -M Virtual-1 --mode 1024x768@60.004 \
+    -L --primary -M Virtual-2 --mode 1280x768@59.870 --right-of Virtual-1 && $check"
+```
+
 ### 门户动态画面
 
 ```sh

@@ -1,9 +1,12 @@
 use super::*;
 use crate::codec::{Captured, frame_len};
+use anyhow::Context;
 use bytes::Bytes;
 use memmap2::MmapMut;
 use std::{
+    io::Write,
     os::fd::AsRawFd,
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -14,6 +17,7 @@ use x11rb::{
         damage::{ConnectionExt as _, ReportLevel},
         shm::ConnectionExt as _,
         xfixes::{ConnectionExt as _, GetCursorImageReply},
+        xinput::{ConnectionExt as _, Device, XIChangePropertyAux},
         xproto::*,
         xtest::ConnectionExt as _,
     },
@@ -94,11 +98,12 @@ pub(super) fn open() -> Result<Desktop> {
     });
     let (conn, _) = x11rb::connect(None)?;
     conn.xtest_get_version(2, 2)?.reply()?;
-    let input = Controls::new(Pointer {
+    let input = Pointer {
         conn,
         root,
-        size: dimensions,
-    });
+        size: dimensions.clone(),
+    };
+    let input = Controls::new(uinput::prefer(input, Devices::find(root, dimensions)));
     let (conn, _) = x11rb::connect(None)?;
     let display = display::Monitor::open(conn, root)
         .inspect_err(|error| eprintln!("the resolution stays as it is: {error:#}"))
@@ -465,6 +470,102 @@ impl Inject for Pointer {
             }
         }
         Ok(())
+    }
+}
+
+/// The devices which the X server reads.
+struct Devices {
+    conn: RustConnection,
+    terminal: String,
+    size: Arc<Mutex<(u16, u16)>>,
+    since: Instant,
+}
+
+impl Devices {
+    fn find(root: Window, size: Arc<Mutex<(u16, u16)>>) -> Result<Self> {
+        let (conn, _) = x11rb::connect(None)?;
+        conn.xinput_xi_query_version(2, 0)?.reply()?;
+        // Only a server at the computer's own screen has it.
+        let name = conn.intern_atom(false, b"XFree86_VT")?.reply()?.atom;
+        let number = conn
+            .get_property(false, root, name, AtomEnum::INTEGER, 0, 1)?
+            .reply()?
+            .value32()
+            .and_then(|mut values| values.next());
+        let terminal = format!("tty{}", number.unwrap_or_default());
+        uinput::ensure_shown(&terminal)?;
+        Ok(Self {
+            conn,
+            terminal,
+            size,
+            since: Instant::now(),
+        })
+    }
+
+    /// Whoever uses the mouse has already chosen these on their own desktop.
+    fn turn_back(&self, mouse: u16) -> Result<()> {
+        for name in ["Left Handed Enabled", "Natural Scrolling Enabled"] {
+            let name = format!("libinput {name}");
+            let property = self.conn.intern_atom(true, name.as_bytes())?.reply()?.atom;
+            if property != x11rb::NONE {
+                let off = XIChangePropertyAux::Data8(vec![0]);
+                let (mode, kind) = (PropMode::REPLACE, AtomEnum::INTEGER.into());
+                self.conn
+                    .xinput_xi_change_property(mouse, mode, property, kind, 1, &off)?
+                    .check()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A new keyboard has the layout of the system, whatever the user has chosen since.
+fn copy_layout(keyboard: u16) -> Result<()> {
+    // Every X server needs this program itself.
+    let compiler = || {
+        let mut command = Command::new("xkbcomp");
+        command.arg("-w0").stderr(Stdio::null());
+        command
+    };
+    let display = std::env::var("DISPLAY")?;
+    let layout = compiler().args(["-xkb", &display, "-"]).output()?;
+    ensure!(layout.status.success(), "xkbcomp: {}", layout.status);
+    let mut load = compiler()
+        .args(["-i", &keyboard.to_string(), "-", &display])
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let sent = load.stdin.take().map(|mut to| to.write_all(&layout.stdout));
+    let status = load.wait()?;
+    sent.transpose()?;
+    ensure!(status.success(), "xkbcomp: {status}");
+    Ok(())
+}
+
+impl uinput::Reach for Devices {
+    fn is_listening(&mut self) -> Result<bool> {
+        if self.since.elapsed() < uinput::SETTLED {
+            return Ok(false);
+        }
+        let all = self.conn.xinput_xi_query_device(Device::ALL)?.reply()?;
+        let [Some(keyboard), Some(mouse), Some(pointer)] = uinput::NAMES.map(|name| {
+            let info = all.infos.iter().find(|i| i.name == name.as_bytes());
+            info.map(|info| info.deviceid)
+        }) else {
+            return Ok(false);
+        };
+        for mouse in [mouse, pointer] {
+            self.turn_back(mouse)?;
+        }
+        copy_layout(keyboard).context(t!("error.input.layout"))?;
+        Ok(true)
+    }
+
+    fn place(&mut self) -> Result<uinput::Place> {
+        uinput::ensure_shown(&self.terminal)?;
+        // Fails once the server has ended, which leaves its terminal to another program.
+        self.conn.poll_for_event()?;
+        let (width, height) = *self.size.lock().unwrap();
+        Ok(uinput::Place::alone(width, height))
     }
 }
 

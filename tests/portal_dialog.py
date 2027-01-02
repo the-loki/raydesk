@@ -6,14 +6,29 @@ from PIL import ImageGrab
 from harness import ART, wait_for
 
 desktop = os.environ["PORTAL_TEST_DESKTOP"]
-display = os.environ["TEST_DISPLAY"]
+# Nothing on a screen of its own, where keys are pressed by a device.
+display = os.environ.get("TEST_DISPLAY")
 
 
 def xdo(*args):
     sp.run(["xdotool", *map(str, args)], check=True, env={**os.environ, "DISPLAY": display})
 
 
-def choose(allow):
+def leave_overview():
+    """GNOME starts with an overview of its windows, which takes the first key for itself."""
+    if desktop != "GNOME":
+        return
+    time.sleep(.5)
+    if display:
+        xdo("mousemove", 520, 507, "key", "Escape")
+    else:
+        from seat.keyboard import press
+        press("Escape")
+    time.sleep(.6)
+
+
+def choose(allow, second=False):
+    """GNOME shares the only screen, or the second of two."""
     if desktop == "KDE":
         import pyatspi as spi
         label = "Share" if allow else "Cancel"
@@ -22,6 +37,12 @@ def choose(allow):
             return spi.findDescendant(spi.Registry.getDesktop(0),
                 lambda a: a.name == label and a.getRole() == spi.ROLE_PUSH_BUTTON)
         assert wait_for(dialog_button).queryAction().doAction(0)
+        return
+    if not display:
+        from seat.keyboard import press
+        time.sleep(3)
+        share = ["Tab", "Tab", "Tab", "space", "Tab", "Tab"] if second else ["shift+Tab", "shift+Tab"]
+        press(*(["Tab", "space", *share, "space"] if allow else ["Escape"]))
         return
     # The nested shell starts in overview mode. Its dialog has keyboard focus.
     def dialog():

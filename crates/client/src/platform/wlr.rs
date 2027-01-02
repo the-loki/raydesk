@@ -38,7 +38,8 @@ use wayland_protocols_wlr::{
 };
 use xkbcommon::xkb;
 
-pub(super) fn open() -> Result<Desktop> {
+/// Devices are possible on a desktop that has this terminal.
+pub(super) fn open(terminal: Result<String>) -> Result<Desktop> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<Events>(&conn)?;
     let q = queue.handle();
@@ -72,7 +73,7 @@ pub(super) fn open() -> Result<Desktop> {
     });
     let mut events = Events::default();
     queue.roundtrip(&mut events)?;
-    let input = Controls::new(VirtualInput {
+    let input = VirtualInput {
         conn,
         mouse,
         keyboard,
@@ -80,7 +81,12 @@ pub(super) fn open() -> Result<Desktop> {
         pressed: BTreeSet::new(),
         locked: 0,
         epoch: Instant::now(),
+    };
+    let screens = terminal.and_then(|terminal| {
+        screens::turn_back()?;
+        screens::Screens::open(terminal, None, Default::default())
     });
+    let input = Controls::new(uinput::prefer(input, screens));
     let capture = Box::new(Screen {
         copier,
         shm,

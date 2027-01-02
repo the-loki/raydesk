@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -25,9 +26,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             with host(work,url,code):
                 connect(page)
                 pixel(page,2)
+                # Emulated devices take over after a moment, where there are any.
+                time.sleep(1.5)
                 width,height=page.locator("video").evaluate("v=>[v.videoWidth,v.videoHeight]")
                 check_input(page)
                 assert f"click {width//2} {height//2}" in events.read_text(), events.read_text()
+                page.mouse.wheel(0,100)
+                wait_for(lambda:"scroll down" in events.read_text(),3)
                 page.keyboard.press("Shift+a")
                 wait_for(lambda:"key A" in events.read_text(),3)
                 print("Wayland video, pointer and keyboard including shift passed.",width,height)

@@ -51,6 +51,8 @@ def installed(root, app, bins, terms):
         assert version in sp.check_output([binary,"--version"],text=True)
         unit=root/"usr/lib/systemd/user/raydesk.service"
         assert "ExecStart=/usr/bin/raydesk --tray\n" in unit.read_text()
+        rules=root/"usr/lib/udev/rules.d"/Path("deploy/70-raydesk-input.rules").name
+        assert rules.read_bytes()==Path("deploy/70-raydesk-input.rules").read_bytes()
 
 
 if "windows" in sys.argv:
