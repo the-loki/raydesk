@@ -26,15 +26,12 @@ pub const PILL_EXPANDED_HEIGHT: f32 = 66.0;
 pub const VEIL: u32 = 0x141416bd;
 pub const VEIL_INK: u32 = 0xf6f6f8;
 pub const VEIL_INK_SOFT: u32 = 0xcdcdd2;
-/// Frosted glass over a picture, with dark text on it.
-pub const GLASS: u32 = 0xffffff4d;
-pub const GLASS_INK: u32 = 0x000000;
-pub const GLASS_INK_SOFT: u32 = 0x26282d;
-/// A color behind the glass keeps this part of its brightness and gets that much of white, so that
-/// the glass stays white over a dark picture.
-pub const GLASS_LIGHT: (f32, f32) = (0.771, 59.);
-/// The parts of the delay: the network, encoding, decoding.
-pub const DELAY_PARTS: [u32; 3] = [0x2a78d6, 0xeda100, 0x1baf7a];
+/// Under the performance bar, and how dense it is while the pointer is over it, and otherwise.
+pub const BAR: u32 = 0x2a2c30;
+pub const BAR_UNDER_POINTER: f32 = 0.9;
+pub const BAR_AT_REST: f32 = 0.72;
+/// Delays on that bar: not felt, felt, disturbing.
+pub const PACES: [u32; 3] = [0x7fe0a8, 0xf7c66f, 0xffa79c];
 /// The color of the logo, where something has to stand out on a picture.
 pub const BRAND: u32 = 0xf4c430;
 
@@ -169,11 +166,6 @@ pub fn floating_shadow() -> Vec<BoxShadow> {
         shade(0x0000002e, 12., 36., 0.),
         shade(0x00000014, 2., 6., 0.),
     ]
-}
-
-/// Around and under the performance bar, where the window ends soon above a direct picture.
-pub fn bar_shadow() -> Vec<BoxShadow> {
-    vec![shade(0x14151833, 0., 0., 1.), shade(0x0000001f, 2., 6., 0.)]
 }
 
 fn lifted(line: u32) -> Vec<BoxShadow> {
@@ -311,7 +303,7 @@ pub fn svg_asset(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GLASS, GLASS_INK, GLASS_INK_SOFT, GLASS_LIGHT, VEIL, VEIL_INK, VEIL_INK_SOFT, palette,
+        BAR, BAR_AT_REST, BAR_UNDER_POINTER, PACES, VEIL, VEIL_INK, VEIL_INK_SOFT, palette,
         svg_asset,
     };
 
@@ -370,13 +362,18 @@ mod tests {
     }
 
     #[test]
-    fn the_glass_is_translucent_and_its_text_readable_on_a_black_picture() {
-        let part = (GLASS & 0xff) as f32 / 255.;
-        assert!(part < 0.35, "the picture hardly shines through");
-        let under = (255. * part + GLASS_LIGHT.1 * (1. - part)).round() as u32;
-        let under = under << 16 | under << 8 | under;
-        assert!(contrast(GLASS_INK, under) >= 4.5);
-        assert!(contrast(GLASS_INK_SOFT, under) >= 3.);
+    fn the_texts_of_the_performance_bar_are_readable_over_a_white_picture() {
+        for (part, least) in [(BAR_UNDER_POINTER, 4.5), (BAR_AT_REST, 3.)] {
+            let under = [16, 8, 0].map(|shift| {
+                let gray = ((BAR >> shift) & 0xff) as f32;
+                ((gray * part + 255. * (1. - part)) as u32) << shift
+            });
+            let under = under[0] | under[1] | under[2];
+            for color in PACES.into_iter().chain([VEIL_INK]) {
+                let ratio = contrast(color, under);
+                assert!(ratio >= least, "{color:06x} on {under:06x} has {ratio:.2}");
+            }
+        }
     }
 
     #[test]

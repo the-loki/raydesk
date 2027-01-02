@@ -1,7 +1,7 @@
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
 import {createPicture, originalArea} from '../web/session_picture.js'
-import {curve, summarizeTelemetry} from '../web/session_telemetry.js'
+import {summarizeTelemetry} from '../web/session_telemetry.js'
 import {assert, test} from './web_modules_support.mjs'
 
 const WINDOW = {width: 1280, height: 800}
@@ -204,17 +204,15 @@ test('session telemetry names route and values without inventing missing ones', 
         inbound: null,
         line: '正在连接',
         frameRate: '—',
-        fps: 0,
         total: '—',
-        shares: {network: 0, encode: 0, decode: 0, rest: 1},
         network: '—',
         encode: '—',
         decode: '—',
         bitrate: '—',
-        kbps: 0,
         encoder: '—',
         decoder: '—',
         codec: '—',
+        paces: {total: '', network: '', encode: '', decode: ''},
     })
 
     const before = {
@@ -232,7 +230,7 @@ test('session telemetry names route and values without inventing missing ones', 
             ['r', {type: 'remote-candidate', candidateType: types[1]}],
             ['in', {type: 'inbound-rtp', kind: 'video', timestamp: 2000, ...inbound}],
         ])
-    const {inbound, shares, ...direct} = summarizeTelemetry(
+    const {inbound, ...direct} = summarizeTelemetry(
         measured(['host', 'srflx'], {currentRoundTripTime: 0.012}, {
             framesDecoded: 160,
             totalDecodeTime: 0.23,
@@ -245,24 +243,36 @@ test('session telemetry names route and values without inventing missing ones', 
         REPORT
     )
     assert.equal(inbound.framesDecoded, 160)
-    // Of the whole delay: the network one way, encoding, decoding, and everything else.
-    const rounded = Object.entries(shares).map(([part, share]) => [part, share.toFixed(1)])
-    assert.deepEqual(Object.fromEntries(rounded), {network: '6.0', encode: '8.7', decode: '0.5', rest: '7.0'})
     assert.deepEqual(direct, {
         line: '直连，延迟 12 毫秒',
-        frameRate: '60 FPS',
-        fps: 60,
+        frameRate: '60FPS',
         // 11.2 on the host, 6 through the network, 5 from the first packet to the picture.
-        total: '22 ms',
-        network: '12 ms',
-        encode: '8.7 ms',
-        decode: '0.5 ms',
-        bitrate: '14.8 Mbps',
-        kbps: 14800,
+        total: '22ms',
+        network: '12ms',
+        encode: '8.7ms',
+        decode: '0.5ms',
+        bitrate: '14.8Mbps',
         encoder: 'VA-API',
         decoder: 'VaapiVideoDecoder',
         codec: 'H.264',
+        paces: {total: 'good', network: 'good', encode: 'good', decode: 'good'},
     })
+
+    const far = summarizeTelemetry(
+        measured(['host', 'host'], {currentRoundTripTime: 0.085}, {
+            framesDecoded: 160,
+            totalDecodeTime: 0.8,
+            totalProcessingDelay: 1.1,
+        }),
+        before,
+        {...REPORT, encodeMs: 17.2}
+    )
+    assert.equal(far.total, '64ms')
+    assert.deepEqual(
+        far.paces,
+        {total: 'fair', network: 'slow', encode: 'slow', decode: 'fair'},
+        'Each delay is judged by what is usual for it'
+    )
 
     const relay = summarizeTelemetry(
         measured(['relay', 'host'], {}, {
@@ -276,19 +286,10 @@ test('session telemetry names route and values without inventing missing ones', 
     assert.equal(relay.frameRate, '静止')
     assert.equal(relay.decode, '—')
     assert.equal(relay.total, '—')
-    assert.equal(relay.shares.rest, 1)
     assert.equal(relay.encode, '—', 'Older hosts do not tell')
     assert.equal(relay.encoder, '—')
     assert.equal(relay.decoder, '浏览器', 'Some browsers do not name theirs')
-    assert.equal(relay.bitrate, '500 kbps')
-})
-
-test('a curve fills its width, with the newest value at the right and the greatest at the top', () => {
-    assert.deepEqual(curve([]), [])
-    assert.deepEqual(curve([0]), [{x: 37, y: 14.5}])
-    const points = curve([30, 60, 0])
-    assert.deepEqual(points.map(point => point.y), [9, 3.5, 14.5])
-    assert.deepEqual(points.map(point => point.x), [1, 19, 37])
+    assert.equal(relay.bitrate, '500kbps')
 })
 
 function pictureWith(saved) {

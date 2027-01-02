@@ -161,7 +161,7 @@
     "frame_rate": "Frame rate",
     "bitrate": "Bitrate",
     "codec": "Video format",
-    "milliseconds": "%{count} ms",
+    "milliseconds": "%{count}ms",
     "paste_text": "The browser did not allow reading the clipboard. Paste the text here, then send it.",
     "keys": "Send keys"
   },

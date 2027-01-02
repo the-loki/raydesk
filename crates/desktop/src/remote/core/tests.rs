@@ -152,8 +152,8 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     assert!(core.is_perf_bar_visible());
     // The rows under the bar are the window's, the picture below them stays direct.
     let reserved = |core: &SessionCore| core.direct_surface_placement(full, t0).unwrap().reserved;
-    assert_eq!(reserved(&core), 42.0);
-    assert_eq!(core.window_rows(full, true), 42);
+    assert_eq!(reserved(&core), 26.0);
+    assert_eq!(core.window_rows(full, true), 26);
     assert_eq!(core.window_rows(full, false), 1080);
     core.toggle_perf_bar();
     assert_eq!(reserved(&core), 0.0);
@@ -446,32 +446,11 @@ fn the_total_delay_needs_the_word_of_the_host_and_counts_the_network_one_way() {
     };
     core.on_stats(stats, (800, 600));
     assert_eq!(core.total_delay(), None);
-    assert_eq!(core.delay_shares(), [0.0, 0.0, 0.0, 1.0]);
     core.picture.on_report(VideoReport {
         delay_ms: 8.0,
-        encode_ms: 6.0,
         ..Default::default()
     });
     assert_eq!(core.total_delay(), Some(18.0));
-    // The network, encoding, decoding, and everything else.
-    assert_eq!(core.delay_shares(), [5.0, 6.0, 2.0, 5.0]);
-}
-
-#[test]
-fn the_curves_of_the_performance_bar_go_back_half_a_minute() {
-    let mut core = SessionCore::new("Studio Linux");
-    for fps in 1..=40 {
-        let bitrate_kbps = fps * 100;
-        let stats = StreamStats {
-            fps,
-            bitrate_kbps,
-            ..Default::default()
-        };
-        core.on_stats(stats, (800, 600));
-    }
-    let (fps, kbps) = core.recent();
-    assert_eq!(fps, (11..=40).map(|n| n as f32).collect::<Vec<_>>());
-    assert_eq!((kbps.len(), kbps[29]), (30, 4000.0));
 }
 
 const CTRL: KeyModifiers = KeyModifiers {

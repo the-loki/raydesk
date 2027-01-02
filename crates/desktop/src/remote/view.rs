@@ -9,7 +9,7 @@ use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Instant};
 
 /// Around a picture that does not fill the window.
-pub(super) const CANVAS: u32 = 0x0e0e10;
+const CANVAS: u32 = 0x0e0e10;
 
 impl Remote {
     pub(crate) fn render(
@@ -32,7 +32,6 @@ impl Remote {
         let placement = self.core.direct_surface_placement(viewport, now);
         let direct = picture && surface.sync_render(placement, &|| self.last_pixels());
         self.show_rows(self.core.window_rows(viewport, direct), w, cx);
-        self.frost(viewport, w, cx);
 
         let canvas_el = div()
             .size_full()
@@ -117,7 +116,7 @@ impl Remote {
         }
 
         if picture && self.core.is_perf_bar_visible() {
-            view = view.child(deferred(self.render_perf_bar(viewport)).with_priority(50));
+            view = view.child(deferred(self.render_perf_bar(viewport, w, cx)).with_priority(50));
         }
 
         if picture {
