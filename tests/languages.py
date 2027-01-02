@@ -71,7 +71,10 @@ def chinese_on(page):
 
 def check_page(browser, url):
     page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 800})
-    page.goto(url)
+    # Browsers offer to translate a page that says it is in a language of others.
+    claimed = re.search(r"<html[^>]*lang=[^>]*>", page.goto(url).text())
+    assert not claimed, f"The page claims a language before it knows its reader: {claimed[0]}"
+    expect(page.locator("html[lang=en]")).to_be_attached()
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     expect(page.get_by_text("Enter a number to see the other screen")).to_be_visible()
     assert not chinese_on(page), chinese_on(page)

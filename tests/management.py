@@ -1,7 +1,10 @@
 """Drive organization and remembered-machine management in the native UI."""
 from pathlib import Path
 import json
+import os
+import signal
 import socket
+import subprocess as sp
 import tempfile
 import time
 
@@ -17,6 +20,7 @@ from harness import (
     server,
     wait_for,
 )
+from usage import named
 
 
 KEY = "studio-server-key"
@@ -102,6 +106,31 @@ def check_shown_address(addr, home):
     print("The server page showed the server that had answered, or the one that had not.")
 
 
+def check_late_invitation(drv, url):
+    """An invitation opens nothing once someone has left the page that it was pasted into."""
+    sp.run(
+        ["xclip", "-selection", "clipboard", "-in"],
+        input=f"{url}/#{LOST}.12345678".encode(),
+        stdout=sp.DEVNULL,
+        check=True,
+    )
+    drv.open_page("server")
+    drv.xdo("key", "ctrl+a", "ctrl+v")
+    (service,) = named("raydesk-server")
+    os.kill(service, signal.SIGSTOP)
+    try:
+        drv.xdo("key", "Return")
+        time.sleep(0.4)
+        drv.xdo("key", "Escape")
+        wait_for(drv.is_ready, 5)
+    finally:
+        os.kill(service, signal.SIGCONT)
+    time.sleep(1.5)
+    drv.save_native_screenshot("late-invitation")
+    assert drv.modal_scrim_is_clear(), "The invitation interrupted whoever had left its page"
+    print("An invitation waited for no one who had left the page.")
+
+
 with tempfile.TemporaryDirectory() as folder:
     work = Path(folder)
     addr = free_port()
@@ -131,6 +160,7 @@ with tempfile.TemporaryDirectory() as folder:
         owner.pair_device(code, name="Laptop")
         time.sleep(3.3)
         drv.save_native_screenshot("managed")
+        check_late_invitation(drv, url)
 
         drv.click_computer("more")
         drv.save_native_screenshot("computer-menu")

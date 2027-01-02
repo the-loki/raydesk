@@ -236,6 +236,9 @@ impl Window {
             }
             self.conn.flush()?;
         }
+        // The server may drop what it has not handled yet when the connection closes, and with it
+        // the last answer.
+        self.conn.sync()?;
         Ok(())
     }
 

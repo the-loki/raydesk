@@ -141,16 +141,21 @@ pub(crate) enum MutationOutcome {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Holds a password, so nothing can print it.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum SubmitEffect {
     /// The account has this password now.
-    SignedOut {
+    PasswordChanged {
         password: String,
+        /// Whether someone was still signed in, who has to do that again.
+        signed_in: bool,
     },
     CodeIssued,
     Completed {
         /// The computer that the account does not have any more.
         forgotten: Option<i64>,
+        /// Whether the dialog that asked was still open.
+        closed: bool,
     },
     Failed,
 }
@@ -358,6 +363,20 @@ impl<C: AccountClient> DesktopHub<C> {
         self.refusal = reason.into();
     }
 
+    /// Whether someone is still at this page, and not in a dialog over it.
+    pub(crate) fn is_used(&self, page: Page) -> bool {
+        self.page == page && !matches!(self.overlay, Overlay::Dialog(_))
+    }
+
+    /// Says what went wrong in the form of this page, or over whatever is open by now.
+    pub(crate) fn fail_page(&mut self, page: Page, reason: impl Into<String>) {
+        if self.is_used(page) {
+            self.set_status(reason);
+        } else {
+            self.refuse(reason);
+        }
+    }
+
     pub(crate) fn clear_refusal(&mut self) {
         self.refusal.clear();
     }
@@ -472,9 +491,9 @@ impl<C: AccountClient> DesktopHub<C> {
         });
     }
 
-    /// Whether the dialog for this is open.
+    /// Whether the dialog that asked for this is still open, and not another one for the same.
     pub(crate) fn asks(&self, action: &Action) -> bool {
-        matches!(&self.overlay, Overlay::Dialog(dialog) if dialog.action == *action)
+        matches!(&self.overlay, Overlay::Dialog(dialog) if dialog.asked && dialog.action == *action)
     }
 
     /// The open dialog, if all that it is there for is a code that it has not asked for yet.
@@ -541,17 +560,26 @@ impl<C: AccountClient> DesktopHub<C> {
         result: anyhow::Result<MutationOutcome>,
     ) -> SubmitEffect {
         let dialog = match &mut self.overlay {
-            Overlay::Dialog(dialog) if dialog.action == *asked => Some(dialog),
+            Overlay::Dialog(dialog) if dialog.asked && dialog.action == *asked => Some(dialog),
             _ => None,
         };
         match result {
             Ok(MutationOutcome::PasswordChanged(password)) => {
-                self.sign_in_again(t!("account.password_changed"));
-                SubmitEffect::SignedOut { password }
+                let signed_in = self.is_authenticated();
+                if signed_in {
+                    self.sign_in_again(t!("account.password_changed"));
+                }
+                SubmitEffect::PasswordChanged {
+                    password,
+                    signed_in,
+                }
             }
             Ok(MutationOutcome::IssuedCode(code)) => {
                 let Some(dialog) = dialog else {
-                    return SubmitEffect::Completed { forgotten: None };
+                    return SubmitEffect::Completed {
+                        forgotten: None,
+                        closed: false,
+                    };
                 };
                 dialog.code = Some(code);
                 SubmitEffect::CodeIssued
@@ -561,18 +589,18 @@ impl<C: AccountClient> DesktopHub<C> {
                 forgotten,
                 profile,
             }) => {
-                let is_open = dialog.is_some();
-                if is_open {
+                let closed = dialog.is_some();
+                if closed {
                     self.overlay = Overlay::None;
                 }
                 if let Some(profile) = profile {
                     self.update_profile(profile, selected_org);
-                } else if is_open {
+                } else if closed {
                     self.status = t!("dialog.done").into();
                 } else {
                     self.refuse(t!("dialog.done"));
                 }
-                SubmitEffect::Completed { forgotten }
+                SubmitEffect::Completed { forgotten, closed }
             }
             Err(e) => {
                 self.fail(asked, e.to_string());

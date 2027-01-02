@@ -3,7 +3,6 @@
 use crate::{
     account::{form, submit},
     desk::Desk,
-    hub::Page,
     invitation::Invitation,
     sharing::Connection,
     theme::*,
@@ -98,8 +97,8 @@ impl Desk {
         }
     }
 
-    pub(crate) fn page_after_server(&mut self, cx: &mut Context<Self>) {
-        self.show_page(Page::Home, cx);
+    /// Goes on with the text that brought someone to this server.
+    pub(crate) fn accept_invited(&mut self, cx: &mut Context<Self>) {
         // The password in it is none of the business of another server.
         if let Some((invitation, server)) = self.invited.take()
             && (server.is_empty() || is_same_server(&server, &self.settings.server))

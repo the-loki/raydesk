@@ -1,6 +1,7 @@
 use super::{
     FabOverlay, LastPicture, Presenter, SurfacePlacement, SurfaceRect, reserved_rows, wayland_rect,
 };
+use crate::ui::logo_pixels;
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use gpui::{Platform, Window};
@@ -13,7 +14,7 @@ use std::{
     os::fd::AsFd,
     rc::Rc,
     sync::{
-        Mutex, OnceLock,
+        Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -185,26 +186,14 @@ fn write_badge_shm(pixels: &[u8]) -> Result<std::fs::File> {
     Ok(file)
 }
 
-const LOGO_PNG: &[u8] = include_bytes!("../../../web/logo.png");
-static LOGO_RGBA: OnceLock<image::RgbaImage> = OnceLock::new();
-
-fn decoded_logo() -> &'static image::RgbaImage {
-    LOGO_RGBA.get_or_init(|| {
-        image::load_from_memory_with_format(LOGO_PNG, image::ImageFormat::Png)
-            .expect("embedded logo.png must be a valid PNG")
-            .to_rgba8()
-    })
-}
-
 /// The logo as premultiplied pixels in the byte order of the compositor.
 fn rasterize_fab_badge(size: u32, opacity: f32) -> Vec<u8> {
-    let filter = image::imageops::FilterType::Lanczos3;
-    let logo = image::imageops::resize(decoded_logo(), size, size, filter);
     let premultiplied = |pixel: &image::Rgba<u8>| {
         let [r, g, b, a] = pixel.0.map(f32::from);
         let alpha = a / 255. * opacity;
         [b * alpha, g * alpha, r * alpha, 255. * alpha].map(|value| value.round() as u8)
     };
+    let logo = logo_pixels(size);
     logo.pixels().flat_map(premultiplied).collect()
 }
 

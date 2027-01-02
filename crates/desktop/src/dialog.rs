@@ -173,16 +173,21 @@ impl Desk {
         self.focus_on(None, cx);
         self.request(mutation.run(), cx, move |s, result, cx| {
             match s.hub.finish_submit(&action, result) {
-                SubmitEffect::SignedOut { password } => {
+                SubmitEffect::PasswordChanged {
+                    password,
+                    signed_in,
+                } => {
                     s.password_changed(&password, cx);
-                    s.sign_in_again(cx);
+                    if signed_in {
+                        s.sign_in_again(cx);
+                    }
                 }
                 SubmitEffect::CodeIssued => {}
-                SubmitEffect::Completed { forgotten } => {
+                SubmitEffect::Completed { forgotten, closed } => {
                     if let Some(id) = forgotten {
                         s.forget_computer(id, cx);
                     }
-                    if *s.hub.overlay() == Overlay::None {
+                    if closed {
                         s.close_overlay();
                         s.focus_page(cx);
                     }

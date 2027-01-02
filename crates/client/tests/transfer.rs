@@ -133,3 +133,53 @@ async fn text_png_and_files_round_trip_through_the_system_clipboard() {
     let kept = get(&mut Clipboard::new(), Kind::Png).await;
     assert!(image::load_from_memory(&kept).unwrap().to_rgb8() == noise);
 }
+
+/// Nobody gets another answer if the last one is lost as the clipboard changes hands.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "needs an isolated clipboard"]
+async fn a_program_that_reads_while_another_one_copies_gets_its_answer() {
+    use raydesk_client::transfer::{Clipboard, Contents};
+    use std::time::{Duration, Instant};
+    use x11rb::{
+        CURRENT_TIME, NONE,
+        connection::Connection,
+        protocol::{
+            Event,
+            xproto::{ConnectionExt, WindowClass},
+        },
+    };
+    let (conn, screen) = x11rb::connect(None).unwrap();
+    let (root, other) = (conn.setup().roots[screen].root, conn.generate_id().unwrap());
+    let kind = WindowClass::INPUT_ONLY;
+    conn.create_window(0, other, root, 0, 0, 1, 1, 0, kind, 0, &Default::default())
+        .unwrap();
+    let [selection, text] = ["CLIPBOARD", "UTF8_STRING"].map(|name| {
+        let atom = conn.intern_atom(false, name.as_bytes()).unwrap();
+        atom.reply().unwrap().atom
+    });
+    let mut clipboard = Clipboard::new();
+    for round in 0..300 {
+        let contents = Contents::Memory(Kind::Text, b"read at the last moment".to_vec());
+        clipboard.set(contents).await.unwrap();
+        conn.convert_selection(other, selection, text, text, CURRENT_TIME)
+            .unwrap();
+        conn.set_selection_owner(other, selection, CURRENT_TIME)
+            .unwrap();
+        conn.flush().unwrap();
+        let asked = Instant::now();
+        let answer = loop {
+            match conn.poll_for_event().unwrap() {
+                Some(Event::SelectionNotify(answer)) => break answer,
+                Some(_) => {}
+                None => tokio::time::sleep(Duration::from_millis(1)).await,
+            }
+            let waited = asked.elapsed();
+            assert!(
+                waited < Duration::from_secs(2),
+                "No answer in round {round}"
+            );
+        };
+        assert_ne!(answer.property, NONE);
+    }
+}
