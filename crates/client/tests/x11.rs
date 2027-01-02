@@ -7,7 +7,7 @@ use std::{
 use x11rb::{connection::Connection, protocol::xproto::*};
 
 mod support;
-use support::shared;
+use support::{frame as capture, shared};
 
 #[track_caller]
 fn until(mut done: impl FnMut() -> bool) {
@@ -38,7 +38,7 @@ fn capture_and_control_a_real_x11_root() {
         .check()
         .unwrap();
     let mut desktop = platform::open().unwrap();
-    let frame = desktop.capture.frame().unwrap().unwrap();
+    let frame = capture(&mut *desktop.capture, Duration::ZERO).unwrap();
     assert_eq!((frame.width, frame.height), (800, 600));
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     let shm = conn
@@ -49,7 +49,7 @@ fn capture_and_control_a_real_x11_root() {
         .present;
     assert_eq!(shared(&frame.bgra), shm);
     assert!(
-        desktop.capture.frame().unwrap().is_none(),
+        capture(&mut *desktop.capture, Duration::ZERO).is_none(),
         "idle desktop was recaptured"
     );
     let current = thread::scope(|scope| {
@@ -67,21 +67,12 @@ fn capture_and_control_a_real_x11_root() {
                 .check()
                 .unwrap();
         });
-        desktop
-            .capture
-            .frame_timeout(Duration::from_millis(400))
-            .unwrap()
+        capture(&mut *desktop.capture, Duration::from_millis(400))
     })
     .expect("an arriving repaint must wake a waiting capture");
     assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
     let start = Instant::now();
-    assert!(
-        desktop
-            .capture
-            .frame_timeout(Duration::from_millis(12))
-            .unwrap()
-            .is_none()
-    );
+    assert!(capture(&mut *desktop.capture, Duration::from_millis(12)).is_none());
     assert!(start.elapsed() >= Duration::from_millis(10));
     assert!(start.elapsed() < Duration::from_millis(300));
     assert_eq!(shared(&current.bgra), shm);
@@ -115,7 +106,7 @@ fn capture_and_control_a_real_x11_root() {
         let pos = conn.query_pointer(root).unwrap().reply().unwrap();
         (pos.root_x, pos.root_y) == (799, 0)
     });
-    until(|| desktop.capture.frame().unwrap().is_some());
+    until(|| capture(&mut *desktop.capture, Duration::ZERO).is_some());
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
     input
@@ -274,6 +265,13 @@ fn the_screen_is_encoded_without_leaving_the_graphics_card() {
     desktop.capture.keep_on_card(false);
     let back = desktop.capture.picture(wait).unwrap().unwrap();
     assert!(shows(width, &back.memory().unwrap().bgra, 0x2255aa, 1));
+
+    // Once the card was of no use, asking for it again changes nothing.
+    desktop.capture.leave_card(anyhow::anyhow!("a test"));
+    desktop.capture.keep_on_card(true);
+    paint(0xff0000);
+    let back = desktop.capture.picture(wait).unwrap().unwrap();
+    assert!(matches!(back, Picture::Memory(_)));
     warp(before.root_x, before.root_y);
     conn.destroy_window(window).unwrap().check().unwrap();
 }

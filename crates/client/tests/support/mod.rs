@@ -1,3 +1,9 @@
+use raydesk_client::{
+    codec::{Captured, Picture},
+    platform::Capture,
+};
+use std::time::Duration;
+
 pub fn shared(pixels: &[u8]) -> bool {
     let start = pixels.as_ptr() as usize;
     std::fs::read_to_string("/proc/self/maps")
@@ -10,4 +16,9 @@ pub fn shared(pixels: &[u8]) -> bool {
                 && usize::from_str_radix(lo, 16).unwrap() <= start
                 && start + pixels.len() <= usize::from_str_radix(hi, 16).unwrap()
         })
+}
+
+/// The next picture of the screen in memory.
+pub fn frame(capture: &mut dyn Capture, wait: Duration) -> Option<Captured> {
+    capture.picture(wait).unwrap().and_then(Picture::memory)
 }

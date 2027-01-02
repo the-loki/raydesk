@@ -1,5 +1,5 @@
 //! The resolution of the monitor, changed through RandR.
-use super::{Display, frame_len};
+use super::{Display, modes::choices};
 use anyhow::{Context, Result, ensure};
 use x11rb::{
     connection::Connection,
@@ -9,9 +9,6 @@ use x11rb::{
     },
     rust_connection::RustConnection,
 };
-
-/// Smaller screens are of no use, and some programs cannot show their buttons on them.
-const LEAST: (u16, u16) = (800, 600);
 
 pub(super) struct Monitor {
     conn: RustConnection,
@@ -51,23 +48,11 @@ impl Monitor {
         );
         let output = *original.outputs.first().context("no monitor")?;
         let output = conn.randr_get_output_info(output, time)?.reply()?;
-        let mut modes: Vec<_> = resources
+        let offered = resources
             .modes
             .into_iter()
-            .filter(|mode| {
-                output.modes.contains(&mode.id)
-                    && mode.width >= LEAST.0
-                    && mode.height >= LEAST.1
-                    && mode.width.is_multiple_of(2)
-                    && mode.height.is_multiple_of(2)
-                    && frame_len(mode.width.into(), mode.height.into()).is_ok()
-            })
-            .collect();
-        modes.sort_by_key(|mode| {
-            let pixels = u32::from(mode.width) * u32::from(mode.height);
-            std::cmp::Reverse((pixels, mode.width, refresh(mode)))
-        });
-        modes.dedup_by_key(|mode| (mode.width, mode.height));
+            .filter(|mode| output.modes.contains(&mode.id));
+        let modes = choices(offered, size, refresh);
         let setup = conn
             .setup()
             .roots
@@ -136,12 +121,11 @@ impl Monitor {
 
 impl Display for Monitor {
     fn sizes(&self) -> Vec<(u32, u32)> {
-        let size = |mode: &ModeInfo| (mode.width.into(), mode.height.into());
         self.modes.iter().map(size).collect()
     }
 
-    fn resize(&mut self, size: Option<(u32, u32)>) -> Result<()> {
-        let Some(size) = size else {
+    fn resize(&mut self, wanted: Option<(u32, u32)>) -> Result<()> {
+        let Some(wanted) = wanted else {
             if self.changed {
                 self.show(self.original.mode, self.screen)?;
                 self.changed = false;
@@ -151,7 +135,7 @@ impl Display for Monitor {
         let mode = self
             .modes
             .iter()
-            .find(|mode| (mode.width.into(), mode.height.into()) == size)
+            .find(|mode| size(mode) == wanted)
             .context("the monitor cannot show this")?;
         let (width, height, mm_width, mm_height) = self.screen;
         // Programs take the density from the size in millimeters. It stays the same.
@@ -178,6 +162,10 @@ impl Drop for Monitor {
             eprintln!("{}", t!("error.capture.resolution", reason = error));
         }
     }
+}
+
+fn size(mode: &ModeInfo) -> (u32, u32) {
+    (mode.width.into(), mode.height.into())
 }
 
 fn refresh(mode: &ModeInfo) -> u32 {

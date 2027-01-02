@@ -235,4 +235,9 @@ impl Encoder {
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
+
+    /// Whether it may take pictures that stay on the graphics card.
+    pub(crate) fn reads_card(&self) -> bool {
+        self.backend == "VA-API"
+    }
 }

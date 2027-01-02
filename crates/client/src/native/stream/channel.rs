@@ -59,6 +59,11 @@ impl StreamShared {
         }
     }
 
+    /// The application read something, or is gone.
+    pub async fn drained(&self) {
+        self.window_notify.notified().await;
+    }
+
     pub fn unread_bytes(&self) -> usize {
         self.unread_bytes.load(Ordering::Acquire)
     }
@@ -156,17 +161,5 @@ impl WireChannel for NativeStream {
         self.shared.remove_unread(pkt.data.len());
         self.shared.window_notify.notify_one();
         Some(pkt)
-    }
-}
-
-pub(crate) struct StreamSharedHandle(Arc<StreamShared>);
-
-impl StreamSharedHandle {
-    pub(super) fn new(shared: Arc<StreamShared>) -> Self {
-        Self(shared)
-    }
-
-    pub async fn notified(&self) {
-        self.0.window_notify.notified().await;
     }
 }

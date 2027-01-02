@@ -6,23 +6,19 @@ use crate::{
     api::{Machine, Server, default_inbox_dir},
     codec::VideoFormat,
     input_wire::{Message, Sequence},
-    native::{self, HostControls, HostNativeHooks},
+    native::{self, HostNativeHooks},
     platform::{self, Controls, Display},
-    rate::Rate,
     settings::Settings,
     signal::{Signal, StartNative, StartSession},
+    steering::Steering,
     transfer::wire::Wire,
-    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings, settings_pair},
+    video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings},
 };
 use anyhow::{Context, Result};
 use encode::{Source, produce};
 use raydesk_shared::Enrollment;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32},
-    },
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -46,12 +42,6 @@ impl Default for HostOptions {
             cpu: false,
             inbox: default_inbox_dir(),
         }
-    }
-}
-
-impl HostOptions {
-    fn max_bitrate(&self) -> u32 {
-        self.mbps.clamp(1, 100) * 1_000_000
     }
 }
 
@@ -206,20 +196,12 @@ impl Host<'_> {
         let (ready_tx, ready) = oneshot::channel();
         let (encoded_tx, encoded_rx) = mpsc::channel(1);
         let (input_tx, input) = mpsc::channel(256);
-        let max_bitrate = self.options.max_bitrate();
-        let force_keyframe = Arc::new(AtomicBool::new(true));
-        let target_bitrate = Arc::new(AtomicU32::new(Rate::initial(max_bitrate)));
-        let (video, desk) = settings_pair();
+        let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
-            controls: HostControls {
-                input_tx,
-                force_keyframe: force_keyframe.clone(),
-                target_bitrate: target_bitrate.clone(),
-                max_bitrate,
-                video,
-            },
+            input_tx,
+            steering: steering.clone(),
         };
         let options = self.options.clone();
         self.share(
@@ -230,14 +212,7 @@ impl Host<'_> {
             desk,
             |source| async move {
                 tokio::task::spawn_blocking(move || {
-                    produce(
-                        source,
-                        options,
-                        encoded_tx,
-                        force_keyframe,
-                        target_bitrate,
-                        VideoFormat::H264,
-                    )
+                    produce(source, options, encoded_tx, steering, VideoFormat::H264)
                 })
                 .await?
             },
@@ -300,7 +275,7 @@ fn apply_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     type Changes = Arc<Mutex<Vec<(Option<(u32, u32)>, Instant)>>>;
 

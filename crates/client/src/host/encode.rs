@@ -4,16 +4,11 @@ use crate::{
     codec::{Acceleration, Encoder, Picture, VideoFormat},
     native::EncodedFrame,
     platform::Capture,
+    steering::Steering,
     video_settings::{SettingsDesk, VideoReport},
 };
 use anyhow::{Result, bail};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// Where the pictures come from and how the controller wants them.
@@ -33,8 +28,7 @@ pub(super) fn produce(
     source: Source,
     options: HostOptions,
     tx: mpsc::Sender<EncodedFrame>,
-    force: Arc<AtomicBool>,
-    target: Arc<AtomicU32>,
+    steering: Steering,
     format: VideoFormat,
 ) -> Result<()> {
     let Source {
@@ -47,19 +41,14 @@ pub(super) fn produce(
         screens,
     } = source;
     let start = Instant::now();
-    let mut scheduler = CaptureScheduler::new(
-        start,
-        options.fps,
-        options.mbps,
-        target.load(Ordering::Relaxed),
-    )?;
+    let mut scheduler =
+        CaptureScheduler::new(start, options.fps, options.mbps, steering.bitrate())?;
     let mut encoder: Option<Encoder> = None;
     let (mut fps, mut mbps, mut revision) = (options.fps, options.mbps, 0);
     let mut adjusted: Option<Instant> = None;
     let mut recent = Meter::new(start);
     let mut log = Meter::new(start);
     let (mut read, mut updates) = (0u32, 0u32);
-    let mut card_refused = false;
     let runtime = tokio::runtime::Handle::current();
     while !tx.is_closed() {
         if settings.has_changed().unwrap_or(false)
@@ -94,8 +83,7 @@ pub(super) fn produce(
             }
             continue;
         }
-        let desired = target.load(Ordering::Relaxed);
-        let forced = force.swap(false, Ordering::Relaxed);
+        let (desired, forced) = (steering.bitrate(), steering.take_keyframe());
         let (data, keyframe, ticket) = match scheduler.plan(now, raw, desired, forced) {
             CapturePlan::WaitInitialPicture | CapturePlan::Idle => {
                 continue;
@@ -134,7 +122,7 @@ pub(super) fn produce(
                         format.name(),
                         enc.backend,
                     );
-                    capture.keep_on_card(enc.backend == "VA-API" && !card_refused);
+                    capture.keep_on_card(enc.reads_card());
                     keyframe = true;
                 }
                 let enc = encoder.as_mut().unwrap();
@@ -142,10 +130,9 @@ pub(super) fn produce(
                     Ok(data) => (data, keyframe, ticket),
                     // The encoder may run on another card than the screen.
                     Err(error) if matches!(picture, Picture::Card { .. }) => {
-                        eprintln!("the encoder cannot read the screen on the card: {error:#}");
-                        card_refused = true;
-                        capture.keep_on_card(false);
-                        force.store(true, Ordering::Relaxed);
+                        let reason = "the encoder cannot read the screen on the card";
+                        capture.leave_card(error.context(reason));
+                        steering.ask_keyframe();
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -155,7 +142,7 @@ pub(super) fn produce(
         match scheduler.complete_encode(now, ticket, keyframe, data.len()) {
             EncodeOutcome::Skipped { retry_keyframe } => {
                 if retry_keyframe {
-                    force.store(true, Ordering::Relaxed);
+                    steering.ask_keyframe();
                 }
                 continue;
             }
@@ -253,55 +240,106 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        codec::Captured,
-        video_settings::{VideoSettings, settings_pair},
-    };
+    use crate::{codec::Captured, video_settings::VideoSettings};
 
     /// A screen that is different each time.
-    struct Flicker(u8);
+    struct Flicker {
+        shade: u8,
+        #[cfg(ffmpeg)]
+        card: bool,
+    }
+
+    impl Flicker {
+        fn new() -> Box<Self> {
+            Box::new(Self {
+                shade: 0,
+                #[cfg(ffmpeg)]
+                card: false,
+            })
+        }
+    }
+
+    const SIZE: (u32, u32) = (320, 240);
 
     impl Capture for Flicker {
-        fn frame(&mut self) -> Result<Option<Captured>> {
-            self.0 = self.0.wrapping_add(40);
-            Ok(Some(Captured {
-                width: 320,
-                height: 240,
-                bgra: vec![self.0; 320 * 240 * 4].into(),
-            }))
+        fn picture(&mut self, _wait: Duration) -> Result<Option<Picture>> {
+            let (width, height) = SIZE;
+            #[cfg(ffmpeg)]
+            if self.card {
+                // No encoder runs on this card.
+                let card = crate::codec::Card {
+                    width,
+                    height,
+                    device: 0,
+                    modifier: 0,
+                    planes: vec![],
+                };
+                return Ok(Some(Picture::Card {
+                    width,
+                    height,
+                    card: std::sync::Arc::new(card),
+                }));
+            }
+            self.shade = self.shade.wrapping_add(40);
+            Ok(Some(Picture::Memory(Captured {
+                width,
+                height,
+                bgra: vec![self.shade; (width * height * 4) as usize].into(),
+            })))
+        }
+
+        #[cfg(ffmpeg)]
+        fn leave_card(&mut self, _reason: anyhow::Error) {
+            self.card = false;
+        }
+    }
+
+    struct Host {
+        steering: Steering,
+        pictures: mpsc::Receiver<EncodedFrame>,
+        task: tokio::task::JoinHandle<Result<()>>,
+    }
+
+    fn host(screen: Box<Flicker>) -> Host {
+        let options = HostOptions {
+            cpu: true,
+            ..Default::default()
+        };
+        let (steering, desk) = Steering::new(Instant::now(), options.mbps);
+        let (tx, pictures) = mpsc::channel(1);
+        let encoder = steering.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            let (_redraw, wake) = std::sync::mpsc::sync_channel(1);
+            let source = Source {
+                capture: screen,
+                wake,
+                desk,
+                screens: vec![],
+            };
+            produce(source, options, tx, encoder, VideoFormat::H264)
+        });
+        Host {
+            steering,
+            pictures,
+            task,
         }
     }
 
     #[tokio::test]
     async fn settings_that_change_all_the_time_do_not_keep_the_encoder_from_working() {
-        let (link, desk) = settings_pair();
-        let (_redraw, wake) = std::sync::mpsc::sync_channel(1);
-        let (tx, mut pictures) = mpsc::channel(1);
-        let source = Source {
-            capture: Box::new(Flicker(0)),
-            wake,
-            desk,
-            screens: vec![],
-        };
-        let options = HostOptions {
-            cpu: true,
-            ..Default::default()
-        };
-        let (force, target) = (Arc::default(), Arc::new(AtomicU32::new(4_000_000)));
-        let task = tokio::task::spawn_blocking(move || {
-            produce(source, options, tx, force, target, VideoFormat::H264)
-        });
-        pictures.recv().await.unwrap();
+        let mut host = host(Flicker::new());
+        let reports = host.steering.reports();
+        host.pictures.recv().await.unwrap();
         let (start, mut told, mut applied) = (Instant::now(), 0, 0);
         for revision in 1.. {
             let fps = Some(if revision % 2 == 0 { 60 } else { 90 });
-            link.ask(VideoSettings {
+            host.steering.ask(VideoSettings {
                 revision,
                 fps,
                 ..Default::default()
             });
-            pictures.recv().await.unwrap();
-            let now = link.report.borrow().revision;
+            host.pictures.recv().await.unwrap();
+            let now = reports.borrow().revision;
             applied += u32::from(now != told);
             told = now;
             if start.elapsed() > Duration::from_millis(1100) {
@@ -309,7 +347,21 @@ mod tests {
             }
         }
         assert!((2..=6).contains(&applied), "{applied} changes in a second");
-        drop(pictures);
-        task.await.unwrap().unwrap();
+        drop(host.pictures);
+        host.task.await.unwrap().unwrap();
+    }
+
+    #[cfg(ffmpeg)]
+    #[tokio::test]
+    async fn pictures_that_the_encoder_cannot_read_on_the_card_arrive_through_memory() {
+        let mut screen = Flicker::new();
+        screen.card = true;
+        let mut host = host(screen);
+        let first = host.pictures.recv().await.unwrap();
+        let mut decoder = crate::codec::Decoder::new().unwrap();
+        let shown = decoder.decode(&first.data).unwrap().unwrap();
+        assert_eq!((shown.width, shown.height), SIZE);
+        drop(host.pictures);
+        host.task.await.unwrap().unwrap();
     }
 }

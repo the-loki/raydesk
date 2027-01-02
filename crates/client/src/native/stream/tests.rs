@@ -72,7 +72,7 @@ impl Link {
             read = true;
         }
         if read {
-            self.ends[1].1.on_app_drained();
+            self.ends[1].1.serve_app().now_or_never().unwrap();
         }
         read
     }
@@ -306,7 +306,7 @@ async fn credit_window_sack_fast_retransmit_and_loss_recovery_preserve_messages(
         deliver_frames(&mut left_eng, &mut right_eng, now, Some(7), &mut counter);
         deliver_frames(&mut right_eng, &mut left_eng, now, None, &mut counter);
         while let Some(Some(pkt)) = right_ch.recv().now_or_never() {
-            right_eng.on_app_drained();
+            right_eng.serve_app().now_or_never().unwrap();
             received.push(pkt);
         }
         if received.len() == 7 {
@@ -347,8 +347,9 @@ async fn native_stream_plugs_into_wire_for_bidirectional_2mib_transfer() {
             let t = Instant::now();
             let a = deliver_frames(&mut viewer_eng, &mut host_eng, t, Some(23), &mut c);
             let b = deliver_frames(&mut host_eng, &mut viewer_eng, t, Some(29), &mut c);
-            viewer_eng.on_app_drained();
-            host_eng.on_app_drained();
+            for engine in [&mut viewer_eng, &mut host_eng] {
+                while engine.serve_app().now_or_never().is_some() {}
+            }
             if a == 0 && b == 0 {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             } else {

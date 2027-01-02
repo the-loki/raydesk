@@ -66,9 +66,9 @@ fn the_resolution_changes_for_the_session_and_returns_afterwards() {
         assert_eq!(shown(), size);
         let start = Instant::now();
         loop {
-            let frame = desktop.capture.frame_timeout(Duration::from_millis(50));
-            if let Ok(Some(frame)) = frame
-                && (frame.width, frame.height) == size
+            let picture = desktop.capture.picture(Duration::from_millis(50));
+            if let Ok(Some(picture)) = picture
+                && picture.size() == size
             {
                 break;
             }

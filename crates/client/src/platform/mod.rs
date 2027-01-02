@@ -1,8 +1,9 @@
-use crate::codec::{Captured, Picture};
+use crate::codec::Picture;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
+mod modes;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(windows)]
@@ -37,23 +38,18 @@ impl<T: std::ops::Deref<Target = [u8]>> AsRef<[u8]> for Pixels<T> {
 }
 
 pub trait Capture: Send {
-    fn frame(&mut self) -> Result<Option<Captured>>;
+    /// The screen, or nothing if it did not change within this time.
+    fn picture(&mut self, wait: Duration) -> Result<Option<Picture>>;
 
-    fn frame_timeout(&mut self, _wait: std::time::Duration) -> Result<Option<Captured>> {
-        self.frame()
-    }
-
-    /// Like `frame_timeout`, but may leave the pixels on the graphics card.
-    fn picture(&mut self, wait: std::time::Duration) -> Result<Option<Picture>> {
-        Ok(self.frame_timeout(wait)?.map(Picture::Memory))
-    }
-
-    /// Whether `picture` should leave pixels on the card, if this desktop can do that.
+    /// Whether the pixels should stay on the graphics card, if this desktop can do that.
     fn keep_on_card(&mut self, _on: bool) {}
 
+    /// The card is of no use here, so the pixels come through memory from now on.
+    fn leave_card(&mut self, _reason: anyhow::Error) {}
+
     /// How long the captures since the last call waited for the screen to change.
-    fn take_waited(&mut self) -> std::time::Duration {
-        std::time::Duration::ZERO
+    fn take_waited(&mut self) -> Duration {
+        Duration::ZERO
     }
 
     // Frames replaced by a newer buffer before the capture worker read them.

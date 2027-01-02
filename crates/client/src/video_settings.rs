@@ -69,7 +69,6 @@ impl VideoReport {
 }
 
 /// The end of the transport, which carries both over the network.
-#[derive(Clone)]
 pub(crate) struct SettingsLink {
     settings: watch::Sender<VideoSettings>,
     pub report: watch::Receiver<VideoReport>,
@@ -106,10 +105,6 @@ impl SettingsLink {
                 }
                 newer
             })
-    }
-
-    pub fn subscribe(&self) -> watch::Receiver<VideoSettings> {
-        self.settings.subscribe()
     }
 }
 

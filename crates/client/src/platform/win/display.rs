@@ -1,10 +1,7 @@
 //! The resolution of the primary monitor.
-use super::{Display, frame_len};
+use super::{Display, modes::choices};
 use anyhow::{Context, Result, ensure};
 use windows::Win32::Graphics::Gdi::*;
-
-/// Smaller screens are of no use, and some programs cannot show their buttons on them.
-const LEAST: (u32, u32) = (800, 600);
 
 pub(super) struct Monitor {
     /// The fastest mode of each size, the largest size first.
@@ -15,7 +12,7 @@ pub(super) struct Monitor {
 impl Monitor {
     pub fn open() -> Self {
         let size = size_of::<DEVMODEW>() as u16;
-        let mut modes: Vec<_> = (0..)
+        let offered = (0..)
             .map_while(|index| {
                 let mut mode = DEVMODEW {
                     dmSize: size,
@@ -26,21 +23,8 @@ impl Monitor {
                     .as_bool()
                     .then_some(mode)
             })
-            .filter(|mode| {
-                let (width, height) = pixels(mode);
-                mode.dmBitsPerPel == 32
-                    && width >= LEAST.0
-                    && height >= LEAST.1
-                    && width.is_multiple_of(2)
-                    && height.is_multiple_of(2)
-                    && frame_len(width, height).is_ok()
-            })
-            .collect();
-        modes.sort_by_key(|mode| {
-            let (width, height) = pixels(mode);
-            std::cmp::Reverse((width * height, width, mode.dmDisplayFrequency))
-        });
-        modes.dedup_by_key(|mode| pixels(mode));
+            .filter(|mode| mode.dmBitsPerPel == 32);
+        let modes = choices(offered, pixels, |mode| mode.dmDisplayFrequency);
         Self {
             modes,
             changed: false,
