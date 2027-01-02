@@ -130,6 +130,9 @@
     "mouse_free": "不锁定",
     "mouse_hint": "鼠标已锁定，按 Ctrl+Shift+O 松开",
     "no_gamepads": "对方电脑不支持手柄",
+    "sound": "声音",
+    "sound_on": "播放",
+    "sound_off": "静音",
     "their_screen": "对方屏幕",
     "screen_unchanged": "不更改（%{size}）",
     "sent_size": "画面分辨率",
@@ -268,6 +271,10 @@
       "devices": "键盘和鼠标使用模拟设备",
       "desktop": "键盘和鼠标经由桌面输入，%{reason}",
       "no_gamepads": "手柄不可用，%{reason}"
+    },
+    "sound": {
+      "mute": "无法播放对方的声音，%{reason}",
+      "silent": "无法采集本机的声音，%{reason}"
     }
   },
   "error": {
@@ -415,6 +422,11 @@
       "lost": "中继连接已断开",
       "no_credential": "缺少中继连接凭证"
     },
+    "sound": {
+      "no_answer": "声音服务没有响应",
+      "no_output": "没有声音输出设备",
+      "not_output": "得到的不是输出设备的声音"
+    },
     "wire": {
       "video_length": "视频分片长度无效",
       "video_index": "视频分片索引无效",
@@ -426,6 +438,7 @@
       "empty_offset": "空流消息偏移无效",
       "stream_range": "流分片范围无效",
       "sack_count": "SACK 数量超出限制",
+      "sound": "声音数据无效",
       "frame_large": "内部帧超出 MTU 上限",
       "frame_length": "帧长度无效",
       "ping": "Ping 长度无效",

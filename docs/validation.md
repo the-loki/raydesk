@@ -506,6 +506,16 @@ done
 
 与旧版本互通、传输途中又复制了新内容等情形由 `crates/client/src/transfer/wire/tests/automatic.rs` 和 `tests/web_modules_clipboard.mjs` 检查。Windows 剪贴板的读写、变化通知和机密标记用 Wine 运行 `raydesk-client` 的 `--ignored` 测试检查，没有在 Windows 实机上验证。
 
+## 声音
+
+```sh
+./dev xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- python -u tests/sound.py
+```
+
+被控机和主控端各用一个独立的声音服务，输出设备是没有人听的虚拟设备。测试在一边放 440 Hz 的声音，从另一边的输出设备录下来，检查响度、音高、左右声道和断音，再用短促的声音测量延迟。最后从会话菜单静音，确认没有程序还在采集，打开后重新听到，被控机换了输出设备后也能听到。`--web` 只测浏览器，`--native` 只测桌面应用，`--pipewire` 改用 PipeWire，需要 `pipewire-pulse`，在 Debian 12 和 13 中各运行一次。这时被控机像虚拟机那样每 21 毫秒交出一批声音，延迟因此更长。延迟从被控机的输出设备算到主控端的输出设备，两端在同一台机器上，不含网络和真实声卡的缓冲。
+
+Windows 的播放和采集用 Wine 10 运行 `raydesk-client` 的 `what_the_speakers_play_is_heard` 测试检查，输出设备由 PulseAudio 提供。没有在 Windows 实机上验证。
+
 ## 浏览器系统剪贴板
 
 ```sh

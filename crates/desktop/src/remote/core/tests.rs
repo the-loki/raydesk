@@ -265,6 +265,8 @@ fn the_menu_and_its_lists_stay_in_the_window_and_off_the_button() {
     core.toggle_menu();
     core.picture.on_report(VideoReport {
         screens: vec![(800, 600); 20],
+        full_mouse: true,
+        sound: true,
         ..Default::default()
     });
     for popover in [

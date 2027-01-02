@@ -325,18 +325,36 @@ test('picture settings reach a host that has them and are remembered, except for
 
     picture.set('fps', 30)
     picture.set('screen', [1920, 1080])
-    const all = {type: 'video', fps: 30, mbps: null, lines: null}
+    const all = {type: 'video', fps: 30, mbps: null, lines: null, sound: false}
     assert.deepEqual(sent, [
         {...all, revision: 1, screen: null},
         {...all, revision: 2, screen: [1920, 1080]},
     ])
-    assert.deepEqual(saved(), {fit: 'contain', mouse: 'auto', fps: 30, mbps: null, lines: null})
+    assert.deepEqual(saved(), {fit: 'contain', mouse: 'auto', fps: 30, mbps: null, lines: null, sound: true})
 
     const next = pictureWith(saved())
     next.picture.receive(JSON.stringify(REPORT))
     assert.deepEqual(next.sent, [{...all, revision: 1, screen: null}])
     next.picture.receive(JSON.stringify({...REPORT, revision: 1}))
     assert.equal(next.sent.length, 1)
+})
+
+test('the sound is wanted unless it was switched off', () => {
+    const loud = JSON.stringify({...REPORT, sound: true})
+    const {picture, sent, saved} = pictureWith()
+    picture.receive(loud)
+    assert.deepEqual(sent.map(wish => wish.sound), [true])
+    picture.set('sound', false)
+    assert.deepEqual(sent.map(wish => wish.sound), [true, false])
+    assert.deepEqual(picture.choices().sound, [[true, false], false])
+
+    const next = pictureWith(saved())
+    next.picture.receive(loud)
+    assert.deepEqual(next.sent, [])
+
+    const silent = pictureWith().picture
+    silent.receive(JSON.stringify(REPORT))
+    assert.equal(silent.choices().sound, undefined, 'The host cannot send any')
 })
 
 test('older hosts are asked for nothing and only the fit can be chosen', () => {

@@ -20,6 +20,8 @@ pub struct VideoSettings {
     pub lines: Option<u32>,
     /// The resolution of the screen of the host.
     pub screen: Option<(u32, u32)>,
+    /// Whether it wants to hear what the host plays.
+    pub sound: bool,
 }
 
 impl VideoSettings {
@@ -55,6 +57,8 @@ pub struct VideoReport {
     pub pointer_hidden: Option<bool>,
     /// Whether it can emulate gamepads.
     pub gamepads: bool,
+    /// Whether it can send what it plays.
+    pub sound: bool,
 }
 
 impl VideoReport {

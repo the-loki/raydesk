@@ -142,7 +142,7 @@ def open_session_popover(page, name):
     open_session_menu(page)
     if page.locator("#session").get_attribute("data-popover") != name:
         page.locator(f"#menu-{name}").click()
-    shared = name in ("screen", "lines", "fps", "mbps", "fit")
+    shared = name not in ("files", "clipboard", "keys")
     expect(page.locator("#popover-choices" if shared else f"#popover-{name}")).to_be_visible()
 
 

@@ -54,7 +54,7 @@ def desktop_session(work, backdrop):
             size=LAUNCHER_SIZE,
             wayland_env=wl_env,
         )
-        drv.offers_screen = False
+        drv.missing.add("screen")
         drv.wait_main_window(compositor_min_width=SCREEN_SIZE[0])
         yield drv
 

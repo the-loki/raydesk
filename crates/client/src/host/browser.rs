@@ -10,6 +10,7 @@ use crate::{
     peer::{self, Peer, RemoteOffer},
     rate::round_trip,
     signal::{Signal, StartWebRtc},
+    sound::{self, MAX_WAITING, PIECE},
     steering::Steering,
     transfer::wire::Wire,
     video_settings::VideoReport,
@@ -20,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::task::AbortOnDropHandle;
 use webrtc::{
     data_channel::RTCDataChannel,
     rtcp::{
@@ -28,7 +30,7 @@ use webrtc::{
     },
     rtp::{self, extension::HeaderExtension, packetizer::Packetizer},
     rtp_transceiver::rtp_sender::RTCRtpSender,
-    track::track_local::track_local_static_rtp::TrackLocalStaticRTP,
+    track::track_local::{TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP},
 };
 
 impl Host<'_> {
@@ -43,6 +45,18 @@ impl Host<'_> {
             "raydesk".into(),
         ));
         let sender = peer.pc.add_track(track.clone()).await?;
+        let (sound, sound_rx) = mpsc::channel(MAX_WAITING as usize);
+        let _sound = if offer.takes_sound()? {
+            // The browser would hold the picture back for sound in the same stream.
+            let (id, stream) = ("sound".into(), "raydesk-sound".into());
+            let track = Arc::new(TrackLocalStaticRTP::new(peer::sound_codec(), id, stream));
+            peer.pc.add_track(track.clone()).await?;
+            Some(AbortOnDropHandle::new(tokio::spawn(stream_sound(
+                sound_rx, track,
+            ))))
+        } else {
+            None
+        };
         let (input_tx, input) = mpsc::channel(256);
         let (file_tx, mut file_rx) = mpsc::channel(1);
         let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
@@ -81,7 +95,11 @@ impl Host<'_> {
                     .await
                     .context(t!("error.transfer.channel_closed"))
             },
-            Told { desk, gamepads },
+            Told {
+                desk,
+                gamepads,
+                sound,
+            },
             |source| stream_webrtc(source, options, track, sender, format, steering),
         )
         .await
@@ -181,6 +199,34 @@ fn on_rtcp(packets: &[Box<dyn Packet + Send + Sync>], steering: &Steering, now: 
             steering.ask_keyframe();
         }
     }
+}
+
+async fn stream_sound(
+    mut packets: mpsc::Receiver<sound::Packet>,
+    track: Arc<TrackLocalStaticRTP>,
+) -> Result<()> {
+    let codec = peer::sound_codec();
+    let mut rtp = rtp::packetizer::new_packetizer(
+        1200,
+        0,
+        0,
+        codec.payloader_for_codec()?,
+        Box::new(rtp::sequence::new_random_sequencer()),
+        codec.clock_rate,
+    );
+    let samples = PIECE as u32 / 2;
+    let mut next = None;
+    while let Some(packet) = packets.recv().await {
+        // Pieces that were left out take their time too.
+        let missing = packet.seq.wrapping_sub(next.unwrap_or(packet.seq));
+        rtp.skip_samples(missing.wrapping_mul(samples));
+        next = Some(packet.seq.wrapping_add(1));
+        for packet in rtp.packetize(&packet.pieces[0], samples)? {
+            // One that cannot be sent is as good as lost. The next ones may get through.
+            let _ = track.write_rtp(&packet).await;
+        }
+    }
+    Ok(())
 }
 
 async fn stream_webrtc(

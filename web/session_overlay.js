@@ -1,7 +1,7 @@
 import {DEFAULT_FAB_POS, computeOverlayLayout} from './session_layout.js'
 
 /** The lists that open beside a line of the menu. */
-export const LIST_NAMES = ['screen', 'lines', 'fps', 'mbps', 'fit', 'mouse', 'files', 'clipboard', 'keys']
+export const LIST_NAMES = ['screen', 'lines', 'fps', 'mbps', 'fit', 'sound', 'mouse', 'files', 'clipboard', 'keys']
 const DRAG_THRESHOLD = 4
 
 // What the floating logo, its menu and popovers show during a control session, and which keys they

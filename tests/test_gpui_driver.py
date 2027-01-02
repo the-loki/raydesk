@@ -28,7 +28,7 @@ class GeometryTests(unittest.TestCase):
         for view, drag in itertools.product([geometry.LAUNCHER_SIZE, maximized], drags):
             for popover, pop_size in geometry.POPOVER_SIZES.items():
                 with self.subTest(view=view, drag=drag, popover=popover):
-                    at = geometry.compute_overlay_layout(drag, view, popover)
+                    at = geometry.compute_overlay_layout(drag, view, popover, missing=())
                     for name, size in [("fab", fab_size), ("menu", menu_size), ("popover", pop_size)]:
                         for i in (0, 1):
                             self.assertGreaterEqual(at[name][i], geometry.EDGE_MARGIN)

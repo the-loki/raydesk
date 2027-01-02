@@ -33,6 +33,8 @@ xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh
 EXPECT_WAYLAND_SHM=1 xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- tests/wayland.sh --native
 export XDG_RUNTIME_DIR=$(mktemp -d)
 xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python -u tests/gpui_ux.py
+xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- python -u tests/sound.py
+xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- python -u tests/sound.py --pipewire
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/sharing.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/management.py
 VK_ICD_FILENAMES=/dev/null xvfb-run -a -s '-screen 0 1152x800x24' dbus-run-session -- python -u tests/tray.py

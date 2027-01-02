@@ -7,7 +7,7 @@ RUN sed -i "s|http://deb.debian.org|https://$MIRROR|g" /etc/apt/sources.list.d/d
     pkg-config clang libclang-dev lld cmake nasm libfontconfig-dev libwayland-dev \
     libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libpipewire-0.3-dev \
     libavcodec-dev libavutil-dev libva-dev libxfixes-dev libxtst-dev libx11-dev \
-    libssl-dev libasound2-dev libudev-dev libxcb-xfixes0-dev libxcb-shm0-dev \
+    libssl-dev libasound2-dev libpulse-dev libudev-dev libxcb-xfixes0-dev libxcb-shm0-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 ENV CARGO_NET_RETRY=6 CARGO_HTTP_TIMEOUT=90
@@ -22,9 +22,9 @@ RUN apt-get -o Acquire::Retries=4 update && apt-get -o Acquire::Retries=4 instal
     chromium python3-venv python3-pil python3-numpy python3-xlib python3-tk \
     dbus-x11 openbox xcompmgr xdg-desktop-portal-gtk python3-gi python3-gi-cairo gir1.2-gtk-3.0 xvfb x11-utils x11-apps xauth xdotool xclip wl-clipboard \
     fonts-noto-cjk fonts-dejavu-core sway swaybg grim foot wayland-utils \
-    pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr \
+    pipewire pipewire-pulse wireplumber pulseaudio pulseaudio-utils xdg-desktop-portal xdg-desktop-portal-wlr \
     libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver vainfo ffmpeg iproute2 procps \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* && echo 'autospawn = no' > /etc/pulse/client.conf.d/raydesk.conf
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python3 -m venv --system-site-packages /opt/qa && \
     /opt/qa/bin/pip install --no-cache-dir playwright==1.56.0

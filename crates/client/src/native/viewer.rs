@@ -10,6 +10,7 @@ use crate::{
     gamepads::{Gamepads, Rumble},
     platform::Input,
     signal::{Signal, StartNative},
+    sound::Packet,
     video_settings::{VideoReport, VideoSettings},
 };
 use anyhow::Result;
@@ -47,6 +48,7 @@ pub(crate) struct ViewerSinks {
     pub on_rtt: Box<dyn FnMut(f32) + Send>,
     pub on_report: Box<dyn FnMut(VideoReport) + Send>,
     pub on_rumble: Box<dyn FnMut(Rumble) + Send>,
+    pub on_sound: Box<dyn FnMut(Packet) + Send>,
 }
 
 /// The viewer's side of a session without sockets or a clock of its own.
@@ -140,6 +142,7 @@ impl ViewerSession {
                 }
             }
             Frame::Rumble(rumble) => (self.sinks.on_rumble)(rumble),
+            Frame::Sound(packet) => (self.sinks.on_sound)(packet),
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}

@@ -1,6 +1,7 @@
 use crate::{
     codec::VideoFormat,
     signal::{Signal, StartWebRtc},
+    sound::RATE,
 };
 use anyhow::{Context, Result, bail};
 use raydesk_shared::signal::{IceCandidate, SessionCapabilities, SignalMessage};
@@ -10,7 +11,7 @@ use webrtc::{
     api::{
         APIBuilder,
         interceptor_registry::configure_twcc_receiver_only,
-        media_engine::{MIME_TYPE_H264, MediaEngine},
+        media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS, MediaEngine},
         setting_engine::SettingEngine,
     },
     ice_transport::{
@@ -52,6 +53,16 @@ pub(crate) fn video_codec(format: VideoFormat) -> RTCRtpCodecCapability {
         mime_type: mime.into(),
         sdp_fmtp_line: parameters.into(),
         clock_rate: 90000,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn sound_codec() -> RTCRtpCodecCapability {
+    RTCRtpCodecCapability {
+        mime_type: MIME_TYPE_OPUS.into(),
+        sdp_fmtp_line: "minptime=5;stereo=1".into(),
+        clock_rate: RATE,
+        channels: 2,
         ..Default::default()
     }
 }
@@ -100,6 +111,13 @@ impl RemoteOffer {
         }
     }
 
+    /// Older pages have no place for sound.
+    pub fn takes_sound(&self) -> Result<bool> {
+        let sdp = self.sdp.unmarshal()?;
+        let parts = &sdp.media_descriptions;
+        Ok(parts.iter().any(|part| part.media_name.media == "audio"))
+    }
+
     pub fn video(&self) -> Result<VideoFormat> {
         let sdp = self.sdp.unmarshal()?;
         let supports = |name: &str| {
@@ -136,6 +154,14 @@ impl Peer {
                 ..Default::default()
             },
             RTPCodecType::Video,
+        )?;
+        media.register_codec(
+            RTCRtpCodecParameters {
+                capability: sound_codec(),
+                payload_type: 111,
+                ..Default::default()
+            },
+            RTPCodecType::Audio,
         )?;
         media.register_header_extension(
             RTCRtpHeaderExtensionCapability {

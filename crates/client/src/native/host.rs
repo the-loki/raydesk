@@ -10,6 +10,7 @@ use crate::{
     gamepads::{GamepadLink, Rumble},
     input_wire::Message,
     signal::{Signal, StartNative},
+    sound::Packet,
     steering::Steering,
     video_settings::VideoReport,
 };
@@ -41,6 +42,7 @@ pub(crate) struct HostNativeHooks {
     pub input_tx: mpsc::Sender<Message>,
     pub steering: Steering,
     pub gamepads: GamepadLink,
+    pub sound_rx: mpsc::Receiver<Packet>,
 }
 
 /// Something of which the controller needs the newest state only. It goes out when it changes and
@@ -141,6 +143,11 @@ impl HostSession {
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
         }
+    }
+
+    /// A piece of sound is small and worth nothing later, so it goes before the picture.
+    pub(super) fn on_sound(&mut self, packet: Packet) {
+        self.urgent.push(Frame::Sound(packet));
     }
 
     /// Whether the previous picture is on its way and the next one may be queued.
@@ -264,6 +271,10 @@ pub(crate) async fn run_host(
                 }
                 None => TransportEvent::Closed,
             },
+            Some(packet) = hooks.sound_rx.recv(), if ready => {
+                session.on_sound(packet);
+                TransportEvent::Idle
+            }
             Ok(()) = reports.changed(), if ready => TransportEvent::Idle,
             Ok(()) = rumble.changed(), if ready => TransportEvent::Idle,
             // Input that found the queue full moves on as soon as there is room.

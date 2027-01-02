@@ -24,6 +24,7 @@ function load(storage) {
         fps: number(saved.fps),
         mbps: number(saved.mbps),
         lines: number(saved.lines),
+        sound: saved.sound !== false,
     }
 }
 
@@ -54,6 +55,7 @@ function checked(report) {
         fullMouse: report.fullMouse === true,
         pointerHidden: report.pointerHidden === true,
         gamepads: report.gamepads === true,
+        sound: report.sound === true,
     }
 }
 
@@ -74,7 +76,8 @@ export function createPicture({storage, send}) {
 
     function ask() {
         const {fps, mbps, lines} = kept
-        send(JSON.stringify({type: 'video', revision: ++revision, fps, mbps, lines, screen}))
+        const sound = report.sound && kept.sound
+        send(JSON.stringify({type: 'video', revision: ++revision, fps, mbps, lines, screen, sound}))
     }
 
     return {
@@ -100,7 +103,7 @@ export function createPicture({storage, send}) {
             report = valid
             if (first) {
                 original = report.screen
-                if (kept.fps || kept.mbps || kept.lines) ask()
+                if (kept.fps || kept.mbps || kept.lines || (report.sound && kept.sound)) ask()
             }
             return true
         },
@@ -120,6 +123,7 @@ export function createPicture({storage, send}) {
             const fewer = LINES.filter(lines => lines < report.screen[1])
             return {
                 fit: [FITS, kept.fit],
+                ...(report.sound && {sound: [[true, false], kept.sound]}),
                 ...(report.fullMouse && {mouse: [MOUSE, kept.mouse]}),
                 lines: [[null, ...fewer], fewer.includes(kept.lines) ? kept.lines : null],
                 fps: [withCurrent(RATES, fps), fps],

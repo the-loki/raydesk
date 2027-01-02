@@ -17,7 +17,7 @@ COPY ${PACKAGE} /pkgs/
 RUN if [ -f /pkgs/*.tar.gz ]; then \
         pw=libpipewire-0.3-0 && if [ "$DEB" = 13 ]; then pw=${pw}t64; fi && \
         apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
-          "$pw" libxkbcommon-x11-0 libfontconfig1 libwayland-client0 libegl1 libgl1 libvulkan1 && \
+          "$pw" libpulse0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0 libegl1 libgl1 libvulkan1 && \
         ! ldconfig -p | grep -E 'libavcodec|libswscale|libavutil' && \
         mkdir /opt/raydesk && tar xf /pkgs/*.tar.gz -C /opt/raydesk --strip-components=1; \
     else \

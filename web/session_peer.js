@@ -1,3 +1,9 @@
+// Browsers mix both sides into one unless they say that they want them apart.
+function withStereo(sdp) {
+    const [, opus] = sdp.match(/^a=rtpmap:(\d+) opus\//m) ?? []
+    return sdp.replace(new RegExp(`^(a=fmtp:${opus} .*?)\r?$`, 'm'), '$1;stereo=1\r')
+}
+
 // The media connection and data channels of one session, set up by the signalling messages.
 export function createPeer({
     signal,
@@ -37,12 +43,14 @@ export function createPeer({
             onTrack(track)
         }
         pc.addTransceiver('video', {direction: 'recvonly'})
+        pc.addTransceiver('audio', {direction: 'recvonly'})
         control = pc.createDataChannel('control')
         on(control, 'message', ({data}) => onReport(data))
         pointer = pc.createDataChannel('pointer', {ordered: false, maxRetransmits: 0})
         on(pointer, 'message', ({data}) => inputChannel.acknowledge(data))
         onFiles(pc.createDataChannel('files'))
         const offer = await pc.createOffer()
+        offer.sdp = withStereo(offer.sdp)
         await pc.setLocalDescription(offer)
         if (ended.aborted) return
         signal.send(JSON.stringify(offer))

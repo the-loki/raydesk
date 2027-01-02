@@ -8,6 +8,7 @@ use crate::{
     native::{self, ViewerSessionIo, ViewerSinks},
     platform::Input,
     signal::Signal,
+    sound,
     transfer::wire::Wire,
     video_settings::{VideoReport, VideoSettings},
 };
@@ -176,6 +177,12 @@ impl Session {
         let rtt_frame = self.frame.clone();
         let reports = self.events.clone();
         let rumbles = self.events.clone();
+        let (sounds, heard) = std::sync::mpsc::sync_channel(sound::MAX_WAITING as usize);
+        std::thread::spawn(move || {
+            if let Err(error) = sound::play(heard) {
+                eprintln!("{}", t!("status.sound.mute", reason = format!("{error:#}")));
+            }
+        });
         let io = ViewerSessionIo {
             input_rx: self.input,
             decode_loss_rx: decoder.lost,
@@ -196,6 +203,9 @@ impl Session {
                 }),
                 on_rumble: Box::new(move |rumble| {
                     let _ = rumbles.send(Event::Rumble(rumble));
+                }),
+                on_sound: Box::new(move |packet| {
+                    let _ = sounds.try_send(packet);
                 }),
             },
         };

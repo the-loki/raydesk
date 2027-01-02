@@ -598,6 +598,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
             mbps: None,
             lines: Some(720),
             mouse: Mouse::Captured,
+            muted: true,
         },
         fullscreen: true,
     };

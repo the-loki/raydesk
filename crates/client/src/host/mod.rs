@@ -8,14 +8,15 @@ use crate::{
     gamepads::{GamepadDesk, gamepad_pair},
     input_wire::{Message, Sequence},
     native::{self, HostNativeHooks},
-    platform::{self, Controls, Display},
+    platform::{self, Controls, Display, Ear},
     settings::Settings,
     signal::{Signal, StartNative, StartSession},
+    sound::{self, MAX_WAITING, Packet},
     steering::Steering,
     transfer::wire::Wire,
     video_settings::{MAX_SCREENS, SettingsDesk, VideoSettings},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use encode::{Source, produce};
 use raydesk_shared::Enrollment;
 use std::{
@@ -149,6 +150,7 @@ struct Host<'a> {
 struct Told {
     desk: SettingsDesk,
     gamepads: GamepadDesk,
+    sound: mpsc::Sender<Packet>,
 }
 
 impl Host<'_> {
@@ -163,9 +165,15 @@ impl Host<'_> {
         told: Told,
         video: impl FnOnce(Source) -> V,
     ) -> Result<()> {
-        let Told { desk, gamepads } = told;
+        let Told {
+            desk,
+            gamepads,
+            sound,
+        } = told;
         let run = async {
             ready.await?;
+            // Asked early, as the picture does not wait for a sound server that hangs.
+            let hears = tokio::task::spawn_blocking(Ear::exists);
             let desktop = platform::start(&self.machine.enrollment.token, self.options.fps).await?;
             self.events
                 .send(HostEvent::Active(self.user.clone()))
@@ -201,13 +209,27 @@ impl Host<'_> {
             }));
 
             let gamepads = platform::gamepads(gamepads).await;
+            let wanted = desk.settings.clone();
+            let hears = match tokio::time::timeout(HEARING, hears).await {
+                Ok(hears) => hears?,
+                Err(_) => Err(anyhow!(t!("error.sound.no_answer"))),
+            };
+            if let Err(error) = &hears {
+                let reason = format!("{error:#}");
+                eprintln!("{}", t!("status.sound.silent", reason = reason));
+            }
+            let sounds = hears.is_ok();
             let source = Source {
                 capture: desktop.capture,
                 wake,
                 desk,
                 screens,
                 gamepads: gamepads.is_some(),
+                sound: sounds,
             };
+            if sounds {
+                tokio::task::spawn_blocking(move || sound::send(wanted, sound));
+            }
             let _gamepads = gamepads.map(|serve| AbortOnDropHandle::new(tokio::spawn(serve)));
             tokio::select! {
                 result = &mut inputs => result?,
@@ -229,12 +251,14 @@ impl Host<'_> {
         let (input_tx, input) = mpsc::channel(256);
         let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
         let (link_to_pads, gamepads) = gamepad_pair();
+        let (sound, sound_rx) = mpsc::channel(MAX_WAITING as usize);
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
             input_tx,
             steering: steering.clone(),
             gamepads: link_to_pads,
+            sound_rx,
         };
         let options = self.options.clone();
         self.share(
@@ -242,7 +266,11 @@ impl Host<'_> {
             ready,
             input,
             std::future::ready(Ok(Wire::from_channel(channel))),
-            Told { desk, gamepads },
+            Told {
+                desk,
+                gamepads,
+                sound,
+            },
             |source| async move {
                 tokio::task::spawn_blocking(move || {
                     produce(source, options, encoded_tx, steering, VideoFormat::H264)
@@ -255,6 +283,8 @@ impl Host<'_> {
 }
 
 /// Whoever sits at the screen can use it in between, for example to end the session.
+/// How long a session waits to find out whether there is any sound.
+const HEARING: Duration = Duration::from_millis(500);
 const SCREEN_PAUSE: Duration = Duration::from_secs(1);
 
 /// Gives the screen the resolution that the controller wants, and its own one after the session.
