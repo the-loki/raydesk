@@ -99,12 +99,16 @@ fn is_keyframe(packet: &[u8]) -> bool {
     units.any(|unit| unit[..3] == [0, 0, 1] && unit[3] & 31 == 5)
 }
 
+/// The bitrate falls and rises again, and a keyframe that is asked for in between keeps it.
 #[cfg(ffmpeg)]
-#[test]
-fn a_new_bitrate_takes_effect_without_a_keyframe() -> Result<()> {
-    let mut encoder = Encoder::new(640, 360, 60, 8_000_000, Acceleration::Software)?;
-    let (mut sizes, mut keyframes) = ([0; 3], 0);
-    for (round, target) in [8_000_000, 1_000_000, 8_000_000].into_iter().enumerate() {
+fn adapts(acceleration: Acceleration) -> Result<()> {
+    let mut encoder = Encoder::new(640, 360, 60, 8_000_000, acceleration)?;
+    let mut decoder = Decoder::new()?;
+    let mut sizes = [0; 4];
+    for (round, target) in [8_000_000, 1_000_000, 1_000_000, 8_000_000]
+        .into_iter()
+        .enumerate()
+    {
         assert!(encoder.bitrate(target));
         for n in 0..60 {
             let picture = Captured {
@@ -112,17 +116,29 @@ fn a_new_bitrate_takes_effect_without_a_keyframe() -> Result<()> {
                 height: 360,
                 bgra: tiles(n),
             };
-            let packet = encoder.encode(&picture, round == 0 && n == 0)?;
-            keyframes += u32::from(is_keyframe(&packet));
+            let keyframe = n == 0 && round % 2 == 0;
+            let packet = encoder.encode(&picture, keyframe)?;
+            assert_eq!(is_keyframe(&packet), keyframe);
+            assert!(decoder.decode(&packet)?.is_some());
             sizes[round] += packet.len();
         }
     }
-    assert_eq!(keyframes, 1);
-    assert!(
-        sizes[1] * 2 < sizes[0] && sizes[1] * 2 < sizes[2],
-        "{sizes:?}"
-    );
+    eprintln!("{} bytes each second: {sizes:?}", encoder.backend);
+    assert!(sizes[1].max(sizes[2]) * 2 < sizes[0].min(sizes[3]));
     Ok(())
+}
+
+#[cfg(ffmpeg)]
+#[test]
+fn a_new_bitrate_takes_effect_without_a_keyframe() -> Result<()> {
+    adapts(Acceleration::Software)
+}
+
+#[cfg(ffmpeg)]
+#[test]
+#[ignore = "needs a graphics card that encodes with VA-API"]
+fn a_new_bitrate_takes_effect_on_the_card_without_a_keyframe() -> Result<()> {
+    adapts(Acceleration::Vaapi)
 }
 
 #[test]

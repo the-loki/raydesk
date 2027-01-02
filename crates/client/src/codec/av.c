@@ -3,10 +3,12 @@
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_vaapi.h>
 #include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <va/va_backend.h>
 #include <va/va_drmcommon.h>
 #include <va/va_vpp.h>
 
@@ -38,6 +40,9 @@ typedef struct {
     VAConfigID config;
     VAContextID drawing;
     uint64_t device;
+    // The bitrate on the card, if it is no longer the first one.
+    int rate;
+    VAStatus (*end)(VADriverContextP, VAContextID);
 } Video;
 
 void rd_video_free(Video *v) {
@@ -159,18 +164,65 @@ fail:
 
 int rd_bitrate(Video *v, int bitrate) {
     AVCodecContext *c = v->ctx;
-    if (v->hardware || c->codec_id == AV_CODEC_ID_VP8) return 0;
+    if (c->codec_id == AV_CODEC_ID_VP8) return 0;
+    if (v->hardware) {
+        v->rate = bitrate;
+        return 1;
+    }
     set_rate(c, bitrate, c->pix_fmt == AV_PIX_FMT_YUV420P);
     return 1;
+}
+
+static _Thread_local Video *encoding;
+
+static VABufferID tell(VADisplay d, VAContextID context, VAEncMiscParameterType type,
+                       const void *data, size_t size) {
+    // A `VAEncMiscParameterBuffer` with room for its data.
+    struct {
+        VAEncMiscParameterType type;
+        uint32_t data[32];
+    } message = {.type = type};
+    VABufferID buffer = VA_INVALID_ID;
+    memcpy(message.data, data, size);
+    size += offsetof(VAEncMiscParameterBuffer, data);
+    if (!vaCreateBuffer(d, context, VAEncMiscParameterBufferType, size, 1, &message, &buffer))
+        vaRenderPicture(d, context, &buffer, 1);
+    return buffer;
+}
+
+static VAStatus end_picture(VADriverContextP driver, VAContextID context) {
+    Video *v = encoding;
+    const unsigned fps = v->ctx->framerate.num, share = v->rate * 2u / fps;
+    VAEncMiscParameterRateControl rate = {
+        .bits_per_second = v->rate, .target_percentage = 100, .window_size = 2000 / fps,
+    };
+    VAEncMiscParameterHRD buffer = {.buffer_size = share, .initial_buffer_fullness = share / 4 * 3};
+    VABufferID told[] = {
+        tell(v->display, context, VAEncMiscParameterTypeRateControl, &rate, sizeof(rate)),
+        tell(v->display, context, VAEncMiscParameterTypeHRD, &buffer, sizeof(buffer)),
+    };
+    VAStatus status = v->end(driver, context);
+    for (int i = 0; i < 2; i++)
+        if (told[i] != VA_INVALID_ID) vaDestroyBuffer(v->display, told[i]);
+    return status;
 }
 
 static int submit(Video *v, AVFrame *f, int keyframe, const uint8_t **out) {
     f->pts = v->pts++;
     f->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
     av_packet_unref(v->packet);
+    // FFmpeg names the bitrate to the driver in keyframes only, and always the first one. Drivers
+    // take another one with any picture, so add it to each before its end.
+    struct VADriverVTable *calls = NULL;
+    if (v->rate) {
+        calls = ((VADisplayContextP)v->display)->pDriverContext->vtable;
+        encoding = v;
+        v->end = calls->vaEndPicture;
+        calls->vaEndPicture = end_picture;
+    }
     int ret = avcodec_send_frame(v->ctx, f);
-    if (ret < 0) return ret;
-    ret = avcodec_receive_packet(v->ctx, v->packet);
+    if (ret >= 0) ret = avcodec_receive_packet(v->ctx, v->packet);
+    if (calls) calls->vaEndPicture = v->end;
     if (ret < 0) return ret;
     *out = v->packet->data;
     return v->packet->size;
