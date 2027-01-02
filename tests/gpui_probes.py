@@ -28,7 +28,7 @@ def is_hub_background(rgb):
 def is_glass(rgb, channel):
     """White glass over a picture in one color, which shines through."""
     others = [value for index, value in enumerate(rgb) if index != channel]
-    return min(rgb) > 105 and rgb[channel] > max(others) + 30
+    return min(rgb) > 70 and rgb[channel] > max(others) + 30
 
 
 def is_floating_surface(rgb):

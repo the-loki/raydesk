@@ -153,7 +153,7 @@ def check_performance_bar(page):
     box = bar.bounding_box()
     assert (box["y"], box["height"]) == (8, 26), f"Unexpected bar {box}"
     look = bar.evaluate("el => { const {pointerEvents, backgroundColor, backdropFilter} = getComputedStyle(el); return [pointerEvents, backgroundColor, backdropFilter] }")
-    assert look[:2] == ["none", "rgba(255, 255, 255, 0.45)"] and look[2].startswith("blur("), look
+    assert look[:2] == ["none", "rgba(255, 255, 255, 0.3)"] and look[2].startswith("blur("), look
     expect(page.locator("#perf-codec")).to_have_text(re.compile(r"^(H\.264|VP8)$"), timeout=5000)
     expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^(\d\.\d|\d\d+) ms$"))
     expect(page.locator("#perf-encoder")).to_have_text(re.compile(r"^\w[\w.-]+$"))

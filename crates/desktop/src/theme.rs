@@ -27,11 +27,12 @@ pub const VEIL: u32 = 0x141416bd;
 pub const VEIL_INK: u32 = 0xf6f6f8;
 pub const VEIL_INK_SOFT: u32 = 0xcdcdd2;
 /// Frosted glass over a picture, with dark text on it.
-pub const GLASS: u32 = 0xffffff73;
-pub const GLASS_INK_SOFT: u32 = 0x3c3f45;
+pub const GLASS: u32 = 0xffffff4d;
+pub const GLASS_INK: u32 = 0x000000;
+pub const GLASS_INK_SOFT: u32 = 0x26282d;
 /// A color behind the glass keeps this part of its brightness and gets that much of white, so that
 /// the glass stays white over a dark picture.
-pub const GLASS_LIGHT: (f32, f32) = (0.81, 69.);
+pub const GLASS_LIGHT: (f32, f32) = (0.771, 59.);
 /// The parts of the delay: the network, encoding, decoding.
 pub const DELAY_PARTS: [u32; 3] = [0x2a78d6, 0xeda100, 0x1baf7a];
 /// The color of the logo, where something has to stand out on a picture.
@@ -310,7 +311,8 @@ pub fn svg_asset(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GLASS, GLASS_INK_SOFT, GLASS_LIGHT, VEIL, VEIL_INK, VEIL_INK_SOFT, palette, svg_asset,
+        GLASS, GLASS_INK, GLASS_INK_SOFT, GLASS_LIGHT, VEIL, VEIL_INK, VEIL_INK_SOFT, palette,
+        svg_asset,
     };
 
     fn luminance(color: u32) -> f32 {
@@ -370,10 +372,10 @@ mod tests {
     #[test]
     fn the_glass_is_translucent_and_its_text_readable_on_a_black_picture() {
         let part = (GLASS & 0xff) as f32 / 255.;
-        assert!(part < 0.5, "the picture hardly shines through");
+        assert!(part < 0.35, "the picture hardly shines through");
         let under = (255. * part + GLASS_LIGHT.1 * (1. - part)).round() as u32;
         let under = under << 16 | under << 8 | under;
-        assert!(contrast(palette().ink, under) >= 4.5);
+        assert!(contrast(GLASS_INK, under) >= 4.5);
         assert!(contrast(GLASS_INK_SOFT, under) >= 3.);
     }
 

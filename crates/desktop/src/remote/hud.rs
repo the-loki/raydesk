@@ -27,11 +27,11 @@ fn format_delay(ms: f32) -> Cow<'static, str> {
     t!("session.milliseconds", count = count)
 }
 
-/// How much of the window one pixel of frosted glass covers.
-const GRAIN: (f32, f32) = (16., 8.);
+/// How much of the window one pixel of frosted glass covers, in both directions.
+const GRAIN: f32 = 4.;
 
 /// What frosted glass along the upper edge of the window lets through of a picture that fills
-/// `area`: its colors, lightened and without the details.
+/// `area`: its colors and shapes, lightened and without the details.
 fn frosted(
     pixels: &[u8],
     (columns, rows): (u32, u32),
@@ -48,26 +48,26 @@ fn frosted(
             _ => [CANVAS as u8, (CANVAS >> 8) as u8, (CANVAS >> 16) as u8],
         }
     };
-    let size = (width / GRAIN.0, height / GRAIN.1);
-    RgbaImage::from_fn(size.0.ceil() as u32, size.1.ceil() as u32, |x, y| {
+    let grains = |length: f32| (length / GRAIN).ceil() as u32;
+    let coarse = RgbaImage::from_fn(grains(width), grains(height), |x, y| {
         let mut sum = [0; 3];
-        // Three pixels wide and high, which makes the steps between them smooth.
-        for i in 0..15 * 7 {
-            let (across, down) = ((i % 15) as f32 / 5. - 1., (i / 15) as f32 / 7. * 3. - 1.);
-            let color = behind((x as f32 + across) * GRAIN.0, (y as f32 + down) * GRAIN.1);
+        for i in 0..9 {
+            let (across, down) = ((i % 3) as f32 / 3., (i / 3) as f32 / 3.);
+            let color = behind((x as f32 + across) * GRAIN, (y as f32 + down) * GRAIN);
             for (sum, value) in sum.iter_mut().zip(color) {
                 *sum += u32::from(value);
             }
         }
-        let [blue, green, red] = sum.map(|sum| sum as f32 / (15. * 7.));
+        let [blue, green, red] = sum.map(|sum| sum as f32 / 9.);
         let gray = 0.07 * blue + 0.72 * green + 0.21 * red;
         // White glass washes the colors out, so they are made stronger.
         let strong = |color: f32| {
-            let color = gray + (color - gray) * 2.2;
+            let color = gray + (color - gray) * 2.;
             (color * GLASS_LIGHT.0 + GLASS_LIGHT.1).round() as u8
         };
         image::Rgba([strong(blue), strong(green), strong(red), 0xff])
-    })
+    });
+    image::imageops::blur(&coarse, 1.)
 }
 
 /// Where the last values lie in a curve, the newest at the right and the greatest at the top.
@@ -111,7 +111,7 @@ fn draw_curve(values: Vec<f32>) -> impl IntoElement {
             w.paint_path(line, rgb(GLASS_INK_SOFT));
         }
         let dot = Bounds::centered_at(*last, size(px(3.5), px(3.5)));
-        w.paint_quad(fill(dot, rgb(palette().ink)).corner_radii(px(1.75)));
+        w.paint_quad(fill(dot, rgb(GLASS_INK)).corner_radii(px(1.75)));
     };
     canvas(|_, _, _| (), draw)
         .flex_none()
@@ -121,7 +121,7 @@ fn draw_curve(values: Vec<f32>) -> impl IntoElement {
 
 fn medium(content: impl Into<SharedString>) -> Div {
     div()
-        .text_color(rgb(palette().ink))
+        .text_color(rgb(GLASS_INK))
         .font_weight(FontWeight::MEDIUM)
         .child(content.into())
 }
@@ -219,8 +219,8 @@ impl Remote {
                 move |bar, _, w, _| {
                     let grains = frost.size(0);
                     let glass = size(
-                        px(grains.width.0 as f32 * GRAIN.0),
-                        px(grains.height.0 as f32 * GRAIN.1),
+                        px(grains.width.0 as f32 * GRAIN),
+                        px(grains.height.0 as f32 * GRAIN),
                     );
                     let glass = Bounds::new(Point::default(), glass);
                     let corners = Corners::all(px(PERF_BAR_RADIUS));
@@ -454,7 +454,7 @@ mod tests {
         let picture: Vec<u8> = (0..640 * 400)
             .flat_map(|i| match i % 640 {
                 x if x >= 320 => blue,
-                x if x / 4 % 2 == 0 => white,
+                x if x / 2 % 2 == 0 => white,
                 _ => black,
             })
             .collect();
@@ -465,18 +465,18 @@ mod tests {
             height: 800.,
         };
         let glass = frosted(&picture, (640, 400), area, (1280., 42.));
-        assert_eq!(glass.dimensions(), (80, 6));
-        for x in 4..36 {
-            let gray = glass.get_pixel(x, 3).0;
-            assert!(gray[..3].iter().all(|v| (150..200).contains(v)), "{gray:?}");
+        assert_eq!(glass.dimensions(), (320, 11));
+        for x in 10..150 {
+            let gray = glass.get_pixel(x, 5).0;
+            assert!(gray[..3].iter().all(|v| (150..165).contains(v)), "{gray:?}");
         }
-        let [blue, green, red, _] = glass.get_pixel(60, 3).0;
+        let [blue, green, red, _] = glass.get_pixel(240, 5).0;
         assert!(blue == 255 && green < 80 && red < 80);
 
         // Nothing lies behind it where the picture begins further down.
         let lower = CanvasArea { y: 60., ..area };
         let glass = frosted(&picture, (640, 400), lower, (1280., 42.));
-        let dark = |color: &[u8]| color.iter().all(|value| (70..90).contains(value));
+        let dark = |color: &[u8]| color.iter().all(|value| (65..80).contains(value));
         assert!(glass.pixels().all(|pixel| dark(&pixel.0[..3])));
     }
 }

@@ -29,8 +29,9 @@
   --veil-ink: #f6f6f8;
   --veil-soft: #cdcdd2;
   /* Frosted glass over a picture that was lightened, with dark text on it. */
-  --glass: rgba(255, 255, 255, 0.45);
-  --glass-soft: #3c3f45;
+  --glass: rgba(255, 255, 255, 0.3);
+  --glass-ink: #000000;
+  --glass-soft: #26282d;
   /* The color of the logo, where something has to stand out on a picture. */
   --brand: #f4c430;
 

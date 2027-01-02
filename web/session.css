@@ -86,7 +86,7 @@
   white-space: nowrap;
   pointer-events: none;
   transform: translateX(-50%);
-  backdrop-filter: blur(12px) saturate(2.2) contrast(0.6) brightness(1.35);
+  backdrop-filter: blur(4px) saturate(2) contrast(0.625) brightness(1.234);
 }
 
 .perf-bar > * {
@@ -113,7 +113,7 @@
 }
 
 .perf-bar dd {
-  color: var(--ink);
+  color: var(--glass-ink);
   font-weight: 500;
 }
 
@@ -149,7 +149,7 @@
 }
 
 .perf-curve circle {
-  fill: var(--ink);
+  fill: var(--glass-ink);
 }
 
 .perf-track {
