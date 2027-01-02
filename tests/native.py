@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from gpui_driver import GpuiDriver, launch_gpui
+from gpui_driver import GpuiDriver, close_window, launch_gpui
 from gpui_geometry import LAUNCHER_SIZE, direct_surface_bounds
 from gpui_probes import check_bar, check_pointer
 from harness import (
@@ -539,6 +539,10 @@ def without_account(work, url, log):
         wait_for(lambda: drv.hub_is_visible(), 5)
         time.sleep(0.4)
         drv.save_native_screenshot("recent-again")
+        drv.connect_first()
+        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        close_window(drv.wid)
+        assert app.wait(5) == 0, "Closing the window during a session was no clean end"
     print("Without an account, the number and the password opened the machine, and then one click did.")
 
 

@@ -179,7 +179,14 @@ impl Desk {
                             true
                         }
                         Err(e) if Refused::is(&e, StatusCode::FORBIDDEN) => {
-                            s.page = Page::Server;
+                            if s.page != Page::Server {
+                                s.page = Page::Server;
+                                s.fill_in_server(
+                                    s.settings.server.clone(),
+                                    s.settings.key.clone(),
+                                    cx,
+                                );
+                            }
                             s.hub.set_status(e.to_string());
                             if let MainWindow::Open(window) = s.main_window {
                                 let field = s.page_focus(cx);
@@ -329,7 +336,16 @@ impl Desk {
         self.hub.clear_status();
         self.refusal.clear();
         self.page = page;
+        if page == Page::Server {
+            // Beside the state of the connection stands what is connected, not what someone typed.
+            self.fill_in_server(self.settings.server.clone(), self.settings.key.clone(), cx);
+        }
         self.page_focus(cx).focus(w, cx);
+    }
+
+    fn fill_in_server(&self, address: String, key: String, cx: &mut Context<Self>) {
+        self.server.update(cx, |f, cx| f.set(address, cx));
+        self.server_key.update(cx, |f, cx| f.set(key, cx));
     }
 
     /// Where someone who opens the page wants to type.
@@ -379,6 +395,8 @@ impl Desk {
                         s.join_server(cx);
                     }
                     Err(e) => {
+                        // The reason stands beside what it is about, even if the page was left.
+                        s.fill_in_server(address, key, cx);
                         let field = if Refused::is(&e, StatusCode::FORBIDDEN) {
                             &s.server_key
                         } else {
@@ -674,10 +692,15 @@ impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette();
         let idle = self.remote.is_none();
+        // The desktop draws the frame around the picture only.
+        let own_frame = has_own_frame(w) && self.remote.as_ref().is_none_or(Remote::is_waiting);
         let body = if let Some(remote) = &mut self.remote {
             let last = self.pictures.get(remote.device);
-            remote
-                .render(w, cx, &mut self.surface, last)
+            let view = remote.render(w, cx, &mut self.surface, last);
+            col()
+                .size_full()
+                .when(own_frame, |el| el.child(title_bar(cx)))
+                .child(div().flex_1().min_h_0().child(view))
                 .into_any_element()
         } else {
             let content = match self.page {
@@ -687,7 +710,6 @@ impl Render for Desk {
                 Page::Program => self.program_page(cx).into_any_element(),
                 Page::Server => self.server_page(cx).into_any_element(),
             };
-            let own_frame = has_own_frame(w);
             let sheet = div()
                 .relative()
                 .flex_1()
@@ -747,7 +769,7 @@ impl Render for Desk {
             }))
             .child(body)
             .children(over)
-            .when(idle, |el| {
+            .when(own_frame, |el| {
                 el.children(edges(w).map(|edges| deferred(edges).with_priority(110)))
             })
     }

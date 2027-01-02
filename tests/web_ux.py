@@ -316,6 +316,12 @@ def check_member_password(member, log):
     expect(member.locator("article.machine")).to_have_count(2, timeout=8000)
     check_look(member, "phone computers")
     picture(member, "web-phone-computers")
+    member.locator("#dial-number").fill("Nowhere")
+    member.locator("#dial-number").press("Enter")
+    expect(message(member)).to_be_visible()
+    said, entries = (member.locator(part).bounding_box() for part in ("#toast", ".entries"))
+    assert said["y"] + said["height"] <= entries["y"], f"The message covers the entries: {said} {entries}"
+    member.locator("#dial-number").fill("")
     expect(member.get_by_role("button", name="更多操作")).to_have_count(0)
     password = member.get_by_label("对方的密码", exact=True)
     connect(member, "00000000", name="Studio-Node")

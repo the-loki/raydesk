@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import os
+import signal
 import tempfile
 import time
 
@@ -75,14 +76,15 @@ def desktop_session(work, backdrop):
 
 @contextmanager
 def host_on(display, work, url, code, name):
-    """A shared machine that captures the given X11 display."""
+    """A shared machine that captures the given X11 display: its log and its process."""
     work.mkdir(exist_ok=True)
     log = work / "host.log"
-    with log.open("w") as out, host(work, url, code, log=out, env={"DISPLAY": display}, name=name):
-        yield log
+    with log.open("w") as out:
+        with host(work, url, code, log=out, env={"DISPLAY": display}, name=name) as machine:
+            yield log, machine
 
 
-def check_frame(drv, app, backdrop):
+def check_frame(drv, app, backdrop, machine):
     """The window draws its frame itself: small corners, edges that resize it, and its own buttons."""
     with Image.open(backdrop) as picture:
         behind = picture.convert("RGB")
@@ -111,14 +113,27 @@ def check_frame(drv, app, backdrop):
     drv.size = (width + 60, height)
     drag(title_point("move", drv.size[0]), (-80, 40))
     wait_for(lambda: not in_window(8, 2) and in_window(-72, 300), 4)
-    drv.origin = (ox - 80, oy + 40)
+    drv.origin = ox, oy = ox - 80, oy + 40
     drv.capture(LIVE_DIR / "10-moved.png")
-    drv.click_point(*title_point("close", drv.size[0]))
-    wait_for(lambda: app.poll() is not None, 5)
+
+    # The same holds while the other computer does not answer.
+    machine.send_signal(signal.SIGSTOP)
+    try:
+        drv.connect_first()
+        wait_for(lambda: max(drv.window_pixel(drv.size[0] // 2, height - 20)) < 30, 5)
+        drag(title_point("move", drv.size[0]), (80, 40))
+        wait_for(lambda: not in_window(8, 2) and in_window(88, 42), 4)
+        drv.origin = (ox + 80, oy + 40)
+        drv.capture(LIVE_DIR / "10-waiting.png")
+        drv.click_point(*title_point("close", drv.size[0]))
+        wait_for(lambda: app.poll() is not None, 5)
+    finally:
+        machine.send_signal(signal.SIGCONT)
+    assert app.returncode == 0, app.returncode
     print("The window has small corners, moves, resizes and closes with its own frame.")
 
 
-def check_controller(work, url, index):
+def check_controller(work, url, index, machine):
     """Sign in, open a session with one of the computers, drag the button and walk through the menu."""
     home = work / "ctrl_home"
     home.mkdir()
@@ -189,7 +204,7 @@ def check_controller(work, url, index):
             wait_for(ctrl.hub_is_visible, 5)
             time.sleep(0.5)
             ctrl.capture(LIVE_DIR / "09-last-picture.png")
-            check_frame(ctrl, app, backdrop)
+            check_frame(ctrl, app, backdrop, machine)
 
 
 def check_host_sharing(work, url, browser):
@@ -260,9 +275,9 @@ def main():
             (inbox / "benchmark-120hz.json").write_bytes(b'{"p50_ms": 4.82}\n' * 128)
 
             with remote_x11_workstation(":91", 780, 520), remote_x11_workstation(":93", 800, 600):
-                with host_on(":91", work, url, code_idle, "Studio Linux 工作站"), host_on(
+                with host_on(":91", work, url, code_idle, "Studio Linux 工作站") as (_, idle), host_on(
                     ":93", work / "busy_host", url, code_busy, "RTX 渲染节点"
-                ) as busy_log:
+                ) as (busy_log, _):
                     browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
                     bobby_page = sign_in(browser, url, "bobby")
                     connect(bobby_page, random_password(busy_log), name="RTX 渲染节点")
@@ -272,7 +287,7 @@ def main():
                     wait_for(lambda: any(d["busy"] for d in alice.orgs()[0]["devices"]), 5)
 
                     names = [each["name"] for each in alice.orgs()[0]["devices"] if each["online"]]
-                    check_controller(work, url, names.index("Studio Linux 工作站"))
+                    check_controller(work, url, names.index("Studio Linux 工作站"), idle)
                     check_host_sharing(work, url, browser)
                     browser.close()
     print("Desktop windows, session menu, host sharing and their Wayland screenshots passed.")

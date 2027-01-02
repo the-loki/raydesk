@@ -244,6 +244,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 drv.open_page("server")
                 drv.xdo("key", "ctrl+a")
                 drv.xdo("type", other)
+                drv.open_page("home")
+                drv.open_page("server")
+                shown_address = drv.copy_code(lambda: drv.xdo("key", "ctrl+a", "ctrl+c"), r"https?://[^/\s]+")
+                assert shown_address == url, "An address that was never saved looks like the connected one"
+                drv.xdo("key", "ctrl+a")
+                drv.xdo("type", other)
                 time.sleep(0.4)
                 drv.save_native_screenshot("other-server")
                 drv.xdo("key", "Return")

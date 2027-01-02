@@ -509,6 +509,10 @@
   #server-form {
     max-width: none;
   }
+
+  .toast {
+    bottom: 70px;
+  }
 }
 
 /* Room for a finger. */
