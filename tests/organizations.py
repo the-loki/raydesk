@@ -38,6 +38,12 @@ def enter_key(browser, url):
     expect(button(page,"需要服务器密钥")).to_have_count(0)
     button(page,"登录").click()
     expect(page.locator("#auth").get_by_label("服务器密钥",exact=True)).to_be_hidden()
+    # A key that the server does not take is the last that it has heard from this page.
+    button(page,"服务器").click()
+    field.fill("another key")
+    page.keyboard.press("Enter")
+    expect(form.get_by_role("alert")).to_contain_text("服务器密钥不正确")
+    expect(form.get_by_role("status")).to_have_text("需要服务器密钥")
     page.close()
 
     # Where someone connects by number, the question asks for the key as well.

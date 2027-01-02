@@ -1,4 +1,4 @@
-import {$} from './dom.js'
+import {$, notice} from './dom.js'
 import {t} from './i18n.js'
 import {applyLayoutVars} from './session_layout.js'
 import {LIST_NAMES, createSessionOverlay} from './session_overlay.js'
@@ -16,7 +16,7 @@ function showFullscreenState(view, isFullscreen) {
 }
 
 // Draws the session overlay and feeds it clicks, drags and shortcuts.
-export function mountOverlay({view, video, on, notice, showChoices, onOpened, onCombo, onEnd}) {
+export function mountOverlay({view, video, on, showChoices, onOpened, onCombo, onEnd}) {
     const overlay = createSessionOverlay()
     const fab = $('session-fab')
     const menu = $('session-menu')
@@ -147,6 +147,11 @@ export function mountOverlay({view, video, on, notice, showChoices, onOpened, on
     // The release may land on whichever element has focus by then.
     on(document, 'keyup', e => overlay.keyup(e.code))
 
+    // Nothing of the last session is left.
+    bar.removeAttribute('data-hovered')
+    showFullscreenState(view, false)
+    draw()
+
     return {
         relayout,
         focusVideo,
@@ -156,11 +161,5 @@ export function mountOverlay({view, video, on, notice, showChoices, onOpened, on
             if (drawn.menuOpen) act(overlay.closeMenu)
         },
         showClipboardText: () => act(overlay.showClipboardText),
-        reset() {
-            overlay.reset()
-            drawn = overlay.snapshot()
-            showFullscreenState(view, false)
-            draw()
-        },
     }
 }

@@ -18,6 +18,7 @@ def check_resting_session(page):
     expect(session).to_have_attribute("data-menu", "closed")
     expect(session).to_have_attribute("data-popover", "none")
     expect(page.locator("#perf-bar")).to_be_hidden()
+    assert page.locator("#perf-bar").get_attribute("data-hovered") is None, "The last session is not over"
     logo = page.locator("#session-fab").bounding_box()
     assert logo == {"x": 12, "y": 12, "width": 30, "height": 30}, f"Unexpected place of the logo: {logo}"
 

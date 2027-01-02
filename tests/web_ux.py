@@ -1,5 +1,6 @@
 """Walk through the web interface in Chromium: connect card, sign-in, organizations, computers and a live session."""
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 import tempfile
@@ -209,7 +210,7 @@ def enroll_machines(owner, work, url):
         first = read_code(owner, "登记码")
         if org != "4K 渲染集群":
             owner.get_by_role("dialog").get_by_label("组织", exact=True).select_option(label=org)
-            expect(field).not_to_have_value(first)
+            expect(field).not_to_have_value(re.compile(f"^({first})?$"))
         code_off = field.input_value()
         owner.keyboard.press("Escape")
         off_dir = work / f"offline_host_{idx}"
@@ -295,12 +296,51 @@ def check_menu_and_rename(owner):
     expect(owner.get_by_role("heading", name="Studio-Node")).to_be_visible()
 
 
+def check_late_answers(owner):
+    """What comes back for a question that was left changes nothing in the next one."""
+    held = []
+
+    def answer():
+        wait_for(lambda: owner.wait_for_timeout(20) or held)
+        held.pop().continue_()
+
+    dialog, name = question(owner), owner.get_by_label("电脑名称", exact=True)
+    owner.route("**/api/devices/*", lambda route: held.append(route))
+    choose_action(owner, "Render-Node-02", "重命名")
+    name.press("Enter")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    owner.keyboard.press("Escape")
+    choose_action(owner, "Studio-Node", "重命名")
+    expect(button(dialog, "保存")).to_be_enabled()
+    with owner.expect_response("**/api/session"):
+        answer()
+    owner.wait_for_timeout(100)
+    expect(name).to_have_value("Studio-Node")
+    owner.keyboard.press("Escape")
+    owner.unroute("**/api/devices/*")
+
+    button(owner, "添加电脑").click()
+    read_code(owner, "登记码")
+    owner.route("**/api/orgs/*/pairings", lambda route: held.append(route))
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    expect(owner.get_by_label("登记码", exact=True)).to_have_value("")
+    expect(button(dialog, "复制登记码")).to_be_disabled()
+    owner.keyboard.press("Escape")
+    with owner.expect_response("**/api/orgs/*/pairings"):
+        answer()
+    owner.wait_for_timeout(100)
+    expect(dialog).to_have_count(0)
+    owner.unroute("**/api/orgs/*/pairings")
+
+
 def check_last_picture(owner):
     """The card of a computer shows how it looked when the session ended, until the page is closed."""
     connect(owner, name="Studio-Node")
     pixel(owner, 2)
-    open_session_menu(owner)
-    button(owner, "断开连接").click()
+    owner.keyboard.press("Control+Shift+M")
+    owner.mouse.move(640, 12)
+    expect(owner.locator("#perf-bar")).to_have_attribute("data-hovered", "")
+    owner.keyboard.press("Control+Alt+Escape")
     picture(owner, "web-last-picture")
     last = card(owner, "Studio-Node").locator("canvas")
     expect(last).to_be_visible()
@@ -396,6 +436,7 @@ def verify_all_ux_flows(pw, work, url):
             check_machine_cards(owner)
             number = card(owner, "Studio Linux 工作站").get_attribute("data-device-id")
             check_menu_and_rename(owner)
+            check_late_answers(owner)
             check_last_picture(owner)
             wait_until_free(owner)
             check_member_password(member, log)

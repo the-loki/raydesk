@@ -7,22 +7,13 @@ const DRAG_THRESHOLD = 4
 // What the floating logo, its menu and popovers show during a control session, and which keys they
 // take from the remote desktop. The page draws snapshot() and layout() after every change.
 export function createSessionOverlay() {
-    let menuOpen
-    let popover
-    let perfVisible
-    let fab
-    let drag
+    let menuOpen = false
+    let popover = 'none'
+    let perfVisible = false
+    let fab = DEFAULT_FAB_POS
+    let drag = null
     // Keys whose press was a shortcut; the remote desktop must not see their release either.
     const suppressed = new Set()
-
-    function reset() {
-        menuOpen = false
-        popover = 'none'
-        perfVisible = false
-        fab = DEFAULT_FAB_POS
-        drag = null
-        suppressed.clear()
-    }
 
     function closeMenu() {
         menuOpen = false
@@ -55,11 +46,8 @@ export function createSessionOverlay() {
         fab = {x: drag.fab.x + point.x - drag.from.x, y: drag.fab.y + point.y - drag.from.y}
     }
 
-    reset()
-
     return {
         snapshot: () => ({menuOpen, popover, perfVisible}),
-        reset,
         closeMenu,
         toggleMenu,
         togglePopover,

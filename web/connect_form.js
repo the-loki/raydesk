@@ -1,39 +1,41 @@
+import {groupDigits} from './address.js'
 import {$, notice} from './dom.js'
-import {onSubmit} from './forms.js'
+import {mountForm} from './forms.js'
 import {t} from './i18n.js'
 import {parseInvitation} from './invitation.js'
-
-export const groupDigits = number => String(number).replace(/\B(?=(\d{3})+$)/g, ' ')
-
-/** What the text in the address bar looks for among the names, if it is not a number itself. */
-export const namePart = text => (/^[\d\s-]*$/.test(text) ? '' : text.trim())
 
 /**
  * The address bar, which takes the number or the name of a computer, and the question for its
  * password. Connecting by number works without an account.
  */
-export function mountConnectForm({workbench, server, request, find, call, onTyped}) {
+export function mountConnectForm({workbench, server, lookUp, call, onTyped}) {
     const address = $('dial-number')
     const password = $('call-password')
     const dialog = $('call')
-    let wanted
-
-    function say(message) {
-        $('call-error').textContent = message
-    }
+    const question = mountForm({
+        form: 'call-form',
+        submit: 'call-submit',
+        error: 'call-error',
+        dialog: 'call',
+    })
 
     function ask(device) {
-        // An answer that comes late can tell this question from another one about the same computer.
-        wanted = {...device}
         $('call-title').textContent = t('devices.connect_named', {name: device.name})
         password.value = ''
-        say('')
-        if (!dialog.open) dialog.showModal()
+        question.ask(async isAsked => {
+            const secret = password.value.trim()
+            if (!secret) {
+                throw Object.assign(new Error(t('access.missing')), {field: 'call-password'})
+            }
+            if (!workbench.snapshot().account) {
+                await server.admit('call-key')
+                if (!isAsked()) return
+            }
+            dialog.close()
+            call(device, secret)
+        })
         password.focus()
     }
-
-    const byNumber = number =>
-        workbench.computer(number) || {id: number, name: groupDigits(number)}
 
     /** Fills in what someone sent. Connecting stays the decision of whoever reads it. */
     function accept(invitation) {
@@ -42,7 +44,7 @@ export function mountConnectForm({workbench, server, request, find, call, onType
         }
         address.value = groupDigits(invitation.number)
         onTyped()
-        ask(byNumber(invitation.number))
+        ask(lookUp(address.value).device)
         password.value = invitation.password
         $('call-submit').focus()
     }
@@ -55,11 +57,8 @@ export function mountConnectForm({workbench, server, request, find, call, onType
 
     $('dial').onsubmit = event => {
         event.preventDefault()
-        const part = namePart(address.value)
-        const named = part && find(part)
-        const digits = address.value.replace(/[\s-]/g, '')
-        if (named) start(named)
-        else if (/^\d+$/.test(digits)) start(byNumber(Number(digits)))
+        const {device} = lookUp(address.value)
+        if (device) start(device)
         else notice(t('home.dial_missing'))
     }
 
@@ -68,22 +67,6 @@ export function mountConnectForm({workbench, server, request, find, call, onType
     dialog.onclose = () => {
         if (!dialog.open) password.value = ''
     }
-    onSubmit({form: 'call-form', submit: 'call-submit', key: 'call-key'}, say, async (serverKey, keepKey) => {
-        const secret = password.value.trim()
-        if (!secret) {
-            password.focus()
-            throw new Error(t('access.missing'))
-        }
-        const device = wanted
-        if (!workbench.snapshot().account) {
-            await request('guest', {serverKey: serverKey || undefined})
-            keepKey()
-            server.accepted()
-            if (!dialog.open || wanted !== device) return
-        }
-        dialog.close()
-        call(device, secret)
-    })
 
     /** Computers of the account open at once, others ask for their password first. */
     function start(device) {
@@ -98,9 +81,9 @@ export function mountConnectForm({workbench, server, request, find, call, onType
         /** Asks again after a computer did not take a password. */
         refused(device, message) {
             ask(device)
-            say(message)
+            question.say(message)
         },
-        typed: () => namePart(address.value),
+        typed: () => address.value,
         focus: () => address.focus(),
         clear() {
             address.value = ''
