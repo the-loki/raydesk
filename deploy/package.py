@@ -19,6 +19,7 @@ apps = {
 }
 guide = Path("docs/start.md")
 license = Path("LICENSE")
+rules = Path("deploy/70-raydesk-input.rules")
 
 
 def notices(target, path, portable=False, package=None):
@@ -97,6 +98,20 @@ def deb(app, binary, suite, work):
         units = root/"usr/lib/systemd/user"
         units.mkdir(parents=True)
         shutil.copy("deploy/raydesk.service",units)
+        udev = root/"usr/lib/udev/rules.d"
+        udev.mkdir(parents=True)
+        shutil.copy(rules,udev)
+        # Whoever is at the screen may emulate input from now on instead of after the next start.
+        configure = root/"DEBIAN/postinst"
+        configure.write_text('''#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -d /run/udev ]; then
+    udevadm control --reload || true
+    modprobe uinput || true
+    udevadm trigger --name-match=uinput || true
+fi
+''')
+        configure.chmod(0o755)
     release = f"{version}-1~deb{suite}"
     kib = sum((p.stat().st_size+1023)//1024 for p in root.rglob("*") if p.is_file())
     (root/"DEBIAN/control").write_text(
@@ -125,6 +140,7 @@ def linux(work, portable=False):
             bundle.add(binary,f"{name}/bin/{app}")
         bundle.add(guide,f"{name}/README.md")
         bundle.add(license,f"{name}/{license}")
+        bundle.add(rules,f"{name}/{rules.name}")
         bundle.add(terms,f"{name}/{terms.name}")
 
 

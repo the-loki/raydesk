@@ -51,6 +51,8 @@ def installed(root, app, bins, terms):
         assert version in sp.check_output([binary,"--version"],text=True)
         unit=root/"usr/lib/systemd/user/raydesk.service"
         assert "ExecStart=/usr/bin/raydesk --tray\n" in unit.read_text()
+        rules=root/"usr/lib/udev/rules.d"/Path("deploy/70-raydesk-input.rules").name
+        assert rules.read_bytes()==Path("deploy/70-raydesk-input.rules").read_bytes()
 
 
 if "windows" in sys.argv:
@@ -77,7 +79,8 @@ elif Path("/etc/arch-release").exists():
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             sp.run(["bsdtar","-xf",package,"-C",root],check=True)
-            assert {p.name for p in root.iterdir()}=={".BUILDINFO",".MTREE",".PKGINFO","usr"}
+            script={".INSTALL"} if app=="raydesk" else set()
+            assert {p.name for p in root.iterdir()}=={".BUILDINFO",".MTREE",".PKGINFO","usr"}|script
             info=(root/".PKGINFO").read_text()
             assert f"pkgname = {app}\n" in info and "depend = glibc\n" in info
             # The recorded library version stops pacman from pairing the package with another FFmpeg.
@@ -122,7 +125,8 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
-            assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
+            script={"postinst"} if app=="raydesk" else set()
+            assert {p.name for p in (root/"DEBIAN").iterdir()}=={"control"}|script
             terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
             assert terms.startswith(license)
             installed(root,app,bins,terms)

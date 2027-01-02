@@ -122,7 +122,7 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
         .select_sources(&*grant.session, sources)
         .await?
         .response()?;
-    let clipboard = crate::transfer::Clipboard::request(bus, grant.session.clone()).await;
+    let clipboard = crate::transfer::Clipboard::request(bus.clone(), grant.session.clone()).await;
     eprintln!("{}", t!("status.portal.waiting"));
     let response = grant
         .remote
@@ -144,6 +144,12 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
         .first()
         .context(t!("error.portal.no_screen"))?;
     let node = output.pipe_wire_node_id();
+    let screens = async {
+        screens::leaves_mice_alone(&bus).await?;
+        let terminal = screens::terminal().await?;
+        screens::Screens::open(terminal, output.position(), grant.stopped.clone())
+    };
+    let screens = screens.await;
     let (width, height) = output.size().context(t!("error.portal.no_size"))?;
     ensure!(width > 0 && height > 0, t!("error.portal.size"));
     if let Some(path) = path {
@@ -163,12 +169,13 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
         grant: grant.clone(),
         stream,
     });
-    let input = Controls::new(PortalInput {
+    let input = PortalInput {
         grant,
         node,
         width: width as u32,
         height: height as u32,
-    });
+    };
+    let input = Controls::new(uinput::prefer(input, screens));
     eprintln!(
         "{}",
         t!("status.portal.granted", width = width, height = height)

@@ -1,0 +1,13 @@
+# Whoever is at the screen may emulate input from now on instead of after the next start.
+post_install() {
+    if [ -d /run/udev ]; then
+        udevadm control --reload
+        modprobe uinput
+        udevadm trigger --name-match=uinput
+    fi
+    true
+}
+
+post_upgrade() {
+    post_install
+}

@@ -39,8 +39,10 @@ package_raydesk() {
     provides=(raydesk-host)
     conflicts=(raydesk-host)
     replaces=(raydesk-host)
+    install=raydesk.install
     _common
     install -Dm644 deploy/raydesk.service "$pkgdir/usr/lib/systemd/user/raydesk.service"
+    install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" deploy/70-raydesk-input.rules
     install -Dm644 deploy/raydesk.desktop "$pkgdir/usr/share/applications/raydesk.desktop"
     install -Dm644 web/logo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/raydesk.svg"
 }

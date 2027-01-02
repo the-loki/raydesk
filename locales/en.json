@@ -262,6 +262,10 @@
     },
     "session": {
       "ended": "The connection has ended"
+    },
+    "input": {
+      "devices": "The keyboard and the mouse are emulated devices",
+      "desktop": "The keyboard and the mouse go through the desktop, %{reason}"
     }
   },
   "error": {
@@ -524,7 +528,16 @@
       "password": "A permanent password needs 8 to 64 characters",
       "in_control": "Someone is in control of this computer. Change this after they leave"
     },
-    "access.refused": "Wrong password, or it has changed. Wait a little after several tries"
+    "access.refused": "Wrong password, or it has changed. Wait a little after several tries",
+    "input": {
+      "changed": "the screens of this computer have changed",
+      "chosen": "as RAYDESK_INPUT demands",
+      "elsewhere": "this desktop is not at the computer's own screen",
+      "layout": "the emulated keyboard cannot get the layout",
+      "place": "the desktop does not tell where the shared screen is",
+      "screen": "%{name} is not a screen of this computer",
+      "turned": "it turns the buttons or the wheel of the mouse around"
+    }
   },
   "home": {
     "title": "Computers",
