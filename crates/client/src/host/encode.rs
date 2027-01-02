@@ -59,6 +59,7 @@ pub(super) fn produce(
             let rate = wanted.fps.unwrap_or(options.fps);
             if rate != fps {
                 encoder = None;
+                capture.pace(rate)?;
             }
             (fps, mbps) = (rate, wanted.mbps.unwrap_or(options.mbps));
             revision = wanted.revision;

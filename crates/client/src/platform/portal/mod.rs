@@ -193,6 +193,9 @@ impl Capture for Screen {
         );
         Ok(self.stream.read(wait)?.map(Picture::Memory))
     }
+    fn pace(&mut self, fps: u32) -> Result<()> {
+        self.stream.pace(fps)
+    }
     fn take_waited(&mut self) -> Duration {
         std::mem::take(&mut self.stream.waited)
     }

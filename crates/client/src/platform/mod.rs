@@ -41,6 +41,11 @@ pub trait Capture: Send {
     /// The screen, or nothing if it did not change within this time.
     fn picture(&mut self, wait: Duration) -> Result<Option<Picture>>;
 
+    /// No more pictures per second than this are of use from now on.
+    fn pace(&mut self, _fps: u32) -> Result<()> {
+        Ok(())
+    }
+
     /// Whether the pixels should stay on the graphics card, if this desktop can do that.
     fn keep_on_card(&mut self, _on: bool) {}
 
