@@ -8,10 +8,11 @@ use crate::{
     surface,
     theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH},
     tray::Request,
+    ui::{APP_ID, logo_pixels},
 };
 use gpui::{prelude::*, *};
 use raydesk_client::viewer::Cause;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[derive(Clone, Copy, Default)]
@@ -75,7 +76,8 @@ impl Desk {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(LAUNCHER_MIN_WIDTH), px(LAUNCHER_MIN_HEIGHT))),
-            app_id: Some("org.raydesk.Raydesk".into()),
+            app_id: Some(APP_ID.into()),
+            icon: Some(Arc::new(logo_pixels(128))),
             window_decorations: OWN_FRAME,
             window_background: BEHIND_OWN_FRAME,
             ..Default::default()
@@ -105,7 +107,7 @@ impl Desk {
     fn window_opened(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.main_window = MainWindow::Open(w.window_handle());
         (self.surface, self.clipboard) = surface::connect_platform(w, self.platform.clone());
-        self.page_focus(cx).focus(w, cx);
+        self.first_focus(cx).focus(w, cx);
         cx.observe_window_activation(w, |s, w, cx| {
             if !w.is_window_active() {
                 // Another program may hold the pointer without moving it out of this window.

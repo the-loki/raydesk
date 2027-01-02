@@ -374,12 +374,17 @@ impl Desk {
         cx.notify();
     }
 
+    /// Stops because someone said so, who may want to see the rest in the main window.
     pub(crate) fn stop_sharing_any(&mut self, cx: &mut Context<Self>) {
+        self.end_sharing(cx);
+        self.activate_main_window(cx);
+    }
+
+    pub(crate) fn end_sharing(&mut self, cx: &mut Context<Self>) {
         self.sharing.core.stop_sharing();
         self.sharing.task = None;
         self.remember_sharing();
         self.sync_sharing_windows(Instant::now(), cx);
-        self.activate_main_window(cx);
         cx.notify();
     }
 

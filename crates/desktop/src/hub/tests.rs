@@ -1,4 +1,4 @@
-use super::{AccountClient, Action, DesktopHub, Overlay, Page, SubmitEffect};
+use super::{AccountClient, Action, DesktopHub, MutationOutcome, Overlay, Page, SubmitEffect};
 use anyhow::{Result, bail};
 use raydesk_shared::{CreatedEntity, Device, IssuedCode, Member, Org, Profile, Role};
 use std::sync::{Arc, Mutex};
@@ -204,6 +204,19 @@ fn signed_in() -> DesktopHub<MemoryAccountClient> {
     hub
 }
 
+/// Sends what the open dialog asks, and brings the answer.
+async fn answer(
+    hub: &mut DesktopHub<MemoryAccountClient>,
+    inputs: &[&str],
+) -> anyhow::Result<MutationOutcome> {
+    let inputs: Vec<_> = inputs.iter().map(|input| input.to_string()).collect();
+    let asked = hub.prepare_submit(&inputs).unwrap();
+    assert!(hub.begin_request());
+    let answer = asked.run().await;
+    hub.end_request();
+    answer
+}
+
 #[test]
 fn a_page_opens_without_anything_from_the_last_one() {
     let mut hub = signed_in();
@@ -258,7 +271,7 @@ async fn a_code_counts_as_copied_in_its_own_dialog_only() {
     let copied = |hub: &DesktopHub<_>| matches!(hub.overlay(), Overlay::Dialog(d) if d.copied);
     hub.open_dialog(Action::Invite(2));
     assert_eq!(hub.copy_code(), None);
-    let outcome = hub.prepare_submit(&[]).unwrap().run().await;
+    let outcome = answer(&mut hub, &[]).await;
     hub.finish_submit(&Action::Invite(2), outcome);
     assert!(!copied(&hub));
     assert_eq!(hub.copy_code().as_deref(), Some("INVITE-2"));
@@ -271,17 +284,16 @@ async fn a_code_counts_as_copied_in_its_own_dialog_only() {
 async fn an_answer_leaves_a_dialog_alone_that_did_not_ask() {
     let mut hub = signed_in();
     hub.open_dialog(Action::Forget(dev(21, "Archive Server", false, false)));
-    let outcome = hub.prepare_submit(&[]).unwrap().run().await;
+    let outcome = answer(&mut hub, &[]).await;
     // The window was closed and opened again meanwhile.
     hub.open_page(Page::Home);
     hub.open_dialog(Action::Create);
     let asked = Action::Forget(dev(21, "Archive Server", false, false));
-    assert_eq!(
-        hub.finish_submit(&asked, outcome),
-        SubmitEffect::Completed {
-            forgotten: Some(21)
-        }
-    );
+    let late = SubmitEffect::Completed {
+        forgotten: Some(21),
+        closed: false,
+    };
+    assert!(hub.finish_submit(&asked, outcome) == late);
     assert!(matches!(hub.overlay(), Overlay::Dialog(d) if d.action == Action::Create));
     assert_eq!(hub.profile().unwrap().orgs[1].devices.len(), 1);
 }
@@ -296,8 +308,55 @@ fn a_failure_is_not_told_in_a_dialog_that_did_not_ask() {
     hub.open_dialog(Action::Create);
     hub.end_request();
     let failure = Err(anyhow::anyhow!("offline"));
-    assert_eq!(hub.finish_submit(&asked, failure), SubmitEffect::Failed);
+    assert!(hub.finish_submit(&asked, failure) == SubmitEffect::Failed);
     assert_eq!((hub.status(), hub.notice()), ("", Some("offline")));
+}
+
+#[test]
+fn a_failure_of_a_page_is_not_told_in_other_forms() {
+    let mut hub = DesktopHub::<MemoryAccountClient>::new(Page::Account);
+    hub.fail_page(Page::Account, "offline");
+    assert_eq!((hub.status(), hub.notice()), ("offline", None));
+    for (page, dialog) in [(Page::Server, false), (Page::Account, true)] {
+        hub.open_page(page);
+        if dialog {
+            hub.open_dialog(Action::Create);
+        }
+        hub.fail_page(Page::Account, "offline");
+        assert_eq!((hub.status(), hub.notice()), ("", Some("offline")));
+    }
+}
+
+#[tokio::test]
+async fn an_answer_does_not_close_a_second_dialog_for_the_same() {
+    let mut hub = signed_in();
+    let rename = Action::Rename(dev(11, "Studio", true, false));
+    hub.open_dialog(rename.clone());
+    let outcome = answer(&mut hub, &["Workshop"]).await;
+    hub.open_page(Page::Home);
+    hub.open_dialog(rename.clone());
+    let late = SubmitEffect::Completed {
+        forgotten: None,
+        closed: false,
+    };
+    assert!(hub.finish_submit(&rename, outcome) == late);
+    assert!(matches!(hub.overlay(), Overlay::Dialog(_)));
+}
+
+#[tokio::test]
+async fn a_new_password_signs_nobody_in_who_left_before_the_answer() {
+    let mut hub = signed_in();
+    hub.open_dialog(Action::Password);
+    let new = "another-pass-12";
+    let outcome = answer(&mut hub, &["secret-pass-12", new, new]).await;
+    hub.sign_out();
+    hub.open_page(Page::Home);
+    let changed = SubmitEffect::PasswordChanged {
+        password: new.into(),
+        signed_in: false,
+    };
+    assert!(hub.finish_submit(&Action::Password, outcome) == changed);
+    assert_eq!((hub.page(), hub.status()), (Page::Home, ""));
 }
 
 #[test]
@@ -340,30 +399,28 @@ async fn account_client_seam_drives_org_device_code_and_password_workflows_in_me
     hub.sign_in(client.clone(), profile);
 
     hub.open_dialog(Action::Create);
-    let mutation = hub.prepare_submit(&["  新工作室  ".into()]).unwrap();
-    let outcome = mutation.run().await;
-    let done = SubmitEffect::Completed { forgotten: None };
-    assert_eq!(hub.finish_submit(&Action::Create, outcome), done);
+    let outcome = answer(&mut hub, &["  新工作室  "]).await;
+    let done = SubmitEffect::Completed {
+        forgotten: None,
+        closed: true,
+    };
+    assert!(hub.finish_submit(&Action::Create, outcome) == done);
     assert_eq!(hub.overlay(), &Overlay::None);
     assert_eq!(hub.active_org().unwrap().name, "新工作室");
 
     let org_id = hub.active_org().unwrap().id;
     hub.open_dialog(Action::Pair(org_id));
-    let outcome = hub.prepare_submit(&[]).unwrap().run().await;
+    let outcome = answer(&mut hub, &[]).await;
     let effect = hub.finish_submit(&Action::Pair(org_id), outcome);
-    assert_eq!(effect, SubmitEffect::CodeIssued);
+    assert!(effect == SubmitEffect::CodeIssued);
     assert_eq!(hub.copy_code(), Some(format!("PAIR-{org_id}")));
     assert!(hub.dismiss_dialog());
 
     hub.select_org(0);
     let studio = hub.active_org().unwrap().devices[0].clone();
     hub.open_dialog(Action::Rename(studio.clone()));
-    let outcome = hub
-        .prepare_submit(&["  Main Workstation ".into()])
-        .unwrap()
-        .run()
-        .await;
-    assert_eq!(hub.finish_submit(&Action::Rename(studio), outcome), done);
+    let outcome = answer(&mut hub, &["  Main Workstation "]).await;
+    assert!(hub.finish_submit(&Action::Rename(studio), outcome) == done);
     assert_eq!(
         hub.active_org().unwrap().devices[0].name,
         "Main Workstation"
@@ -376,16 +433,12 @@ async fn account_client_seam_drives_org_device_code_and_password_workflows_in_me
     );
     assert_eq!(hub.status(), "The new passwords do not match");
     let spaced = " new passphrase with spaces ";
-    let outcome = hub
-        .prepare_submit(&["secret-pass-12".into(), spaced.into(), spaced.into()])
-        .unwrap()
-        .run()
-        .await;
-    let password = spaced.to_owned();
-    assert_eq!(
-        hub.finish_submit(&Action::Password, outcome),
-        SubmitEffect::SignedOut { password }
-    );
+    let outcome = answer(&mut hub, &["secret-pass-12", spaced, spaced]).await;
+    let changed = SubmitEffect::PasswordChanged {
+        password: spaced.to_owned(),
+        signed_in: true,
+    };
+    assert!(hub.finish_submit(&Action::Password, outcome) == changed);
     assert!(!hub.is_authenticated());
     assert_eq!(hub.status(), "Password changed. Sign in again");
     assert_eq!(client.state.lock().unwrap().password, spaced);

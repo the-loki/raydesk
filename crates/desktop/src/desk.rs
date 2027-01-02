@@ -348,8 +348,9 @@ impl Desk {
         self.hub.page() == Page::Server && self.guest.is_none() && !self.hub.status().is_empty()
     }
 
-    pub(crate) fn page_focus(&self, cx: &App) -> FocusHandle {
-        self.keyboard(self.page_field(), cx)
+    /// Where the keyboard begins in a window that has just opened, maybe with a dialog in it.
+    pub(crate) fn first_focus(&self, cx: &App) -> FocusHandle {
+        self.keyboard(self.overlay_fields.first().or(self.page_field()), cx)
     }
 
     /// Goes on in the main window, if it is open, as soon as nothing else updates it.
@@ -423,8 +424,9 @@ impl Desk {
         self.request(work, cx, |s, result, cx| match result {
             Ok(_) => {
                 let known = &s.settings.server;
-                if !known.is_empty() && !is_same_server(known, &address) {
-                    s.stop_sharing_any(cx);
+                let moves = !known.is_empty() && !is_same_server(known, &address);
+                if moves {
+                    s.end_sharing(cx);
                     s.disconnect(cx);
                     s.forget_pictures(cx);
                     for typed in [&s.user, &s.password] {
@@ -435,12 +437,14 @@ impl Desk {
                 }
                 s.settings.choose_server(address);
                 s.settings.key = key;
-                s.page_after_server(cx);
+                if moves || s.hub.page() == Page::Server {
+                    s.show_page(Page::Home, cx);
+                }
+                s.accept_invited(cx);
                 s.keep_settings();
                 s.join_server(cx);
             }
             Err(e) => {
-                // The reason stands beside what it is about, even if the page was left.
                 s.fill_in_server(address, key, cx);
                 let field = if Refused::is(&e, StatusCode::FORBIDDEN) {
                     &s.server_key
@@ -448,7 +452,7 @@ impl Desk {
                     &s.server
                 };
                 s.focus_in(Page::Server, field, cx);
-                s.hub.set_status(format!("{e:#}"));
+                s.hub.fail_page(Page::Server, format!("{e:#}"));
             }
         });
     }
@@ -534,7 +538,9 @@ impl Desk {
                     if s.settings.account.is_none() {
                         s.password.update(cx, |f, cx| f.clear(cx));
                     }
-                    s.show_page(Page::Home, cx);
+                    if s.hub.page() == Page::Account {
+                        s.show_page(Page::Home, cx);
+                    }
                     s.keep_settings();
                 }
                 Err(e) => {
@@ -546,11 +552,10 @@ impl Desk {
                     }
                     if key_refused {
                         s.open_page(Page::Server, cx);
-                    }
-                    s.hub.set_status(e.to_string());
-                    if key_refused {
+                        s.hub.set_status(e.to_string());
                         s.focus_page(cx);
                     } else {
+                        s.hub.fail_page(Page::Account, e.to_string());
                         s.focus_in(Page::Account, &s.password, cx);
                     }
                 }

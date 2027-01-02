@@ -2,8 +2,11 @@
 
 use crate::{desk::Desk, theme::*};
 use gpui::{prelude::*, *};
-use std::time::Duration;
+use image::{ImageFormat, RgbaImage, imageops};
+use std::{sync::OnceLock, time::Duration};
 
+/// Desktops find the name and the icon of a window in the desktop file of this name.
+pub(crate) const APP_ID: &str = "raydesk";
 const APPEAR: Duration = Duration::from_millis(120);
 /// The characters of the font sit this much too low in their line to look centered.
 const LOW_GLYPHS: f32 = 2.;
@@ -38,6 +41,17 @@ pub(crate) fn logo(size_px: f32) -> Img {
         .size(px(size_px))
         .flex_none()
         .object_fit(ObjectFit::Contain)
+}
+
+pub(crate) fn logo_pixels(size: u32) -> RgbaImage {
+    static LOGO: OnceLock<RgbaImage> = OnceLock::new();
+    let logo = LOGO.get_or_init(|| {
+        let png = include_bytes!("../../../web/logo.png");
+        image::load_from_memory_with_format(png, ImageFormat::Png)
+            .expect("embedded logo.png must be a valid PNG")
+            .to_rgba8()
+    });
+    imageops::resize(logo, size, size, imageops::FilterType::Lanczos3)
 }
 
 /// Lets a menu or a dialog fade in when it opens.

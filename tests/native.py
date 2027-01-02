@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import os
+import re
 import signal
 import subprocess as sp
 import sys
@@ -473,6 +474,16 @@ def other_account(work, url, log):
     print("Another account entered with the password of the machine only.")
 
 
+def check_identity(drv):
+    """Desktops find the name and the icon of a window by its class, or else in the window."""
+    told = sp.check_output(["xprop", "-id", drv.wid, "WM_CLASS", "_NET_WM_ICON"], text=True)
+    classes = re.search(r"WM_CLASS\(STRING\) = (.*)", told)[1]
+    name = classes.split('"')[-2]
+    assert Path("deploy", f"{name}.desktop").exists(), f"No desktop file belongs to {classes}"
+    assert "Icon (128 x 128)" in told, told[:200]
+    print("The window tells its name and its icon.")
+
+
 def without_account(work, url, log):
     """Someone types the number and the password of the machine, and only clicks it the next time."""
     number = json.loads((work / "machine.json").read_text())["enrollment"]["id"]
@@ -482,6 +493,7 @@ def without_account(work, url, log):
     with process(BIN / "raydesk", env=env) as app:
         drv = GpuiDriver()
         drv.wait_main_window(app)
+        check_identity(drv)
         wait_for(drv.is_ready, 15)
         drv.dial(number, "00000000")
         time.sleep(1.5)

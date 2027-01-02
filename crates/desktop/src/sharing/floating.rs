@@ -1,7 +1,7 @@
 //! Windows that float above the desktop: opening, tracking and closing them.
 
 use super::pill::SharingPillWindow;
-use crate::{desk::Desk, theme::PILL_WIDTH};
+use crate::{desk::Desk, theme::PILL_WIDTH, ui::APP_ID};
 use gpui::{prelude::*, *};
 
 /// Distance of a floating window from the top and from the right of the screen.
@@ -94,7 +94,7 @@ pub(super) async fn open_floating_window(
             kind,
             window_background: WindowBackgroundAppearance::Transparent,
             window_decorations: Some(WindowDecorations::Client),
-            app_id: Some("org.raydesk.Raydesk".into()),
+            app_id: Some(APP_ID.into()),
             is_resizable: false,
             ..Default::default()
         };

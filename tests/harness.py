@@ -218,7 +218,7 @@ def sway_compositor(
     cfg = work_dir / "sway.cfg"
     bg_rule = f"bg {bg_png} fill" if bg_png else "bg #223046 solid_color"
     float_rule = (
-        'for_window [app_id="org.raydesk.Raydesk"] floating enable, move position center'
+        'for_window [app_id="raydesk"] floating enable, move position center'
         if float_main
         else ""
     )
