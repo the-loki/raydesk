@@ -12,7 +12,7 @@ export const namePart = text => (/^[\d\s-]*$/.test(text) ? '' : text.trim())
  * The address bar, which takes the number or the name of a computer, and the question for its
  * password. Connecting by number works without an account.
  */
-export function mountConnectForm({workbench, request, find, call, onTyped}) {
+export function mountConnectForm({workbench, server, request, find, call, onTyped}) {
     const address = $('dial-number')
     const password = $('call-password')
     const dialog = $('call')
@@ -78,6 +78,7 @@ export function mountConnectForm({workbench, request, find, call, onTyped}) {
         if (!workbench.snapshot().account) {
             await request('guest', {serverKey: serverKey || undefined})
             keepKey()
+            server.accepted()
             if (!dialog.open || wanted !== device) return
         }
         dialog.close()

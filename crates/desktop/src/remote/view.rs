@@ -9,7 +9,7 @@ use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Instant};
 
 /// Around a picture that does not fill the window.
-const CANVAS: u32 = 0x0e0e10;
+pub(super) const CANVAS: u32 = 0x0e0e10;
 
 impl Remote {
     pub(crate) fn render(
@@ -32,6 +32,7 @@ impl Remote {
         let placement = self.core.direct_surface_placement(viewport, now);
         let direct = picture && surface.sync_render(placement, &|| self.last_pixels());
         self.show_rows(self.core.window_rows(viewport, direct), w, cx);
+        self.frost(viewport, w, cx);
 
         let canvas_el = div()
             .size_full()
@@ -238,7 +239,6 @@ impl Remote {
 
     /// The last picture of the computer, dimmed, until a new one arrives.
     fn render_waiting(&self, last: Option<Arc<RenderImage>>, cx: &Context<Desk>) -> Div {
-        let pal = palette();
         let state = if self.core.is_ready() {
             t!("session.waiting_remote")
         } else {
@@ -262,9 +262,9 @@ impl Remote {
                 col()
                     .relative()
                     .items_center()
-                    .child(text(15., pal.ink, self.core.name().to_owned()).line_height(px(22.)))
+                    .child(text(15., VEIL_INK, self.core.name().to_owned()).line_height(px(22.)))
                     .child(
-                        text(12., pal.ink_soft, state)
+                        text(12., VEIL_INK_SOFT, state)
                             .line_height(px(18.))
                             .mt(px(2.)),
                     )
@@ -284,22 +284,21 @@ impl Remote {
 }
 
 fn render_drop_overlay() -> Stateful<Div> {
-    let pal = palette();
     div()
         .id("drop-overlay")
         .absolute()
         .inset(px(10.))
         .rounded(px(8.))
         .border_1()
-        .border_color(rgb(pal.action))
-        .bg(rgba(pal.scrim))
+        .border_color(rgb(BRAND))
+        .bg(rgba(VEIL))
         .flex()
         .items_center()
         .justify_center()
         .child(
             row()
                 .gap(px(9.))
-                .child(icon("upload", 15., pal.action))
-                .child(text(13., pal.ink, t!("session.drop_files")).pb(px(1.))),
+                .child(icon("upload", 15., BRAND))
+                .child(text(13., VEIL_INK, t!("session.drop_files")).pb(px(1.))),
         )
 }

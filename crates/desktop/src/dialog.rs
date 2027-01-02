@@ -277,6 +277,7 @@ impl Desk {
                     .justify_between()
                     .child(
                         text(13., pal.ink, title)
+                            .font_weight(FontWeight::MEDIUM)
                             .line_height(px(20.))
                             .min_w_0()
                             .truncate(),
@@ -302,7 +303,7 @@ impl Desk {
                         .mt(px(12.))
                         .p(px(10.))
                         .min_h(px(38.))
-                        .rounded(px(6.))
+                        .rounded(px(7.))
                         .bg(rgb(pal.well))
                         .font_family(FONT_MONO)
                         .text_size(px(11.))

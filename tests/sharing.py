@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             drv.save_native_screenshot("random")
             print("Someone without an account entered repeatedly with the number and the password.")
 
-            drv.click_dock("renew-random")
+            drv.click_side("renew-random")
             renewed = drv.random_password()
             assert renewed != random
             refused(stranger, number, random)
@@ -241,7 +241,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             (work / "other").mkdir()
             with server(work / "other") as other:
                 AccountClient.register(other)
-                drv.click_setting("server")
+                drv.open_page("server")
                 drv.xdo("key", "ctrl+a")
                 drv.xdo("type", other)
                 time.sleep(0.4)

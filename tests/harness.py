@@ -100,6 +100,7 @@ ASSET_TYPES = {
     ".css": "text/css",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".otf": "font/otf",
 }
 
 

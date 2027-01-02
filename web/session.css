@@ -45,13 +45,13 @@
   justify-items: center;
   gap: 2px;
   padding: 16px;
-  color: var(--soft);
+  color: var(--veil-soft);
   text-align: center;
   pointer-events: none;
 }
 
 .connecting h2 {
-  color: var(--ink);
+  color: var(--veil-ink);
   font-size: 15px;
   line-height: 22px;
 }
@@ -66,52 +66,52 @@
   visibility: hidden;
 }
 
+/* Frosted glass over the picture: first what changes all the time, and behind a line what the
+   picture is made with. */
 .perf-bar {
   position: absolute;
   z-index: 25;
-  top: 10px;
+  top: 8px;
   left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 16px;
-  height: 22px;
-  padding: 0 12px;
-  border-radius: 6px;
+  gap: 18px;
+  height: 30px;
+  padding: 0 16px;
+  border-radius: 10px;
   background: var(--veil);
-  color: var(--veil-ink);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 2px 6px rgba(0, 0, 0, 0.2);
+  color: var(--veil-soft);
+  font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
+  transform: translateX(-50%);
+  backdrop-filter: blur(18px) saturate(1.5);
 }
 
 .perf-bar > * {
   display: flex;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
 }
 
-.perf-bar dt {
+.perf-bar dd {
+  color: var(--veil-ink);
+  font-weight: 500;
+}
+
+.perf-bar small {
   color: var(--veil-soft);
+  font-size: 10px;
+  font-weight: 400;
 }
 
-/* Room for the usual values, so that the bar does not twitch with every new one. */
-#perf-fps {
-  min-width: 13px;
-}
-
-#perf-total,
-#perf-rtt {
-  min-width: 43px;
-}
-
-#perf-encode,
-#perf-decode {
-  min-width: 84px;
-}
-
-#perf-bitrate {
-  min-width: 56px;
+.perf-made::before {
+  content: "";
+  width: 1px;
+  height: 12px;
+  margin-right: 12px;
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .session[data-perf="hidden"] .perf-bar {
@@ -335,7 +335,8 @@ progress::-moz-progress-bar {
   display: none;
   place-items: center;
   background: rgba(15, 16, 18, 0.72);
-  box-shadow: inset 0 0 0 1px var(--action);
+  box-shadow: inset 0 0 0 1px var(--brand);
+  color: var(--veil-ink);
   font-weight: 500;
   pointer-events: none;
 }
@@ -344,37 +345,21 @@ progress::-moz-progress-bar {
   display: grid;
 }
 
-/* What the total contains goes first. */
-@media (max-width: 960px) {
-  .perf-bar .perf-network {
+/* Every part has the width from which on there is room for it. */
+@media (max-width: 1099px) {
+  .from-1100 {
     display: none;
   }
 }
 
-@media (max-width: 840px) {
-  .perf-bar .perf-size {
+@media (max-width: 719px) {
+  .from-720 {
     display: none;
   }
 }
 
-@media (max-width: 680px) {
-  .perf-bar .perf-encode,
-  .perf-bar .perf-decode {
+@media (max-width: 479px) {
+  .from-480 {
     display: none;
-  }
-}
-
-@media (max-width: 560px) {
-  .perf-bar .perf-bitrate {
-    display: none;
-  }
-
-  /* In the middle it would lie under the logo. */
-  .perf-bar {
-    right: 10px;
-    left: auto;
-    transform: none;
-    gap: 12px;
-    padding: 0 12px;
   }
 }

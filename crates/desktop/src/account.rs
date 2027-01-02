@@ -1,44 +1,55 @@
 //! The account in the settings: signing in, or who is signed in and the organizations with their
 //! members.
 
-use crate::{desk::Desk, hub::Action, preferences::setting, theme::*, top::tab, ui::*};
+use crate::{desk::Desk, hub::Action, preferences::setting, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_shared::{Member, Org, Profile};
 
-const FORM_WIDTH: f32 = 264.;
+const FORM_WIDTH: f32 = 300.;
 
-/// Fields below each other in the middle of the window.
-pub(crate) fn form() -> Div {
-    col().w(px(FORM_WIDTH)).max_w_full().mx_auto().gap(px(11.))
+/// Fields below each other, under a few words that may take more room.
+pub(crate) fn form(note: impl Into<SharedString>) -> Div {
+    let note = text(12., palette().ink_faint, note)
+        .line_height(px(18.))
+        .mt(px(-3.))
+        .mr(px(-100.));
+    col().w(px(FORM_WIDTH)).gap(px(12.)).child(note)
 }
 
 /// The button that sends a form.
 pub(crate) fn submit(button: Stateful<Div>) -> Stateful<Div> {
-    button.h(px(30.)).w_full().mt(px(3.))
+    button.h(px(32.)).w_full().mt(px(2.))
 }
 
 impl Desk {
     pub(crate) fn account_page(&self, cx: &Context<Self>) -> Stateful<Div> {
-        match self.hub.profile() {
-            Some(profile) => page("account", self.signed_in(profile, cx)),
-            None => page("account", self.sign_in(cx)),
+        if let Some(profile) = self.hub.profile() {
+            return page(
+                "account",
+                t!("settings.account"),
+                self.signed_in(profile, cx),
+            );
         }
+        let title = if self.hub.is_registering() {
+            t!("auth.create_title")
+        } else {
+            t!("auth.sign_in")
+        };
+        page("account", title, self.sign_in(cx))
     }
 
     fn sign_in(&self, cx: &Context<Self>) -> Div {
         let pal = palette();
         let registering = self.hub.is_registering();
         let status = self.hub.status();
-        let (title, step, question, other) = if registering {
+        let (step, question, other) = if registering {
             (
-                t!("auth.create_title"),
                 t!("auth.create_account"),
                 t!("auth.have_account"),
                 t!("auth.sign_in"),
             )
         } else {
             (
-                t!("auth.sign_in"),
                 t!("auth.sign_in"),
                 t!("auth.no_account"),
                 t!("auth.register"),
@@ -49,15 +60,7 @@ impl Desk {
         } else {
             step
         };
-        form()
-            .pt(px(40.))
-            .pb(px(16.))
-            .child(
-                col()
-                    .gap(px(2.))
-                    .child(text(15., pal.ink, title).line_height(px(22.)))
-                    .child(text(11., pal.ink_faint, t!("auth.sign_in_title")).line_height(px(16.))),
-            )
+        form(t!("auth.sign_in_title"))
             .child(self.user.clone())
             .child(self.password.clone())
             .child(
@@ -103,7 +106,6 @@ impl Desk {
             .child(text_link("logout", t!("auth.sign_out"), cx, Self::logout));
         let org = profile.orgs.get(self.hub.active_org_index());
         col()
-            .py(px(4.))
             .child(setting(
                 profile.name.clone(),
                 t!("account.signed_in_note"),
@@ -149,7 +151,7 @@ impl Desk {
             .mt(px(8.))
             .child(
                 row()
-                    .h(px(34.))
+                    .h(px(40.))
                     .gap(px(24.))
                     .justify_between()
                     .border_b_1()
@@ -169,18 +171,17 @@ impl Desk {
 
     fn organization_choice(&self, profile: &Profile, cx: &Context<Self>) -> Div {
         let chosen = self.hub.active_org_index();
-        row()
-            .h_full()
-            .min_w_0()
-            .gap(px(18.))
-            .children(profile.orgs.iter().enumerate().map(|(i, org)| {
-                tab(("org", i), org.name.clone(), i == chosen)
-                    .text_size(px(12.))
+        row().h_full().min_w_0().ml(px(-8.)).gap(px(2.)).children(
+            profile.orgs.iter().enumerate().map(|(i, org)| {
+                choice(("org", i), org.name.clone(), i == chosen)
+                    .max_w(px(180.))
+                    .child(div().pb(px(1.)).truncate().child(org.name.clone()))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.hub.select_org(i);
                         cx.notify();
                     }))
-            }))
+            }),
+        )
     }
 
     fn member_row(member: &Member, org: i64, is_self: bool, cx: &Context<Self>) -> Div {

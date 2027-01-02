@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
                 page.goto(url)
                 sign_in_here(page)
-                connect = page.locator("article.machine").locator("button.tile-picture").first
+                connect = page.locator("article.machine").locator("button.connect").first
                 disconnect = page.get_by_role("button", name="断开连接", exact=True)
                 video = page.locator("video")
                 connect.click(timeout=12000)

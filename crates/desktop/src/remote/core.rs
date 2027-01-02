@@ -22,8 +22,7 @@ pub(crate) const FAB_SIZE: f32 = 30.0;
 pub(crate) const FAB_RADIUS: f32 = FAB_SIZE * 9.0 / 64.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
-pub(crate) const PERF_BAR_TOP: f32 = 10.0;
-pub(crate) const PERF_BAR_HEIGHT: f32 = 22.0;
+pub(crate) const PERF_BAR_HEIGHT: f32 = 30.0;
 pub(crate) const OVERLAY_GAP: f32 = 8.0;
 pub(crate) const MENU_WIDTH: f32 = 212.0;
 /// The border and the padding of a menu, above and below its lines.
@@ -789,10 +788,10 @@ impl SessionCore {
         })
     }
 
-    /// The height at the top that the window keeps for its performance bar.
-    fn reserved(&self) -> f32 {
+    /// The height at the top that the window keeps for its performance bar and the shadow under it.
+    pub(crate) fn reserved(&self) -> f32 {
         if self.perf_bar_visible {
-            PERF_BAR_TOP + PERF_BAR_HEIGHT
+            EDGE_MARGIN + PERF_BAR_HEIGHT + EDGE_MARGIN
         } else {
             0.0
         }

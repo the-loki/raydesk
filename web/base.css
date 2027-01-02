@@ -1,53 +1,68 @@
+@font-face {
+  font-family: Aileron;
+  src: url("/aileron-regular.otf") format("opentype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Aileron;
+  src: url("/aileron-medium.otf") format("opentype");
+  font-weight: 500;
+  font-display: swap;
+}
+
 :root {
-  --page: #151517;
-  --well: #0f0f11;
-  --picture: #2b2b30;
-  --picture-low: #1d1d21;
-  --floating: #212125;
+  /* The window, and the sheet on it with the computers or the settings. */
+  --window: #ececee;
+  --page: #ffffff;
+  /* What is typed or chosen from. */
+  --well: #f3f3f4;
+  /* Stands where the picture of a computer will be. */
+  --blank: #ededef;
+  --avatar: #d3d5da;
+  --floating: #ffffff;
 
   /* Under text that lies on a picture, which shines through. The text on it is brighter than
      elsewhere, because the picture may be white. */
-  --veil: rgba(20, 20, 22, 0.61);
+  --veil: rgba(20, 20, 22, 0.74);
   --veil-ink: #f6f6f8;
-  --veil-soft: #cdcdd2;
+  --veil-soft: #b6b7bd;
+  /* The color of the logo, where something has to stand out on a picture. */
+  --brand: #f4c430;
 
-  /* A surface that stands out gets darker towards its lower edge, and its upper edge is lit. */
-  --button: #35353b;
-  --button-low: #313137;
-  --button-hover: #404047;
-  --button-pressed: #2a2a2f;
-  --raised: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --sunken: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.04);
+  --button: #ffffff;
+  --button-hover: #f6f6f7;
+  --button-pressed: #ececee;
 
   /* Whatever is chosen or under the pointer. Lies on every other surface. */
-  --fill: rgba(255, 255, 255, 0.06);
-  --fill-strong: rgba(255, 255, 255, 0.11);
-  --fill-pressed: rgba(255, 255, 255, 0.04);
-  --line: rgba(255, 255, 255, 0.07);
-  --edge: rgba(255, 255, 255, 0.11);
-  --focus: rgba(255, 255, 255, 0.28);
+  --fill: rgba(20, 21, 24, 0.05);
+  --fill-strong: rgba(20, 21, 24, 0.095);
+  --fill-pressed: rgba(20, 21, 24, 0.08);
+  --line: rgba(20, 21, 24, 0.07);
+  --edge: rgba(20, 21, 24, 0.13);
+  --focus: rgba(20, 21, 24, 0.45);
 
-  --ink: #ebebed;
-  --soft: #ababb1;
-  --faint: #8c8c93;
+  --ink: #141518;
+  --soft: #4f5258;
+  --faint: #676a71;
 
-  --action: #f4c430;
-  --action-low: #e3b62d;
-  --action-hover: #ffd44f;
-  --action-pressed: #dcae1f;
-  --on-action: #17171a;
-  --online: #4fbf67;
+  /* The next step, and whatever is switched on. */
+  --action: #141518;
+  --action-hover: #2f3136;
+  --action-pressed: #000000;
+  --on-action: #ffffff;
+  --online: #2f9e62;
   --danger: #c8463d;
-  --danger-low: #ba4139;
   --danger-hover: #d3544b;
   --danger-pressed: #b23b33;
-  --danger-text: #ee7c70;
+  --danger-text: #b8382e;
 
-  --shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.25),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --raised: 0 0 0 1px var(--edge), 0 1px 2px rgba(20, 21, 24, 0.08);
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
   --fast: 120ms ease-out;
 
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 *,
@@ -66,13 +81,13 @@ dialog:not([open]) {
 html,
 body {
   height: 100%;
-  background: var(--page);
+  background: var(--window);
 }
 
 body {
   color: var(--ink);
-  font: 12px/18px "Noto Sans", "Segoe UI", "Helvetica Neue", "Noto Sans CJK SC", "PingFang SC",
-    "Microsoft YaHei UI", system-ui, sans-serif;
+  font: 13px/19px Aileron, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei UI", system-ui,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -99,7 +114,6 @@ fieldset {
   min-width: 0;
 }
 
-/* Titles and names. Nothing is larger or bolder than this. */
 h1,
 h2,
 h3 {
@@ -109,15 +123,20 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+h1 {
+  font-size: 15px;
+  line-height: 22px;
+}
+
 small,
 .note {
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 17px;
   color: var(--faint);
 }
 
 ::selection {
-  background: rgba(244, 196, 48, 0.3);
+  background: rgba(244, 196, 48, 0.5);
 }
 
 :focus-visible {
@@ -137,7 +156,7 @@ small,
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

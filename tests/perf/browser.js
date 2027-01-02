@@ -55,7 +55,7 @@ async count => {
   const delta=k=>end[k]-start[k]
   const perFrame=k=>1000*delta(k)/delta("framesDecoded")
   return {
-    route:document.querySelector("#perf-route").textContent,
+    route:document.querySelector("#route").textContent.split("，")[0],
     width:end.frameWidth,height:end.frameHeight,decoder:end.decoderImplementation,elapsed,
     mbps:8*delta("bytesReceived")/elapsed/1e6,
     decodeFps:delta("framesDecoded")/elapsed,

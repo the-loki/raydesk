@@ -151,23 +151,25 @@ def check_performance_bar(page):
     page.keyboard.press("Control+Shift+M")
     expect(bar).to_be_visible()
     box = bar.bounding_box()
-    assert box["y"] == 10 and box["height"] == 22, f"Unexpected bar {box}"
-    assert abs(box["x"] + box["width"] / 2 - page.viewport_size["width"] / 2) <= 1, f"The bar is not centered: {box}"
-    look = bar.evaluate("el => [getComputedStyle(el).pointerEvents, getComputedStyle(el).backgroundColor]")
-    assert look == ["none", "rgba(20, 20, 22, 0.61)"], look
-    expect(page.locator("#perf-route")).to_have_text("直连")
-    expect(page.locator("#perf-res")).to_have_text(re.compile(r"^1280×800 (H\.264|VP8)$"), timeout=5000)
-    expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^\d+\.\d 毫秒 \S+"))
-    expect(page.locator("#perf-total")).to_have_text(re.compile(r"^\d+ 毫秒$"), timeout=5000)
+    assert (box["y"], box["height"]) == (8, 30), f"Unexpected bar {box}"
+    look = bar.evaluate("el => { const {pointerEvents, backgroundColor, backdropFilter} = getComputedStyle(el); return [pointerEvents, backgroundColor, backdropFilter] }")
+    assert look[:2] == ["none", "rgba(20, 20, 22, 0.74)"] and look[2].startswith("blur("), look
+    expect(page.locator("#perf-codec")).to_have_text(re.compile(r"^(H\.264|VP8)$"), timeout=5000)
+    expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^\d+\.\d ms$"))
+    expect(page.locator("#perf-encoder")).to_have_text(re.compile(r"^\w[\w.-]+$"))
+    expect(page.locator("#perf-decoder")).to_have_text(re.compile(r"^(浏览器|\w[\w.-]+)$"))
+    expect(page.locator("#perf-total")).to_have_text(re.compile(r"^(\d\.\d|\d\d+) ms$"), timeout=5000)
+    expect(page.locator("#perf-total small")).to_have_text("ms")
     page.wait_for_function("() => document.getElementById('perf-bitrate').textContent !== '—'", timeout=5000)
-    size, bitrate = page.locator(".perf-size"), page.locator(".perf-bitrate")
-    page.set_viewport_size({"width": 700, "height": 600})
-    expect(size).to_be_hidden()
-    expect(bitrate).to_be_visible()
-    page.set_viewport_size({"width": 390, "height": 700})
-    expect(bitrate).to_be_hidden()
-    assert_inside_viewport(bar.bounding_box(), {"width": 390, "height": 700}, "bar on a phone")
-    assert bar.bounding_box()["x"] >= 46, "The bar lies under the logo on a phone"
+    encoder, encode, bitrate = (page.locator(f"#perf-{name}") for name in ("encoder", "encode", "bitrate"))
+    for width, shown, hidden in ((1280, encoder, None), (1100, encoder, None), (1099, encode, encoder), (720, encode, encoder), (719, bitrate, encode), (390, page.locator("#perf-fps"), bitrate)):
+        page.set_viewport_size({"width": width, "height": 700})
+        expect(shown).to_be_visible()
+        if hidden:
+            expect(hidden).to_be_hidden()
+        box = bar.bounding_box()
+        assert abs(box["x"] * 2 + box["width"] - width) < 2, f"The bar is not in the middle of {width}: {box}"
+        assert box["x"] >= 46, f"The bar lies under the logo at {width}: {box}"
     page.set_viewport_size({"width": 1280, "height": 800})
 
     open_session_menu(page)

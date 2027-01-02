@@ -53,7 +53,7 @@ def resize_desktop(page):
 
 
 def operate(page,work):
-    connect = page.locator("article.machine").locator("button.tile-picture").first
+    connect = page.locator("article.machine").locator("button.connect").first
     expect(connect).to_be_enabled(timeout=8000)
     page.screenshot(path=ART/"devices.png")
     connect.click()

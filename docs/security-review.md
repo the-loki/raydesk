@@ -303,6 +303,15 @@ Windows 的剪贴板用 Wine 检查，屏幕采集和更改分辨率只检查了
 
 重新核对时，先运行 `git diff v0.1.7 -- crates web locales deploy tests .github`，再在新增行中查找 `Command::new`、`connect`、`UdpSocket`、`fs::`、`eprintln!`、`own`、`admit`、`Content-Security-Policy` 和 `permissions`。
 
+## 界面字体
+
+桌面程序和服务器各内嵌两个字重的 Aileron 1.102，这是唯一随包分发的字体。中文使用系统已安装的字体。
+
+- **授权** 作者 Sora Sagano 在[字体页面](https://dotcolon.net/fonts/aileron/)以 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 放弃全部权利，字体文件内也写明「No Rights Reserved」。使用、修改和分发没有附加条件。
+- **来源** 从作者网站下载 `aileron_0102.zip`，SHA-256 为 `a93a1327f44912a7b1410ad0056fec3e904074413b0bd9da550f6175587cf958`。
+- **`web/aileron-regular.otf`** 与压缩包中的 `Aileron-Regular.otf` 逐字节相同，SHA-256 为 `2762f4fc2ebad8323264aea52ffa2260b86c9677493d3ce2dc4f34e5851d2aa2`。
+- **`web/aileron-medium.otf`** 来自 `Aileron-SemiBold.otf`，只把文件内的字重标记从 600 改为 500，并更新了两个校验和，共 5 个字节不同，字形没有变化。这样旁边的中文不会被配成粗体。SHA-256 为 `ff0441d660d80b4316ed8f09d4f7f1cb4400dd29a6c66b4349cd31815ee63e5e`。
+
 ## 发布门禁
 
 - `deploy/audit/source.sh` 检查漏洞公告、撤回版本、许可证、依赖来源、禁用的依赖、未审查的构建期或预编译代码，以及源码中的新地址。

@@ -1,4 +1,4 @@
-import {$} from './dom.js'
+import {$, element} from './dom.js'
 import {t} from './i18n.js'
 
 const NONE = '—'
@@ -31,7 +31,9 @@ function perPicture(total, inbound, before) {
     return frames > 0 && seconds >= 0 ? (seconds * 1000) / frames : null
 }
 
-const milliseconds = value => t('session.milliseconds', {count: value.toFixed(1)})
+// Short delays with a digit more, because there it counts.
+const milliseconds = value =>
+    t('session.milliseconds', {count: value.toFixed(value < 10 ? 1 : 0)})
 
 // Browsers wrap the decoder of the system in one of their own, and some keep it to themselves.
 const decoderName = inbound =>
@@ -43,8 +45,7 @@ const decoderName = inbound =>
  */
 function totalDelay(report, route, received) {
     if (!report || route?.delay == null || received === null) return NONE
-    const count = Math.round(report.delayMs + route.delay / 2 + received)
-    return t('session.milliseconds', {count})
+    return milliseconds(report.delayMs + route.delay / 2 + received)
 }
 
 function bitrateOf(inbound, before) {
@@ -56,7 +57,7 @@ function bitrateOf(inbound, before) {
 }
 
 /** The texts about the running session. A value that is not measured yet shows as a dash. */
-export function summarizeTelemetry(stats, before, videoWidth, videoHeight, report = null) {
+export function summarizeTelemetry(stats, before, report = null) {
     const route = stats && routeOf(stats)
     const inbound =
         (stats &&
@@ -66,7 +67,6 @@ export function summarizeTelemetry(stats, before, videoWidth, videoHeight, repor
         null
     const name = route ? route.name : t('session.connecting_route')
     const measured = route && route.delay !== null
-    const delay = measured && Math.round(route.delay)
     const decode = inbound && perPicture('totalDecodeTime', inbound, before)
     const received = inbound && perPicture('totalProcessingDelay', inbound, before)
     let frameRate = NONE
@@ -77,34 +77,36 @@ export function summarizeTelemetry(stats, before, videoWidth, videoHeight, repor
     }
     return {
         inbound,
-        route: name,
-        line: measured ? t('session.latency', {route: name, delay}) : name,
+        line: measured
+            ? t('session.latency', {route: name, delay: Math.round(route.delay)})
+            : name,
         frameRate,
         total: totalDelay(report, route, received),
-        network: measured ? t('session.milliseconds', {count: delay}) : NONE,
-        encode: report ? `${milliseconds(report.encodeMs)} ${report.encoder}` : NONE,
-        decode:
-            decode === null ? NONE : `${milliseconds(decode)} ${decoderName(inbound)}`.trimEnd(),
+        network: measured ? milliseconds(route.delay) : NONE,
+        encode: report ? milliseconds(report.encodeMs) : NONE,
+        decode: decode === null ? NONE : milliseconds(decode),
         bitrate: inbound ? bitrateOf(inbound, before) : NONE,
-        size:
-            videoWidth && videoHeight
-                ? `${videoWidth}×${videoHeight} ${report?.codec || ''}`.trimEnd()
-                : NONE,
+        encoder: report?.encoder || NONE,
+        decoder: inbound ? decoderName(inbound) || t('session.browser') : NONE,
+        codec: report?.codec || NONE,
     }
 }
 
 export function showTelemetry(summary) {
     for (const [id, text] of [
         ['route', summary.line],
-        ['perf-route', summary.route],
         ['perf-fps', summary.frameRate],
         ['perf-total', summary.total],
         ['perf-rtt', summary.network],
         ['perf-encode', summary.encode],
         ['perf-decode', summary.decode],
         ['perf-bitrate', summary.bitrate],
-        ['perf-res', summary.size],
+        ['perf-encoder', summary.encoder],
+        ['perf-decoder', summary.decoder],
+        ['perf-codec', summary.codec],
     ]) {
-        $(id).textContent = text
+        // A unit is smaller than its number.
+        const [, count, unit] = /^([\d.]+)( \D+)$/.exec(text) || [null, text]
+        $(id).replaceChildren(count, ...(unit ? [element('small', unit)] : []))
     }
 }

@@ -53,7 +53,7 @@ def upload(page, work, note, editor, desktop):
     wait_for(lambda: note.read_text().rstrip("\n") == notes)
     page.keyboard.press("Control+Shift+M")
     expect(page.locator("#perf-bar")).to_be_visible()
-    expect(page.locator("#perf-res")).to_contain_text("1280×900", timeout=5000)
+    page.wait_for_function("() => document.querySelector('video').videoHeight === 900", timeout=5000)
     page.wait_for_function(
         "() => document.getElementById('perf-bitrate').textContent !== '—'",
         timeout=5000,

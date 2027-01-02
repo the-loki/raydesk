@@ -1,5 +1,5 @@
-//! The wall of computers on the first page: those of the account and those that were reached by
-//! their number, each with its last picture.
+//! The computers on the first page: those of the account and those that were reached by their
+//! number, each with its last picture.
 
 use crate::{
     desk::{Desk, Page},
@@ -10,17 +10,8 @@ use crate::{
 use gpui::{prelude::*, *};
 use raydesk_client::settings::Recent;
 use raydesk_shared::{Device, Profile};
-const GAP: f32 = 14.;
-const NARROWEST: f32 = 180.;
-const RADIUS: f32 = 8.;
 
-const ROW_GAP: f32 = 18.;
-/// The name below a picture, with the space between them.
-const CAPTION: f32 = 25.;
-/// How high the first picture is where it is as wide as the window.
-const BANNER: f32 = 240.;
-/// The same while there is no computer yet.
-const EMPTY: f32 = 216.;
+const ROW_HEIGHT: f32 = 52.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
@@ -123,24 +114,6 @@ pub(crate) fn meant<'a>(computers: &'a [Computer], part: &str) -> Option<&'a Com
         .min_by_key(|c| (!is_exact(c), rank(c)))
 }
 
-/// Stands for a computer whose picture nobody has seen yet. Its screen is dark while it is offline.
-fn monitor(on: bool, height: f32) -> Div {
-    let name = if on {
-        "computer-on.svg"
-    } else {
-        "computer-off.svg"
-    };
-    // Drawn on 160 by 120, of which the computer leaves a little free.
-    let tall = (height * 0.86).min(200.);
-    row().size_full().justify_center().child(
-        img(name)
-            .h(px(tall))
-            .w(px(tall * 4. / 3.))
-            .flex_none()
-            .object_fit(ObjectFit::Contain),
-    )
-}
-
 impl Desk {
     pub(crate) fn computers(&self) -> Vec<Computer> {
         computers(
@@ -151,7 +124,7 @@ impl Desk {
         )
     }
 
-    pub(crate) fn wall(&self, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
+    pub(crate) fn list(&self, cx: &Context<Self>) -> Div {
         let mut all = self.computers();
         if all.is_empty() {
             return self.no_computers(cx);
@@ -159,37 +132,34 @@ impl Desk {
         if let Some(part) = name_part(&self.dial.read(cx).value) {
             all.retain(|computer| is_named(computer, part));
         }
-        let room = f32::from(w.viewport_size().width) - 2. * PAGE_MARGIN;
-        let columns = ((room + GAP) / (NARROWEST + GAP)).max(1.) as u16;
-        let height = (room - f32::from(columns - 1) * GAP) / f32::from(columns) * 9. / 16.;
-        let adds = self.hub.is_authenticated();
-        // The first picture takes the room of four, and the whole width when it stands alone.
-        let beside = columns > 2 && (all.len() > 1 || adds);
-        let first = if beside {
-            2. * height + CAPTION + ROW_GAP
-        } else {
-            BANNER
-        };
-        let tiles = all.iter().enumerate().map(|(i, computer)| {
-            let tile = self.computer_tile(computer, if i == 0 { first } else { height }, cx);
-            match i {
-                0 if beside => tile.col_span(2).row_span(2),
-                0 => tile.col_span_full(),
-                _ => tile,
-            }
-        });
-        page(
-            "computers",
-            div()
-                .grid()
-                .grid_cols(columns)
-                .gap_x(px(GAP))
-                .gap_y(px(ROW_GAP))
-                .pt(px(6.))
-                .pb(px(18.))
-                .children(tiles)
-                .when(adds, |el| el.child(Self::add_tile(height, cx))),
-        )
+        let pal = palette();
+        let adds = self
+            .hub
+            .is_authenticated()
+            .then(|| text_link("add", t!("home.add"), cx, Self::add_computer).text_size(px(11.)));
+        col()
+            .flex_1()
+            .min_h_0()
+            .child(
+                row()
+                    .h(px(18.))
+                    .flex_none()
+                    .mt(px(12.))
+                    .mb(px(4.))
+                    .px(px(10.))
+                    .justify_between()
+                    .child(text(11., pal.ink_faint, t!("home.title")))
+                    .children(adds),
+            )
+            .child(
+                div()
+                    .id("computers")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pb(px(12.))
+                    .children(all.iter().map(|computer| self.computer_row(computer, cx))),
+            )
     }
 
     /// Takes this computer in first, because only a program with a window can offer that.
@@ -201,10 +171,9 @@ impl Desk {
         self.edit(action, w, cx);
     }
 
-    fn no_computers(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn no_computers(&self, cx: &Context<Self>) -> Div {
         let pal = palette();
-        let signed_in = self.hub.is_authenticated();
-        let (note, step) = if signed_in {
+        let (note, step) = if self.hub.is_authenticated() {
             (
                 t!("home.empty_signed_in"),
                 button("add", t!("home.add"), Look::Plain, cx, Self::add_computer),
@@ -221,189 +190,155 @@ impl Desk {
                 ),
             )
         };
-        page(
-            "computers",
-            col()
-                .pt(px(6.))
-                .child(
-                    div()
-                        .h(px(EMPTY))
-                        .rounded(px(RADIUS))
-                        .bg(shaded(pal.picture, 0.68))
-                        .shadow(raised(0xffffff14))
-                        .child(monitor(true, EMPTY)),
-                )
-                .child(
-                    row()
-                        .mt(px(14.))
-                        .gap(px(24.))
-                        .child(
-                            col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    text(13., pal.ink, t!("home.empty"))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .line_height(px(19.)),
-                                )
-                                .child(text(12., pal.ink_faint, note).line_height(px(17.))),
-                        )
-                        .child(step),
-                ),
-        )
-    }
-
-    fn add_tile(height: f32, cx: &Context<Self>) -> Div {
-        let pal = palette();
         col()
-            .min_w_0()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .pb(px(24.))
+            .child(icon("monitor", 26., pal.ink_faint))
             .child(
-                row()
-                    .id("add")
-                    .role(Role::Button)
-                    .aria_label(t!("home.add"))
-                    .w_full()
-                    .h(px(height))
-                    .justify_center()
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(rgba(pal.line))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(palette().fill)))
-                    .active(|s| s.bg(rgba(palette().fill_pressed)))
-                    .child(icon("plus", 15., pal.ink_faint))
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.add_computer(w, cx);
-                        cx.notify();
-                    })),
+                text(13., pal.ink, t!("home.empty"))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(20.))
+                    .mt(px(12.)),
             )
             .child(
-                text(12., pal.ink_soft, t!("home.add"))
-                    .mt(px(7.))
-                    .line_height(px(18.)),
+                text(12., pal.ink_faint, note)
+                    .line_height(px(18.))
+                    .mt(px(4.))
+                    .max_w(px(300.))
+                    .text_center(),
             )
+            .child(step.mt(px(16.)))
     }
 
-    /// The picture of a computer over its name. A click on the picture connects to it.
-    fn computer_tile(&self, computer: &Computer, height: f32, cx: &Context<Self>) -> Stateful<Div> {
+    /// A computer with its last picture. A click connects to it.
+    fn computer_row(&self, computer: &Computer, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
         let id = computer.device.id;
         let calls = matches!(computer.state, State::Online | State::Unknown);
         let name = computer.device.name.clone();
-        let (light, detail) = match computer.state {
-            State::Online => (Some(pal.online), None),
-            State::Here if computer.device.online => (Some(pal.online), Some(t!("home.this"))),
-            State::Here => (Some(pal.ink_faint), Some(t!("home.this"))),
-            State::Busy => (Some(pal.danger), Some(t!("devices.busy"))),
-            State::Offline => (Some(pal.ink_faint), Some(t!("devices.offline"))),
-            State::Unknown => (None, None),
+        let number = spaced_number(id);
+        let detail = match &computer.organization {
+            Some(organization) => format!("{number} · {organization}"),
+            // A computer without a name is called by its number.
+            None if number == name => String::new(),
+            None => number,
         };
-        let detail = detail.map_or_else(
-            || computer.organization.clone().unwrap_or(spaced_number(id)),
-            Into::into,
-        );
+        let state = match computer.state {
+            State::Online | State::Unknown => div(),
+            State::Here => text(11., pal.ink_faint, t!("home.this")),
+            State::Busy => text(11., pal.danger_ink, t!("devices.busy")),
+            State::Offline => text(11., pal.ink_faint, t!("devices.offline")),
+        };
+        let frame = || {
+            row()
+                .w(px(58.))
+                .h(px(37.))
+                .flex_none()
+                .rounded(px(6.))
+                .overflow_hidden()
+        };
         let picture = match self.pictures.get(id) {
-            // As wide as the tile. What does not fit is cut off at the bottom.
-            Some(last) => {
-                let size = last.size(0);
-                div()
-                    .w_full()
-                    .min_h_full()
-                    .aspect_ratio(size.width.0 as f32 / size.height.0.max(1) as f32)
-                    .child(
-                        img(last)
-                            .size_full()
-                            .rounded(px(RADIUS))
-                            .object_fit(ObjectFit::Cover)
-                            .when(!calls, |el| el.opacity(0.4)),
-                    )
-                    .into_any_element()
-            }
-            None => monitor(computer.state != State::Offline, height).into_any_element(),
+            Some(last) => frame()
+                .child(
+                    img(last)
+                        .size_full()
+                        .rounded(px(6.))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .when(!calls, |el| el.opacity(0.4)),
+            None => frame()
+                .justify_center()
+                .bg(rgb(pal.blank))
+                .when(calls, |el| {
+                    el.group_hover("computer", |s| s.bg(rgb(palette().page)))
+                })
+                .child(icon("monitor", 16., pal.ink_faint)),
         };
-        let layer = || div().absolute().inset_0().rounded(px(RADIUS));
-        let frame = div()
-            .id("picture")
+        let has_menu = computer.managed || computer.state == State::Unknown;
+        let open = self.hub.overlay() == &Overlay::Computer(id);
+        row()
+            .id(("computer", id as usize))
+            .group("computer")
             .relative()
-            .w_full()
-            .h(px(height))
-            .overflow_hidden()
-            .rounded(px(RADIUS))
-            .bg(shaded(pal.picture, 0.68))
-            .shadow(raised(0xffffff00))
-            .child(picture)
-            .child(
-                layer()
-                    .border_1()
-                    .border_color(rgba(pal.line))
-                    .shadow(vec![lit_edge(0xffffff14)]),
-            )
+            .h(px(ROW_HEIGHT))
+            .px(px(10.))
+            .gap(px(12.))
+            .rounded(px(10.))
+            .when(open, |el| el.bg(rgba(pal.fill)))
             .when(calls, |el| {
                 el.role(Role::Button)
                     .aria_label(t!("devices.connect_named", name = name))
                     .cursor_pointer()
+                    .hover(|s| s.bg(rgba(palette().fill)))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.call(id, w, cx);
                         cx.notify();
                     }))
-                    .child(
-                        layer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(rgba(pal.scrim))
-                            .opacity(0.)
-                            .group_hover("computer", |s| s.opacity(1.))
-                            .child(
-                                button_face("connect", t!("devices.connect"), Look::Next)
-                                    .h(px(24.))
-                                    .child(SharedString::from(t!("devices.connect"))),
-                            ),
-                    )
-            });
-        let known = detail != name;
-        col()
-            .id(("computer", id as usize))
-            .group("computer")
-            .relative()
-            .min_w_0()
-            .child(frame)
+            })
+            .child(picture)
             .child(
-                row()
-                    .mt(px(7.))
-                    .h(px(18.))
-                    .px(px(1.))
-                    .gap(px(6.))
-                    .children(light.map(|color| dot(5., color)))
+                col()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         text(
-                            12.,
+                            13.,
                             if computer.state == State::Offline {
-                                pal.ink_soft
+                                pal.ink_faint
                             } else {
                                 pal.ink
                             },
                             name,
                         )
                         .font_weight(FontWeight::MEDIUM)
-                        .flex_1()
-                        .min_w_0()
-                        .pb(px(1.))
+                        .line_height(px(19.))
                         .truncate(),
                     )
-                    // A computer without a name is called by its number.
-                    .when(known, |el| {
+                    .when(!detail.is_empty(), |el| {
                         el.child(
-                            text(11., pal.ink_faint, detail)
-                                .max_w(relative(0.5))
-                                .pb(px(1.))
-                                .truncate(),
+                            row()
+                                .gap(px(6.))
+                                .when(computer.state == State::Online, |el| {
+                                    el.child(dot(6., pal.online))
+                                })
+                                .child(
+                                    text(11., pal.ink_faint, detail)
+                                        .line_height(px(15.))
+                                        .min_w_0()
+                                        .truncate(),
+                                ),
                         )
                     }),
             )
-            .when(computer.managed || computer.state == State::Unknown, |el| {
-                el.child(self.computer_menu(computer, cx))
-            })
+            // What can be done takes the place of the state.
+            .child(
+                row()
+                    .flex_none()
+                    .when(calls || has_menu, |el| {
+                        el.when(open, |el| el.opacity(0.))
+                            .group_hover("computer", |s| s.opacity(0.))
+                    })
+                    .child(state),
+            )
+            .child(
+                row()
+                    .absolute()
+                    .right(px(10.))
+                    .gap(px(6.))
+                    .when(!open, |el| {
+                        el.opacity(0.).group_hover("computer", |s| s.opacity(1.))
+                    })
+                    .when(calls, |el| {
+                        el.child(
+                            button_face("connect", t!("devices.connect"), Look::Next)
+                                .h(px(26.))
+                                .child(SharedString::from(t!("devices.connect"))),
+                        )
+                    })
+                    .when(has_menu, |el| el.child(self.computer_menu(computer, cx))),
+            )
     }
 
     fn computer_menu(&self, computer: &Computer, cx: &Context<Self>) -> Div {
@@ -452,32 +387,25 @@ impl Desk {
             t!("devices.more", name = device.name),
             "dots",
             cx,
-            move |s, _, _| s.hub.open_menu(Overlay::Computer(id)),
+            move |s, _, cx| {
+                cx.stop_propagation();
+                s.hub.open_menu(Overlay::Computer(id));
+            },
         )
-        // A picture may be bright.
-        .bg(rgba(VEIL));
-        div()
-            .absolute()
-            .top(px(6.))
-            .right(px(6.))
-            .occlude()
-            .when(!open, |el| {
-                el.opacity(0.).group_hover("computer", |s| s.opacity(1.))
-            })
-            .child(more)
-            .when(open, |el| {
-                el.child(
-                    div().absolute().top(px(24.)).right_0().child(
-                        deferred(
-                            anchored()
-                                .anchor(Anchor::TopRight)
-                                .snap_to_window_with_margin(px(8.))
-                                .child(appear("computer-menu", entries)),
-                        )
-                        .with_priority(95),
-                    ),
-                )
-            })
+        .size(px(24.));
+        div().relative().child(more).when(open, |el| {
+            el.child(
+                div().absolute().top(px(28.)).right_0().child(
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::TopRight)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(appear("computer-menu", entries)),
+                    )
+                    .with_priority(95),
+                ),
+            )
+        })
     }
 }
 

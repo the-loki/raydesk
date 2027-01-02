@@ -1,4 +1,4 @@
-use crate::theme::{FONT_MONO, FONT_UI, palette, sunken};
+use crate::theme::{FONT_MONO, palette, ui_font};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -332,8 +332,10 @@ impl Render for Field {
         // The dots of a font are as wide as its characters, which is too much for a password.
         let text_size = if self.kind == Kind::Secret && !is_empty {
             px(8.)
-        } else {
+        } else if self.boxed {
             px(12.)
+        } else {
+            px(13.)
         };
         let color = if is_empty { pal.ink_faint } else { pal.ink };
         let line_box = canvas(
@@ -341,9 +343,11 @@ impl Render for Field {
             move |bounds, _, w, cx| {
                 let focus = entity.read(cx).focus.clone();
                 w.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-                let mut font = w.text_style().font();
                 // What floats over the page is painted without the font of the page.
-                font.family = if mono { FONT_MONO } else { FONT_UI }.into();
+                let mut font = ui_font();
+                if mono {
+                    font.family = FONT_MONO.into();
+                }
                 let run = TextRun {
                     len: content.len(),
                     font,
@@ -394,12 +398,11 @@ impl Render for Field {
             .items_center()
             .w_full()
             .pb(px(2.))
-            .h(px(30.))
+            .h(px(32.))
             .when(self.boxed, |el| {
                 el.px(px(10.))
-                    .rounded(px(6.))
+                    .rounded(px(7.))
                     .bg(rgb(pal.well))
-                    .shadow(sunken())
                     .border_1()
                     .border_color(rgba(if active { pal.line_focus } else { pal.line }))
                     .when(!active, |el| {

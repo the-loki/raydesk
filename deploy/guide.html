@@ -5,52 +5,52 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Raydesk $version · 安装与连接</title>
 <style>
-:root { color-scheme:dark }
+:root { color-scheme:light }
 * { box-sizing:border-box }
-body { margin:0; background:#1b1b1e; color:#ececec; font:13px/1.65 "Noto Sans","Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif }
+body { margin:0; background:#ececee; color:#141518; font:13px/1.65 "Noto Sans","Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif }
 main { max-width:1016px; margin:auto; padding:0 28px }
 header,footer,header b,.get { display:flex; align-items:center; justify-content:space-between; gap:12px }
 header { height:64px }
 header svg { width:26px; height:26px }
 header b { font-weight:500; gap:10px }
-a { color:#ececec; text-decoration:underline; text-decoration-color:rgba(255,255,255,.24); text-underline-offset:4px }
+a { color:#141518; text-decoration:underline; text-decoration-color:rgba(20,21,24,.28); text-underline-offset:4px }
 a:hover { text-decoration-color:currentColor }
-:focus-visible { outline:1px solid rgba(255,255,255,.34); outline-offset:2px }
-header span,footer,small { color:#929298; font-size:12px }
+:focus-visible { outline:1px solid rgba(20,21,24,.45); outline-offset:2px }
+header span,footer,small { color:#676a71; font-size:12px }
 article { padding:8px 0 10px }
-article p { color:#b0b0b4; max-width:640px }
+article p { color:#4f5258; max-width:640px }
 h1,h2,p { margin:0 }
 h1 { font-size:18px; font-weight:400; line-height:28px; margin-bottom:4px }
 h2 { font-size:13px; font-weight:500; margin-bottom:10px }
 .grid { display:grid; grid-template-columns:1.55fr 1fr; gap:14px; margin:14px 0 }
-section,aside { background:#222226; border-radius:8px; padding:18px; min-width:0 }
-section p,aside p,ol { color:#b0b0b4 }
-.choices { display:flex; gap:2px; padding:2px; border-radius:6px; background:#17171a }
+section,aside { background:#fff; border-radius:8px; padding:18px; min-width:0 }
+section p,aside p,ol { color:#4f5258 }
+.choices { display:flex; gap:2px; padding:2px; border-radius:6px; background:#f3f3f4 }
 label { flex:1; position:relative; cursor:pointer; text-align:center }
 input { position:absolute; width:1px; height:1px; opacity:0 }
-label span { display:block; padding:2px; border-radius:4px; font-size:12px; color:#929298; transition:color 120ms }
-label:hover span { color:#ececec }
-input:checked+span { color:#ececec; background:rgba(255,255,255,.12) }
-input:focus-visible+span { outline:1px solid rgba(255,255,255,.34) }
+label span { display:block; padding:2px; border-radius:4px; font-size:12px; color:#676a71; transition:color 120ms }
+label:hover span { color:#141518 }
+input:checked+span { color:#141518; background:#fff }
+input:focus-visible+span { outline:1px solid rgba(20,21,24,.45) }
 .package { display:none; margin-top:16px }
 .choices:has(#d12:checked)~.d12,.choices:has(#d13:checked)~.d13,
 .choices:has(#win:checked)~.win,.choices:has(#portable:checked)~.portable { display:block }
-.get { width:max-content; gap:20px; background:#f4c430; color:#17171a; font-weight:500; text-decoration:none; padding:5px 12px; margin:14px 0; border-radius:6px; transition:background-color 120ms }
-.get:hover { background:#ffd44f }
-.get:active { background:#dcae1f }
+.get { width:max-content; gap:20px; background:#141518; color:#fff; font-weight:500; text-decoration:none; padding:5px 12px; margin:14px 0; border-radius:6px; transition:background-color 120ms }
+.get:hover { background:#2f3136 }
+.get:active { background:#000 }
 .get span { font-weight:400; font-size:12px; white-space:nowrap }
 code,pre { font-family:"Noto Sans Mono",Consolas,monospace; font-size:12px; overflow-wrap:anywhere }
-pre { white-space:pre-wrap; background:#17171a; padding:10px 12px; border-radius:6px; margin:14px 0 }
+pre { white-space:pre-wrap; background:#f3f3f4; padding:10px 12px; border-radius:6px; margin:14px 0 }
 details { margin-top:12px }
-summary { cursor:pointer; color:#b0b0b4 }
-summary:hover { color:#ececec }
+summary { cursor:pointer; color:#4f5258 }
+summary:hover { color:#141518 }
 details a { display:table; margin:8px 0 }
 ol { margin:0 0 16px; padding:0; list-style:none; counter-reset:steps }
 li { margin:0 0 12px; counter-increment:steps; padding-left:24px; position:relative }
-li:before { content:counter(steps); position:absolute; left:0; color:#929298 }
-li b { color:#ececec; font-weight:500 }
+li:before { content:counter(steps); position:absolute; left:0; color:#676a71 }
+li b { color:#141518; font-weight:500 }
 .grid.bottom { grid-template-columns:1fr 1fr }
-.line { display:block; border-top:1px solid rgba(255,255,255,.06); margin-top:16px; padding-top:12px }
+.line { display:block; border-top:1px solid rgba(20,21,24,.08); margin-top:16px; padding-top:12px }
 footer { margin:24px 0 40px }
 @media(max-width:820px) {
   main { padding:0 16px }
@@ -112,7 +112,7 @@ footer { margin:24px 0 40px }
     <h2>第一次连接</h2>
     <ol>
       <li><b>填写服务器。</b> 在两台电脑上启动 Raydesk，填写服务管理员提供的地址和服务器密钥，不需要注册。自行搭建时，先看<a href="#service">自托管服务</a>。</li>
-      <li><b>打开共享。</b> 在要控制的电脑上打开首页底部的开关，再点「复制，发给对方」。</li>
+      <li><b>打开共享。</b> 在要控制的电脑上打开首页左上方的开关，再点「复制，发给对方」。</li>
       <li><b>连接。</b> 在浏览器中打开收到的链接，或把整段内容粘贴到 Raydesk。登录后点「添加电脑」，以后连接自己的电脑不用密码。</li>
     </ol>
     <small>密码只交给允许操作这台电脑的人，需要时可以随时更换。Wayland 首次连接时可能需要在本机选择屏幕。</small>

@@ -67,7 +67,7 @@ def browser(url,transfer):
             }""")
         page.goto(url)
         sign_in_here(page)
-        page.locator("article.machine").locator("button.tile-picture").first.click(timeout=15000)
+        page.locator("article.machine").locator("button.connect").first.click(timeout=15000)
         if PORTAL:
             from portal_dialog import choose
             choose(True)

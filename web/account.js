@@ -3,7 +3,7 @@ import {onSubmit} from './forms.js'
 import {languages, locale, switchLanguage, t} from './i18n.js'
 
 /** Who is signed in, or the form to do that, and the language. */
-export function mountAccount({workbench, refresh, showView}) {
+export function mountAccount({workbench, server, refresh, showView}) {
     let registration = false
 
     function setMode(signup) {
@@ -40,6 +40,7 @@ export function mountAccount({workbench, refresh, showView}) {
                 remember: $('remember').checked,
             })
             keepKey()
+            server.accepted()
             $('username').value = $('password').value = ''
             setMode(false)
             await refresh()
@@ -64,10 +65,11 @@ export function mountAccount({workbench, refresh, showView}) {
         render({account}) {
             const name = account?.name || ''
             $('account-name').textContent = name
-            $('account').textContent = [...name.toUpperCase()][0] || ''
-            $('account').setAttribute('aria-label', name)
-            $('account').hidden = $('signed-in').hidden = !account
-            $('open-sign-in').hidden = $('auth').hidden = Boolean(account)
+            $('account-entry').textContent = name || t('auth.sign_in')
+            $('account-letter').textContent = [...name.toUpperCase()][0] || ''
+            $('account-letter').hidden = $('signed-in').hidden = !account
+            $('auth').hidden = Boolean(account)
+            $('account-icon').toggleAttribute('hidden', Boolean(account))
         },
     }
 }

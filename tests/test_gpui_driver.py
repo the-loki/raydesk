@@ -49,19 +49,23 @@ class GeometryTests(unittest.TestCase):
 
 class ProbeTests(unittest.TestCase):
     def test_surfaces_lights_and_pictures_are_told_apart(self):
-        self.assertTrue(probes.is_hub_background((21, 21, 23)))
-        for other in [(13, 13, 15), (26, 26, 29), (229, 47, 47)]:
+        self.assertTrue(probes.is_hub_background((236, 236, 238)))
+        for other in [(255, 255, 255), (176, 176, 178), (229, 47, 47)]:
             self.assertFalse(probes.is_hub_background(other))
-        self.assertTrue(probes.is_floating_surface((33, 33, 37)))
-        self.assertFalse(probes.is_floating_surface((30, 30, 34)))
-        self.assertFalse(probes.is_controlled((26, 26, 29)))
-        self.assertTrue(probes.is_controlled((42, 28, 30)))
-        self.assertTrue(probes.is_account((58, 58, 64)))
-        self.assertFalse(probes.is_account((21, 21, 23)))
+        self.assertTrue(probes.is_floating_surface((255, 255, 255)))
+        self.assertFalse(probes.is_floating_surface((243, 243, 244)))
+        self.assertTrue(probes.is_controlled((200, 70, 61)))
+        self.assertTrue(probes.is_controlled((211, 84, 75)))
+        self.assertFalse(probes.is_controlled((236, 236, 238)))
+        self.assertTrue(probes.is_account((211, 213, 218)))
+        self.assertFalse(probes.is_account((236, 236, 238)))
         self.assertTrue(probes.is_yellow((244, 196, 48)))
         self.assertFalse(probes.is_yellow((220, 220, 220)))
-        self.assertTrue(probes.is_green((79, 191, 103)))
+        self.assertTrue(probes.is_green((47, 158, 98)))
         self.assertFalse(probes.is_green((160, 160, 160)))
+        self.assertTrue(probes.is_on((20, 21, 24)))
+        self.assertTrue(probes.is_on((46, 47, 50)))
+        self.assertFalse(probes.is_on((255, 255, 255)))
         self.assertTrue(probes.is_dominant_channel((20, 190, 40), 1))
         self.assertFalse(probes.is_dominant_channel((140, 140, 140), 1))
 

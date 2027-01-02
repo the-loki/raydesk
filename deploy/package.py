@@ -34,6 +34,7 @@ def notices(target, path, portable=False, package=None):
     sections = {}
     with path.open("w",encoding="utf-8") as out:
         print("Raydesk | Third-party dependencies and bundled notices",file=out)
+        print("Aileron 1.102  CC0-1.0  https://dotcolon.net/fonts/aileron/",file=out)
         if package!="raydesk-server" and "RAYDESK_NVENC_INCLUDE" in os.environ:
             headers=Path(os.environ["RAYDESK_NVENC_INCLUDE"])
             names=["nvEncodeAPI.h"] if portable or "windows" in target else []

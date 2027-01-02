@@ -12,7 +12,7 @@ from harness import ART, host, network, process, server
 
 
 def control(page, work):
-    connect = page.locator("article.machine").locator("button.tile-picture").first
+    connect = page.locator("article.machine").locator("button.connect").first
     expect(connect).to_be_enabled(timeout=8000)
     connect.click()
     pixel(page, 2)

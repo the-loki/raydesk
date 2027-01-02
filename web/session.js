@@ -146,13 +146,7 @@ export function connect(device, secret, notice, finish) {
     async function status() {
         const stats = await peer.stats()
         if (ended.aborted) return
-        const summary = summarizeTelemetry(
-            stats,
-            lastInbound,
-            video.videoWidth,
-            video.videoHeight,
-            picture.report()
-        )
+        const summary = summarizeTelemetry(stats, lastInbound, picture.report())
         if (summary.inbound) lastInbound = summary.inbound
         showTelemetry(summary)
     }
@@ -164,7 +158,7 @@ export function connect(device, secret, notice, finish) {
     // Leaves nothing of one session behind for the next.
     function resetView() {
         overlay.reset()
-        showTelemetry(summarizeTelemetry(null, null, 0, 0))
+        showTelemetry(summarizeTelemetry(null, null))
         view.dataset.toast = 'hidden'
         delete $('stage').dataset.drop
         video.removeAttribute('data-over-picture')

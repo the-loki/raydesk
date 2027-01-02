@@ -25,7 +25,7 @@ def read(fmt, env=None):
 
 
 def exercise(page, work, viewer):
-    connect = page.locator("article.machine").locator("button.tile-picture").first
+    connect = page.locator("article.machine").locator("button.connect").first
     expect(connect).to_be_enabled(timeout=10000)
     connect.click()
     pixel(page, 2)

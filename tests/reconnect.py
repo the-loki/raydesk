@@ -103,7 +103,7 @@ def verify(report):
 def browser_sessions(work, url):
     def session(n):
         nonlocal page
-        connect = page.locator("article.machine").locator("button.tile-picture").first
+        connect = page.locator("article.machine").locator("button.connect").first
         expect(connect).to_be_enabled(timeout=10000)
         started = time.monotonic()
         connect.click()

@@ -8,11 +8,12 @@ from PIL import Image, ImageChops, ImageGrab
 
 from harness import wait_for
 
-PAGE = (21, 21, 23)
-FLOATING = (33, 33, 37)
-CONTROLLED = (42, 28, 30)
-# The round button of the account, left of its letter. It darkens a little under the pointer.
-ACCOUNT = (56, 56, 61)
+WINDOW = (236, 236, 238)
+FLOATING = (255, 255, 255)
+# The button that stops whoever controls this computer, also while the pointer is over it.
+CONTROLLED = (205, 77, 68)
+# Behind the first letter of the account.
+ACCOUNT = (211, 213, 218)
 
 
 def is_close(rgb, wanted, tolerance=3):
@@ -20,8 +21,8 @@ def is_close(rgb, wanted, tolerance=3):
 
 
 def is_hub_background(rgb):
-    """The bare page of the main window, without a dialog over it."""
-    return is_close(rgb, PAGE)
+    """The bare main window, without a dialog over it."""
+    return is_close(rgb, WINDOW)
 
 
 def is_floating_surface(rgb):
@@ -30,22 +31,27 @@ def is_floating_surface(rgb):
 
 
 def is_controlled(rgb):
-    """The bar about this computer while someone controls it."""
-    return is_close(rgb, CONTROLLED)
+    """What stands beside the sheet while someone controls this computer."""
+    return is_close(rgb, CONTROLLED, 9)
 
 
 def is_account(rgb):
-    return is_close(rgb, ACCOUNT, 7)
+    return is_close(rgb, ACCOUNT)
 
 
 def is_yellow(rgb):
-    """The logo and the button for the next step, also while the pointer is over it."""
+    """The logo."""
     return rgb[0] >= 210 and 165 <= rgb[1] <= 220 and rgb[2] <= 95
 
 
 def is_green(rgb):
-    """The light of a computer that is online, and a switch that is on."""
-    return rgb[1] >= 150 and rgb[0] <= 120 and rgb[2] <= 140
+    """The light of a computer that is online."""
+    return rgb[1] >= 130 and rgb[0] <= 120 and rgb[2] <= 140
+
+
+def is_on(rgb):
+    """A switch that is on, also while the pointer is over it."""
+    return max(rgb) < 80
 
 
 def is_dominant_channel(rgb, index, high=150, low=115):
@@ -103,16 +109,17 @@ def check_pointer(drv, directory):
     print("The local pointer hides over the picture only.")
 
 
-def check_bar(drv, is_direct, beside):
-    """The performance bar leaves the video direct. The picture goes on under it and beside it."""
+def check_bar(drv, is_direct):
+    """The performance bar leaves the video direct. The picture goes on under it."""
     drv.toggle_perf_bar(pause=0.6)
     assert is_direct(), "The performance bar stopped the direct video"
     for act, channel in ((drv.click_canvas, 1), (lambda: drv.xdo("key", "x"), 0)):
         act()
         wait_for(lambda: drv.canvas_has_channel(channel), 4)
-        wait_for(lambda: is_dominant_channel(drv.window_pixel(*beside), channel), 4)
-        under = drv.window_pixel(drv.size[0] // 2, 12)
-        assert 45 < under[channel] < 110, f"The performance bar shows {under}"
+        # Above the texts, all along the bar, and between the bar and the edge.
+        for aside in (-100, 0, 100):
+            wait_for(lambda: 45 < drv.window_pixel(drv.size[0] // 2 + aside, 12)[channel] < 110, 4)
+        wait_for(lambda: drv.window_pixel(drv.size[0] // 2, 4)[channel] > 150, 4)
     drv.save_native_screenshot("performance-bar")
     drv.toggle_perf_bar(pause=0.4)
     wait_for(is_direct, 4)

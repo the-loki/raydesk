@@ -200,9 +200,8 @@ test('session layout opens the menu beside the logo and a second level beside it
 })
 
 test('session telemetry names route and values without inventing missing ones', () => {
-    assert.deepEqual(summarizeTelemetry(null, null, 0, 0), {
+    assert.deepEqual(summarizeTelemetry(null, null), {
         inbound: null,
-        route: '正在连接',
         line: '正在连接',
         frameRate: '—',
         total: '—',
@@ -210,7 +209,9 @@ test('session telemetry names route and values without inventing missing ones', 
         encode: '—',
         decode: '—',
         bitrate: '—',
-        size: '—',
+        encoder: '—',
+        decoder: '—',
+        codec: '—',
     })
 
     const before = {
@@ -238,22 +239,21 @@ test('session telemetry names route and values without inventing missing ones', 
             bytesReceived: 2_850_000,
         }),
         before,
-        1920,
-        1080,
         REPORT
     )
     assert.equal(inbound.framesDecoded, 160)
     assert.deepEqual(direct, {
-        route: '直连',
         line: '直连，延迟 12 毫秒',
         frameRate: '60',
         // 11.2 on the host, 6 through the network, 5 from the first packet to the picture.
-        total: '22 毫秒',
-        network: '12 毫秒',
-        encode: '8.7 毫秒 VA-API',
-        decode: '0.5 毫秒 VaapiVideoDecoder',
+        total: '22 ms',
+        network: '12 ms',
+        encode: '8.7 ms',
+        decode: '0.5 ms',
         bitrate: '14.8 Mbps',
-        size: '1920×1080 H.264',
+        encoder: 'VA-API',
+        decoder: 'VaapiVideoDecoder',
+        codec: 'H.264',
     })
 
     const relay = summarizeTelemetry(
@@ -262,17 +262,15 @@ test('session telemetry names route and values without inventing missing ones', 
             totalDecodeTime: 0.2,
             bytesReceived: 1_062_500,
         }),
-        before,
-        1280,
-        800
+        before
     )
-    assert.equal(relay.route, '中继')
     assert.equal(relay.line, '中继', 'A delay that is not measured is not shown')
     assert.equal(relay.frameRate, '静止')
     assert.equal(relay.decode, '—')
     assert.equal(relay.total, '—')
     assert.equal(relay.encode, '—', 'Older hosts do not tell')
-    assert.equal(relay.size, '1280×800')
+    assert.equal(relay.encoder, '—')
+    assert.equal(relay.decoder, '浏览器', 'Some browsers do not name theirs')
     assert.equal(relay.bitrate, '500 kbps')
 })
 

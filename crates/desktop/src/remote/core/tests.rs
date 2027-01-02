@@ -152,8 +152,8 @@ fn free_form_fab_drag_clamps_across_resizes_and_stepped_popovers_arbitrate_direc
     assert!(core.is_perf_bar_visible());
     // The rows under the bar are the window's, the picture below them stays direct.
     let reserved = |core: &SessionCore| core.direct_surface_placement(full, t0).unwrap().reserved;
-    assert_eq!(reserved(&core), 32.0);
-    assert_eq!(core.window_rows(full, true), 32);
+    assert_eq!(reserved(&core), 46.0);
+    assert_eq!(core.window_rows(full, true), 46);
     assert_eq!(core.window_rows(full, false), 1080);
     core.toggle_perf_bar();
     assert_eq!(reserved(&core), 0.0);

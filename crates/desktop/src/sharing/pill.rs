@@ -66,7 +66,7 @@ impl SharingPillWindow {
                 button_face("pill-stop", label.clone(), Look::Danger)
                     .h(px(22.))
                     .px(px(9.))
-                    .rounded(px(5.))
+                    .rounded(px(6.))
                     .text_size(px(11.))
                     .child(label)
                     .on_click(move |_, _, cx| {
@@ -119,9 +119,9 @@ impl Render for SharingPillWindow {
         let desk_for_key = self.desk.clone();
         col()
             .size_full()
-            .font_family(FONT_UI)
+            .font(ui_font())
             .track_focus(&self.focus)
-            .when(csd, |el| el.rounded(px(8.)))
+            .when(csd, |el| el.rounded(px(9.)))
             .bg(rgb(pal.floating))
             .border_1()
             .border_color(rgba(pal.line_strong))

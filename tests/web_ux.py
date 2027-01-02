@@ -44,7 +44,7 @@ def card(page, name):
 
 
 def message(page):
-    """What the page says about a call, over the wall of computers."""
+    """What the page says about a call, over the list of computers."""
     return page.locator("#toast")
 
 
@@ -85,8 +85,7 @@ def check_invitation(page, url):
     check_look(page, "start page")
     picture(page, "web-start")
     expect(number).to_be_focused()
-    expect(button(page, "连接")).to_be_hidden()
-    page.keyboard.press("Enter")
+    button(page, "连接").click()
     expect(message(page)).to_have_text("请输入对方的设备号")
     number.fill("384272776")
     button(page, "连接").click()
@@ -153,10 +152,10 @@ def check_desktop_pages(owner, url):
     register_account(owner, url, "alice")
     check_look(owner, "computers without any")
     expect(owner.locator("#empty")).to_be_visible()
-    button(owner, "设置").click()
-    expect(owner.get_by_role("heading", name="设置", exact=True)).to_be_visible()
+    button(owner, "alice").click()
+    expect(owner.get_by_role("heading", name="账号", exact=True)).to_be_visible()
     expect(button(owner, "中文")).to_have_attribute("aria-pressed", "true")
-    check_look(owner, "settings")
+    check_look(owner, "account")
     owner.keyboard.press("Escape")
     expect(owner.locator("#empty")).to_be_visible()
 
@@ -174,13 +173,11 @@ def read_code(page, label):
 
 
 def create_org_and_invite(owner):
-    button(owner, "设置").click()
+    button(owner, "alice").click()
     expect(owner.get_by_role("heading", name="alice 的电脑", exact=True)).to_be_visible()
-    # The keyboard goes on where the page changed.
-    expect(owner.locator("#back")).to_be_focused()
-    owner.keyboard.press("Enter")
+    owner.keyboard.press("Escape")
     expect(owner.locator("#dial-number")).to_be_focused()
-    button(owner, "设置").click()
+    button(owner, "alice").click()
     button(owner, "创建组织").click()
     dialog = owner.get_by_role("dialog")
     dialog.get_by_label("组织名称", exact=True).fill("4K 渲染集群")
@@ -201,7 +198,7 @@ def create_org_and_invite(owner):
 
 def enroll_machines(owner, work, url):
     """Enroll two machines that stay offline and return the enrollment code for the live one."""
-    button(owner, "返回").click()
+    button(owner, "电脑").click()
     button(owner, "添加电脑").click()
     code_live = read_code(owner, "登记码")
     owner.keyboard.press("Escape")
@@ -225,7 +222,7 @@ def enroll_machines(owner, work, url):
 def check_phone_member(member, url, invite_code):
     register_account(member, url, "bobby")
     check_look(member, "phone computers without any")
-    button(member, "设置").click()
+    button(member, "bobby").click()
     button(member, "加入组织").click()
     dialog = member.get_by_role("dialog")
     dialog.get_by_label("邀请码", exact=True).fill(invite_code)
@@ -239,9 +236,9 @@ def check_phone_member(member, url, invite_code):
 
 
 def check_member_row(owner):
-    button(owner, "设置").click()
+    button(owner, "alice").click()
     expect(button(owner, "移除 bobby")).to_be_visible(timeout=7000)
-    button(owner, "返回").click()
+    button(owner, "电脑").click()
 
 
 def check_machine_cards(owner):
@@ -253,15 +250,11 @@ def check_machine_cards(owner):
     expect(cards.first).to_contain_text("Studio Linux 工作站")
     away = card(owner, "Archive Linux 备份机")
     expect(away).to_contain_text("不在线")
-    expect(away.locator("button.tile-picture")).to_have_count(0)
+    expect(away.locator("button.connect")).to_have_count(0)
     check_look(owner, "computers of two organizations")
     picture(owner, "web-computers")
-    first, second, third = (cards.nth(i).locator(".tile-picture").bounding_box() for i in range(3))
-    assert first["width"] > 2 * second["width"], f"Expected a large first picture, got {first} and {second}"
-    assert first["y"] == second["y"] and second["y"] == third["y"], "Expected the others beside it"
-    lower = owner.locator(".tile-add .tile-picture").bounding_box()
-    assert abs(first["y"] + first["height"] - lower["y"] - lower["height"]) <= 1, f"{first} and {lower} differ"
     for i in range(3):
+        assert cards.nth(i).bounding_box()["height"] < 70, "No computer takes more room than another"
         name = cards.nth(i).get_by_role("heading")
         assert not name.evaluate("el => el.scrollWidth > el.clientWidth"), f"Name of card {i} is cut off"
 
@@ -317,7 +310,7 @@ def check_last_picture(owner):
 
 def check_member_password(member, log):
     """The computer of somebody else asks for its password, and tells there what was wrong."""
-    button(member, "返回").click()
+    button(member, "电脑").click()
     expect(member.locator("article.machine")).to_have_count(2, timeout=8000)
     check_look(member, "phone computers")
     picture(member, "web-phone-computers")

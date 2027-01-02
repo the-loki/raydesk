@@ -14,11 +14,11 @@ from gpui_geometry import (
     LAUNCHER_SIZE,
     POPOVER_SIZES,
     account_point,
+    address_point,
     canvas_point,
     clamp_fab_pos,
     compute_overlay_layout,
     computer_point,
-    dock_point,
     elsewhere_point,
     empty_add_point,
     form_point,
@@ -33,7 +33,7 @@ from gpui_geometry import (
     session_release_point,
     settings_point,
     sharing_pill_button_point,
-    top_point,
+    side_point,
 )
 from gpui_probes import (
     is_account,
@@ -42,6 +42,7 @@ from gpui_probes import (
     is_floating_surface,
     is_green,
     is_hub_background,
+    is_on,
     is_yellow,
 )
 from harness import ART, BIN, DEFAULT_PASSWORD, process, wait_for
@@ -228,15 +229,16 @@ class GpuiDriver:
             self.xdo("mousemove", x, y)
 
     def open_page(self, page, pause=0.3):
-        """`home`, or a tab of the settings: `sharing`, `account` or `program`."""
+        """`home`, or a page of the settings: `sharing`, `account`, `server` or `program`."""
         if not self.is_ready():
-            self.click_point(*top_point("back", self.size[0]), pause=0.3)
+            self.click_side("back")
         if page == "home":
             return
-        entrance = "account" if page == "account" else "settings"
-        self.click_point(*top_point(entrance, self.size[0]), pause=pause)
+        if page in ("account", "server"):
+            return self.click_side(page, pause=pause)
+        self.click_side("settings", pause=pause)
         if page == "program":
-            self.click_point(*top_point("program-tab", self.size[0]), pause=pause)
+            self.click_side("program-page", pause=pause)
 
     def open_login(self, timeout=15):
         """Nothing asks for an account before someone wants to use one."""
@@ -259,7 +261,7 @@ class GpuiDriver:
         self.xdo("key", "Return")
 
     def click_form(self, control, pause=0.2):
-        self.click_point(*form_point(control, self.size[0]), pause=pause)
+        self.click_point(*form_point(control), pause=pause)
 
     def connect_first(self, index=0, pause=0.0):
         self.click_computer("connect", index, pause=pause)
@@ -282,7 +284,7 @@ class GpuiDriver:
 
     def add_by_code(self, pause=0.4):
         """Ask for the code that takes in a computer without a desktop."""
-        self.click_point(*empty_add_point(self.size[0]), pause=0.1)
+        self.click_point(*empty_add_point(*self.size), pause=0.1)
         self.wait_modal_open()
         self.save_native_screenshot("add-computer")
         self.click_point(*elsewhere_point(*self.size), pause=pause)
@@ -329,29 +331,28 @@ class GpuiDriver:
 
         return wait_for(read_clipboard, timeout, interval=0.08)
 
+    def _side_pixel(self, control):
+        return self.window_pixel(*side_point(control, self.size[1]))
+
     def is_ready(self):
-        """Whether the first page shows, with the logo beside its address bar."""
-        return is_yellow(self.window_pixel(*top_point("logo")))
+        """Whether the first page shows, with the logo beside it."""
+        return is_yellow(self._side_pixel("logo"))
 
     def is_signed_in(self):
-        """Whether the first page shows, with the round button of an account."""
-        x, y = top_point("account", self.size[0])
-        return self.is_ready() and is_account(self.window_pixel(x - 8, y))
-
-    def _dock_pixel(self, control):
-        return self.window_pixel(*dock_point(control, *self.size))
+        """Whether the first page shows, with the letter of an account."""
+        return self.is_ready() and is_account(self._side_pixel("avatar"))
 
     def is_shared(self):
-        return is_green(self._dock_pixel("share"))
+        return is_on(self._side_pixel("share"))
 
     def is_controlled(self):
-        return is_controlled(self._dock_pixel("edge"))
+        return is_controlled(self._side_pixel("stop"))
 
-    def click_dock(self, control, pause=0.3):
-        self.click_point(*dock_point(control, *self.size), pause=pause)
+    def click_side(self, control, pause=0.3):
+        self.click_point(*side_point(control, self.size[1]), pause=pause)
 
     def _setting(self, control):
-        """Open the tab of a setting and tell where in it the setting is."""
+        """Open the page of a setting and tell where in it the setting is."""
         page, x, y = settings_point(control, self.size[0])
         self.open_page(page)
         return x, y
@@ -360,7 +361,7 @@ class GpuiDriver:
         self.click_point(*self._setting(control), pause=pause)
 
     def setting_is_on(self, control):
-        return is_green(self.window_pixel(*self._setting(control)))
+        return is_on(self.window_pixel(*self._setting(control)))
 
     def add_this_computer(self, name, code=None, pause=0.6):
         """Add this machine to the account. Only members need a code from an owner."""
@@ -385,13 +386,13 @@ class GpuiDriver:
     def own_number(self):
         """The number of this machine on the first page, by which others call it."""
         self.open_page("home")
-        return self.copy_code(lambda: self.click_dock("copy-number", pause=0.1), r"^\d{9}$")
+        return self.copy_code(lambda: self.click_side("copy-number", pause=0.1), r"^\d{9}$")
 
     def random_password(self):
         """The digits in the text for callers, which exists while this machine is shared."""
         self.open_page("home")
         wait_for(lambda: self.is_shared() and not self.is_controlled(), 8)
-        copy = lambda: self.click_dock("copy-invitation", pause=0.1)
+        copy = lambda: self.click_side("copy-invitation", pause=0.1)
         return self.copy_code(copy, r"/#\d{9}\.(\d{8})\b")
 
     def choose_password(self, password, control="password"):
@@ -403,19 +404,19 @@ class GpuiDriver:
 
     def toggle_sharing(self, pause=0.5):
         self.open_page("home")
-        self.click_dock("stop" if self.is_controlled() else "share", pause=pause)
+        self.click_side("stop" if self.is_controlled() else "share", pause=pause)
 
     def paste_address(self):
         """Put what was copied into the address bar."""
         self.open_page("home")
-        self.click_point(*top_point("address", self.size[0]), pause=0.1)
+        self.click_point(*address_point(), pause=0.1)
         self.xdo("key", "ctrl+a", "ctrl+v")
 
     def dial(self, number, password=""):
         """Call another computer by its number, which asks for its password. A wrong one brings the
         question back."""
         self.open_page("home")
-        self.click_point(*top_point("address", self.size[0]), pause=0.1)
+        self.click_point(*address_point(), pause=0.1)
         self.xdo("key", "ctrl+a")
         self.xdo("type", str(number))
         self.xdo("key", "Return")

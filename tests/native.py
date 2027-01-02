@@ -223,7 +223,7 @@ def resize_video(drv, work):
         wait_for(direct, 4)
     print("Free-form floating logo drag preserved zero-copy X11 cutout with zero click leak.")
     if os.getenv("EXPECT_XSHM"):
-        check_bar(drv, direct, beside=(770, 20))
+        check_bar(drv, direct)
     drv.resize_window(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)

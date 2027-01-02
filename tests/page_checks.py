@@ -3,7 +3,7 @@ from playwright.sync_api import expect
 
 from harness import ART
 
-PAGE_BG = "rgb(21, 21, 23)"
+PAGE_BG = "rgb(236, 236, 238)"
 
 
 def picture(page, name):
@@ -24,7 +24,7 @@ def check_no_horizontal_overflow(page, label):
 
 
 def check_look(page, label):
-    """The page is dark, fits its window and shows its pictures."""
+    """The page is light, fits its window and shows its pictures."""
     background = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
     assert background == PAGE_BG, f"Expected {PAGE_BG} on {label}, got {background}"
     missing = page.evaluate("""() => [...document.images]
@@ -33,7 +33,9 @@ def check_look(page, label):
     cropped = page.evaluate("""() => [...document.images].filter(image => {
         if (!image.checkVisibility()) return false
         const inner = image.getBoundingClientRect()
-        const outer = image.parentElement.getBoundingClientRect()
+        let frame = image.parentElement
+        while (getComputedStyle(frame).display === 'contents') frame = frame.parentElement
+        const outer = frame.getBoundingClientRect()
         return inner.left < outer.left - 1 || inner.right > outer.right + 1 ||
             inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1
     }).map(image => image.src)""")

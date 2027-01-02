@@ -6,7 +6,7 @@ import {isCallable, meant} from './workbench.js'
 
 const remove = run => ({text: t('devices.forget'), run, danger: true})
 
-/** The wall of computers: those of the account and those that were reached by their number. */
+/** The list of computers: those of the account and those that were reached by their number. */
 export function mountComputers({workbench, recent, pictures, edit, addComputer, start}) {
     const rename = device =>
         edit({
@@ -47,17 +47,6 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
         return listed().filter(({device}) => device.name.toLowerCase().includes(wanted))
     }
 
-    // Until a computer was seen, a drawn one stands for it, whose screen is dark while it is offline.
-    function picture(device, state) {
-        const last = pictures.get(device.id)
-        if (last) return last
-        const drawn = element('img', '', 'drawn')
-        drawn.src = state === 'offline' ? '/computer-off.svg' : '/computer-on.svg'
-        drawn.alt = ''
-        drawn.draggable = false
-        return drawn
-    }
-
     function menuOf({device, state, owner}) {
         if (owner) {
             return [
@@ -75,43 +64,35 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
         ]
     }
 
-    function tile(computer) {
+    function row(computer) {
         const {device, state, organization} = computer
-        const item = element('article', '', 'tile machine')
+        const item = element('article', '', 'machine')
         item.dataset.deviceId = device.id
         item.dataset.state = state
-        let frame
-        if (isCallable(computer)) {
-            frame = button('', 'tile-picture', () => start(device))
-            frame.setAttribute('aria-label', t('devices.connect_named', {name: device.name}))
-            const hint = element('span', t('devices.connect'), 'button button-action')
-            hint.setAttribute('aria-hidden', 'true')
-            frame.append(picture(device, state), hint)
-        } else {
-            frame = element('div', '', 'tile-picture')
-            frame.append(picture(device, state))
+        const calls = isCallable(computer)
+        if (calls) {
+            const connect = button('', 'connect', () => start(device))
+            connect.setAttribute('aria-label', t('devices.connect_named', {name: device.name}))
+            item.append(connect)
         }
-        const caption = element('div', '', 'caption')
-        caption.append(element('h3', device.name))
-        const number = groupDigits(device.id)
-        const detail =
-            state === 'busy' || state === 'offline' ? t('devices.' + state) : organization || number
+        const last = element('div', '', 'last-picture')
+        last.append(pictures.get(device.id) || icon('monitor'))
+        const about = element('div', '', 'about')
+        about.append(element('h3', device.name))
         // A computer without a name is called by its number.
-        if (detail !== device.name) caption.append(element('small', detail))
-        item.append(frame, caption)
+        const number = groupDigits(device.id)
+        const detail = [number === device.name ? '' : number, organization].filter(Boolean).join(' · ')
+        if (detail) about.append(element('small', detail))
+        item.append(last, about)
+        if (calls) {
+            const hint = element('span', t('devices.connect'), 'button button-action hint')
+            hint.setAttribute('aria-hidden', 'true')
+            item.append(hint)
+        } else {
+            item.append(element('small', t('devices.' + state), 'state'))
+        }
         const menu = menuOf(computer)
         if (menu.length) item.append(moreButton(t('devices.more', {name: device.name}), menu))
-        return item
-    }
-
-    function addTile() {
-        const item = element('div', '', 'tile tile-add')
-        const frame = button('', 'tile-picture', addComputer)
-        frame.setAttribute('aria-label', t('home.add'))
-        frame.append(icon('plus'))
-        const caption = element('div', '', 'caption')
-        caption.append(element('span', t('home.add')))
-        item.append(frame, caption)
         return item
     }
 
@@ -120,17 +101,16 @@ export function mountComputers({workbench, recent, pictures, edit, addComputer, 
         const {account, organizations} = workbench.snapshot()
         const adds = organizations.some(org => org.owner)
         const isEmpty = listed().length === 0
-        const tiles = (part ? named(part) : listed()).map(tile)
-        if (adds) tiles.push(addTile())
-        $('devices').replaceChildren(...tiles)
-        $('devices').hidden = isEmpty
+        $('devices').replaceChildren(...(part ? named(part) : listed()).map(row))
+        $('list-head').hidden = isEmpty
+        $('add').hidden = !adds
         $('empty').hidden = !isEmpty
         $('empty-note').textContent = account ? t('home.empty_signed_in') : t('home.empty_note')
         $('empty-sign-in').hidden = Boolean(account)
         $('empty-add').hidden = !adds
     }
 
-    $('empty-add').onclick = addComputer
+    $('add').onclick = $('empty-add').onclick = addComputer
 
     return {
         draw,

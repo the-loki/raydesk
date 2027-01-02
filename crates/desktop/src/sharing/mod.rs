@@ -1,8 +1,8 @@
 //! Sharing this machine: pairing, the host connection, and the windows around it.
 
 mod core;
-mod dock;
 mod floating;
+mod panel;
 mod pill;
 
 pub(crate) use self::core::MachineView;
