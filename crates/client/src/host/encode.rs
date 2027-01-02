@@ -178,7 +178,7 @@ pub(super) fn produce(
                 picture: encoder.as_ref().map(Encoder::size).unwrap_or_default(),
                 screen: scheduler.screen().unwrap_or_default(),
                 screens: screens.clone(),
-                moves_by: true,
+                full_mouse: true,
                 pointer_hidden: capture.pointer_hidden(),
             });
             recent = Meter::new(Instant::now());
@@ -375,7 +375,10 @@ mod tests {
         host.pictures.recv().await.unwrap();
         reports.changed().await.unwrap();
         let first = reports.borrow_and_update().clone();
-        assert_eq!((first.moves_by, first.pointer_hidden), (true, Some(false)));
+        assert_eq!(
+            (first.full_mouse, first.pointer_hidden),
+            (true, Some(false))
+        );
 
         hidden.store(true, Ordering::Relaxed);
         let start = Instant::now();

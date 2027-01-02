@@ -350,8 +350,8 @@ test('older hosts are asked for nothing and only the fit can be chosen', () => {
 
 test('the mouse is captured while the program there hides the pointer, always or never', () => {
     const {picture, sent, saved} = pictureWith({mouse: 'sideways'})
-    const told = (movesBy, pointerHidden) => {
-        picture.receive(JSON.stringify({...REPORT, movesBy, pointerHidden}))
+    const told = (fullMouse, pointerHidden) => {
+        picture.receive(JSON.stringify({...REPORT, fullMouse, pointerHidden}))
         return picture.capturesMouse()
     }
     // An older host would not understand the movements.

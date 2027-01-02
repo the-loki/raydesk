@@ -1,6 +1,6 @@
 use super::*;
 use crate::codec::{Captured, frame_len, simd::swap_red_and_blue};
-use anyhow::{Context, bail};
+use anyhow::Context;
 use bytes::Bytes;
 use memmap2::Mmap;
 use std::{
@@ -401,15 +401,9 @@ impl Inject for VirtualInput {
         self.flush()
     }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
-        let code = match button {
-            0 => 0x110,
-            1 => 0x112,
-            2 => 0x111,
-            _ => bail!(t!("error.capture.mouse_button")),
-        };
         self.mouse.button(
             self.now(),
-            code,
+            button_code(button)?,
             if down {
                 ButtonState::Pressed
             } else {

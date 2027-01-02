@@ -82,6 +82,17 @@ test('a captured mouse tells how far it has moved since the beginning, and click
     moved(0, 0, 0)
     assert.equal(controls.at(-1).down, false)
 
+    // An older host would end the session over a button that it does not know.
+    const count = controls.length
+    moved(0, 0, 8)
+    assert.equal(controls.length, count)
+    moved(0, 0, 0)
+    channel.useSideButtons(true)
+    moved(0, 0, 8)
+    moved(0, 0, 24)
+    assert.deepEqual(controls.slice(count).map(e => [e.button, e.down]), [[3, true], [4, true]])
+    moved(0, 0, 0)
+
     assert.equal(channel.wheel({deltaMode: 1, deltaX: 0, deltaY: 3}), true)
     assert.deepEqual(controls.at(-1), {type: 'wheel', dx: 0, dy: 1})
     channel.close()

@@ -139,7 +139,7 @@ impl Remote {
                 r.pointer_button(e.position, e.button, false, w)
             }))
             .map(|mut el| {
-                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+                for button in MouseButton::all() {
                     el = el.on_mouse_up_out(
                         button,
                         listener(cx, |r, e: &MouseUpEvent, w, _| {

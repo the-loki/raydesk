@@ -172,13 +172,18 @@ def captured_mouse(drv):
         now = remote_screen(":91")[1]
         return abs(now[0] - x) <= 2 and abs(now[1] - y) <= 2
 
-    drv.click_canvas(0.25, 0.25)
+    drv.click_canvas(0.25, 0.25, source_size=(800, 600))
     wait_for(lambda: is_at(200, 150), 3)
     drv.xdo("key", "h")
     time.sleep(1)
     # The picture is larger here than the screen there, which places would tell.
     drv.xdo("mousemove_relative", "--", 200, -20)
-    wait_for(lambda: is_at(400, 130), 3)
+    if desktop == "sway":
+        wait_for(lambda: is_at(400, 130), 3)
+    else:
+        # A nested KWin locks the pointer, but does not tell how far the mouse moves.
+        time.sleep(0.5)
+        assert is_at(200, 150), remote_screen(":91")
     drv.capture(ART / f"{prefix}-captured-mouse.png")
     drv.xdo("key", "Escape")
     time.sleep(1)
@@ -209,15 +214,18 @@ def exercise(app, drv, work):
     if directory := os.getenv("FRAMEBUFFER"):
         check_pointer(drv, directory)
     drv.check_input(5)
-    captured_mouse(drv)
-    drv.xdo("key", "x")
-    drv.wait_channel(0)
+    # A nested GNOME cannot do it at all.
+    if desktop != "GNOME":
+        captured_mouse(drv)
+        drv.xdo("key", "x")
+        drv.wait_channel(0)
 
     def buffers():
         return Path(f"/proc/{app.pid}/maps").read_text().count("/memfd:raydesk-video")
 
     if os.getenv("EXPECT_WAYLAND_SHM"):
-        assert buffers() == 3, "Expected three shared video buffers"
+        # A notice covers the picture for a while.
+        wait_for(lambda: buffers() == 3, 8)
     drv.drag_session_fab(340, 120, pause=0.25)
     assert drv.canvas_has_channel(0), "Dragging floating logo leaked click to remote host"
     if os.getenv("EXPECT_WAYLAND_SHM"):

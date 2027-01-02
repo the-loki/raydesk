@@ -219,7 +219,7 @@ impl Controls {
     }
 
     fn press(&mut self, button: u8, down: bool) -> Result<bool> {
-        ensure!(button <= 2, "unsupported button");
+        ensure!(button <= 4, "unsupported button");
         if down {
             self.buttons.insert(button);
         } else if !self.buttons.remove(&button) {
@@ -322,6 +322,15 @@ impl Drop for Controls {
 #[cfg(any(target_os = "linux", test))]
 fn pixel(coord: u16, dimension: u32) -> u32 {
     (u32::from(coord) * dimension.saturating_sub(1) + 32767) / 65535
+}
+
+/// The Linux code of a mouse button, whose numbers are those of the DOM.
+#[cfg(target_os = "linux")]
+fn button_code(button: u8) -> Result<u32> {
+    use anyhow::Context as _;
+    const LEFT: u32 = 0x110;
+    let after = [0, 2, 1, 3, 4].get(usize::from(button));
+    Ok(LEFT + after.context(t!("error.capture.mouse_button"))?)
 }
 
 // DOM physical codes map to Linux evdev, independent of the local text layout.
@@ -611,7 +620,7 @@ mod tests {
                         x: 500,
                         y: 600,
                         seq: 2,
-                        button: 3,
+                        button: 5,
                         down: true
                     })
                     .is_err()

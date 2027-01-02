@@ -4,7 +4,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use x11rb::{connection::Connection, protocol::xproto::*};
+use x11rb::{
+    connection::Connection,
+    protocol::{Event, xproto::*},
+};
 
 mod support;
 use support::{frame as capture, shared};
@@ -152,6 +155,47 @@ fn capture_and_control_a_real_x11_root() {
         capture(&mut *desktop.capture, Duration::ZERO);
         desktop.capture.pointer_hidden() == Some(true)
     });
+    // Scrolling has the numbers in between, and the side buttons come after them.
+    let window = conn.generate_id().unwrap();
+    let pressed = CreateWindowAux::new()
+        .event_mask(EventMask::BUTTON_PRESS)
+        .override_redirect(1);
+    conn.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        800,
+        600,
+        0,
+        WindowClass::INPUT_ONLY,
+        0,
+        &pressed,
+    )
+    .unwrap();
+    conn.map_window(window).unwrap().check().unwrap();
+    for button in [3, 4] {
+        for down in [true, false] {
+            let seq = 5;
+            let event = Input::ButtonBy {
+                x: -90,
+                y: 90,
+                seq,
+                button,
+                down,
+            };
+            desktop.input.apply(event).unwrap();
+        }
+    }
+    desktop.input.apply(Input::Wheel { dx: 0, dy: 1 }).unwrap();
+    for expected in [8, 9, 5] {
+        let Event::ButtonPress(press) = conn.wait_for_event().unwrap() else {
+            panic!("expected a button");
+        };
+        assert_eq!(press.detail, expected);
+    }
+    conn.destroy_window(window).unwrap();
     shows(x11rb::NONE);
     until(|| {
         capture(&mut *desktop.capture, Duration::ZERO);
@@ -162,7 +206,7 @@ fn capture_and_control_a_real_x11_root() {
         .apply(Input::Button {
             x: 0,
             y: 65535,
-            seq: 5,
+            seq: 6,
             button: 0,
             down: true,
         })

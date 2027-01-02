@@ -413,6 +413,15 @@ impl Pointer {
         self.conn.flush()?;
         Ok(())
     }
+
+    fn click(&self, number: u8, down: bool) -> Result<()> {
+        let kind = if down {
+            BUTTON_PRESS_EVENT
+        } else {
+            BUTTON_RELEASE_EVENT
+        };
+        self.event(kind, number, 0, 0)
+    }
 }
 
 impl Inject for Pointer {
@@ -430,16 +439,8 @@ impl Inject for Pointer {
         self.event(MOTION_NOTIFY_EVENT, RELATIVE, dx, dy)
     }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
-        self.event(
-            if down {
-                BUTTON_PRESS_EVENT
-            } else {
-                BUTTON_RELEASE_EVENT
-            },
-            button + 1,
-            0,
-            0,
-        )
+        // The numbers in between stand for scrolling.
+        self.click(if button < 3 { button + 1 } else { button + 5 }, down)
     }
     fn key(&mut self, code: u16, down: bool) -> Result<()> {
         self.event(
@@ -455,12 +456,12 @@ impl Inject for Pointer {
     }
     fn scroll(&mut self, dx: i16, dy: i16) -> Result<()> {
         for (distance, button) in [
-            (dy, if dy < 0 { 3 } else { 4 }),
-            (dx, if dx < 0 { 5 } else { 6 }),
+            (dy, if dy < 0 { 4 } else { 5 }),
+            (dx, if dx < 0 { 6 } else { 7 }),
         ] {
             for _ in 0..distance.unsigned_abs() {
-                self.button(button, true)?;
-                self.button(button, false)?;
+                self.click(button, true)?;
+                self.click(button, false)?;
             }
         }
         Ok(())

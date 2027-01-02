@@ -11,6 +11,12 @@ import {transfers} from './transfer.js'
 
 function wireInput({video, on, overlay, mouse, inputChannel, area}) {
     on(video, 'contextmenu', e => e.preventDefault())
+    // The side buttons would leave the page.
+    for (const name of ['mousedown', 'mouseup']) {
+        on(video, name, e => {
+            if (e.button > 2) e.preventDefault()
+        })
+    }
     // The picture shows the remote pointer already, but not the edges beside it.
     on(video, 'pointermove', e => {
         const inside = mapViewportPoint(e, ...area()) !== null
@@ -161,6 +167,7 @@ export function connect(device, secret, finish) {
             if (!picture.receive(text)) return
             pictureView.draw()
             overlay.relayout()
+            inputChannel.useSideButtons(picture.report()?.fullMouse)
             mouse.update()
         },
         onFiles(channel) {

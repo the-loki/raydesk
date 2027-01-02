@@ -5,7 +5,7 @@ use crate::{
     surface::{CanvasArea, FabOverlay, SurfacePlacement},
     ui::{MENU_LINE, MENU_PADDING, MENU_ROW},
 };
-use gpui::{Modifiers, MouseButton, Point, Window, point};
+use gpui::{Modifiers, MouseButton, NavigationDirection, Point, Window, point};
 use raydesk_client::{
     codec::Room,
     platform::Input,
@@ -100,6 +100,8 @@ pub(crate) enum PointerButton {
     Left,
     Middle,
     Right,
+    Back,
+    Forward,
 }
 
 impl PointerButton {
@@ -108,7 +110,8 @@ impl PointerButton {
             MouseButton::Left => Some(Self::Left),
             MouseButton::Middle => Some(Self::Middle),
             MouseButton::Right => Some(Self::Right),
-            _ => None,
+            MouseButton::Navigate(NavigationDirection::Back) => Some(Self::Back),
+            MouseButton::Navigate(NavigationDirection::Forward) => Some(Self::Forward),
         }
     }
 
@@ -117,6 +120,8 @@ impl PointerButton {
             Self::Left => 0,
             Self::Middle => 1,
             Self::Right => 2,
+            Self::Back => 3,
+            Self::Forward => 4,
         }
     }
 }
@@ -878,6 +883,10 @@ impl SessionCore {
         down: bool,
         viewport: Viewport,
     ) -> Option<Input> {
+        let side = matches!(button, PointerButton::Back | PointerButton::Forward);
+        if side && !self.picture.takes_full_mouse() {
+            return None;
+        }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         let code = button.wire_code();
         let bit = 1 << code;

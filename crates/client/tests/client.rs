@@ -1,6 +1,6 @@
 use raydesk_client::{
     api::{Machine, Refused, Server, computer_name, default_inbox_dir},
-    settings::{Fit, PictureSettings, Recent, SavedAccount, Settings},
+    settings::{Fit, Mouse, PictureSettings, Recent, SavedAccount, Settings},
 };
 use raydesk_server::{Config, router};
 use raydesk_shared::Role;
@@ -597,6 +597,7 @@ fn settings_survive_a_restart_in_a_private_file_and_reject_impossible_values() {
             fps: Some(30),
             mbps: None,
             lines: Some(720),
+            mouse: Mouse::Captured,
         },
         fullscreen: true,
     };

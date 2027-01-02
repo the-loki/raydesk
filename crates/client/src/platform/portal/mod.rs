@@ -1,6 +1,6 @@
 mod pipewire;
 use super::*;
-use anyhow::{Context, bail};
+use anyhow::Context;
 use ashpd::desktop::{
     PersistMode, Session,
     remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions},
@@ -254,16 +254,12 @@ impl Inject for PortalInput {
     }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
         let g = &self.grant;
-        let code = match button {
-            0 => 0x110,
-            1 => 0x112,
-            2 => 0x111,
-            _ => bail!(t!("error.capture.mouse_button")),
-        };
-        self.send(
-            g.remote
-                .notify_pointer_button(&g.session, code, state(down), Default::default()),
-        )
+        self.send(g.remote.notify_pointer_button(
+            &g.session,
+            button_code(button)? as i32,
+            state(down),
+            Default::default(),
+        ))
     }
     fn key(&mut self, code: u16, down: bool) -> Result<()> {
         let g = &self.grant;

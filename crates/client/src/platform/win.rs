@@ -445,6 +445,15 @@ impl Inject for KeyboardMouse {
         mouse(MOUSEEVENTF_MOVE, dx.into(), dy.into(), 0)
     }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
+        if let 3 | 4 = button {
+            let flag = if down {
+                MOUSEEVENTF_XDOWN
+            } else {
+                MOUSEEVENTF_XUP
+            };
+            // The first side button is 1 and the second one 2.
+            return mouse(flag, 0, 0, i32::from(button) - 2);
+        }
         let flag = match (button, down) {
             (0, true) => MOUSEEVENTF_LEFTDOWN,
             (0, false) => MOUSEEVENTF_LEFTUP,

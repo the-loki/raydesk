@@ -1,6 +1,6 @@
 const DELTA_LINE = 1
 const DELTA_PAGE = 2
-const BUTTON_MASKS = [1, 4, 2]
+const BUTTON_MASKS = [1, 4, 2, 8, 16]
 // How long keys wait behind a paste whose contents are still on their way.
 const PASTE_WAIT_MS = 2000
 // How long an application gets to fetch what it pastes before the next key.
@@ -49,6 +49,8 @@ export function createInputChannel({
     let refreshVideo = false
     let cancelProbe = null
     let held = 0
+    // All but the side buttons, which older hosts do not know.
+    let known = 7
     let wheelX = 0
     let wheelY = 0
     let wheelUnit
@@ -258,6 +260,9 @@ export function createInputChannel({
             positionedWheel = capabilities.positionedWheel === true
             refreshVideo = capabilities.refreshVideo === true
         },
+        useSideButtons(on) {
+            known = on ? 31 : 7
+        },
         acknowledge(data) {
             if (typeof data !== 'string' || !/^\d{1,16}$/.test(data)) return false
             clearCopy(Number(data))
@@ -268,7 +273,7 @@ export function createInputChannel({
             if (event.isPrimary === false) return {captured: false}
             const pos = mapViewportPoint(event, rect, videoWidth, videoHeight, held !== 0)
             if (!pos) return {captured: false}
-            const buttons = (event.buttons || 0) & 7
+            const buttons = (event.buttons || 0) & known
             let captured = false
             if (kind === 'pointerdown' && buttons) {
                 captured = true
@@ -290,7 +295,7 @@ export function createInputChannel({
             moved.x += event.movementX || 0
             moved.y += event.movementY || 0
             const now = steps()
-            const buttons = (event.buttons || 0) & 7
+            const buttons = (event.buttons || 0) & known
             if (held !== buttons) sendButtons('buttonBy', now, buttons)
             else if (now.x !== before.x || now.y !== before.y) {
                 send({type: 'moveBy', ...now, seq: ++seq >>> 0})

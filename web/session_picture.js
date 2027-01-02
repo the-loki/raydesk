@@ -51,7 +51,7 @@ function checked(report) {
         mbps,
         screen,
         screens: sizes,
-        movesBy: report.movesBy === true,
+        fullMouse: report.fullMouse === true,
         pointerHidden: report.pointerHidden === true,
     }
 }
@@ -81,7 +81,7 @@ export function createPicture({storage, send}) {
         fit: () => kept.fit,
         // Games hide the pointer and only want to know how far the mouse moves.
         capturesMouse() {
-            if (!report?.movesBy) return false
+            if (!report?.fullMouse) return false
             return kept.mouse === 'auto' ? report.pointerHidden : kept.mouse === 'captured'
         },
         // Whether the message was a report of the host.
@@ -119,7 +119,7 @@ export function createPicture({storage, send}) {
             const fewer = LINES.filter(lines => lines < report.screen[1])
             return {
                 fit: [FITS, kept.fit],
-                ...(report.movesBy && {mouse: [MOUSE, kept.mouse]}),
+                ...(report.fullMouse && {mouse: [MOUSE, kept.mouse]}),
                 lines: [[null, ...fewer], fewer.includes(kept.lines) ? kept.lines : null],
                 fps: [withCurrent(RATES, fps), fps],
                 mbps: [withCurrent(MEGABITS, mbps), mbps],

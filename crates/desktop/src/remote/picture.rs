@@ -61,14 +61,23 @@ impl Picture {
         self.report.as_ref()
     }
 
+    /// Whether the other computer knows movements without a place, and the side buttons.
+    pub(crate) fn takes_full_mouse(&self) -> bool {
+        self.report.as_ref().is_some_and(|report| report.full_mouse)
+    }
+
     /// Whether the other computer is to get movements of the mouse instead of places.
     pub(crate) fn captures_mouse(&self) -> bool {
-        let host = self.report.as_ref().filter(|report| report.moves_by);
-        host.is_some_and(|report| match self.kept.mouse {
-            Mouse::Auto => report.pointer_hidden == Some(true),
-            Mouse::Captured => true,
-            Mouse::Free => false,
-        })
+        let hidden = self
+            .report
+            .as_ref()
+            .and_then(|report| report.pointer_hidden);
+        self.takes_full_mouse()
+            && match self.kept.mouse {
+                Mouse::Auto => hidden == Some(true),
+                Mouse::Captured => true,
+                Mouse::Free => false,
+            }
     }
 
     /// Returns what the host is to be asked now that it is known to listen.
@@ -123,7 +132,7 @@ impl Picture {
             return vec![Setting::Fit];
         };
         let screen = (!report.screens.is_empty()).then_some(Setting::Screen);
-        let mouse = report.moves_by.then_some(Setting::Mouse);
+        let mouse = self.takes_full_mouse().then_some(Setting::Mouse);
         let others = [Setting::Lines, Setting::Fps, Setting::Mbps, Setting::Fit];
         screen.into_iter().chain(others).chain(mouse).collect()
     }
@@ -236,9 +245,9 @@ mod tests {
     #[test]
     fn the_mouse_is_captured_while_the_program_there_hides_the_pointer_always_or_never() {
         let mut picture = Picture::default();
-        let told = |picture: &mut Picture, moves_by, pointer_hidden| {
+        let told = |picture: &mut Picture, full_mouse, pointer_hidden| {
             picture.on_report(VideoReport {
-                moves_by,
+                full_mouse,
                 pointer_hidden,
                 ..report()
             });
