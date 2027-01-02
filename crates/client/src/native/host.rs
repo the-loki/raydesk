@@ -26,6 +26,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 /// Video leaves in bursts that fit the receive buffer of an ordinary UDP socket.
 pub(crate) const BURST_PACKETS: usize = 32;
 pub(crate) const BURST_GAP: Duration = Duration::from_millis(1);
+/// What may leave at once on a link that was full a short time ago.
+const SMALL_BURST: f64 = 6.;
+const PACKET_BITS: f64 = 1200. * 8.;
 const MAX_RETRANSMITS: usize = 128;
 /// The loss is an average over about so many fragments.
 const LOSS_WINDOW: f64 = 2000.;
@@ -88,7 +91,8 @@ pub(super) struct HostSession {
     retransmits: VecDeque<VideoFrag>,
     fresh: VecDeque<Frame>,
     burst_start: Instant,
-    burst_sent: usize,
+    /// The video packets that may leave now.
+    budget: f64,
 }
 
 impl HostSession {
@@ -114,7 +118,7 @@ impl HostSession {
             retransmits: VecDeque::new(),
             fresh: VecDeque::new(),
             burst_start: now,
-            burst_sent: 0,
+            budget: BURST_PACKETS as f64,
         }
     }
 
@@ -204,15 +208,19 @@ impl HostSession {
         let mut out = std::mem::take(&mut self.urgent);
         out.extend(self.rumble.take(now).map(Frame::Rumble));
         out.extend(self.reports.take(now).map(Frame::VideoReport));
-        if now >= self.burst_start + BURST_GAP {
+        if let Some(bits) = self.steering.pace(now) {
+            let more = (now - self.burst_start).as_secs_f64() * f64::from(bits) / PACKET_BITS;
+            self.budget = (self.budget + more).min(SMALL_BURST);
             self.burst_start = now;
-            self.burst_sent = 0;
+        } else if now >= self.burst_start + BURST_GAP {
+            self.budget = BURST_PACKETS as f64;
+            self.burst_start = now;
         }
-        while self.burst_sent < BURST_PACKETS
+        while self.budget >= 1.
             && let Some(frame) = self.next_video()
         {
             out.push(frame);
-            self.burst_sent += 1;
+            self.budget -= 1.;
         }
         if !self.video_waits() {
             out.extend(self.stream.poll_send(now, STREAM_BATCH));

@@ -390,6 +390,36 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_was_full_gets_the_packets_of_a_picture_one_after_the_other() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (_files, mut host, steering, _desk) = host_session(start);
+        for (ms, highest_seq, total_lost) in [(0, 0, 0), (300, 200, 100)] {
+            let ack = Frame::VideoAck {
+                highest_seq,
+                total_lost,
+                rtt_us: 30_000,
+                recv_rate_kbps: 0,
+            };
+            host.on_frame(ack, at(ms));
+        }
+        // At 1.6 Mbit/s, 20 packets of 1200 bytes may take 80 ms at the most.
+        assert_eq!(steering.bitrate(), 1_600_000);
+        host.on_encoded(picture(20), 0);
+        let sent: Vec<_> = (300..380).map(|ms| host.poll(at(ms)).len()).collect();
+        assert!(
+            sent[0] < 8 && sent[1..].iter().all(|&count| count < 2),
+            "{sent:?}"
+        );
+        assert_eq!(sent.iter().sum::<usize>(), 20);
+        assert_eq!(sent.iter().rposition(|&count| count > 0).unwrap() / 10, 5);
+
+        // After a while without losses the link counts as wide again.
+        host.on_encoded(picture(20), 0);
+        assert_eq!(host.poll(at(40_000)).len(), 20);
+    }
+
+    #[test]
     fn one_delayed_ping_keeps_the_bitrate_and_lasting_delay_reduces_it() {
         let start = Instant::now();
         let (_files, mut host, steering, _desk) = host_session(start);
