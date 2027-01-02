@@ -236,7 +236,7 @@ impl Desk {
                 .w(px(58.))
                 .h(px(37.))
                 .flex_none()
-                .rounded(px(6.))
+                .rounded(px(CORNER))
                 .overflow_hidden()
         };
         let picture = match self.pictures.get(id) {
@@ -244,7 +244,7 @@ impl Desk {
                 .child(
                     img(last)
                         .size_full()
-                        .rounded(px(6.))
+                        .rounded(px(CORNER))
                         .object_fit(ObjectFit::Cover),
                 )
                 .when(!calls, |el| el.opacity(0.4)),
@@ -265,7 +265,7 @@ impl Desk {
             .h(px(ROW_HEIGHT))
             .px(px(10.))
             .gap(px(12.))
-            .rounded(px(10.))
+            .rounded(px(CORNER))
             .when(open, |el| el.bg(rgba(pal.fill)))
             .when(calls, |el| {
                 el.role(Role::Button)

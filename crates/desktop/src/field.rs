@@ -1,4 +1,4 @@
-use crate::theme::{FONT_MONO, palette, ui_font};
+use crate::theme::{CORNER, FONT_MONO, palette, ui_font};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -401,7 +401,7 @@ impl Render for Field {
             .h(px(32.))
             .when(self.boxed, |el| {
                 el.px(px(10.))
-                    .rounded(px(7.))
+                    .rounded(px(CORNER))
                     .bg(rgb(pal.well))
                     .border_1()
                     .border_color(rgba(if active { pal.line_focus } else { pal.line }))

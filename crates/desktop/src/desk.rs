@@ -692,7 +692,7 @@ impl Render for Desk {
                 .min_w_0()
                 .m(px(SHEET_GAP))
                 .ml_0()
-                .rounded(px(12.))
+                .rounded(px(CORNER))
                 .bg(rgb(pal.page))
                 .shadow(sheet_edge())
                 .child(content)

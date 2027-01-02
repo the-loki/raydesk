@@ -124,7 +124,7 @@ impl Desk {
                     .size(px(16.))
                     .flex_none()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(CORNER))
                     .bg(rgb(pal.avatar))
                     .text_size(px(9.))
                     .text_color(rgb(pal.ink))

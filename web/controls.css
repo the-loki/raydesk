@@ -2,7 +2,7 @@
   flex: none;
   height: 30px;
   padding: 0 13px 1px;
-  border-radius: 7px;
+  border-radius: var(--corner);
   background: var(--button);
   box-shadow: var(--raised);
   color: var(--ink);
@@ -56,7 +56,7 @@
 .link {
   flex: none;
   color: var(--soft);
-  border-radius: 2px;
+  border-radius: var(--corner);
   transition: color var(--fast);
 }
 
@@ -73,7 +73,7 @@
   height: 34px;
   padding: 0 11px 1px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--corner);
   background: var(--well);
   text-overflow: ellipsis;
   transition: border-color var(--fast);
@@ -170,7 +170,7 @@ option {
   flex: none;
   width: 30px;
   height: 18px;
-  border-radius: 9px;
+  border-radius: var(--corner);
   background: var(--edge);
   cursor: pointer;
   transition: background-color var(--fast);
@@ -183,7 +183,7 @@ option {
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 50%;
+  border-radius: var(--corner);
   background: #fff;
   transition: transform var(--fast);
 }
@@ -200,14 +200,14 @@ option {
   display: flex;
   gap: 1px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--corner);
   background: var(--well);
 }
 
 .segment {
   height: 24px;
   padding: 0 10px 1px;
-  border-radius: 6px;
+  border-radius: var(--corner);
   color: var(--faint);
   font-size: 12px;
   transition: color var(--fast);
@@ -226,7 +226,7 @@ option {
 .floating {
   background: var(--floating);
   border: 1px solid var(--edge);
-  border-radius: 10px;
+  border-radius: var(--corner);
   box-shadow: var(--shadow);
   color: var(--ink);
   animation: appear var(--fast);
@@ -240,7 +240,7 @@ option {
   width: 100%;
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--corner);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -312,7 +312,7 @@ option {
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--corner);
   color: var(--soft);
 }
 
