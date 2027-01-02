@@ -40,6 +40,8 @@ export function createInputChannel({
 }) {
     let closed = false
     let seq = 0
+    // How far the captured mouse has moved since the beginning, which makes up for lost messages.
+    const moved = {x: 0, y: 0}
     let order = 0
     let afterPointer = 0
     let orderedMotion = false
@@ -130,10 +132,10 @@ export function createInputChannel({
     function send(event) {
         if (closed) return
         // Ordered actions start at one; slot zero tracks only the latest cursor position.
-        if (['move', 'button', 'wheelAt', 'reset'].includes(event.type)) {
+        if (['move', 'moveBy', 'button', 'buttonBy', 'wheelAt', 'reset'].includes(event.type)) {
             clearCopy(0)
         }
-        if (event.type === 'move') {
+        if (event.type === 'move' || event.type === 'moveBy') {
             if (!isPointerOpen()) return
             const text = JSON.stringify(afterPointer ? {order: afterPointer, input: event} : event)
             if (pointerBufferedAmount() <= 4096) sendPointer(text)
@@ -143,12 +145,25 @@ export function createInputChannel({
         if (!isControlOpen()) return
         sendControl(JSON.stringify(event))
         const id = ++order
-        if (orderedMotion && (event.type === 'button' || event.type === 'wheelAt')) {
+        if (orderedMotion && ['button', 'buttonBy', 'wheelAt'].includes(event.type)) {
             afterPointer = id
         }
         if (copies.size < 64) {
             resend(id, JSON.stringify({order: id, input: event}))
         }
+    }
+
+    function sendButtons(type, place, buttons) {
+        for (let button = 0; button < BUTTON_MASKS.length; button++) {
+            const mask = BUTTON_MASKS[button]
+            if ((held ^ buttons) & mask) {
+                const down = Boolean(buttons & mask)
+                // A click may change where a paste would go, so it goes ahead instead of it.
+                if (down) paste?.finish(false)
+                send({type, ...place, seq: ++seq >>> 0, button, down})
+            }
+        }
+        held = buttons
     }
 
     function releaseAll() {
@@ -265,29 +280,29 @@ export function createInputChannel({
                 if (kind === 'pointermove') send({type: 'move', ...pos, seq: ++seq >>> 0})
                 return {captured}
             }
-            for (let button = 0; button < BUTTON_MASKS.length; button++) {
-                const mask = BUTTON_MASKS[button]
-                if ((held ^ buttons) & mask) {
-                    // A click may change where a paste would go, so it goes ahead instead of it.
-                    if (buttons & mask) paste?.finish(false)
-                    send({
-                        type: 'button',
-                        ...pos,
-                        seq: ++seq >>> 0,
-                        button,
-                        down: Boolean(buttons & mask),
-                    })
-                }
-            }
-            held = buttons
+            sendButtons('button', pos, buttons)
             return {captured}
+        },
+        // Any event of a mouse that has no place, only movements and buttons.
+        captured(event) {
+            const steps = () => ({x: Math.trunc(moved.x) | 0, y: Math.trunc(moved.y) | 0})
+            const before = steps()
+            moved.x += event.movementX || 0
+            moved.y += event.movementY || 0
+            const now = steps()
+            const buttons = (event.buttons || 0) & 7
+            if (held !== buttons) sendButtons('buttonBy', now, buttons)
+            else if (now.x !== before.x || now.y !== before.y) {
+                send({type: 'moveBy', ...now, seq: ++seq >>> 0})
+            }
         },
         lostPointerCapture() {
             if (held) reset()
         },
         wheel(event, rect, videoWidth, videoHeight) {
-            const pos = mapViewportPoint(event, rect, videoWidth, videoHeight, false)
-            if (!pos) return false
+            // A captured mouse scrolls wherever the pointer is there.
+            const pos = rect && mapViewportPoint(event, rect, videoWidth, videoHeight, false)
+            if (rect && !pos) return false
             const unit =
                 event.deltaMode === DELTA_LINE ? 3 : event.deltaMode === DELTA_PAGE ? 1 / 8 : 80
             if (unit !== wheelUnit) {
@@ -306,7 +321,7 @@ export function createInputChannel({
             wheelX %= unit
             wheelY %= unit
             if (!dx && !dy) return false
-            if (positionedWheel) send({type: 'wheelAt', ...pos, seq: ++seq >>> 0, dx, dy})
+            if (pos && positionedWheel) send({type: 'wheelAt', ...pos, seq: ++seq >>> 0, dx, dy})
             else send({type: 'wheel', dx, dy})
             return true
         },

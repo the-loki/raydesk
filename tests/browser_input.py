@@ -1,5 +1,5 @@
 """Keyboard and pointer input over a link that loses, delays and reorders messages."""
-from harness import check_drag, check_final_pointer, check_wheel, wait_for
+from harness import check_drag, check_final_pointer, check_wheel, remote_screen, wait_for
 
 
 def hold_pointer(page, types):
@@ -174,3 +174,39 @@ def letterbox(page,work):
     edges=[e.split()[0] for e in log.read_text().splitlines()]
     assert edges==["ButtonPress","ButtonPress","ButtonRelease","ButtonRelease"],edges
     print("Both buttons released after a chorded click.")
+
+
+def captured_mouse(page,work):
+    """A program that hides the pointer gets movements instead of places until it shows it again."""
+    box=page.locator("video").bounding_box()
+    x=box["x"]+box["width"]/2
+    y=box["y"]+box["height"]/2
+    log=work/"buttons"
+    lock="() => (document.pointerLockElement !== null) === %s"
+    page.mouse.move(x,y)
+    check_final_pointer(None,400)
+    page.keyboard.press("h")
+    # The browser only gives the mouse to a page that was clicked.
+    page.wait_for_timeout(300)
+    log.write_text("")
+    page.mouse.click(x,y)
+    page.wait_for_function(lock%"true",timeout=3000)
+    wait_for(lambda:len(log.read_text().splitlines())==2,2)
+    start=remote_screen()[1]
+    assert abs(start[0]-400)<=2,start
+    page.mouse.move(x+30,y-20)
+    page.mouse.move(x+50,y-20)
+    wait_for(lambda:remote_screen()[1]==(start[0]+50,start[1]-20),2)
+    page.mouse.down()
+    page.mouse.up()
+    wait_for(lambda:len(log.read_text().splitlines())==4,2)
+    place=f"{start[0]+50} {start[1]-20}"
+    assert log.read_text().splitlines()[2:]==[f"ButtonPress {place}",f"ButtonRelease {place}"]
+
+    # The browser frees the mouse when Esc is pressed, which opens the menu of a game there.
+    page.evaluate("document.exitPointerLock()")
+    page.wait_for_function(lock%"false",timeout=3000)
+    page.wait_for_timeout(300)
+    page.mouse.move(x,y)
+    check_final_pointer(None,400)
+    print("The mouse was captured while the program there had hidden the pointer, until Esc freed it.")

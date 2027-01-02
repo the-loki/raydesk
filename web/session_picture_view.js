@@ -11,17 +11,24 @@ const FITS = {
     original: 'session.fit_original',
 }
 
+const MOUSE = {
+    auto: 'session.mouse_auto',
+    captured: 'session.mouse_captured',
+    free: 'session.mouse_free',
+}
+
 const LABELS = {
     screen: size,
     lines: lines => (lines ? `${lines}p` : t('session.sent_whole')),
     fps: fps => `${fps} FPS`,
     mbps: mbps => `${mbps} Mbps`,
     fit: fit => t(FITS[fit]),
+    mouse: mouse => t(MOUSE[mouse]),
 }
 
 // Draws what holds for the picture into the menu and its choices into a list beside it, and shows the
 // picture in the chosen way.
-export function mountPicture({view, video, on, picture}) {
+export function mountPicture({view, video, on, picture, onChosen}) {
     const stage = $('stage')
     const list = $('popover-choices')
     let open = 'none'
@@ -40,6 +47,7 @@ export function mountPicture({view, video, on, picture}) {
         picture.set(name, value)
         draw()
         place()
+        onChosen()
     }
 
     function choice(name, value, label, holds) {

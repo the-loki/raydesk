@@ -16,7 +16,7 @@ function showFullscreenState(view, isFullscreen) {
 }
 
 // Draws the session overlay and feeds it clicks, drags and shortcuts.
-export function mountOverlay({view, video, on, showChoices, onOpened, onCombo, onEnd}) {
+export function mountOverlay({view, video, on, showChoices, onMenu, onOpened, onCombo, onEnd}) {
     const overlay = createSessionOverlay()
     const fab = $('session-fab')
     const menu = $('session-menu')
@@ -65,6 +65,7 @@ export function mountOverlay({view, video, on, showChoices, onOpened, onCombo, o
         drawn = overlay.snapshot()
         draw()
         if (before.menuOpen && !drawn.menuOpen) focusVideo()
+        if (before.menuOpen !== drawn.menuOpen) onMenu()
         const opened = name => !before[name] && drawn[name]
         if (opened('menuOpen') || opened('perfVisible')) onOpened(drawn)
     }

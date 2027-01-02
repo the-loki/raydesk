@@ -6,7 +6,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_input import delayed_drag, delayed_input, delayed_wheel, letterbox, lost_final_move
+from browser_input import captured_mouse, delayed_drag, delayed_input, delayed_wheel, letterbox, lost_final_move
 from browser_page import (
     check_input,
     close_session_menu,
@@ -82,6 +82,7 @@ def operate(page,work):
     delayed_drag(page,work)
     letterbox(page,work)
     delayed_wheel(page,work)
+    captured_mouse(page,work)
     exchange_files(page,work)
     exchange_clipboard(page,work)
     # An OS clipboard permission decision may finish long after disconnect.

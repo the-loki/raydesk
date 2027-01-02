@@ -54,7 +54,7 @@ def check_menu(page):
     box = menu.bounding_box()
     assert (box["x"], box["y"], box["width"]) == (50, 12, 212), f"Expected the menu beside the logo, got {box}"
     rows = [row.split("\n")[0] for row in menu.locator(".menu-row:visible").all_inner_texts()]
-    assert rows == ["全屏", "性能监控", "对方屏幕", "画面分辨率", "帧率", "码率", "显示方式", "发送文件…",
+    assert rows == ["全屏", "性能监控", "对方屏幕", "画面分辨率", "帧率", "码率", "显示方式", "鼠标", "发送文件…",
                     "收件箱", "剪贴板", "发送按键", "断开连接"], rows
     expect(menu.locator(".menu-foot")).to_contain_text("Studio-Node")
     expect(page.locator("#route")).to_contain_text("直连，延迟")

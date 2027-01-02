@@ -36,5 +36,8 @@ if path := os.getenv("TEST_PASTED"):
         with Path(path).with_name("typed").open("a") as f:
             f.write("t")
     root.bind("<KeyPress-t>", typed)
+# Like a game and its menu.
+root.bind("<KeyPress-h>", lambda e: root.configure(cursor="none"))
+root.bind("<KeyPress-Escape>", lambda e: root.configure(cursor=""))
 root.focus_force()
 root.mainloop()
