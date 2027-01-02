@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151517">
+  <meta name="theme-color" content="#ececee">
   <title>Raydesk</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="stylesheet" href="/base.css">
@@ -16,8 +16,6 @@
   <svg class="sprite" aria-hidden="true">
     <defs>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="M15.8 15.8L20 20"></path></symbol>
-      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9"></path><circle cx="15.75" cy="7.5" r="2.5"></circle><circle cx="8.25" cy="16.5" r="2.5"></circle></symbol>
-      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5.5L8.5 12l6.5 6.5"></path></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></g></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"></path></symbol>
@@ -37,47 +35,48 @@
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12.5" rx="2"></rect><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M6.5 14.5h.01M17.5 14.5h.01M9.5 14.5h5"></path></symbol>
       <symbol id="i-disconnect" viewBox="0 0 24 24"><path d="M12 3.5v8"></path><path d="M6.7 6.7a7.5 7.5 0 1 0 10.6 0"></path></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6.5 9.5L12 15l5.5-5.5"></path></symbol>
+      <symbol id="i-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"></circle><path d="M4.8 20c.8-3.7 3.6-5.8 7.2-5.8s6.4 2.1 7.2 5.8"></path></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6.5" rx="2"></rect><rect x="4" y="13" width="16" height="6.5" rx="2"></rect><path d="M7.5 7.8h.01M7.5 16.3h.01"></path></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4.5 12h15M13 5.5l6.5 6.5-6.5 6.5"></path></symbol>
     </defs>
   </svg>
 
   <div id="app" class="app" hidden>
-    <section id="computers" class="view" data-i18n-aria-label="home.title">
-      <header class="top">
-        <img src="/logo.png" width="22" height="22" alt="Raydesk" draggable="false">
+    <header class="side">
+      <img class="logo" src="/logo.png" width="24" height="24" alt="Raydesk" draggable="false">
+      <nav class="entries">
+        <button type="button" id="open-computers" class="entry"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg><span data-i18n="home.title"></span></button>
+        <button type="button" id="open-account" class="entry"><svg id="account-icon" class="icon" aria-hidden="true"><use href="#i-account"></use></svg><i id="account-letter" class="avatar" aria-hidden="true"></i><span id="account-entry"></span></button>
+        <button type="button" id="open-server" class="entry"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg><span id="server-entry"></span><i class="light" aria-hidden="true"></i></button>
+      </nav>
+      <div id="languages" class="segments" role="group" data-i18n-aria-label="language.label"></div>
+    </header>
+
+    <main class="sheet">
+      <section id="computers" class="view" data-i18n-aria-label="home.title">
         <form id="dial" class="address" novalidate>
           <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
           <input id="dial-number" required autocomplete="off" spellcheck="false" autocapitalize="none" data-i18n-aria-label="home.dial" data-i18n-placeholder="home.dial_hint">
-          <button type="submit" class="button button-action" data-i18n="devices.connect"></button>
+          <button type="submit" class="go" data-i18n-aria-label="devices.connect"><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></button>
         </form>
-        <button type="button" id="open-sign-in" class="link" data-i18n="auth.sign_in"></button>
-        <button type="button" id="account" class="avatar"></button>
-        <button type="button" id="open-settings" class="icon-button" data-i18n-aria-label="nav.settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></button>
-      </header>
-      <main class="wall">
-        <div id="devices" class="tiles"></div>
-        <div id="empty">
-          <div class="empty-picture"><img src="/computer-on.svg" alt=""></div>
-          <div class="empty-note">
-            <div>
-              <h2 data-i18n="home.empty"></h2>
-              <p id="empty-note" class="note"></p>
-            </div>
-            <button type="button" id="empty-sign-in" class="button" data-i18n="home.sign_in"></button>
-            <button type="button" id="empty-add" class="button" data-i18n="home.add"></button>
-          </div>
+        <header id="list-head" class="list-head">
+          <span data-i18n="home.title"></span>
+          <button type="button" id="add" class="link" data-i18n="home.add"></button>
+        </header>
+        <div id="devices"></div>
+        <div id="empty" class="empty">
+          <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
+          <h2 data-i18n="home.empty"></h2>
+          <p id="empty-note" class="note"></p>
+          <button type="button" id="empty-sign-in" class="button" data-i18n="home.sign_in"></button>
+          <button type="button" id="empty-add" class="button" data-i18n="home.add"></button>
         </div>
-      </main>
-    </section>
+      </section>
 
-    <section id="settings" class="view view-narrow" aria-labelledby="settings-title" hidden>
-      <header class="top">
-        <button type="button" id="back" class="icon-button" data-i18n-aria-label="nav.back"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg></button>
-        <h1 id="settings-title" data-i18n="nav.settings"></h1>
-      </header>
-      <main>
+      <section id="account" class="view" hidden>
         <form id="auth" class="stack" aria-labelledby="auth-title">
           <div>
-            <h2 id="auth-title"></h2>
+            <h1 id="auth-title"></h1>
             <p class="note" data-i18n="auth.sign_in_title"></p>
           </div>
           <label class="labelled">
@@ -105,6 +104,7 @@
         </form>
 
         <div id="signed-in">
+          <h1 data-i18n="settings.account"></h1>
           <div class="row">
             <div>
               <p id="account-name" class="row-name"></p>
@@ -133,12 +133,28 @@
           </section>
         </div>
 
-        <div class="row language-row">
-          <span id="language-label" data-i18n="language.label"></span>
-          <div id="languages" class="segments" role="group" aria-labelledby="language-label"></div>
-        </div>
-      </main>
-    </section>
+      </section>
+
+      <section id="server-page" class="view" aria-labelledby="server-title" hidden>
+        <form id="server-form" class="stack">
+          <div>
+            <h1 id="server-title" data-i18n="settings.server"></h1>
+            <p class="note" data-i18n="server.page_note"></p>
+          </div>
+          <p class="server-state"><i class="light" aria-hidden="true"></i><span id="server-state" role="status"></span></p>
+          <div class="labelled">
+            <span data-i18n="server.address"></span>
+            <p id="server-host" class="field field-fixed"></p>
+          </div>
+          <label id="own-key-field" class="labelled">
+            <span data-i18n="server.key"></span>
+            <input id="own-key" class="field" type="password" autocomplete="new-password" data-i18n-placeholder="server.key_hint">
+          </label>
+          <p id="server-error" class="error" role="alert"></p>
+          <button type="submit" id="server-save" class="button button-action" data-i18n="dialog.save"></button>
+        </form>
+      </section>
+    </main>
   </div>
 
   <main id="session" class="session" data-menu="closed" data-popover="none" data-perf="hidden" data-toast="hidden" data-toast-side="right" data-fullscreen="false" hidden>
@@ -152,16 +168,33 @@
       <p class="drop-hint" aria-hidden="true"><span data-i18n="session.drop_files"></span></p>
     </section>
 
-    <dl id="perf-bar" class="perf-bar" data-i18n-aria-label="session.info">
-      <div><dt data-i18n="session.route"></dt><dd id="perf-route"></dd></div>
-      <div><dt data-i18n="session.frame_rate"></dt><dd id="perf-fps"></dd></div>
-      <div><dt data-i18n="session.total"></dt><dd id="perf-total"></dd></div>
-      <div class="perf-network"><dt data-i18n="session.network"></dt><dd id="perf-rtt"></dd></div>
-      <div class="perf-encode"><dt data-i18n="session.encode"></dt><dd id="perf-encode"></dd></div>
-      <div class="perf-decode"><dt data-i18n="session.decode"></dt><dd id="perf-decode"></dd></div>
-      <div class="perf-bitrate"><dt data-i18n="session.bitrate"></dt><dd id="perf-bitrate"></dd></div>
-      <div class="perf-size"><dt data-i18n="session.size"></dt><dd id="perf-res"></dd></div>
-    </dl>
+    <div id="perf-bar" class="perf-bar" role="group" data-i18n-aria-label="session.info">
+      <div>
+        <dl><dt class="sr-only" data-i18n="session.frame_rate"></dt><dd id="perf-fps"></dd></dl>
+        <svg id="perf-fps-curve" class="perf-curve from-780" width="40" height="16" aria-hidden="true">
+          <linearGradient id="perf-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141518" stop-opacity="0.25"></stop><stop offset="1" stop-color="#141518" stop-opacity="0"></stop></linearGradient>
+          <path fill="url(#perf-fade)"></path><path class="line"></path><circle r="1.75"></circle>
+        </svg>
+      </div>
+      <div>
+        <dl><dt data-i18n="session.total"></dt><dd id="perf-total"></dd></dl>
+        <div id="perf-track" class="perf-track from-690" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <dl class="perf-legend from-690"><dt data-i18n="session.network"></dt><dd id="perf-rtt"></dd></dl>
+        <dl class="perf-legend from-690"><dt data-i18n="session.encode"></dt><dd id="perf-encode"></dd></dl>
+        <dl class="perf-legend from-690"><dt data-i18n="session.decode"></dt><dd id="perf-decode"></dd></dl>
+      </div>
+      <div class="from-480">
+        <dl><dt class="sr-only" data-i18n="session.bitrate"></dt><dd id="perf-bitrate"></dd></dl>
+        <svg id="perf-bitrate-curve" class="perf-curve from-780" width="40" height="16" aria-hidden="true">
+          <path fill="url(#perf-fade)"></path><path class="line"></path><circle r="1.75"></circle>
+        </svg>
+      </div>
+      <div class="from-1100">
+        <dl><dt data-i18n="session.encoder"></dt><dd id="perf-encoder"></dd></dl>
+        <dl><dt data-i18n="session.decoder"></dt><dd id="perf-decoder"></dd></dl>
+        <dl class="perf-tag"><dt class="sr-only" data-i18n="session.codec"></dt><dd id="perf-codec"></dd></dl>
+      </div>
+    </div>
 
     <button type="button" id="session-fab" class="session-fab" data-i18n-aria-label="session.menu" aria-expanded="false" aria-controls="session-menu">
       <img src="/logo.png" width="30" height="30" alt="" draggable="false">

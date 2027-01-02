@@ -1,5 +1,4 @@
-//! The first page: an address bar for any computer, the pictures of those known, and the bar
-//! about this one.
+//! The first page: the address of any computer, and the list of those known.
 
 use crate::{
     computers::{meant, name_part},
@@ -7,6 +6,7 @@ use crate::{
     hub::Action,
     invitation::Invitation,
     presence::MainWindow,
+    theme::*,
     ui::*,
 };
 use gpui::{prelude::*, *};
@@ -14,12 +14,47 @@ use raydesk_client::{api::is_same_server, settings::Recent};
 use raydesk_shared::Device;
 
 impl Desk {
-    pub(crate) fn home(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(crate) fn home(&self, cx: &Context<Self>) -> Div {
         col()
             .size_full()
-            .child(self.address_bar(w, cx))
-            .child(self.wall(w, cx))
-            .child(self.sharing.dock(cx))
+            .p(px(12.))
+            .pb_0()
+            .child(self.address_bar(cx))
+            .child(self.list(cx))
+    }
+
+    /// Takes the number or a part of the name of another computer, and what someone sent.
+    fn address_bar(&self, cx: &Context<Self>) -> Div {
+        let pal = palette();
+        row()
+            .h(px(40.))
+            .flex_none()
+            .pl(px(12.))
+            .pr(px(6.))
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(rgb(pal.well))
+            .child(icon("search", 14., pal.ink_faint))
+            .child(div().flex_1().min_w_0().child(self.dial.clone()))
+            .child(
+                row()
+                    .id("dial")
+                    .role(Role::Button)
+                    .aria_label(t!("devices.connect"))
+                    .size(px(28.))
+                    .flex_none()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .bg(rgb(pal.action))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(palette().action_hover)))
+                    .active(|s| s.bg(rgb(palette().action_pressed)))
+                    .child(icon("arrow", 15., pal.on_action))
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        s.dial(w, cx);
+                        cx.notify();
+                    })),
+            )
     }
 
     /// Follows what is typed or pasted where the number belongs.

@@ -12,12 +12,14 @@ source pypi.org Playwright for the test images
 source www.w3.org XML namespace, never contacted
 source cli.github.com link in the release notes
 source www.webrtc.org RTP extension identifier, never contacted
+source dotcolon.net origin of the font, named in the license notices
 
 web www.w3.org XML namespace, never contacted
 
 binary github.com links in error messages and shader comments
 binary docs.rs links in error messages
 binary www.w3.org SVG and XML namespaces
+binary www.dotcolon.net homepage of its author inside the font
 binary www.w3.or first part of the W3C namespaces, compilers split literals
 binary www.webrtc.org RTP extension identifiers
 binary www.ietf.org RTP extension identifiers

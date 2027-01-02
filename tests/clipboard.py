@@ -466,7 +466,7 @@ def web(work, url):
             page = browser.new_page(viewport={"width": 1140, "height": 700}, permissions=allowed)
             with shared_desktop(work, url, enroll(page, url)) as endpoint:
                 machine = page.locator("article.machine")
-                connect = machine.locator("button.tile-picture").first
+                connect = machine.locator("button.connect").first
                 expect(connect).to_be_enabled(timeout=10000)
                 connect.click()
                 pixel(page, 2)

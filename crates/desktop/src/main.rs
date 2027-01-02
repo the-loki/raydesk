@@ -21,9 +21,9 @@ mod presence;
 mod remote;
 mod server;
 mod sharing;
+mod side;
 mod surface;
 mod theme;
-mod top;
 mod tray;
 mod ui;
 
@@ -43,8 +43,6 @@ impl AssetSource for Assets {
         }
         let bytes: &[u8] = match path {
             "logo.png" => include_bytes!("../../../web/logo.png"),
-            "computer-on.svg" => include_bytes!("../../../web/computer-on.svg"),
-            "computer-off.svg" => include_bytes!("../../../web/computer-off.svg"),
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(bytes)))
@@ -109,6 +107,9 @@ fn main() -> anyhow::Result<()> {
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
+            if let Err(e) = cx.text_system().add_fonts(theme::font_files()) {
+                eprintln!("{e:#}");
+            }
             let desk = cx.new(|cx| Desk::new(platform, Tray::new(requests), cx));
             desk.update(cx, |s, cx| {
                 s.serve(asked, cx);

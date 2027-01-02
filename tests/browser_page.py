@@ -63,7 +63,7 @@ def connect(page, secret=None, name=None):
     """Connects to a machine in the list. Machines of other accounts ask for a password first."""
     leave_question(page)
     card = page.locator("article.machine", has_text=name)
-    start = card.locator("button.tile-picture").first
+    start = card.locator("button.connect").first
     expect(start).to_be_visible(timeout=12000)
     start.click()
     if secret is not None:

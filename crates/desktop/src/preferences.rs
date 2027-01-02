@@ -1,11 +1,6 @@
 //! Everything that is set once. Each change holds at once.
 
-use crate::{
-    desk::{Desk, Page},
-    hub::Action,
-    theme::*,
-    ui::*,
-};
+use crate::{desk::Desk, hub::Action, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_client::{autostart, settings::languages};
 
@@ -21,8 +16,8 @@ pub(crate) fn setting(
     let pal = palette();
     let note = note.into();
     row()
-        .min_h(px(46.))
-        .py(px(6.))
+        .min_h(px(50.))
+        .py(px(7.))
         .gap(px(24.))
         .justify_between()
         .child(
@@ -39,10 +34,6 @@ pub(crate) fn setting(
 /// Something to click that is there only while nobody controls this computer.
 fn lockable(button: Stateful<Div>, locked: bool) -> Div {
     div().when(!locked, |el| el.child(button))
-}
-
-fn lines(all: impl IntoIterator<Item = Div>) -> Div {
-    rows(all).py(px(4.))
 }
 
 impl Desk {
@@ -87,7 +78,7 @@ impl Desk {
             |s, (fps, mbps), cx| s.choose_video(fps, mbps, cx),
         );
         let inbox = view.inbox.clone();
-        let mut rows = vec![
+        let mut all = vec![
             setting(
                 t!("access.password"),
                 t!("settings.password_note"),
@@ -115,7 +106,7 @@ impl Desk {
                 "" => t!("settings.owned_unknown"),
                 account => t!("settings.owned", account = account),
             };
-            rows.push(setting(
+            all.push(setting(
                 t!("settings.belongs", organization = view.organization),
                 note,
                 lockable(
@@ -126,7 +117,7 @@ impl Desk {
                 ),
             ));
         } else if self.can_adopt() {
-            rows.push(setting(
+            all.push(setting(
                 t!("settings.free"),
                 t!("settings.free_note"),
                 lockable(
@@ -137,11 +128,10 @@ impl Desk {
                 ),
             ));
         }
-        page("sharing", lines(rows))
+        page("sharing", t!("settings.sharing"), rows(all))
     }
 
     pub(crate) fn program_page(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let locked = self.sharing.view().controller.is_some();
         let starts = autostart::is_on();
         let fullscreen = self.settings.fullscreen;
         let all = [
@@ -177,18 +167,8 @@ impl Desk {
                 ),
             ),
             setting(t!("settings.language"), "", Self::language_choice(cx)),
-            setting(
-                t!("settings.server"),
-                self.settings.server.clone(),
-                lockable(
-                    text_link("server", t!("settings.change"), cx, |s, w, cx| {
-                        s.show_page(Page::Server, w, cx)
-                    }),
-                    locked,
-                ),
-            ),
         ];
-        page("program", lines(all))
+        page("program", t!("settings.program"), rows(all))
     }
 
     pub(crate) fn language_choice(cx: &Context<Self>) -> Div {

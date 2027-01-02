@@ -1,20 +1,18 @@
-//! Colors, measures and icons of every window.
+//! Colors, measures, letters and icons of every window.
 
 use gpui::Styled as _;
-use gpui::{
-    Background, BoxShadow, Pixels, Svg, linear_color_stop, linear_gradient, point, px, rgb, rgba,
-    svg,
-};
+use gpui::{BoxShadow, Font, FontFallbacks, Pixels, Svg, font, point, px, rgb, rgba, svg};
+use std::{borrow::Cow, sync::LazyLock};
 
 pub const LAUNCHER_WIDTH: f32 = 640.0;
 pub const LAUNCHER_HEIGHT: f32 = 432.0;
 pub const LAUNCHER_MIN_WIDTH: f32 = 560.0;
 pub const LAUNCHER_MIN_HEIGHT: f32 = 412.0;
-/// Space between the edges of the window and what it shows.
+/// The side of the main window, and the gap around the sheet beside it.
+pub const SIDE_WIDTH: f32 = 186.0;
+pub const SHEET_GAP: f32 = 8.0;
+/// Space between the edges of the sheet and what it shows.
 pub const PAGE_MARGIN: f32 = 20.0;
-/// The bar with the address of the other computer, and the one about this computer.
-pub const TOP_HEIGHT: f32 = 50.0;
-pub const DOCK_HEIGHT: f32 = 54.0;
 
 /// How many pixels wide the last picture of a computer is kept.
 pub const PICTURE_WIDTH: u32 = 480;
@@ -25,11 +23,22 @@ pub const PILL_EXPANDED_HEIGHT: f32 = 66.0;
 
 /// Under text that lies on a picture, which shines through. The text on it is brighter than
 /// elsewhere, because the picture may be white.
-pub const VEIL: u32 = 0x1414169c;
+pub const VEIL: u32 = 0x141416bd;
 pub const VEIL_INK: u32 = 0xf6f6f8;
 pub const VEIL_INK_SOFT: u32 = 0xcdcdd2;
+/// Frosted glass over a picture, with dark text on it.
+pub const GLASS: u32 = 0xffffff73;
+pub const GLASS_INK_SOFT: u32 = 0x3c3f45;
+/// A color behind the glass keeps this part of its brightness and gets that much of white, so that
+/// the glass stays white over a dark picture.
+pub const GLASS_LIGHT: (f32, f32) = (0.81, 69.);
+/// The parts of the delay: the network, encoding, decoding.
+pub const DELAY_PARTS: [u32; 3] = [0x2a78d6, 0xeda100, 0x1baf7a];
+/// The color of the logo, where something has to stand out on a picture.
+pub const BRAND: u32 = 0xf4c430;
 
-pub const FONT_UI: &str = if cfg!(windows) {
+/// Has the letters that the font of the program lacks.
+const FONT_CHINESE: &str = if cfg!(windows) {
     "Microsoft YaHei UI"
 } else {
     "Noto Sans CJK SC"
@@ -41,19 +50,35 @@ pub const FONT_MONO: &str = if cfg!(windows) {
     "DejaVu Sans Mono"
 };
 
+/// The letters of the program. Its digits are all of the same width.
+pub fn ui_font() -> Font {
+    static FONT: LazyLock<Font> = LazyLock::new(|| Font {
+        fallbacks: Some(FontFallbacks::from_fonts(vec![FONT_CHINESE.into()])),
+        ..font("Aileron")
+    });
+    FONT.clone()
+}
+
+pub fn font_files() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        include_bytes!("../../../web/aileron-regular.otf").into(),
+        include_bytes!("../../../web/aileron-medium.otf").into(),
+    ]
+}
+
 /// Solid colors are `0xRRGGBB`. Lines, veils and shades are `0xRRGGBBAA`.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
-    /// What is typed or chosen from lies in a well.
-    pub well: u32,
+    /// The window around the sheet.
+    pub window: u32,
+    /// The sheet with the computers or the settings.
     pub page: u32,
-    /// The light that falls on the page from above.
-    pub glow: u32,
-    /// The bar about this computer, and the same while someone controls it.
-    pub bar: u32,
-    pub controlled: u32,
-    /// Behind the picture of a computer.
-    pub picture: u32,
+    /// What is typed or chosen from.
+    pub well: u32,
+    /// Stands where the picture of a computer will be.
+    pub blank: u32,
+    /// Behind the first letter of the account.
+    pub avatar: u32,
     /// Menus, dialogs and everything else that floats.
     pub floating: u32,
     /// A button that is not the next step.
@@ -69,10 +94,12 @@ pub struct Palette {
     pub line_strong: u32,
     /// Around the field that takes what is typed.
     pub line_focus: u32,
+    /// Under everything that is raised.
+    pub shadow: u32,
     pub ink: u32,
     pub ink_soft: u32,
     pub ink_faint: u32,
-    /// The next step, and nothing else.
+    /// The next step, and whatever is switched on.
     pub action: u32,
     pub action_hover: u32,
     pub action_pressed: u32,
@@ -83,107 +110,98 @@ pub struct Palette {
     pub danger_hover: u32,
     pub danger_pressed: u32,
     pub on_danger: u32,
-    /// Danger as text on a dark surface.
+    /// Danger as text.
     pub danger_ink: u32,
 }
 
 const PALETTE: Palette = Palette {
-    well: 0x0f0f11,
-    page: 0x151517,
-    glow: 0xffffff0a,
-    bar: 0x202024,
-    controlled: 0x2a1c1e,
-    picture: 0x2b2b30,
-    floating: 0x212125,
-    button: 0x35353b,
-    button_hover: 0x404047,
-    button_pressed: 0x2a2a2f,
-    fill: 0xffffff0f,
-    fill_strong: 0xffffff1c,
-    fill_pressed: 0xffffff0a,
-    scrim: 0x0a0a0c99,
-    line: 0xffffff12,
-    line_strong: 0xffffff1c,
-    line_focus: 0xffffff47,
-    ink: 0xebebed,
-    ink_soft: 0xababb1,
-    ink_faint: 0x8c8c93,
-    action: 0xf4c430,
-    action_hover: 0xffd44f,
-    action_pressed: 0xdcae1f,
-    on_action: 0x17171a,
-    selection: 0xf4c4304d,
-    online: 0x4fbf67,
+    window: 0xececee,
+    page: 0xffffff,
+    well: 0xf3f3f4,
+    blank: 0xededef,
+    avatar: 0xd3d5da,
+    floating: 0xffffff,
+    button: 0xffffff,
+    button_hover: 0xf6f6f7,
+    button_pressed: 0xececee,
+    fill: 0x1415180d,
+    fill_strong: 0x14151818,
+    fill_pressed: 0x14151814,
+    scrim: 0x14151838,
+    line: 0x14151812,
+    line_strong: 0x14151821,
+    line_focus: 0x14151873,
+    shadow: 0x14151814,
+    ink: 0x141518,
+    ink_soft: 0x4f5258,
+    ink_faint: 0x676a71,
+    action: 0x141518,
+    action_hover: 0x2f3136,
+    action_pressed: 0x000000,
+    on_action: 0xffffff,
+    selection: 0xf4c43080,
+    online: 0x2f9e62,
     danger: 0xc8463d,
     danger_hover: 0xd3544b,
     danger_pressed: 0xb23b33,
     on_danger: 0xffffff,
-    danger_ink: 0xee7c70,
+    danger_ink: 0xb8382e,
 };
 
 pub const fn palette() -> &'static Palette {
     &PALETTE
 }
 
-/// A color that gets darker towards the bottom, where `low` of its light is left.
-pub fn shaded(color: u32, low: f32) -> Background {
-    let darker = [16, 8, 0]
-        .map(|shift| (((color >> shift) & 0xff) as f32 * low).round() as u32)
-        .iter()
-        .fold(0, |all, channel| all << 8 | channel);
-    linear_gradient(
-        180.,
-        linear_color_stop(rgb(color), 0.),
-        linear_color_stop(rgb(darker), 1.),
-    )
-}
-
-fn shade(color: u32, y: f32, blur: f32) -> BoxShadow {
+fn shade(color: u32, y: f32, blur: f32, spread: f32) -> BoxShadow {
     BoxShadow {
         color: rgba(color).into(),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
-        spread_radius: px(0.),
+        spread_radius: px(spread),
         inset: false,
-    }
-}
-
-/// The upper edge catches the light.
-pub fn lit_edge(color: u32) -> BoxShadow {
-    BoxShadow {
-        inset: true,
-        ..shade(color, 1., 0.)
     }
 }
 
 /// Lifts menus and dialogs off what lies under them.
 pub fn floating_shadow() -> Vec<BoxShadow> {
     vec![
-        shade(0x00000066, 14., 40.),
-        shade(0x00000040, 2., 6.),
-        lit_edge(0xffffff0d),
+        shade(0x0000002e, 12., 36., 0.),
+        shade(0x00000014, 2., 6., 0.),
     ]
 }
 
-/// Lifts a button or a picture a little.
-pub fn raised(edge: u32) -> Vec<BoxShadow> {
-    vec![shade(0x00000059, 1., 2.), lit_edge(edge)]
+/// Around and under the performance bar, where the window ends soon above a direct picture.
+pub fn bar_shadow() -> Vec<BoxShadow> {
+    vec![shade(0x14151833, 0., 0., 1.), shade(0x0000001f, 2., 6., 0.)]
 }
 
-/// Lets a field lie a little deeper than the page.
-pub fn sunken() -> Vec<BoxShadow> {
-    let inner = BoxShadow {
-        inset: true,
-        ..shade(0x00000080, 1., 2.)
-    };
-    vec![inner, shade(0xffffff0a, 1., 0.)]
+fn lifted(line: u32) -> Vec<BoxShadow> {
+    vec![shade(line, 0., 0., 1.), shade(palette().shadow, 1., 2., 0.)]
+}
+
+/// Lifts a button a little, with a hairline around it.
+pub fn raised() -> Vec<BoxShadow> {
+    lifted(palette().line_strong)
+}
+
+/// The same for the sheet, which is large enough to stand out with less.
+pub fn sheet_edge() -> Vec<BoxShadow> {
+    lifted(palette().line)
 }
 
 /// Every icon is drawn on a grid of 24 with the same thin line.
 const ICONS: &[(&str, &str)] = &[
     (
+        "account",
+        r##"<circle cx="12" cy="8" r="3.8"/><path d="M4.8 20c.8-3.7 3.6-5.8 7.2-5.8s6.4 2.1 7.2 5.8"/>"##,
+    ),
+    (
         "activity",
         r##"<path d="M3 12h4l3-7.5 4.5 15L17.5 12H21"/>"##,
+    ),
+    (
+        "arrow",
+        r##"<path d="M4.5 12h15M13 5.5l6.5 6.5-6.5 6.5"/>"##,
     ),
     ("back", r##"<path d="M15 5.5L8.5 12l6.5 6.5"/>"##),
     (
@@ -255,8 +273,16 @@ const ICONS: &[(&str, &str)] = &[
         r##"<circle cx="11" cy="11" r="6.5"/><path d="M15.8 15.8L20 20"/>"##,
     ),
     (
+        "server",
+        r##"<rect x="4" y="4.5" width="16" height="6.5" rx="2"/><rect x="4" y="13" width="16" height="6.5" rx="2"/><path d="M7.5 7.8h.01M7.5 16.3h.01"/>"##,
+    ),
+    (
         "settings",
         r##"<path d="M4 7.5h9M18.5 7.5H20M4 16.5h1.5M11 16.5h9"/><circle cx="15.75" cy="7.5" r="2.5"/><circle cx="8.25" cy="16.5" r="2.5"/>"##,
+    ),
+    (
+        "share",
+        r##"<path d="M5 13.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4.5M12 15V4M8 8l4-4 4 4"/>"##,
     ),
     (
         "upload",
@@ -277,13 +303,15 @@ pub fn svg_asset(path: &str) -> Option<String> {
     let name = path.strip_prefix("icon/")?.strip_suffix(".svg")?;
     let (_, shape) = ICONS.iter().find(|(known, _)| *known == name)?;
     Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{shape}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{shape}</svg>"##
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{VEIL, VEIL_INK, VEIL_INK_SOFT, palette, svg_asset};
+    use super::{
+        GLASS, GLASS_INK_SOFT, GLASS_LIGHT, VEIL, VEIL_INK, VEIL_INK_SOFT, palette, svg_asset,
+    };
 
     fn luminance(color: u32) -> f32 {
         let channel = |shift: u32| {
@@ -305,7 +333,7 @@ mod tests {
     #[test]
     fn every_text_is_readable_on_every_surface_it_appears_on() {
         let pal = palette();
-        let surfaces = [pal.well, pal.page, pal.bar, pal.controlled, pal.floating];
+        let surfaces = [pal.window, pal.page, pal.well, pal.floating];
         for text in [pal.ink, pal.ink_soft, pal.ink_faint, pal.danger_ink] {
             for surface in surfaces {
                 let ratio = contrast(text, surface);
@@ -332,11 +360,21 @@ mod tests {
     #[test]
     fn the_veil_is_translucent_and_its_text_readable_on_a_white_picture() {
         let part = (VEIL & 0xff) as f32 / 255.;
-        assert!(part < 0.65, "the picture hardly shines through");
+        assert!(part < 0.8, "the picture hardly shines through");
         let under = (0x16 as f32 * part + 255. * (1. - part)).round() as u32;
         let under = under << 16 | under << 8 | under;
         assert!(contrast(VEIL_INK, under) >= 4.5);
         assert!(contrast(VEIL_INK_SOFT, under) >= 3.);
+    }
+
+    #[test]
+    fn the_glass_is_translucent_and_its_text_readable_on_a_black_picture() {
+        let part = (GLASS & 0xff) as f32 / 255.;
+        assert!(part < 0.5, "the picture hardly shines through");
+        let under = (255. * part + GLASS_LIGHT.1 * (1. - part)).round() as u32;
+        let under = under << 16 | under << 8 | under;
+        assert!(contrast(palette().ink, under) >= 4.5);
+        assert!(contrast(GLASS_INK_SOFT, under) >= 3.);
     }
 
     #[test]

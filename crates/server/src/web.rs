@@ -6,6 +6,7 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 const PNG: &str = "image/png";
+const OTF: &str = "font/otf";
 
 macro_rules! assets {
     ($($route:literal => $file:literal, $content_type:expr;)*) => {
@@ -40,6 +41,7 @@ pub(super) fn routes() -> Router<App> {
         "/opened.js" => "opened.js", JS;
         "/organization_view.js" => "organization_view.js", JS;
         "/recent.js" => "recent.js", JS;
+        "/server_page.js" => "server_page.js", JS;
         "/session.js" => "session.js", JS;
         "/session_controls.js" => "session_controls.js", JS;
         "/session_layout.js" => "session_layout.js", JS;
@@ -51,8 +53,8 @@ pub(super) fn routes() -> Router<App> {
         "/transfer.js" => "transfer.js", JS;
         "/transfer_protocol.js" => "transfer_protocol.js", JS;
         "/workbench.js" => "workbench.js", JS;
-        "/computer-off.svg" => "computer-off.svg", SVG;
-        "/computer-on.svg" => "computer-on.svg", SVG;
+        "/aileron-medium.otf" => "aileron-medium.otf", OTF;
+        "/aileron-regular.otf" => "aileron-regular.otf", OTF;
         "/logo.png" => "logo.png", PNG;
         "/logo.svg" => "logo.svg", SVG;
     }
@@ -81,6 +83,7 @@ mod tests {
                 Some("css") => "text/css; charset=utf-8",
                 Some("svg") => "image/svg+xml",
                 Some("png") => "image/png",
+                Some("otf") => "font/otf",
                 _ => panic!("web/{name} is not a servable asset"),
             };
             let route = if name == "index.html" { "" } else { name };

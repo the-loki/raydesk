@@ -13,7 +13,7 @@ NAME = "大文件.dat"
 
 
 def exercise(page, work):
-    connect = page.locator("article.machine").locator("button.tile-picture").first
+    connect = page.locator("article.machine").locator("button.connect").first
     expect(connect).to_be_enabled(timeout=8000)
     connect.click()
     pixel(page, 2)

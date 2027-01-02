@@ -53,7 +53,7 @@ def upload(page, work, note, editor, desktop):
     wait_for(lambda: note.read_text().rstrip("\n") == notes)
     page.keyboard.press("Control+Shift+M")
     expect(page.locator("#perf-bar")).to_be_visible()
-    expect(page.locator("#perf-res")).to_contain_text("1280×900", timeout=5000)
+    page.wait_for_function("() => document.querySelector('video').videoHeight === 900", timeout=5000)
     page.wait_for_function(
         "() => document.getElementById('perf-bitrate').textContent !== '—'",
         timeout=5000,
@@ -63,7 +63,7 @@ def upload(page, work, note, editor, desktop):
     cx, cy = before["x"] + before["width"] / 2, before["y"] + before["height"] / 2
     page.mouse.move(cx, cy)
     page.mouse.down()
-    page.mouse.move(cx + (116 - before["x"]), cy + (44 - before["y"]), steps=6)
+    page.mouse.move(cx + (116 - before["x"]), cy + (64 - before["y"]), steps=6)
     page.mouse.up()
     open_session_inbox(page)
     page.get_by_label("发送文件…", exact=True).set_input_files(
@@ -124,7 +124,7 @@ def resume(url, work, note, desktop):
                 time.sleep(0.6)
                 drv.xdo("key", "ctrl+s")
                 wait_for(lambda: note.read_text().rstrip("\n") == notes + "\n" + edit)
-                drv.drag_session_fab(116, 44, pause=0.25)
+                drv.drag_session_fab(116, 64, pause=0.25)
                 drv.toggle_perf_bar(pause=0.4)
                 drv.open_session_inbox(pause=0.8)
                 drv.move_point(*drv.canvas_point(0.99, 0.99, source_size=REMOTE_DESKTOP_SIZE))

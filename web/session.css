@@ -45,13 +45,13 @@
   justify-items: center;
   gap: 2px;
   padding: 16px;
-  color: var(--soft);
+  color: var(--veil-soft);
   text-align: center;
   pointer-events: none;
 }
 
 .connecting h2 {
-  color: var(--ink);
+  color: var(--veil-ink);
   font-size: 15px;
   line-height: 22px;
 }
@@ -66,52 +66,150 @@
   visibility: hidden;
 }
 
+/* One line of frosted glass over the picture: the pictures in a second, the delay with its parts,
+   the data, and what the picture is made with. */
 .perf-bar {
   position: absolute;
   z-index: 25;
-  top: 10px;
+  top: 8px;
   left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 16px;
-  height: 22px;
-  padding: 0 12px;
+  height: 26px;
+  padding: 0 3px;
   border-radius: 6px;
-  background: var(--veil);
-  color: var(--veil-ink);
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4), 0 0 0 1px rgba(20, 21, 24, 0.2), 0 2px 6px rgba(0, 0, 0, 0.12);
+  color: var(--glass-soft);
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  line-height: 14px;
   white-space: nowrap;
   pointer-events: none;
+  transform: translateX(-50%);
+  backdrop-filter: blur(12px) saturate(2.2) contrast(0.6) brightness(1.35);
 }
 
 .perf-bar > * {
+  position: relative;
   display: flex;
-  gap: 5px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
 }
 
-.perf-bar dt {
-  color: var(--veil-soft);
+.perf-bar > * + *::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 12px;
+  background: rgba(20, 21, 24, 0.18);
 }
 
-/* Room for the usual values, so that the bar does not twitch with every new one. */
+.perf-bar dl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.perf-bar dd {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.perf-bar small {
+  color: var(--glass-soft);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+/* Room for long numbers, so that the bar keeps still: 240 FPS, 888 ms and 188.8 Mbps. */
 #perf-fps {
-  min-width: 13px;
+  min-width: 40px;
 }
 
-#perf-total,
-#perf-rtt {
-  min-width: 43px;
-}
-
-#perf-encode,
-#perf-decode {
-  min-width: 84px;
+:is(#perf-total, #perf-rtt, #perf-encode, #perf-decode) {
+  min-width: 36px;
 }
 
 #perf-bitrate {
-  min-width: 56px;
+  min-width: 57px;
+}
+
+.perf-curve {
+  display: block;
+}
+
+.perf-curve .line {
+  fill: none;
+  stroke: var(--glass-soft);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.perf-curve circle {
+  fill: var(--ink);
+}
+
+.perf-track {
+  display: flex;
+  gap: 1.5px;
+  width: 56px;
+  height: 4px;
+}
+
+/* Shares come as custom properties, because the page allows no inline styles. */
+.perf-track > * {
+  flex: var(--share, 0) 1 0;
+  min-width: 2px;
+  border-radius: 1px;
+}
+
+.perf-track > :nth-child(1) {
+  --share: var(--share-network);
+}
+
+.perf-track > :nth-child(2) {
+  --share: var(--share-encode);
+}
+
+.perf-track > :nth-child(3) {
+  --share: var(--share-decode);
+}
+
+.perf-track > :nth-child(4) {
+  --share: var(--share-rest);
+  background: rgba(20, 21, 24, 0.2);
+}
+
+.perf-legend::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.perf-track > :nth-child(1),
+.perf-track + .perf-legend::before {
+  background: #2a78d6;
+}
+
+.perf-track > :nth-child(2),
+.perf-track + * + .perf-legend::before {
+  background: #eda100;
+}
+
+.perf-track > :nth-child(3),
+.perf-track + * + * + .perf-legend::before {
+  background: #1baf7a;
+}
+
+.perf-tag {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(20, 21, 24, 0.1);
+  font-size: 10px;
 }
 
 .session[data-perf="hidden"] .perf-bar {
@@ -335,7 +433,8 @@ progress::-moz-progress-bar {
   display: none;
   place-items: center;
   background: rgba(15, 16, 18, 0.72);
-  box-shadow: inset 0 0 0 1px var(--action);
+  box-shadow: inset 0 0 0 1px var(--brand);
+  color: var(--veil-ink);
   font-weight: 500;
   pointer-events: none;
 }
@@ -344,37 +443,27 @@ progress::-moz-progress-bar {
   display: grid;
 }
 
-/* What the total contains goes first. */
-@media (max-width: 960px) {
-  .perf-bar .perf-network {
+/* Every part has the width from which on there is room for it. */
+@media (max-width: 1099px) {
+  .perf-bar .from-1100 {
     display: none;
   }
 }
 
-@media (max-width: 840px) {
-  .perf-bar .perf-size {
+@media (max-width: 779px) {
+  .perf-bar .from-780 {
     display: none;
   }
 }
 
-@media (max-width: 680px) {
-  .perf-bar .perf-encode,
-  .perf-bar .perf-decode {
+@media (max-width: 689px) {
+  .perf-bar .from-690 {
     display: none;
   }
 }
 
-@media (max-width: 560px) {
-  .perf-bar .perf-bitrate {
+@media (max-width: 479px) {
+  .perf-bar .from-480 {
     display: none;
-  }
-
-  /* In the middle it would lie under the logo. */
-  .perf-bar {
-    right: 10px;
-    left: auto;
-    transform: none;
-    gap: 12px;
-    padding: 0 12px;
   }
 }

@@ -1,5 +1,6 @@
-import {$} from './dom.js'
+import {$, element} from './dom.js'
 import {t} from './i18n.js'
+import {divideDelay} from './session_layout.js'
 
 const NONE = '—'
 
@@ -31,7 +32,9 @@ function perPicture(total, inbound, before) {
     return frames > 0 && seconds >= 0 ? (seconds * 1000) / frames : null
 }
 
-const milliseconds = value => t('session.milliseconds', {count: value.toFixed(1)})
+// Short delays with a digit more, because there it counts.
+const milliseconds = value =>
+    t('session.milliseconds', {count: value.toFixed(value < 9.95 ? 1 : 0)})
 
 // Browsers wrap the decoder of the system in one of their own, and some keep it to themselves.
 const decoderName = inbound =>
@@ -42,21 +45,48 @@ const decoderName = inbound =>
  * through the network, and from the first packet to the decoded picture.
  */
 function totalDelay(report, route, received) {
-    if (!report || route?.delay == null || received === null) return NONE
-    const count = Math.round(report.delayMs + route.delay / 2 + received)
-    return t('session.milliseconds', {count})
+    if (!report || route?.delay == null || received === null) return null
+    return report.delayMs + route.delay / 2 + received
 }
 
+// Null while there is nothing to compare with.
 function bitrateOf(inbound, before) {
     const elapsed = inbound.timestamp - before?.timestamp
     const bytes = inbound.bytesReceived - before?.bytesReceived
-    if (!(elapsed > 0 && bytes >= 0)) return NONE
-    const rate = (bytes * 8000) / elapsed
-    return rate >= 1e6 ? (rate / 1e6).toFixed(1) + ' Mbps' : Math.round(rate / 1000) + ' kbps'
+    return elapsed > 0 && bytes >= 0 ? (bytes * 8) / elapsed : null
 }
 
-/** The texts about the running session. A value that is not measured yet shows as a dash. */
-export function summarizeTelemetry(stats, before, videoWidth, videoHeight, report = null) {
+const rate = kbps =>
+    kbps >= 1000 ? (kbps / 1000).toFixed(1) + ' Mbps' : Math.round(kbps) + ' kbps'
+
+const CURVE = {width: 40, height: 16}
+
+/** Where the last values lie in a curve, the newest at the right and the greatest at the top. */
+export function curve(values) {
+    const right = CURVE.width - 3
+    const step = (right - 1) / Math.max(values.length - 1, 1)
+    const bottom = CURVE.height - 1.5
+    const top = Math.max(...values, 1)
+    return values.map((value, n) => ({
+        x: right - (values.length - 1 - n) * step,
+        y: bottom - (value / top) * (bottom - 3.5),
+    }))
+}
+
+function drawCurve(svg, values) {
+    const points = curve(values)
+    const [area, line] = svg.querySelectorAll('path')
+    const path = points.map(({x, y}) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')
+    const last = points.at(-1) || {x: 0, y: -CURVE.height}
+    line.setAttribute('d', path && `M${path}`)
+    area.setAttribute('d', path && `M${path}V${CURVE.height}H${points[0].x.toFixed(1)}Z`)
+    const dot = svg.querySelector('circle')
+    dot.setAttribute('cx', last.x)
+    dot.setAttribute('cy', last.y)
+}
+
+/** What is known about the running session. A value that is not measured yet shows as a dash. */
+export function summarizeTelemetry(stats, before, report = null) {
     const route = stats && routeOf(stats)
     const inbound =
         (stats &&
@@ -66,45 +96,64 @@ export function summarizeTelemetry(stats, before, videoWidth, videoHeight, repor
         null
     const name = route ? route.name : t('session.connecting_route')
     const measured = route && route.delay !== null
-    const delay = measured && Math.round(route.delay)
     const decode = inbound && perPicture('totalDecodeTime', inbound, before)
     const received = inbound && perPicture('totalProcessingDelay', inbound, before)
+    const total = totalDelay(report, route, received)
+    const shares = {network: 0, encode: 0, decode: 0, rest: 1}
+    if (total !== null) {
+        const [network, encode] = [route.delay / 2, report.encodeMs]
+        const rest = Math.max(0, total - network - encode - decode)
+        Object.assign(shares, {network, encode, decode, rest})
+    }
+    const kbps = inbound && bitrateOf(inbound, before)
     let frameRate = NONE
     if (inbound) {
         frameRate = Number.isFinite(inbound.framesPerSecond)
-            ? String(Math.round(inbound.framesPerSecond))
+            ? Math.round(inbound.framesPerSecond) + ' FPS'
             : t('session.still')
     }
     return {
         inbound,
-        route: name,
-        line: measured ? t('session.latency', {route: name, delay}) : name,
+        line: measured
+            ? t('session.latency', {route: name, delay: Math.round(route.delay)})
+            : name,
         frameRate,
-        total: totalDelay(report, route, received),
-        network: measured ? t('session.milliseconds', {count: delay}) : NONE,
-        encode: report ? `${milliseconds(report.encodeMs)} ${report.encoder}` : NONE,
-        decode:
-            decode === null ? NONE : `${milliseconds(decode)} ${decoderName(inbound)}`.trimEnd(),
-        bitrate: inbound ? bitrateOf(inbound, before) : NONE,
-        size:
-            videoWidth && videoHeight
-                ? `${videoWidth}×${videoHeight} ${report?.codec || ''}`.trimEnd()
-                : NONE,
+        fps: inbound?.framesPerSecond || 0,
+        total: total === null ? NONE : milliseconds(total),
+        // The parts of the delay that have a name, and the rest of it.
+        shares,
+        network: measured ? milliseconds(route.delay) : NONE,
+        encode: report ? milliseconds(report.encodeMs) : NONE,
+        decode: decode === null ? NONE : milliseconds(decode),
+        bitrate: kbps === null ? NONE : rate(kbps),
+        kbps: kbps || 0,
+        encoder: report?.encoder || NONE,
+        decoder: inbound ? decoderName(inbound) || t('session.browser') : NONE,
+        codec: report?.codec || NONE,
     }
 }
 
-export function showTelemetry(summary) {
+/** How many summaries the curves show. */
+export const REMEMBERED = 30
+
+export function showTelemetry(summary, recent = []) {
+    drawCurve($('perf-fps-curve'), recent.map(({fps}) => fps))
+    drawCurve($('perf-bitrate-curve'), recent.map(({kbps}) => kbps))
+    divideDelay(summary.shares)
     for (const [id, text] of [
         ['route', summary.line],
-        ['perf-route', summary.route],
         ['perf-fps', summary.frameRate],
         ['perf-total', summary.total],
         ['perf-rtt', summary.network],
         ['perf-encode', summary.encode],
         ['perf-decode', summary.decode],
         ['perf-bitrate', summary.bitrate],
-        ['perf-res', summary.size],
+        ['perf-encoder', summary.encoder],
+        ['perf-decoder', summary.decoder],
+        ['perf-codec', summary.codec],
     ]) {
-        $(id).textContent = text
+        // A unit is smaller than its number.
+        const [, count, unit] = /^([\d.]+)( \D+)$/.exec(text) || [null, text]
+        $(id).replaceChildren(count, ...(unit ? [element('small', unit)] : []))
     }
 }

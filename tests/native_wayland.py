@@ -211,7 +211,7 @@ def exercise(app, drv, work):
     if os.getenv("EXPECT_WAYLAND_SHM"):
         wait_for(lambda: buffers() == 3, 4)
     if os.getenv("EXPECT_WAYLAND_SHM"):
-        check_bar(drv, lambda: buffers() == 3, beside=(970, 20))
+        check_bar(drv, lambda: buffers() == 3)
     drv.capture(ART / f"{prefix}-control.png")
     clipboard(drv, work)
     cycles = int(os.getenv("CYCLES", "3"))

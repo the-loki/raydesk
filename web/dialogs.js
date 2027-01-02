@@ -60,7 +60,7 @@ export function mountDialogs({workbench, refresh, showView}) {
                     confirmPassword: $('confirm-password').value,
                 })
                 $('username').value = name
-                showView('settings')
+                showView('account')
                 notice(t('account.password_changed'))
             },
         })

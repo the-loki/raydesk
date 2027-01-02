@@ -49,15 +49,46 @@ pub(crate) fn appear<E: IntoElement + Styled + 'static>(
     element.with_animation(id, motion, |el, shown| el.opacity(shown))
 }
 
-/// What the window shows between its bars. It scrolls when there is too little room.
-pub(crate) fn page(id: &'static str, content: impl IntoElement) -> Stateful<Div> {
+/// A page of the settings. It scrolls when there is too little room.
+pub(crate) fn page(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    content: impl IntoElement,
+) -> Stateful<Div> {
+    let title = text(14., palette().ink, title)
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(20.))
+        .mb(px(6.));
     div()
         .id(id)
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .size_full()
         .overflow_y_scroll()
-        .child(div().w_full().px(px(PAGE_MARGIN)).child(content))
+        .child(col().p(px(PAGE_MARGIN)).child(title).child(content))
+}
+
+/// One of several pages or organizations.
+pub(crate) fn choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    chosen: bool,
+) -> Stateful<Div> {
+    let pal = palette();
+    let label = label.into();
+    row()
+        .id(id)
+        .role(Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(chosen)
+        .h(px(28.))
+        .px(px(8.))
+        .gap(px(8.))
+        .rounded(px(7.))
+        .text_size(px(12.))
+        .text_color(rgb(if chosen { pal.ink } else { pal.ink_soft }))
+        .cursor_pointer()
+        .when(chosen, |el| el.bg(rgba(pal.fill_strong)))
+        .hover(|s| s.bg(rgba(palette().fill)).text_color(rgb(palette().ink)))
+        .active(|s| s.bg(rgba(palette().fill_pressed)))
 }
 
 /// Lines below each other, with a hairline between them.
@@ -133,39 +164,36 @@ pub(crate) fn button_face(
         .items_center()
         .justify_center()
         .gap(px(8.))
-        .h(px(26.))
+        .h(px(28.))
         .px(px(12.))
         .pb(px(LOW_GLYPHS))
-        .rounded(px(6.))
+        .rounded(px(7.))
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer();
-    let solid = |el: Stateful<Div>, ink, edge, [fill, hover, pressed]: [u32; 3]| {
-        el.bg(shaded(fill, 0.93))
-            .shadow(raised(edge))
+    let solid = |el: Stateful<Div>, ink, [fill, hover, pressed]: [u32; 3]| {
+        el.bg(rgb(fill))
             .text_color(rgb(ink))
-            .hover(move |s| s.bg(shaded(hover, 0.93)))
+            .hover(move |s| s.bg(rgb(hover)))
             .active(move |s| s.bg(rgb(pressed)))
     };
     match look {
         Look::Next => solid(
             base,
             pal.on_action,
-            0xffffff66,
             [pal.action, pal.action_hover, pal.action_pressed],
         ),
         Look::Danger => solid(
             base,
             pal.on_danger,
-            0xffffff2e,
             [pal.danger, pal.danger_hover, pal.danger_pressed],
         ),
         Look::Plain => solid(
             base,
             pal.ink,
-            0xffffff17,
             [pal.button, pal.button_hover, pal.button_pressed],
-        ),
+        )
+        .shadow(raised()),
     }
 }
 
@@ -186,7 +214,7 @@ impl Render for Tip {
                 .border_1()
                 .border_color(rgba(pal.line))
                 .shadow(floating_shadow())
-                .font_family(FONT_UI)
+                .font(ui_font())
                 .text_size(px(11.))
                 .text_color(rgb(pal.ink_soft))
                 .child(self.0.clone()),
@@ -260,7 +288,7 @@ pub(crate) fn switch(
     cx: &Context<Desk>,
     toggle: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
 ) -> Stateful<Div> {
-    const TRAVEL: f32 = 10.;
+    const TRAVEL: f32 = 12.;
     let pal = palette();
     let glide = SpringAnimation::new(SpringConfig::new(900., 60., 1.));
     div()
@@ -268,15 +296,15 @@ pub(crate) fn switch(
         .role(Role::Switch)
         .aria_label(label)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .w(px(26.))
-        .h(px(16.))
+        .w(px(30.))
+        .h(px(18.))
         .flex_none()
         .rounded_full()
         .p(px(2.))
         .bg(if on {
-            rgb(pal.online)
+            rgb(pal.action)
         } else {
-            rgba(pal.line_strong)
+            rgba(pal.fill_strong)
         })
         .when(locked, |el| el.opacity(0.5))
         .when(!locked, |el| {
@@ -289,10 +317,9 @@ pub(crate) fn switch(
         })
         .child(
             div()
-                .size(px(12.))
+                .size(px(14.))
                 .rounded_full()
-                .bg(rgb(0xffffff))
-                .shadow(raised(0xffffff00))
+                .bg(rgb(if on { pal.on_action } else { 0xffffff }))
                 .with_spring("knob", glide.to(if on { TRAVEL } else { 0. }), |el, at| {
                     el.ml(px(at))
                 }),
@@ -317,15 +344,13 @@ pub(crate) fn segments<T: Copy + PartialEq + 'static>(
             .role(Role::RadioButton)
             .aria_label(label.clone())
             .aria_selected(holds)
-            .h(px(20.))
-            .px(px(9.))
+            .h(px(22.))
+            .px(px(10.))
             .pb(px(1.))
-            .rounded(px(4.))
+            .rounded(px(6.))
             .text_size(px(11.))
             .text_color(rgb(if holds { pal.ink } else { pal.ink_faint }))
-            .when(holds, |el| {
-                el.bg(shaded(pal.button, 0.93)).shadow(raised(0xffffff17))
-            })
+            .when(holds, |el| el.bg(rgb(pal.button)).shadow(raised()))
             .when(!holds && !locked, |el| {
                 el.cursor_pointer()
                     .hover(|s| s.text_color(rgb(palette().ink)))
@@ -338,13 +363,10 @@ pub(crate) fn segments<T: Copy + PartialEq + 'static>(
     });
     row()
         .flex_none()
-        .p(px(1.))
+        .p(px(2.))
         .gap(px(1.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(rgba(pal.line))
+        .rounded(px(8.))
         .bg(rgb(pal.well))
-        .shadow(sunken())
         .when(locked, |el| el.opacity(0.5))
         .children(parts)
 }
@@ -355,7 +377,7 @@ pub(crate) fn floating(id: &'static str) -> Stateful<Div> {
     col()
         .id(id)
         .occlude()
-        .rounded(px(9.))
+        .rounded(px(10.))
         .bg(rgb(pal.floating))
         .border_1()
         .border_color(rgba(pal.line_strong))

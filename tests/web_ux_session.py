@@ -151,23 +151,42 @@ def check_performance_bar(page):
     page.keyboard.press("Control+Shift+M")
     expect(bar).to_be_visible()
     box = bar.bounding_box()
-    assert box["y"] == 10 and box["height"] == 22, f"Unexpected bar {box}"
-    assert abs(box["x"] + box["width"] / 2 - page.viewport_size["width"] / 2) <= 1, f"The bar is not centered: {box}"
-    look = bar.evaluate("el => [getComputedStyle(el).pointerEvents, getComputedStyle(el).backgroundColor]")
-    assert look == ["none", "rgba(20, 20, 22, 0.61)"], look
-    expect(page.locator("#perf-route")).to_have_text("直连")
-    expect(page.locator("#perf-res")).to_have_text(re.compile(r"^1280×800 (H\.264|VP8)$"), timeout=5000)
-    expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^\d+\.\d 毫秒 \S+"))
-    expect(page.locator("#perf-total")).to_have_text(re.compile(r"^\d+ 毫秒$"), timeout=5000)
+    assert (box["y"], box["height"]) == (8, 26), f"Unexpected bar {box}"
+    look = bar.evaluate("el => { const {pointerEvents, backgroundColor, backdropFilter} = getComputedStyle(el); return [pointerEvents, backgroundColor, backdropFilter] }")
+    assert look[:2] == ["none", "rgba(255, 255, 255, 0.45)"] and look[2].startswith("blur("), look
+    expect(page.locator("#perf-codec")).to_have_text(re.compile(r"^(H\.264|VP8)$"), timeout=5000)
+    expect(page.locator("#perf-encode")).to_have_text(re.compile(r"^(\d\.\d|\d\d+) ms$"))
+    expect(page.locator("#perf-encoder")).to_have_text(re.compile(r"^\w[\w.-]+$"))
+    expect(page.locator("#perf-decoder")).to_have_text(re.compile(r"^(浏览器|\w[\w.-]+)$"))
+    expect(page.locator("#perf-total")).to_have_text(re.compile(r"^(\d\.\d|\d\d+) ms$"), timeout=5000)
+    expect(page.locator("#perf-total small")).to_have_text("ms")
+    # The parts of the delay fill the line under each other's colors, and the curves move on.
+    grown = "() => [...document.querySelectorAll('#perf-track > *')].map(part => part.getBoundingClientRect().width)"
+    page.wait_for_function(f"() => ({grown})().every(width => width >= 2)", timeout=5000)
+    page.wait_for_function("() => [...document.querySelectorAll('.perf-curve .line')].every(line => line.getAttribute('d').split('L').length > 2)", timeout=6000)
     page.wait_for_function("() => document.getElementById('perf-bitrate').textContent !== '—'", timeout=5000)
-    size, bitrate = page.locator(".perf-size"), page.locator(".perf-bitrate")
-    page.set_viewport_size({"width": 700, "height": 600})
-    expect(size).to_be_hidden()
-    expect(bitrate).to_be_visible()
-    page.set_viewport_size({"width": 390, "height": 700})
-    expect(bitrate).to_be_hidden()
-    assert_inside_viewport(bar.bounding_box(), {"width": 390, "height": 700}, "bar on a phone")
-    assert bar.bounding_box()["x"] >= 46, "The bar lies under the logo on a phone"
+    # Longer numbers have their room already, so the bar keeps still.
+    widths = page.evaluate("""() => {
+        const width = () => document.getElementById('perf-bar').getBoundingClientRect().width
+        const show = values => {
+            for (const [id, value] of Object.entries(values)) document.getElementById(id).firstChild.data = value
+            return width()
+        }
+        return [
+            show({'perf-fps': '5', 'perf-total': '8.5', 'perf-rtt': '0.4', 'perf-encode': '1.2', 'perf-decode': '0.7', 'perf-bitrate': '0.1'}),
+            show({'perf-fps': '240', 'perf-total': '888', 'perf-rtt': '888', 'perf-encode': '888', 'perf-decode': '888', 'perf-bitrate': '188.8'}),
+        ]
+    }""")
+    assert widths[0] == widths[1], f"The bar changes its width with its numbers: {widths}"
+    encoder, encode, bitrate, rate_curve = (page.locator(f"#perf-{name}") for name in ("encoder", "encode", "bitrate", "bitrate-curve"))
+    for width, shown, hidden in ((1280, encoder, None), (1100, encoder, None), (1099, rate_curve, encoder), (780, rate_curve, encoder), (779, encode, rate_curve), (690, encode, rate_curve), (689, bitrate, encode), (390, page.locator("#perf-fps"), bitrate)):
+        page.set_viewport_size({"width": width, "height": 700})
+        expect(shown).to_be_visible()
+        if hidden:
+            expect(hidden).to_be_hidden()
+        box = bar.bounding_box()
+        assert abs(box["x"] * 2 + box["width"] - width) < 2, f"The bar is not in the middle of {width}: {box}"
+        assert box["x"] >= 46, f"The bar lies under the logo at {width}: {box}"
     page.set_viewport_size({"width": 1280, "height": 800})
 
     open_session_menu(page)
@@ -207,7 +226,7 @@ def check_picture_settings(page):
     choose("lines", "原始")
     wait_for(lambda: size() == [1280, 800], timeout=6)
     choose("fps", "30 FPS")
-    expect(page.locator("#perf-fps")).to_have_text(re.compile(r"^(\d|[12]\d|3[0-2])$|静止"), timeout=6000)
+    expect(page.locator("#perf-fps")).to_have_text(re.compile(r"^(\d|[12]\d|3[0-2]) FPS$|静止"), timeout=6000)
     choose("fps", "60 FPS")
 
     choose("screen", "1024×768")

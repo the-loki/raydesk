@@ -626,16 +626,11 @@ impl Desk {
         } else {
             self.hub.status()
         };
-        let above = if self.page == Page::Home {
-            DOCK_HEIGHT
-        } else {
-            0.
-        };
         (!message.is_empty()).then(|| {
             let bubble = floating("notice")
                 .flex_row()
                 .items_center()
-                .max_w(px(440.))
+                .max_w(px(400.))
                 .gap(px(8.))
                 .py(px(7.))
                 .pl(px(12.))
@@ -655,7 +650,7 @@ impl Desk {
                 .absolute()
                 .left_0()
                 .w_full()
-                .bottom(px(above + 12.))
+                .bottom(px(12.))
                 .justify_center()
                 .child(bubble)
         })
@@ -683,23 +678,30 @@ impl Render for Desk {
             remote
                 .render(w, cx, &mut self.surface, last)
                 .into_any_element()
-        } else if self.settings.server.is_empty() {
-            self.server_page(cx).into_any_element()
         } else {
             let content = match self.page {
-                Page::Home => self.home(w, cx).into_any_element(),
+                Page::Home => self.home(cx).into_any_element(),
                 Page::Sharing => self.sharing_page(cx).into_any_element(),
                 Page::Account => self.account_page(cx).into_any_element(),
                 Page::Program => self.program_page(cx).into_any_element(),
                 Page::Server => self.server_page(cx).into_any_element(),
             };
-            col()
-                .size_full()
-                .when(self.page != Page::Home, |el| {
-                    el.child(self.settings_bar(cx))
-                })
+            let sheet = div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .m(px(SHEET_GAP))
+                .ml_0()
+                .rounded(px(12.))
+                .bg(rgb(pal.page))
+                .shadow(sheet_edge())
                 .child(content)
-                .children(self.notice(cx))
+                .children(self.notice(cx));
+            div()
+                .flex()
+                .size_full()
+                .child(self.side(cx))
+                .child(sheet)
                 .into_any_element()
         };
         let over = match self.hub.overlay() {
@@ -714,11 +716,11 @@ impl Render for Desk {
         div()
             .size_full()
             .relative()
-            .bg(rgb(pal.page))
+            .bg(rgb(pal.window))
             .text_color(rgb(pal.ink))
             .text_size(px(12.))
             .line_height(relative(1.4))
-            .font_family(FONT_UI)
+            .font(ui_font())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|s, e: &KeyUpEvent, _, _| {
@@ -731,15 +733,6 @@ impl Render for Desk {
                     r.modifiers(e.modifiers)
                 }
             }))
-            .when(idle, |el| {
-                el.child(div().absolute().top_0().left_0().w_full().h(px(160.)).bg(
-                    linear_gradient(
-                        180.,
-                        linear_color_stop(rgba(pal.glow), 0.),
-                        linear_color_stop(rgba(pal.glow & !0xff), 1.),
-                    ),
-                ))
-            })
             .child(body)
             .children(over)
     }

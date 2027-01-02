@@ -1,7 +1,7 @@
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
 import {createPicture, originalArea} from '../web/session_picture.js'
-import {summarizeTelemetry} from '../web/session_telemetry.js'
+import {curve, summarizeTelemetry} from '../web/session_telemetry.js'
 import {assert, test} from './web_modules_support.mjs'
 
 const WINDOW = {width: 1280, height: 800}
@@ -200,17 +200,21 @@ test('session layout opens the menu beside the logo and a second level beside it
 })
 
 test('session telemetry names route and values without inventing missing ones', () => {
-    assert.deepEqual(summarizeTelemetry(null, null, 0, 0), {
+    assert.deepEqual(summarizeTelemetry(null, null), {
         inbound: null,
-        route: '正在连接',
         line: '正在连接',
         frameRate: '—',
+        fps: 0,
         total: '—',
+        shares: {network: 0, encode: 0, decode: 0, rest: 1},
         network: '—',
         encode: '—',
         decode: '—',
         bitrate: '—',
-        size: '—',
+        kbps: 0,
+        encoder: '—',
+        decoder: '—',
+        codec: '—',
     })
 
     const before = {
@@ -228,7 +232,7 @@ test('session telemetry names route and values without inventing missing ones', 
             ['r', {type: 'remote-candidate', candidateType: types[1]}],
             ['in', {type: 'inbound-rtp', kind: 'video', timestamp: 2000, ...inbound}],
         ])
-    const {inbound, ...direct} = summarizeTelemetry(
+    const {inbound, shares, ...direct} = summarizeTelemetry(
         measured(['host', 'srflx'], {currentRoundTripTime: 0.012}, {
             framesDecoded: 160,
             totalDecodeTime: 0.23,
@@ -238,22 +242,26 @@ test('session telemetry names route and values without inventing missing ones', 
             bytesReceived: 2_850_000,
         }),
         before,
-        1920,
-        1080,
         REPORT
     )
     assert.equal(inbound.framesDecoded, 160)
+    // Of the whole delay: the network one way, encoding, decoding, and everything else.
+    const rounded = Object.entries(shares).map(([part, share]) => [part, share.toFixed(1)])
+    assert.deepEqual(Object.fromEntries(rounded), {network: '6.0', encode: '8.7', decode: '0.5', rest: '7.0'})
     assert.deepEqual(direct, {
-        route: '直连',
         line: '直连，延迟 12 毫秒',
-        frameRate: '60',
+        frameRate: '60 FPS',
+        fps: 60,
         // 11.2 on the host, 6 through the network, 5 from the first packet to the picture.
-        total: '22 毫秒',
-        network: '12 毫秒',
-        encode: '8.7 毫秒 VA-API',
-        decode: '0.5 毫秒 VaapiVideoDecoder',
+        total: '22 ms',
+        network: '12 ms',
+        encode: '8.7 ms',
+        decode: '0.5 ms',
         bitrate: '14.8 Mbps',
-        size: '1920×1080 H.264',
+        kbps: 14800,
+        encoder: 'VA-API',
+        decoder: 'VaapiVideoDecoder',
+        codec: 'H.264',
     })
 
     const relay = summarizeTelemetry(
@@ -262,18 +270,25 @@ test('session telemetry names route and values without inventing missing ones', 
             totalDecodeTime: 0.2,
             bytesReceived: 1_062_500,
         }),
-        before,
-        1280,
-        800
+        before
     )
-    assert.equal(relay.route, '中继')
     assert.equal(relay.line, '中继', 'A delay that is not measured is not shown')
     assert.equal(relay.frameRate, '静止')
     assert.equal(relay.decode, '—')
     assert.equal(relay.total, '—')
+    assert.equal(relay.shares.rest, 1)
     assert.equal(relay.encode, '—', 'Older hosts do not tell')
-    assert.equal(relay.size, '1280×800')
+    assert.equal(relay.encoder, '—')
+    assert.equal(relay.decoder, '浏览器', 'Some browsers do not name theirs')
     assert.equal(relay.bitrate, '500 kbps')
+})
+
+test('a curve fills its width, with the newest value at the right and the greatest at the top', () => {
+    assert.deepEqual(curve([]), [])
+    assert.deepEqual(curve([0]), [{x: 37, y: 14.5}])
+    const points = curve([30, 60, 0])
+    assert.deepEqual(points.map(point => point.y), [9, 3.5, 14.5])
+    assert.deepEqual(points.map(point => point.x), [1, 19, 37])
 })
 
 function pictureWith(saved) {

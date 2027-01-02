@@ -11,55 +11,63 @@ use gpui::{prelude::*, *};
 use raydesk_client::api::is_same_server;
 
 impl Desk {
-    /// Where this program finds its server. Nothing works before that is known, so until then
-    /// this is all that the window shows.
+    /// Where this program finds its server. Nothing works before that is known.
     pub(crate) fn server_page(&self, cx: &Context<Self>) -> Stateful<Div> {
         let pal = palette();
         let known = !self.settings.server.is_empty();
+        let locked = self.sharing.view().controller.is_some();
         let status = self.hub.status();
+        let (title, note, step) = if known {
+            (
+                t!("settings.server"),
+                if locked {
+                    t!("error.access.in_control")
+                } else {
+                    t!("server.change_note")
+                },
+                t!("dialog.save"),
+            )
+        } else {
+            (
+                t!("server.connect_title"),
+                t!("server.paste_note"),
+                t!("server.start"),
+            )
+        };
         let label = if self.hub.is_busy() {
             t!("auth.connecting")
-        } else if known {
-            t!("dialog.save")
         } else {
-            t!("server.start")
+            step
         };
-        let fields = form()
+        let fields = form(note)
+            .when(known, |el| {
+                let (light, state) = if self.guest.is_some() {
+                    (pal.online, t!("server.connected"))
+                } else {
+                    (pal.ink_faint, t!("server.disconnected"))
+                };
+                el.child(
+                    row()
+                        .gap(px(7.))
+                        .child(dot(6., light))
+                        .child(text(12., pal.ink, state)),
+                )
+            })
             .child(self.server.clone())
             .child(self.server_key.clone())
             .when(!status.is_empty(), |el| {
                 el.child(alert("server-alert", status.to_owned()))
             })
-            .child(submit(button(
-                "server-save",
-                label,
-                Look::Next,
-                cx,
-                Self::choose_server,
-            )));
-        if known {
-            return page("server", fields.pt(px(40.)).pb(px(16.)));
-        }
-        div()
-            .id("welcome")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                col()
-                    .child(logo(32.).mb(px(16.)))
-                    .child(text(15., pal.ink, t!("server.connect_title")).line_height(px(22.)))
-                    .child(
-                        text(11., pal.ink_faint, t!("server.paste_note"))
-                            .line_height(px(16.))
-                            .mt(px(2.))
-                            .mb(px(14.)),
-                    )
-                    .child(fields)
-                    .child(row().mt(px(22.)).child(Self::language_choice(cx))),
-            )
+            .when(!locked, |el| {
+                el.child(submit(button(
+                    "server-save",
+                    label,
+                    Look::Next,
+                    cx,
+                    Self::choose_server,
+                )))
+            });
+        page("server-fields", title, fields)
     }
 
     /// Takes the server out of a text that someone sent, and keeps the rest until it is reached.

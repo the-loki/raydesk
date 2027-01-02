@@ -1,14 +1,17 @@
 """Where things are in Raydesk's own windows, in window or screen coordinates."""
 
 LAUNCHER_SIZE = (640, 432)
-TOP_HEIGHT = 50
-DOCK_HEIGHT = 54
+SIDE_WIDTH = 186
+SHEET_GAP = 8
 PAGE_MARGIN = 20
-TILE_GAP = 14
-TILE_ROW_GAP = 18
-TILE_CAPTION = 25
-TILE_NARROWEST = 180
-SETTING_HEIGHT = 46
+# Between the edge of the sheet and the address bar or the computers, and what a computer adds.
+LIST_MARGIN = 12
+COMPUTER_MARGIN = 10
+COMPUTERS_TOP = 94
+COMPUTER_HEIGHT = 52
+# Below the title of a page of the settings.
+PAGE_TOP = 54
+SETTING_HEIGHT = 50
 MEMBER_HEIGHT = 38
 FAB_SIZE = 30
 FAB_DEFAULT_ORIGIN = 12
@@ -181,107 +184,86 @@ def centered_origin(
     return ((screen_width - window_width) // 2, (screen_height - window_height) // 2)
 
 
-def top_point(control, width=LAUNCHER_SIZE[0]):
-    """The bar at the top: the address and what stands beside it, or the tabs of the settings."""
+def side_point(control, height=LAUNCHER_SIZE[1]):
+    """What stands beside the sheet: this computer and the ways to other pages."""
     points = {
-        "logo": (22, 25),
-        "address": (200, 25),
-        "account": (width - 59, 25),
-        "settings": (width - 27, 25),
-        "back": (27, 25),
-        "sharing-tab": (65, 25),
-        "account-tab": (111, 25),
-        "program-tab": (157, 25),
-    }
-    if control not in points:
-        raise ValueError(f"unknown control of the top bar: {control}")
-    return points[control]
-
-
-def form_point(control, width=LAUNCHER_SIZE[0]):
-    """The fields and the button to sign in with."""
-    points = {
-        "user": (width // 2, 176),
-        "password": (width // 2, 237),
-        # Right of the knob while the switch is off, and on its color while it is on.
-        "keep-password": (width // 2 + 112, 272),
-        "submit": (width // 2, 310),
-    }
-    return points[control]
-
-
-def dock_point(control, width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    """The bar about this computer at the bottom of the first page."""
-    middle = height - DOCK_HEIGHT // 2
-    points = {
+        "logo": (20, 28),
         # Left of the knob, where the switch shows its color while it is on.
-        "share": (26, middle),
-        "copy-number": (221, middle + 7),
-        "renew-random": (334, middle + 7),
-        "copy-invitation": (width - 60, middle),
-        "stop": (width - 52, middle),
-        "edge": (8, middle),
+        "share": (148, 69),
+        "copy-number": (154, 119),
+        "renew-random": (142, 174),
+        "copy-invitation": (95, 215),
+        "stop": (30, 113),
+        # Left of the letter of the account.
+        "avatar": (21, height - 55),
+        "server": (80, height - 84),
+        "account": (80, height - 55),
+        "settings": (80, height - 26),
+        "back": (80, 28),
+        "sharing-page": (80, 68),
+        "account-page": (80, 97),
+        "server-page": (80, 126),
+        "program-page": (80, 155),
     }
     if control not in points:
-        raise ValueError(f"unknown control of the bar about this computer: {control}")
+        raise ValueError(f"unknown control beside the sheet: {control}")
+    return points[control]
+
+
+def address_point():
+    """The bar for the number or the name of a computer."""
+    return (300, 40)
+
+
+def form_point(control):
+    """The fields and the button to sign in with."""
+    left = SIDE_WIDTH + PAGE_MARGIN
+    points = {
+        "user": (left + 150, 117),
+        "password": (left + 150, 181),
+        # Left of the knob while the switch is on.
+        "keep-password": (left + 276, 218),
+        "submit": (left + 150, 257),
+    }
     return points[control]
 
 
 def computer_point(action, index=0, width=LAUNCHER_SIZE[0]):
-    """Something about a computer, counted along the rows. Its menu opens below the three dots. The
-    first one takes the room of four."""
-    content = width - 2 * PAGE_MARGIN
-    columns = int((content + TILE_GAP) // (TILE_NARROWEST + TILE_GAP))
-    assert columns > 2, "The first picture is as wide as the window"
-    tile = (content - (columns - 1) * TILE_GAP) / columns
-    picture = tile * 9 / 16
-    beside = 2 * (columns - 2)
-    if index == 0:
-        row, column = 0, 0
-    elif index <= beside:
-        row, column = divmod(index - 1, columns - 2)
-        column += 2
-    else:
-        row, column = divmod(index - 1 - beside, columns)
-        row += 2
-    x = PAGE_MARGIN + column * (tile + TILE_GAP)
-    y = TOP_HEIGHT + 6 + row * (picture + TILE_CAPTION + TILE_ROW_GAP)
-    if index == 0:
-        tile = 2 * tile + TILE_GAP
-        picture = 2 * picture + TILE_CAPTION + TILE_ROW_GAP
-    menu = y + 30 + _MENU_FRAME
+    """Something about a computer in the list. Its menu opens below the three dots."""
+    left = SIDE_WIDTH + LIST_MARGIN + COMPUTER_MARGIN
+    right = width - SHEET_GAP - LIST_MARGIN - COMPUTER_MARGIN
+    middle = COMPUTERS_TOP + COMPUTER_HEIGHT * index + COMPUTER_HEIGHT // 2
+    menu = middle + 16 + _MENU_FRAME
     points = {
-        "connect": (x + tile / 2, y + picture / 2),
-        "light": (x + 3, y + picture + 16),
-        "more": (x + tile - 16, y + 16),
-        "rename": (x + tile - 80, menu + MENU_ROW / 2),
-        "remove": (x + tile - 80, menu + MENU_ROW * 1.5),
+        "connect": (left + 120, middle),
+        "light": (left + 73, middle + 10),
+        "more": (right - 12, middle),
+        "rename": (right - 60, menu + MENU_ROW // 2),
+        "remove": (right - 60, menu + MENU_ROW * 3 // 2),
         # The only entry in the menu of a computer that was reached by its number.
-        "remove-recent": (x + tile - 80, menu + MENU_ROW / 2),
+        "remove-recent": (right - 60, menu + MENU_ROW // 2),
     }
     if action not in points:
         raise ValueError(f"unknown action on a computer: {action}")
-    x, y = points[action]
-    return round(x), round(y)
+    return points[action]
 
 
 def settings_point(control, width=LAUNCHER_SIZE[0]):
-    """The tab and the place of a setting."""
-    right = width - PAGE_MARGIN
-    row = lambda i: TOP_HEIGHT + 4 + SETTING_HEIGHT * i + SETTING_HEIGHT // 2
+    """The page and the place of a setting. A switch shows its color there while it is on."""
+    right = width - SHEET_GAP - PAGE_MARGIN
+    row = lambda i: PAGE_TOP + SETTING_HEIGHT * i + SETTING_HEIGHT // 2
     points = {
-        "password": ("sharing", right - 17, row(0)),
-        "change-password": ("sharing", right - 50, row(0)),
+        "password": ("sharing", right - 24, row(0)),
+        "change-password": ("sharing", right - 54, row(0)),
         "each-use": ("sharing", right - 38, row(1)),
         "daily": ("sharing", right - 110, row(1)),
         "fps-120": ("sharing", right - 27, row(2)),
         "fps-60": ("sharing", right - 75, row(2)),
         "fps-30": ("sharing", right - 120, row(2)),
         "belongs": ("sharing", right - 24, row(4)),
-        "fullscreen": ("program", right - 17, row(0)),
-        "autostart": ("program", right - 17, row(1)),
+        "fullscreen": ("program", right - 24, row(0)),
+        "autostart": ("program", right - 24, row(1)),
         "chinese": ("program", right - 22, row(2)),
-        "server": ("program", right - 12, row(3)),
     }
     if control not in points:
         raise ValueError(f"unknown setting: {control}")
@@ -290,26 +272,27 @@ def settings_point(control, width=LAUNCHER_SIZE[0]):
 
 def account_point(control, row=1, width=LAUNCHER_SIZE[0], members=1):
     """What the account offers while someone is signed in."""
-    right = width - PAGE_MARGIN
-    first = TOP_HEIGHT + 4 + SETTING_HEIGHT // 2
-    people = TOP_HEIGHT + 4 + SETTING_HEIGHT + 8 + 34
+    left = SIDE_WIDTH + PAGE_MARGIN
+    right = width - SHEET_GAP - PAGE_MARGIN
+    first = PAGE_TOP + SETTING_HEIGHT // 2
+    people = PAGE_TOP + SETTING_HEIGHT + 8 + 40
     below = people + MEMBER_HEIGHT * members + 21
     points = {
         "password": (right - 88, first),
         "logout": (right - 24, first),
-        "invite": (right - 24, people - 17),
+        "invite": (right - 24, people - 20),
         "remove": (right - 12, people + MEMBER_HEIGHT * row + MEMBER_HEIGHT // 2),
-        "create": (PAGE_MARGIN + 24, below),
-        "join": (PAGE_MARGIN + 88, below),
+        "create": (left + 24, below),
+        "join": (left + 88, below),
     }
     if control not in points:
         raise ValueError(f"unknown control of the account: {control}")
     return points[control]
 
 
-def empty_add_point(width=LAUNCHER_SIZE[0]):
-    """The button below the picture that stands where computers will be."""
-    return (width - PAGE_MARGIN - 30, TOP_HEIGHT + 6 + 216 + 14 + 18)
+def empty_add_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
+    """The button in the middle of the sheet while there are no computers."""
+    return ((SIDE_WIDTH + width - SHEET_GAP) // 2, height // 2 + 62)
 
 
 def elsewhere_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
@@ -333,7 +316,7 @@ def sharing_pill_button_point(action="stop", screen_width=None):
 
 
 def hub_surface_probe_point(width=LAUNCHER_SIZE[0], height=LAUNCHER_SIZE[1]):
-    """Bare page beside its content."""
+    """The bare window beside the sheet and everything in it."""
     return (8, height // 2)
 
 

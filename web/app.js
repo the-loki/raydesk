@@ -8,12 +8,15 @@ import {t, translatePage} from './i18n.js'
 import {opened, takeInvitation} from './opened.js'
 import {mountOrganization} from './organization_view.js'
 import {createRecent} from './recent.js'
+import {mountServer} from './server_page.js'
 import {connect} from './session.js'
 import {createWorkbench} from './workbench.js'
 
 translatePage()
 const workbench = createWorkbench({request: api})
 const recent = createRecent(localStorage)
+/** The pages and the entries that lead to them. */
+const VIEWS = {computers: 'computers', account: 'account', server: 'server-page'}
 // How the desktops looked at the end of their last session. Nothing of them is stored.
 const pictures = new Map()
 let signedIn = false
@@ -27,15 +30,17 @@ const computers = mountComputers({
     addComputer,
     start: device => form.start(device),
 })
+const server = mountServer({request: api})
 const form = mountConnectForm({
     workbench,
+    server,
     request: api,
     find: computers.find,
     call: startSession,
     onTyped: () => computers.draw(form.typed()),
 })
 const organization = mountOrganization({workbench, edit, render})
-const account = mountAccount({workbench, refresh, showView})
+const account = mountAccount({workbench, server, refresh, showView})
 
 function startSession(device, secret) {
     $('app').hidden = true
@@ -61,7 +66,10 @@ function render() {
         pictures.clear()
     }
     signedIn = Boolean(snap.account)
-    for (const view of ['computers', 'settings']) $(view).hidden = view !== snap.view
+    for (const [view, page] of Object.entries(VIEWS)) {
+        $(page).hidden = view !== snap.view
+        $('open-' + view).setAttribute('aria-current', view === snap.view ? 'page' : 'false')
+    }
     computers.draw(form.typed())
     organization.render(snap)
     account.render(snap)
@@ -83,9 +91,10 @@ async function refresh(select) {
 function showView(view) {
     workbench.setView(view)
     render()
-    // The button that was pressed is hidden now, and the keyboard goes on from here.
+    // The keyboard goes on in the field that most people want there.
     if (view === 'computers') focusAddress()
-    else $(signedIn ? 'back' : $('username').value ? 'password' : 'username').focus()
+    else if (view === 'server') $('own-key').focus()
+    else if (!signedIn) $($('username').value ? 'password' : 'username').focus()
 }
 
 // On a phone the focus would open the keyboard over the page.
@@ -93,13 +102,11 @@ function focusAddress() {
     if (matchMedia('(pointer: fine)').matches) form.focus()
 }
 
-for (const id of ['open-sign-in', 'empty-sign-in', 'account', 'open-settings']) {
-    $(id).onclick = () => showView('settings')
-}
-$('back').onclick = () => showView('computers')
+for (const view of Object.keys(VIEWS)) $('open-' + view).onclick = () => showView(view)
+$('empty-sign-in').onclick = () => showView('account')
 document.addEventListener('keydown', event => {
     const isCovered = !$('session').hidden || document.querySelector('dialog[open]')
-    if (event.key === 'Escape' && !$('settings').hidden && !isCovered) showView('computers')
+    if (event.key === 'Escape' && $('computers').hidden && !isCovered) showView('computers')
 })
 
 // The link of an invitation fills in the number and password, unless a session is running.
@@ -109,10 +116,13 @@ function openInvitation(invitation) {
     form.accept(invitation)
 }
 
-await refresh().catch(error => {
-    render()
-    notice(error.message)
-})
+await refresh()
+    // Whoever is signed in has given the key already.
+    .then(() => signedIn || server.check())
+    .catch(error => {
+        render()
+        notice(error.message)
+    })
 $('app').hidden = false
 focusAddress()
 openInvitation(opened)

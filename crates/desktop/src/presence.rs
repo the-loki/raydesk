@@ -141,7 +141,7 @@ impl Desk {
         self.surface = Default::default();
         self.clipboard = Default::default();
         self.close_overlay();
-        if matches!(self.page, Page::Sharing | Page::Account | Page::Program) {
+        if !self.settings.server.is_empty() {
             self.page = Page::Home;
         }
         // The outcome of a request that was still running has no window to appear in.
