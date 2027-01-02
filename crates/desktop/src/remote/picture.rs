@@ -1,7 +1,7 @@
 //! What the user sets about the picture of a session, and what the host tells about it.
 
 use raydesk_client::{
-    settings::{Fit, PictureSettings},
+    settings::{Fit, Mouse, PictureSettings},
     video_settings::{VideoReport, VideoSettings},
 };
 
@@ -19,6 +19,7 @@ pub(crate) enum Setting {
     Fps,
     Mbps,
     Fit,
+    Mouse,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub(crate) enum Choice {
     /// The most lines that are sent, or all of them.
     Lines(Option<u32>),
     Fit(Fit),
+    Mouse(Mouse),
     Fps(u32),
     Mbps(u32),
 }
@@ -59,6 +61,25 @@ impl Picture {
         self.report.as_ref()
     }
 
+    /// Whether the other computer knows movements without a place, and the side buttons.
+    pub(crate) fn takes_full_mouse(&self) -> bool {
+        self.report.as_ref().is_some_and(|report| report.full_mouse)
+    }
+
+    /// Whether the other computer is to get movements of the mouse instead of places.
+    pub(crate) fn captures_mouse(&self) -> bool {
+        let hidden = self
+            .report
+            .as_ref()
+            .and_then(|report| report.pointer_hidden);
+        self.takes_full_mouse()
+            && match self.kept.mouse {
+                Mouse::Auto => hidden == Some(true),
+                Mouse::Captured => true,
+                Mouse::Free => false,
+            }
+    }
+
     /// Returns what the host is to be asked now that it is known to listen.
     pub(crate) fn on_report(&mut self, report: VideoReport) -> Option<VideoSettings> {
         let screen = report.screen;
@@ -79,6 +100,10 @@ impl Picture {
             Choice::Mbps(mbps) => self.kept.mbps = Some(mbps),
             Choice::Fit(fit) => {
                 self.kept.fit = fit;
+                return None;
+            }
+            Choice::Mouse(mouse) => {
+                self.kept.mouse = mouse;
                 return None;
             }
         }
@@ -107,8 +132,9 @@ impl Picture {
             return vec![Setting::Fit];
         };
         let screen = (!report.screens.is_empty()).then_some(Setting::Screen);
+        let mouse = self.takes_full_mouse().then_some(Setting::Mouse);
         let others = [Setting::Lines, Setting::Fps, Setting::Mbps, Setting::Fit];
-        screen.into_iter().chain(others).collect()
+        screen.into_iter().chain(others).chain(mouse).collect()
     }
 
     /// What there is to choose from, and the choice that holds.
@@ -143,6 +169,11 @@ impl Picture {
             Setting::Fit => {
                 let all = [Fit::Contain, Fit::Stretch, Fit::Original];
                 (all.map(Choice::Fit).into(), Choice::Fit(self.kept.fit))
+            }
+            Setting::Mouse => {
+                let all = [Mouse::Auto, Mouse::Captured, Mouse::Free];
+                let holds = Choice::Mouse(self.kept.mouse);
+                (all.map(Choice::Mouse).into(), holds)
             }
         }
     }
@@ -209,6 +240,39 @@ mod tests {
 
         let mut untouched = Picture::default();
         assert_eq!(untouched.on_report(report()), None);
+    }
+
+    #[test]
+    fn the_mouse_is_captured_while_the_program_there_hides_the_pointer_always_or_never() {
+        let mut picture = Picture::default();
+        let told = |picture: &mut Picture, full_mouse, pointer_hidden| {
+            picture.on_report(VideoReport {
+                full_mouse,
+                pointer_hidden,
+                ..report()
+            });
+            picture.captures_mouse()
+        };
+        // An older host would not understand the movements.
+        assert_eq!(picture.choose(Choice::Mouse(Mouse::Captured)), None);
+        assert!(!told(&mut picture, false, None));
+        assert!(!picture.settings().contains(&Setting::Mouse));
+        assert!(told(&mut picture, true, None));
+        assert!(picture.settings().contains(&Setting::Mouse));
+        assert_eq!(
+            picture.choices(Setting::Mouse).1,
+            Choice::Mouse(Mouse::Captured)
+        );
+
+        assert_eq!(picture.choose(Choice::Mouse(Mouse::Auto)), None);
+        let hidden = [None, Some(false), Some(true)];
+        assert_eq!(
+            hidden.map(|hidden| told(&mut picture, true, hidden)),
+            [false, false, true]
+        );
+        picture.choose(Choice::Mouse(Mouse::Free));
+        assert!(!picture.captures_mouse());
+        assert_eq!(picture.kept().mouse, Mouse::Free);
     }
 
     #[test]

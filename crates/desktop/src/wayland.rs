@@ -79,6 +79,19 @@ impl DisplayContext {
     }
 }
 
+impl DisplayContext {
+    /// The surface of the window, to be used only while the window is borrowed.
+    pub(crate) fn surface_of(&self, w: &Window) -> Result<WlSurface> {
+        let RawWindowHandle::Wayland(handle) = HasWindowHandle::window_handle(w)?.as_raw() else {
+            anyhow::bail!("expected a Wayland window");
+        };
+        // The platform keeps the display alive for the lifetime of our own proxies.
+        let id =
+            unsafe { ObjectId::from_ptr(WlSurface::interface(), handle.surface.as_ptr().cast())? };
+        Ok(WlSurface::from_id(&self.conn, id)?)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct BadgeKey {
     x: i32,
@@ -281,14 +294,7 @@ impl Output {
             std::env::var("RAYDESK_WAYLAND_SHM").as_deref() != Ok("0"),
             "shared presentation disabled"
         );
-        let RawWindowHandle::Wayland(handle) = HasWindowHandle::window_handle(w)?.as_raw() else {
-            anyhow::bail!("expected a Wayland window");
-        };
-        // Only use the foreign parent while the GPUI window handle is borrowed.
-        // The platform keeps the display alive for the lifetime of our own proxies.
-        let id =
-            unsafe { ObjectId::from_ptr(WlSurface::interface(), handle.surface.as_ptr().cast())? };
-        let parent = WlSurface::from_id(&ctx.conn, id)?;
+        let parent = ctx.surface_of(w)?;
         let queue = ctx.conn.new_event_queue();
         let q = queue.handle();
         let scaling: WpViewporter = ctx.globals.bind(&q, 1..=1, ())?;

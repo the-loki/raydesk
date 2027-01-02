@@ -161,7 +161,9 @@ pub(super) fn produce(
         // The first report tells the controller that there are settings.
         let due = recent.since.elapsed() >= Duration::from_secs(1) || {
             let told = report.borrow();
-            told.fps == 0 || told.revision != revision
+            told.fps == 0
+                || told.revision != revision
+                || told.pointer_hidden != capture.pointer_hidden()
         };
         if due {
             let (grab, encode) = recent.average();
@@ -176,6 +178,8 @@ pub(super) fn produce(
                 picture: encoder.as_ref().map(Encoder::size).unwrap_or_default(),
                 screen: scheduler.screen().unwrap_or_default(),
                 screens: screens.clone(),
+                full_mouse: true,
+                pointer_hidden: capture.pointer_hidden(),
             });
             recent = Meter::new(Instant::now());
         }
@@ -242,10 +246,15 @@ impl Meter {
 mod tests {
     use super::*;
     use crate::{codec::Captured, video_settings::VideoSettings};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     /// A screen that is different each time.
     struct Flicker {
         shade: u8,
+        pointer_hidden: Arc<AtomicBool>,
         #[cfg(ffmpeg)]
         card: bool,
     }
@@ -254,6 +263,7 @@ mod tests {
         fn new() -> Box<Self> {
             Box::new(Self {
                 shade: 0,
+                pointer_hidden: Default::default(),
                 #[cfg(ffmpeg)]
                 card: false,
             })
@@ -292,6 +302,10 @@ mod tests {
         #[cfg(ffmpeg)]
         fn leave_card(&mut self, _reason: anyhow::Error) {
             self.card = false;
+        }
+
+        fn pointer_hidden(&self) -> Option<bool> {
+            Some(self.pointer_hidden.load(Ordering::Relaxed))
         }
     }
 
@@ -348,6 +362,30 @@ mod tests {
             }
         }
         assert!((2..=6).contains(&applied), "{applied} changes in a second");
+        drop(host.pictures);
+        host.task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_controller_learns_at_once_that_the_pointer_is_gone() {
+        let screen = Flicker::new();
+        let hidden = screen.pointer_hidden.clone();
+        let mut host = host(screen);
+        let mut reports = host.steering.reports();
+        host.pictures.recv().await.unwrap();
+        reports.changed().await.unwrap();
+        let first = reports.borrow_and_update().clone();
+        assert_eq!(
+            (first.full_mouse, first.pointer_hidden),
+            (true, Some(false))
+        );
+
+        hidden.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        while reports.borrow().pointer_hidden != Some(true) {
+            host.pictures.recv().await.unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_millis(500));
         drop(host.pictures);
         host.task.await.unwrap().unwrap();
     }

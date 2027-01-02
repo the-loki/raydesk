@@ -104,18 +104,24 @@ impl Remote {
             view = view.child(deferred(notice).with_priority(60));
         }
 
+        if self.core.is_captured() {
+            view = view.child(deferred(Self::render_captured_mouse(cx)).with_priority(80));
+        }
+
         view
     }
 
     /// The remote picture and the mouse input it takes.
     fn render_picture(&self, area: CanvasArea, cx: &Context<Desk>) -> Stateful<Div> {
-        div()
+        let picture = div()
             .id("remote-picture")
             // It shows the remote pointer already.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|s, over: &bool, w, _| {
                 // The last known position stays inside after the pointer has left the window.
-                let hidden = *over && w.is_window_hovered() && s.remote.is_some();
+                let r = s.remote.as_ref();
+                let hidden = r.is_some_and(|r| *over || r.core.is_captured());
+                let hidden = hidden && w.is_window_hovered();
                 s.surface.hide_pointer(hidden);
             }))
             .absolute()
@@ -132,23 +138,6 @@ impl Remote {
                         .object_fit(ObjectFit::Fill),
                 )
             })
-            .on_any_mouse_down(listener(cx, |r, e: &MouseDownEvent, w, _| {
-                r.pointer_button(e.position, e.button, true, w)
-            }))
-            .capture_any_mouse_up(listener(cx, |r, e: &MouseUpEvent, w, _| {
-                r.pointer_button(e.position, e.button, false, w)
-            }))
-            .map(|mut el| {
-                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
-                    el = el.on_mouse_up_out(
-                        button,
-                        listener(cx, |r, e: &MouseUpEvent, w, _| {
-                            r.pointer_button(e.position, e.button, false, w)
-                        }),
-                    );
-                }
-                el
-            })
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 if cx.has_active_drag() {
                     if let Some(r) = &mut s.remote
@@ -158,6 +147,7 @@ impl Remote {
                     }
                     return;
                 }
+                s.follow_mouse(w, cx);
                 if let Some(r) = &mut s.remote {
                     if r.core.is_fab_pressed() {
                         return;
@@ -177,22 +167,14 @@ impl Remote {
                     }
                     s.surface.hide_pointer(true);
                 }
-            }))
-            .on_scroll(listener(cx, |r, e: &ScrollEvent, w, _| {
-                // GPUI reports three lines per wheel detent on Linux.
-                let delta = match e.delta {
-                    ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
-                    ScrollDelta::Pixels(p) => (f32::from(p.x) / 60.0, f32::from(p.y) / 60.0),
-                };
-                if let Some(ev) = r.core.pointer_wheel(
-                    (f32::from(e.position.x), f32::from(e.position.y)),
-                    delta,
-                    Viewport::from_window(w),
-                ) {
-                    r.send(ev);
-                }
-                false
-            }))
+            }));
+        takes_clicks(picture, cx)
+    }
+
+    /// Buttons and wheel go to the other computer from anywhere in the window.
+    fn render_captured_mouse(cx: &Context<Desk>) -> Stateful<Div> {
+        let all = div().id("captured-mouse").occlude().absolute().inset_0();
+        takes_clicks(all, cx)
     }
 
     /// The last picture of the computer, dimmed, until a new one arrives.
@@ -239,6 +221,42 @@ impl Remote {
                     ),
             )
     }
+}
+
+/// Passes the buttons and the wheel over this element on to the other computer.
+fn takes_clicks(el: Stateful<Div>, cx: &Context<Desk>) -> Stateful<Div> {
+    el.on_any_mouse_down(listener(cx, |r, e: &MouseDownEvent, w, _| {
+        r.pointer_button(e.position, e.button, true, w)
+    }))
+    .capture_any_mouse_up(listener(cx, |r, e: &MouseUpEvent, w, _| {
+        r.pointer_button(e.position, e.button, false, w)
+    }))
+    .map(|mut el| {
+        for button in MouseButton::all() {
+            el = el.on_mouse_up_out(
+                button,
+                listener(cx, |r, e: &MouseUpEvent, w, _| {
+                    r.pointer_button(e.position, e.button, false, w)
+                }),
+            );
+        }
+        el
+    })
+    .on_scroll(listener(cx, |r, e: &ScrollEvent, w, _| {
+        // GPUI reports three lines per wheel detent on Linux.
+        let delta = match e.delta {
+            ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
+            ScrollDelta::Pixels(p) => (f32::from(p.x) / 60.0, f32::from(p.y) / 60.0),
+        };
+        if let Some(ev) = r.core.pointer_wheel(
+            (f32::from(e.position.x), f32::from(e.position.y)),
+            delta,
+            Viewport::from_window(w),
+        ) {
+            r.send(ev);
+        }
+        false
+    }))
 }
 
 fn render_drop_overlay() -> Stateful<Div> {

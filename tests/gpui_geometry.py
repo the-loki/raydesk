@@ -21,15 +21,15 @@ EDGE_MARGIN = 8
 OVERLAY_GAP = 8
 MENU_ROW = 26
 MENU_WIDTH = 212
-MENU_HEIGHT = 394
+MENU_HEIGHT = 412
 # Nothing leads to the resolutions of a computer that has only one.
 MENU_HEIGHT_WITHOUT_SCREEN = MENU_HEIGHT - MENU_ROW
 # Around the lines of a menu, and between its groups.
 _MENU_FRAME = 5
-_MENU_LINE = 9
+_MENU_LINE = 7
 _MENU_GROUPS = (
     ("fullscreen", "perf"),
-    ("screen", "lines", "fps", "mbps", "fit"),
+    ("screen", "lines", "fps", "mbps", "fit", "mouse"),
     ("upload", "files", "clipboard", "keys"),
     ("disconnect",),
 )
@@ -44,6 +44,7 @@ POPOVER_SIZES = {
     "fps": (136, 88),
     "mbps": (136, 114),
     "fit": (136, 88),
+    "mouse": (136, 88),
     "files": (252, 71),
     "clipboard": (176, 62),
     "keys": (152, 114),

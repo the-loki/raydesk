@@ -13,7 +13,7 @@ use x11rb::{
         Event,
         damage::{ConnectionExt as _, ReportLevel},
         shm::ConnectionExt as _,
-        xfixes::ConnectionExt as _,
+        xfixes::{ConnectionExt as _, GetCursorImageReply},
         xproto::*,
         xtest::ConnectionExt as _,
     },
@@ -43,6 +43,7 @@ struct Screen {
     cursor: bool,
     damage: Option<u32>,
     pointer: Option<(i16, i16, u32)>,
+    pointer_hidden: Option<bool>,
     last: Option<Instant>,
     waited: Duration,
 }
@@ -87,6 +88,7 @@ pub(super) fn open() -> Result<Desktop> {
         cursor,
         damage,
         pointer: None,
+        pointer_hidden: None,
         last: None,
         waited: Duration::ZERO,
     });
@@ -137,6 +139,10 @@ fn shared_memory(conn: &RustConnection, size: usize) -> Result<Segment> {
 }
 
 impl Capture for Screen {
+    fn pointer_hidden(&self) -> Option<bool> {
+        self.pointer_hidden
+    }
+
     fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
         let start = Instant::now();
         let event = self.conn.poll_for_event()?;
@@ -276,6 +282,12 @@ impl Screen {
         Ok(true)
     }
 
+    fn note_pointer(&mut self, image: Option<&GetCursorImageReply>) {
+        self.pointer = image.map(|c| (c.x, c.y, c.cursor_serial));
+        // A program hides it by giving it a shape that is transparent all over.
+        self.pointer_hidden = image.map(|c| c.cursor_image.iter().all(|color| color >> 24 == 0));
+    }
+
     fn read_frame(&mut self, (w, h): (u16, u16), changed: bool) -> Result<Option<Picture>> {
         let len = usize::from(w) * usize::from(h) * 4;
         let cursor = if self.cursor {
@@ -310,7 +322,7 @@ impl Screen {
                 }
             };
             self.last = Some(Instant::now());
-            self.pointer = image.map(|c| (c.x, c.y, c.cursor_serial));
+            self.note_pointer(image.as_ref());
             return Ok(Some(Picture::Card {
                 width: w.into(),
                 height: h.into(),
@@ -351,17 +363,16 @@ impl Screen {
             ensure!(private.len() == len, "unexpected X11 pixel format");
             &mut private
         };
-        if let Some(cursor) = cursor {
-            image = Some(cursor.reply()?);
+        if let Some(reply) = cursor.map(|cookie| cookie.reply()).transpose()? {
+            image = Some(reply);
         }
         self.last = Some(Instant::now());
-        if let Some(c) = image {
-            self.pointer = Some((c.x, c.y, c.cursor_serial));
+        if let Some(c) = &image {
             let (x0, y0) = (
                 i32::from(c.x) - i32::from(c.xhot),
                 i32::from(c.y) - i32::from(c.yhot),
             );
-            for (i, color) in c.cursor_image.into_iter().enumerate() {
+            for (i, color) in c.cursor_image.iter().enumerate() {
                 let (x, y) = (
                     x0 + i as i32 % i32::from(c.width).max(1),
                     y0 + i as i32 / i32::from(c.width).max(1),
@@ -376,6 +387,7 @@ impl Screen {
                 }
             }
         }
+        self.note_pointer(image.as_ref());
         let bgra = match free {
             Some(index) => Bytes::from_owner(Pixels(self.shared[index].map.clone())).slice(..len),
             None => private.into(),
@@ -401,6 +413,15 @@ impl Pointer {
         self.conn.flush()?;
         Ok(())
     }
+
+    fn click(&self, number: u8, down: bool) -> Result<()> {
+        let kind = if down {
+            BUTTON_PRESS_EVENT
+        } else {
+            BUTTON_RELEASE_EVENT
+        };
+        self.event(kind, number, 0, 0)
+    }
 }
 
 impl Inject for Pointer {
@@ -413,17 +434,13 @@ impl Inject for Pointer {
             pixel(y, height.into()) as i16,
         )
     }
+    fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
+        const RELATIVE: u8 = 1;
+        self.event(MOTION_NOTIFY_EVENT, RELATIVE, dx, dy)
+    }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
-        self.event(
-            if down {
-                BUTTON_PRESS_EVENT
-            } else {
-                BUTTON_RELEASE_EVENT
-            },
-            button + 1,
-            0,
-            0,
-        )
+        // The numbers in between stand for scrolling.
+        self.click(if button < 3 { button + 1 } else { button + 5 }, down)
     }
     fn key(&mut self, code: u16, down: bool) -> Result<()> {
         self.event(
@@ -439,12 +456,12 @@ impl Inject for Pointer {
     }
     fn scroll(&mut self, dx: i16, dy: i16) -> Result<()> {
         for (distance, button) in [
-            (dy, if dy < 0 { 3 } else { 4 }),
-            (dx, if dx < 0 { 5 } else { 6 }),
+            (dy, if dy < 0 { 4 } else { 5 }),
+            (dx, if dx < 0 { 6 } else { 7 }),
         ] {
             for _ in 0..distance.unsigned_abs() {
-                self.button(button, true)?;
-                self.button(button, false)?;
+                self.click(button, true)?;
+                self.click(button, false)?;
             }
         }
         Ok(())

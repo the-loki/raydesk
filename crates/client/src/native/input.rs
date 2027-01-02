@@ -42,7 +42,7 @@ pub(crate) struct NativeInputSender {
 
 impl NativeInputSender {
     pub fn push(&mut self, input: Input, now: Instant) {
-        if matches!(input, Input::Move { .. }) {
+        if input.motion().is_some() {
             self.motion = Some(PendingMotion {
                 order: self.after_pointer,
                 input,
@@ -52,14 +52,15 @@ impl NativeInputSender {
             return;
         }
 
-        if matches!(
+        let pointer = matches!(
             input,
-            Input::Button { .. } | Input::WheelAt { .. } | Input::Reset
-        ) {
+            Input::Button { .. } | Input::WheelAt { .. } | Input::ButtonBy { .. }
+        );
+        if pointer || matches!(input, Input::Reset) {
             self.motion = None;
         }
         self.order += 1;
-        if matches!(input, Input::Button { .. } | Input::WheelAt { .. }) {
+        if pointer {
             self.after_pointer = self.order;
         }
         self.unacked.insert(
@@ -163,7 +164,7 @@ impl NativeInputReceiver {
             order: frame.order,
             input: frame.input,
         };
-        if matches!(copy.input, Input::Move { .. }) {
+        if copy.input.motion().is_some() {
             let barrier = (frame.flags & INPUT_FLAG_BARRIER) != 0;
             self.sequence.accept(Message::Motion(Copy {
                 order: if barrier { copy.order } else { 0 },
@@ -285,6 +286,8 @@ mod tests {
                     Input::Key { code, down } => format!("{code} {down}"),
                     Input::Button { down, .. } => format!("button {down}"),
                     Input::Move { x, .. } => format!("move {x}"),
+                    Input::MoveBy { x, .. } => format!("by {x}"),
+                    Input::ButtonBy { x, down, .. } => format!("button {down} by {x}"),
                     Input::Reset => "reset".into(),
                     other => format!("{other:?}"),
                 })
@@ -315,6 +318,36 @@ mod tests {
         link.run(800..1_000, false);
         link.run(1_000..1_200, true);
         assert_eq!(link.log(), ["button true", "reset", "KeyB true"]);
+    }
+
+    #[test]
+    fn a_click_of_a_captured_mouse_brings_along_the_movement_before_it() {
+        let by = |x, seq| Input::MoveBy { x, y: 0, seq };
+        let click = |x, seq, down| Input::ButtonBy {
+            x,
+            y: 0,
+            seq,
+            button: 0,
+            down,
+        };
+        let mut link = Link::new();
+        link.push(0, by(10, 1));
+        link.run(0..5, true);
+        link.push(5, by(25, 2));
+        link.run(5..7, false);
+        link.push(7, click(25, 3, true));
+        link.push(7, by(40, 4));
+        // What follows the click may arrive first, and waits for it.
+        let mut frames = link.poll(7);
+        let motion = frames.pop().unwrap();
+        link.receive(8, motion);
+        assert_eq!(link.log(), ["by 10"]);
+        link.receive(8, frames.pop().unwrap());
+        link.run(8..600, true);
+        let mut log = link.log();
+        // Further copies of a movement change nothing where it is applied.
+        log.dedup();
+        assert_eq!(log, ["by 10", "button true by 25", "by 40"]);
     }
 
     #[test]

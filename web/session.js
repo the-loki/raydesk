@@ -2,14 +2,21 @@ import {$, notice} from './dom.js'
 import {t} from './i18n.js'
 import {createInputChannel, mapViewportPoint} from './input_channel.js'
 import {mountOverlay} from './session_controls.js'
+import {mountMouse} from './session_mouse.js'
 import {createPeer} from './session_peer.js'
 import {createPicture} from './session_picture.js'
 import {mountPicture} from './session_picture_view.js'
 import {showTelemetry, summarizeTelemetry} from './session_telemetry.js'
 import {transfers} from './transfer.js'
 
-function wireInput({video, on, overlay, inputChannel, area}) {
+function wireInput({video, on, overlay, mouse, inputChannel, area}) {
     on(video, 'contextmenu', e => e.preventDefault())
+    // The side buttons would leave the page.
+    for (const name of ['mousedown', 'mouseup']) {
+        on(video, name, e => {
+            if (e.button > 2) e.preventDefault()
+        })
+    }
     // The picture shows the remote pointer already, but not the edges beside it.
     on(video, 'pointermove', e => {
         const inside = mapViewportPoint(e, ...area()) !== null
@@ -19,20 +26,29 @@ function wireInput({video, on, overlay, inputChannel, area}) {
         on(video, name, e => {
             if (!e.isPrimary) return
             if (name === 'pointerdown') overlay.closeMenu()
-            const {captured} = inputChannel.pointer(name, e, ...area())
-            if (captured) {
+            if (mouse.isIdle(e)) return
+            // Fingers and pens always have a place.
+            const {isHeld} =
+                mouse.isWanted() && e.pointerType === 'mouse'
+                    ? inputChannel.captured(e)
+                    : inputChannel.pointer(name, e, ...area())
+            if (isHeld) {
                 e.preventDefault()
                 video.focus()
                 if (video.paused) video.play()
-                video.setPointerCapture(e.pointerId)
+                // So the release arrives from outside the picture as well.
+                if (!mouse.isLocked()) video.setPointerCapture(e.pointerId)
             }
         })
     }
-    on(video, 'lostpointercapture', () => inputChannel.lostPointerCapture())
+    // A lock takes over from it while the buttons stay down.
+    on(video, 'lostpointercapture', () => {
+        if (!mouse.isLocked()) inputChannel.lostPointerCapture()
+    })
 
     on(video, 'wheel', e => {
         e.preventDefault()
-        inputChannel.wheel(e, ...area())
+        inputChannel.wheel(e, ...(mouse.isWanted() ? [] : area()))
     })
 
     on(video, 'keydown', e => {
@@ -97,13 +113,20 @@ export function connect(device, secret, finish) {
         storage: localStorage,
         send: text => peer.control.send(text),
     })
-    const pictureView = mountPicture({view, video, on, picture})
+    const pictureView = mountPicture({
+        view,
+        video,
+        on,
+        picture,
+        onChosen: () => mouse.update(),
+    })
 
     const overlay = mountOverlay({
         view,
         video,
         on,
         showChoices: pictureView.show,
+        onMenu: () => mouse.update(),
         onOpened({menuOpen}) {
             refreshStatus()
             if (menuOpen) files?.refreshInbox()
@@ -116,6 +139,17 @@ export function connect(device, secret, finish) {
         },
         onEnd: () => close(),
     })
+
+    const mouse = mountMouse({
+        video,
+        on,
+        isWanted: () => picture.capturesMouse(),
+        isMenuOpen: () => view.dataset.menu === 'open',
+        onEscape() {
+            for (const down of [true, false]) inputChannel.send({type: 'key', code: 'Escape', down})
+        },
+    })
+    for (const name of ['focus', 'blur']) on(video, name, () => mouse.update())
 
     const peer = createPeer({
         signal,
@@ -138,6 +172,8 @@ export function connect(device, secret, finish) {
             if (!picture.receive(text)) return
             pictureView.draw()
             overlay.relayout()
+            inputChannel.useSideButtons(picture.report()?.fullMouse)
+            mouse.update()
         },
         onFiles(channel) {
             files = transfers(channel, on, inputChannel, ended, overlay)
@@ -169,6 +205,7 @@ export function connect(device, secret, finish) {
         showTelemetry(summarizeTelemetry(null, null))
         $('waiting-name').textContent = $('device-title').textContent = ''
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+        if (document.pointerLockElement) document.exitPointerLock()
         view.hidden = true
         finish({message, wrongPassword, picture: last})
     }
@@ -204,5 +241,5 @@ export function connect(device, secret, finish) {
     })
     for (const id of ['cancel', 'end']) on($(id), 'click', () => close())
     on(window, 'pagehide', () => close())
-    wireInput({video, on, overlay, inputChannel, area: pictureView.area})
+    wireInput({video, on, overlay, mouse, inputChannel, area: pictureView.area})
 }

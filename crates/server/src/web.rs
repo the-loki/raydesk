@@ -46,6 +46,7 @@ pub(super) fn routes() -> Router<App> {
         "/session.js" => "session.js", JS;
         "/session_controls.js" => "session_controls.js", JS;
         "/session_layout.js" => "session_layout.js", JS;
+        "/session_mouse.js" => "session_mouse.js", JS;
         "/session_overlay.js" => "session_overlay.js", JS;
         "/session_peer.js" => "session_peer.js", JS;
         "/session_picture.js" => "session_picture.js", JS;

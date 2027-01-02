@@ -10,7 +10,14 @@ use self::{
     core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
     picture::{Choice, Picture},
 };
-use crate::{alarm::Alarm, desk::Desk, frame::Room, pictures::small_height, theme::PICTURE_WIDTH};
+use crate::{
+    alarm::Alarm,
+    desk::Desk,
+    frame::Room,
+    mouse::{Hold, Moved, Sum},
+    pictures::small_height,
+    theme::PICTURE_WIDTH,
+};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{User, default_inbox_dir},
@@ -26,6 +33,8 @@ use tokio::sync::mpsc;
 
 /// The least time between two drawings of the rows beside a direct picture.
 const ROWS_PAUSE: Duration = Duration::from_millis(50);
+/// The least time between two messages about the captured mouse.
+const MOUSE_PAUSE: Duration = Duration::from_millis(1);
 
 pub(crate) struct Remote {
     pub(crate) device: i64,
@@ -43,6 +52,18 @@ pub(crate) struct Remote {
     rest: Option<Task<()>>,
     /// What the window took for the picture.
     room: Room,
+    mouse: HeldMouse,
+}
+
+/// The mouse of this computer, as long as the other one gets its movements.
+#[derive(Default)]
+struct HeldMouse {
+    /// The size of the window that the mouse was wanted in when that was decided last.
+    wanted: Option<Size<Pixels>>,
+    hold: Option<(Hold, Task<()>)>,
+    moved: Sum,
+    /// Whether the user knows how to free it.
+    explained: bool,
 }
 
 impl Desk {
@@ -163,7 +184,70 @@ impl Desk {
             pixels: None,
             rest: None,
             room: Room::default(),
+            mouse: HeldMouse::default(),
         });
+    }
+
+    fn wanted_mouse(&self, w: &Window) -> Option<Size<Pixels>> {
+        let r = self.remote.as_ref()?;
+        // The pointer is not taken away from other windows.
+        let here = w.is_window_active() && w.is_window_hovered();
+        (here && r.core.wants_mouse()).then(|| w.viewport_size())
+    }
+
+    /// Whether the mouse has to be captured or freed.
+    pub(crate) fn is_mouse_due(&self, w: &Window) -> bool {
+        let r = self.remote.as_ref();
+        r.is_some_and(|r| r.mouse.wanted != self.wanted_mouse(w))
+    }
+
+    /// Captures the mouse or frees it, as the program on the other computer wants it by now.
+    pub(crate) fn follow_mouse(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if !self.is_mouse_due(w) {
+            return;
+        }
+        let wanted = self.wanted_mouse(w);
+        let Some(r) = &mut self.remote else { return };
+        r.free_mouse();
+        r.mouse.wanted = wanted;
+        cx.notify();
+        if wanted.is_none() {
+            return;
+        }
+        let (moved, mut news) = Moved::new(r.mouse.moved.clone());
+        let hold = match self.surface.hold_mouse(w, moved) {
+            Ok(hold) => hold,
+            Err(error) => return log::warn!("The mouse stays free: {error:#}"),
+        };
+        self.surface.hide_pointer(true);
+        r.core.set_captured(true);
+        let reader = cx.spawn(async move |desk, cx| {
+            while news.recv().await.is_some() {
+                let sent = desk.update(cx, |desk, _| {
+                    if let Some(r) = &mut desk.remote {
+                        r.send_movement();
+                    }
+                });
+                if sent.is_err() {
+                    return;
+                }
+                // What a fast mouse tells within this time goes out together.
+                cx.background_executor().timer(MOUSE_PAUSE).await;
+            }
+            // A mouse that cannot be read must not stay held.
+            let _ = desk.update(cx, |desk, cx| {
+                if let Some(r) = &mut desk.remote {
+                    r.free_mouse();
+                    cx.notify();
+                }
+            });
+        });
+        r.mouse.hold = Some((hold, reader));
+        if !std::mem::replace(&mut r.mouse.explained, true) {
+            let now = Instant::now();
+            r.core.show_toast(t!("session.mouse_hint"), false, now);
+            r.keep_time(now, cx);
+        }
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
@@ -380,7 +464,8 @@ impl Remote {
 
     fn send(&mut self, event: Input) {
         if self.core.is_ready()
-            && (!matches!(event, Input::Move { .. }) || self.view.input.capacity() > 32)
+            && (!matches!(event, Input::Move { .. } | Input::MoveBy { .. })
+                || self.view.input.capacity() > 32)
         {
             let events = self.core.in_order(event);
             self.transmit(events);
@@ -513,6 +598,20 @@ impl Remote {
         }
     }
 
+    fn free_mouse(&mut self) {
+        self.mouse.hold = None;
+        self.mouse.moved.take();
+        self.core.set_captured(false);
+    }
+
+    /// Tells how far the captured mouse has moved by now.
+    fn send_movement(&mut self) {
+        let by = self.mouse.moved.take();
+        if let Some(event) = self.core.mouse_moved(by) {
+            self.send(event);
+        }
+    }
+
     /// Returns whether something beside the picture has changed.
     fn pointer_button(
         &mut self,
@@ -525,6 +624,8 @@ impl Remote {
             return false;
         }
         let dismissed = down && self.core.dismiss_all();
+        // A click happens where the movements before it lead.
+        self.send_movement();
         if let Some(button) = PointerButton::from_gpui(button)
             && let Some(ev) = self.core.pointer_button(
                 (f32::from(at.x), f32::from(at.y)),

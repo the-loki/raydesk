@@ -90,6 +90,24 @@ fn capture_retains_the_old_screen_while_the_next_one_is_written() {
     let green = color(&mut desktop, 1);
     assert!(support::shared(&green.bgra));
     assert_ne!(blue.bgra.as_ptr(), green.bgra.as_ptr());
+    let before = green.bgra.to_vec();
+    desktop
+        .input
+        .apply(Input::MoveBy {
+            x: 100,
+            y: 60,
+            seq: 3,
+        })
+        .unwrap();
+    let moved = (0..12).any(|_| {
+        support::frame(&mut *desktop.capture, Duration::from_millis(30)).is_some_and(|f| {
+            (361..372).any(|y| {
+                let offset = (y * 800 + 501) * 4;
+                f.bgra[offset..offset + 32] != before[offset..offset + 32]
+            })
+        })
+    });
+    assert!(moved, "the pointer did not move from where it was");
     for down in [true, false] {
         desktop
             .input

@@ -9,7 +9,10 @@ use crate::{
 };
 use gpui::point;
 use raydesk_client::{
-    platform::Input, settings::Fit, video_settings::VideoReport, viewer::Transfer,
+    platform::Input,
+    settings::{Fit, Mouse},
+    video_settings::VideoReport,
+    viewer::Transfer,
 };
 use std::{
     path::PathBuf,
@@ -367,6 +370,107 @@ fn zero_chrome_canvas_clamps_pointer_coordinates_and_tracks_held_buttons() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_captured_mouse_tells_how_far_it_has_moved_and_clicks_without_a_place() {
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.on_frame(800, 400);
+    let vp = windowed_viewport();
+    core.set_captured(true);
+    assert!(core.pointer_move((400.0, 300.0), vp).is_none());
+    assert!(matches!(
+        core.mouse_moved((10.5, -3.0)),
+        Some(Input::MoveBy {
+            x: 10,
+            y: -3,
+            seq: 1
+        })
+    ));
+    // Less than one step is kept for later.
+    assert!(core.mouse_moved((0.25, 0.0)).is_none());
+    assert!(matches!(
+        core.mouse_moved((0.25, 0.0)),
+        Some(Input::MoveBy { x: 11, .. })
+    ));
+    assert!(matches!(
+        core.pointer_button((400.0, 300.0), PointerButton::Left, true, vp),
+        Some(Input::ButtonBy {
+            x: 11,
+            y: -3,
+            seq: 3,
+            button: 0,
+            down: true
+        })
+    ));
+    assert!(matches!(
+        core.pointer_wheel((400.0, 300.0), (0.0, 1.0), vp),
+        Some(Input::Wheel { dx: 0, dy: -1 })
+    ));
+
+    core.set_captured(false);
+    assert!(core.mouse_moved((5.0, 0.0)).is_none());
+    assert!(matches!(
+        core.pointer_button((400.0, 300.0), PointerButton::Left, false, vp),
+        Some(Input::Button { down: false, .. })
+    ));
+}
+
+#[test]
+fn side_buttons_go_to_hosts_that_know_them_only() {
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.on_frame(800, 400);
+    let vp = windowed_viewport();
+    let press = |core: &mut SessionCore, button, down| match core.pointer_button(
+        (400.0, 300.0),
+        button,
+        down,
+        vp,
+    ) {
+        Some(Input::Button { button, .. }) => Some(button),
+        None => None,
+        other => panic!("unexpected {other:?}"),
+    };
+    assert_eq!(press(&mut core, PointerButton::Back, true), None);
+    core.picture.on_report(VideoReport {
+        full_mouse: true,
+        ..Default::default()
+    });
+    assert_eq!(press(&mut core, PointerButton::Back, false), None);
+    assert_eq!(press(&mut core, PointerButton::Back, true), Some(3));
+    assert_eq!(press(&mut core, PointerButton::Forward, true), Some(4));
+    assert_eq!(press(&mut core, PointerButton::Back, false), Some(3));
+}
+
+#[test]
+fn the_mouse_is_wanted_while_the_picture_is_all_there_is_to_control() {
+    let mut core = SessionCore::new("Studio Linux");
+    core.on_ready(false);
+    core.picture.choose(Choice::Mouse(Mouse::Captured));
+    core.picture.on_report(VideoReport {
+        full_mouse: true,
+        ..Default::default()
+    });
+    assert!(!core.wants_mouse());
+    core.on_frame(800, 400);
+    assert!(core.wants_mouse());
+    let vp = windowed_viewport();
+    core.toggle_menu();
+    assert!(!core.wants_mouse());
+    // A game would turn its view after the pointer on its way to the menu.
+    assert!(core.pointer_move((400.0, 300.0), vp).is_none());
+    core.toggle_menu();
+    assert!(core.wants_mouse());
+
+    // The pointer would take the logo along to where it is held.
+    core.toggle_menu();
+    core.begin_fab_press(point(20.0, 20.0), vp);
+    core.update_fab_drag(point(200.0, 200.0), vp);
+    assert!(!core.is_menu_open() && !core.wants_mouse());
+    core.end_fab_press(point(200.0, 200.0), vp);
+    assert!(core.wants_mouse());
 }
 
 #[test]

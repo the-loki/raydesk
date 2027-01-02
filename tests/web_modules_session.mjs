@@ -329,7 +329,7 @@ test('picture settings reach a host that has them and are remembered, except for
         {...all, revision: 1, screen: null},
         {...all, revision: 2, screen: [1920, 1080]},
     ])
-    assert.deepEqual(saved(), {fit: 'contain', fps: 30, mbps: null, lines: null})
+    assert.deepEqual(saved(), {fit: 'contain', mouse: 'auto', fps: 30, mbps: null, lines: null})
 
     const next = pictureWith(saved())
     next.picture.receive(JSON.stringify(REPORT))
@@ -346,6 +346,27 @@ test('older hosts are asked for nothing and only the fit can be chosen', () => {
     picture.set('fit', 'stretch')
     assert.deepEqual(sent, [])
     assert.equal(saved().fit, 'stretch')
+})
+
+test('the mouse is captured while the program there hides the pointer, always or never', () => {
+    const {picture, sent, saved} = pictureWith({mouse: 'sideways'})
+    const told = (fullMouse, pointerHidden) => {
+        picture.receive(JSON.stringify({...REPORT, fullMouse, pointerHidden}))
+        return picture.capturesMouse()
+    }
+    // An older host would not understand the movements.
+    picture.set('mouse', 'captured')
+    assert.equal(told(undefined, undefined), false)
+    assert.equal(picture.choices().mouse, undefined)
+    assert.equal(told(true, null), true)
+    assert.deepEqual(picture.choices().mouse, [['auto', 'captured', 'free'], 'captured'])
+
+    picture.set('mouse', 'auto')
+    assert.deepEqual([null, false, true].map(hidden => told(true, hidden)), [false, false, true])
+    picture.set('mouse', 'free')
+    assert.equal(picture.capturesMouse(), false)
+    assert.equal(saved().mouse, 'free')
+    assert.deepEqual(sent, [], 'The host has no part in it')
 })
 
 test('a report that makes no sense is cut to what can be shown', () => {

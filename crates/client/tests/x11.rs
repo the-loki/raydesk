@@ -4,7 +4,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use x11rb::{connection::Connection, protocol::xproto::*};
+use x11rb::{
+    connection::Connection,
+    protocol::{Event, xproto::*},
+};
 
 mod support;
 use support::{frame as capture, shared};
@@ -19,6 +22,27 @@ fn until(mut done: impl FnMut() -> bool) {
         );
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// What games and libraries show instead of a pointer.
+fn blank_cursor(conn: &impl Connection, root: Window) -> Cursor {
+    let (shape, cursor) = (conn.generate_id().unwrap(), conn.generate_id().unwrap());
+    let gc = conn.generate_id().unwrap();
+    conn.create_pixmap(1, shape, root, 8, 8).unwrap();
+    conn.create_gc(gc, shape, &CreateGCAux::new().foreground(0))
+        .unwrap();
+    let all = Rectangle {
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+    };
+    conn.poly_fill_rectangle(shape, gc, &[all]).unwrap();
+    conn.create_cursor(cursor, shape, shape, 0, 0, 0, 0, 0, 0, 0, 0)
+        .unwrap()
+        .check()
+        .unwrap();
+    cursor
 }
 
 #[test]
@@ -107,13 +131,82 @@ fn capture_and_control_a_real_x11_root() {
         (pos.root_x, pos.root_y) == (799, 0)
     });
     until(|| capture(&mut *desktop.capture, Duration::ZERO).is_some());
+    for (x, y, seq) in [(-100, 40, 3), (-90, 90, 4)] {
+        assert!(input.apply(Input::MoveBy { x, y, seq }).unwrap());
+    }
+    until(|| {
+        let pos = conn.query_pointer(root).unwrap().reply().unwrap();
+        (pos.root_x, pos.root_y) == (709, 90)
+    });
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
+    let shows = |cursor: Cursor| {
+        conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().cursor(cursor))
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(false)
+    });
+    shows(blank_cursor(&conn, root));
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(true)
+    });
+    // Scrolling has the numbers in between, and the side buttons come after them.
+    let window = conn.generate_id().unwrap();
+    let pressed = CreateWindowAux::new()
+        .event_mask(EventMask::BUTTON_PRESS)
+        .override_redirect(1);
+    conn.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        800,
+        600,
+        0,
+        WindowClass::INPUT_ONLY,
+        0,
+        &pressed,
+    )
+    .unwrap();
+    conn.map_window(window).unwrap().check().unwrap();
+    for button in [3, 4] {
+        for down in [true, false] {
+            let seq = 5;
+            let event = Input::ButtonBy {
+                x: -90,
+                y: 90,
+                seq,
+                button,
+                down,
+            };
+            desktop.input.apply(event).unwrap();
+        }
+    }
+    desktop.input.apply(Input::Wheel { dx: 0, dy: 1 }).unwrap();
+    for expected in [8, 9, 5] {
+        let Event::ButtonPress(press) = conn.wait_for_event().unwrap() else {
+            panic!("expected a button");
+        };
+        assert_eq!(press.detail, expected);
+    }
+    conn.destroy_window(window).unwrap();
+    shows(x11rb::NONE);
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(false)
+    });
+    let input = &mut desktop.input;
     input
         .apply(Input::Button {
             x: 0,
             y: 65535,
-            seq: 3,
+            seq: 6,
             button: 0,
             down: true,
         })

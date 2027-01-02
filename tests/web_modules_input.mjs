@@ -25,7 +25,7 @@ test('input channel maps letterbox coordinates, clamps active drags, and tracks 
 
     // Click and drag starting outside active desktop are ignored.
     assert.equal(
-        channel.pointer('pointerdown', {clientX: 120, clientY: 540, buttons: 1}, rect, 800, 600).captured,
+        channel.pointer('pointerdown', {clientX: 120, clientY: 540, buttons: 1}, rect, 800, 600).isHeld,
         false
     )
     channel.pointer('pointermove', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600)
@@ -33,7 +33,7 @@ test('input channel maps letterbox coordinates, clamps active drags, and tracks 
 
     // Chorded left + right click inside active desktop, then drag release clamped in letterbox margin.
     assert.equal(
-        channel.pointer('pointerdown', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600).captured,
+        channel.pointer('pointerdown', {clientX: 960, clientY: 540, buttons: 1}, rect, 800, 600).isHeld,
         true
     )
     channel.pointer('pointermove', {clientX: 960, clientY: 540, buttons: 3}, rect, 800, 600)
@@ -51,6 +51,50 @@ test('input channel maps letterbox coordinates, clamps active drags, and tracks 
         ]
     )
     assert.equal(pointers.at(-1).x, 0)
+    channel.close()
+})
+
+test('a captured mouse tells how far it has moved since the beginning, and clicks without a place', () => {
+    const clock = createFakeClock()
+    const controls = []
+    const pointers = []
+    const channel = createInputChannel({
+        sendControl: text => controls.push(JSON.parse(text)),
+        sendPointer: text => pointers.push(JSON.parse(text)),
+        now: clock.now,
+        schedule: clock.schedule,
+    })
+    channel.negotiate({orderedMotion: true, positionedWheel: true})
+    const moved = (movementX, movementY, buttons = 0) =>
+        channel.captured({movementX, movementY, buttons})
+
+    moved(10.5, -3)
+    assert.deepEqual(pointers.at(-1), {type: 'moveBy', x: 10, y: -3, seq: 1})
+    moved(10.5, 0)
+    assert.deepEqual(pointers.at(-1), {type: 'moveBy', x: 21, y: -3, seq: 2})
+    moved(4, 0, 1)
+    assert.deepEqual(controls, [{type: 'buttonBy', x: 25, y: -3, seq: 3, button: 0, down: true}])
+    moved(0, 2, 1)
+    assert.deepEqual(pointers.at(-1), {order: 1, input: {type: 'moveBy', x: 25, y: -1, seq: 4}})
+    const sent = pointers.length
+    moved(0.2, 0, 1)
+    assert.equal(pointers.length, sent, 'Less than one step is kept for later')
+    moved(0, 0, 0)
+    assert.equal(controls.at(-1).down, false)
+
+    // An older host would end the session over a button that it does not know.
+    const count = controls.length
+    moved(0, 0, 8)
+    assert.equal(controls.length, count)
+    moved(0, 0, 0)
+    channel.useSideButtons(true)
+    moved(0, 0, 8)
+    moved(0, 0, 24)
+    assert.deepEqual(controls.slice(count).map(e => [e.button, e.down]), [[3, true], [4, true]])
+    moved(0, 0, 0)
+
+    assert.equal(channel.wheel({deltaMode: 1, deltaX: 0, deltaY: 3}), true)
+    assert.deepEqual(controls.at(-1), {type: 'wheel', dx: 0, dy: 1})
     channel.close()
 })
 

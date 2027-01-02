@@ -5,7 +5,7 @@ use crate::{
     surface::{CanvasArea, FabOverlay, SurfacePlacement},
     ui::{MENU_LINE, MENU_PADDING, MENU_ROW},
 };
-use gpui::{Modifiers, MouseButton, Point, Window, point};
+use gpui::{Modifiers, MouseButton, NavigationDirection, Point, Window, point};
 use raydesk_client::{
     codec::Room,
     platform::Input,
@@ -100,6 +100,8 @@ pub(crate) enum PointerButton {
     Left,
     Middle,
     Right,
+    Back,
+    Forward,
 }
 
 impl PointerButton {
@@ -108,7 +110,8 @@ impl PointerButton {
             MouseButton::Left => Some(Self::Left),
             MouseButton::Middle => Some(Self::Middle),
             MouseButton::Right => Some(Self::Right),
-            _ => None,
+            MouseButton::Navigate(NavigationDirection::Back) => Some(Self::Back),
+            MouseButton::Navigate(NavigationDirection::Forward) => Some(Self::Forward),
         }
     }
 
@@ -117,6 +120,8 @@ impl PointerButton {
             Self::Left => 0,
             Self::Middle => 1,
             Self::Right => 2,
+            Self::Back => 3,
+            Self::Forward => 4,
         }
     }
 }
@@ -205,6 +210,9 @@ pub(crate) struct SessionCore {
     dimensions: (u32, u32),
     /// Where the pointer was last.
     pointer: (f32, f32),
+    /// Whether the mouse is captured, and how far it has moved that way since the session began.
+    captured: bool,
+    moved: (f64, f64),
     modifiers: KeyModifiers,
     seq: u32,
     scroll: (f32, f32),
@@ -239,6 +247,8 @@ impl SessionCore {
             picture: Picture::default(),
             dimensions: (0, 0),
             pointer: (0.0, 0.0),
+            captured: false,
+            moved: (0.0, 0.0),
             modifiers: KeyModifiers::default(),
             seq: 0,
             scroll: (0.0, 0.0),
@@ -829,8 +839,48 @@ impl SessionCore {
     }
 
     pub(crate) fn pointer_move(&mut self, pos: (f32, f32), viewport: Viewport) -> Option<Input> {
+        // A game would turn its view after the pointer on its way to the menu.
+        if self.captured || self.is_menu_open() && self.picture.captures_mouse() {
+            return None;
+        }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         self.ready.then_some(Input::Move { x, y, seq })
+    }
+
+    /// Whether the mouse has to be captured, as far as the session goes.
+    pub(crate) fn wants_mouse(&self) -> bool {
+        // The logo moves with the pointer while it is pressed.
+        let is_free = self.is_menu_open() || self.is_fab_pressed();
+        self.has_picture() && !is_free && self.picture.captures_mouse()
+    }
+
+    pub(crate) fn is_captured(&self) -> bool {
+        self.captured
+    }
+
+    pub(crate) fn set_captured(&mut self, captured: bool) {
+        self.captured = captured;
+    }
+
+    /// The sum of all movements of the captured mouse, which wraps around.
+    fn steps(&self) -> (i32, i32) {
+        (self.moved.0 as i64 as i32, self.moved.1 as i64 as i32)
+    }
+
+    pub(crate) fn mouse_moved(&mut self, by: (f64, f64)) -> Option<Input> {
+        if !self.captured || !self.ready {
+            return None;
+        }
+        let before = self.steps();
+        self.moved.0 += by.0;
+        self.moved.1 += by.1;
+        let (x, y) = self.steps();
+        if (x, y) == before {
+            return None;
+        }
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        Some(Input::MoveBy { x, y, seq })
     }
 
     pub(crate) fn pointer_button(
@@ -840,6 +890,10 @@ impl SessionCore {
         down: bool,
         viewport: Viewport,
     ) -> Option<Input> {
+        let side = matches!(button, PointerButton::Back | PointerButton::Forward);
+        if side && !self.picture.takes_full_mouse() {
+            return None;
+        }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         let code = button.wire_code();
         let bit = 1 << code;
@@ -849,6 +903,16 @@ impl SessionCore {
             return None;
         } else {
             self.held &= !bit;
+        }
+        if self.captured {
+            let (x, y) = self.steps();
+            return self.ready.then_some(Input::ButtonBy {
+                x,
+                y,
+                seq,
+                button: code,
+                down,
+            });
         }
         self.ready.then_some(Input::Button {
             x,
@@ -869,6 +933,9 @@ impl SessionCore {
         let dy = wheel_steps(&mut self.scroll.1, delta.1);
         if dx == 0 && dy == 0 {
             return None;
+        }
+        if self.captured {
+            return self.ready.then_some(Input::Wheel { dx, dy });
         }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         self.ready.then_some(Input::WheelAt { x, y, seq, dx, dy })
@@ -1013,7 +1080,9 @@ impl SessionCore {
                 }
                 self.give_up_paste()
             }
-            Input::Button { down: true, .. } => self.give_up_paste(),
+            Input::Button { down: true, .. } | Input::ButtonBy { down: true, .. } => {
+                self.give_up_paste()
+            }
             _ => Vec::new(),
         };
         out.push(event);

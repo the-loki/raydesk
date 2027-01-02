@@ -2,6 +2,7 @@
 
 const SAVED = 'raydesk-picture'
 const FITS = ['contain', 'stretch', 'original']
+const MOUSE = ['auto', 'captured', 'free']
 const LINES = [1440, 1080, 720]
 const RATES = [30, 60, 120]
 const MEGABITS = [5, 15, 30, 50]
@@ -19,6 +20,7 @@ function load(storage) {
     }
     return {
         fit: FITS.includes(saved.fit) ? saved.fit : 'contain',
+        mouse: MOUSE.includes(saved.mouse) ? saved.mouse : 'auto',
         fps: number(saved.fps),
         mbps: number(saved.mbps),
         lines: number(saved.lines),
@@ -30,7 +32,8 @@ const isSize = value =>
     Array.isArray(value) && value.length === 2 && value.every(side => number(side) !== null)
 
 // What can be shown of a report, or null if it makes no sense.
-function checked({codec, encoder, encodeMs, delayMs, fps, mbps, screen, screens}) {
+function checked(report) {
+    const {codec, encoder, encodeMs, delayMs, fps, mbps, screen, screens} = report
     const sizes = screens.slice(0, MAX_SCREENS)
     const isValid =
         Number.isFinite(encodeMs) &&
@@ -48,6 +51,8 @@ function checked({codec, encoder, encodeMs, delayMs, fps, mbps, screen, screens}
         mbps,
         screen,
         screens: sizes,
+        fullMouse: report.fullMouse === true,
+        pointerHidden: report.pointerHidden === true,
     }
 }
 
@@ -74,6 +79,11 @@ export function createPicture({storage, send}) {
     return {
         report: () => report,
         fit: () => kept.fit,
+        // Games hide the pointer and only want to know how far the mouse moves.
+        capturesMouse() {
+            if (!report?.fullMouse) return false
+            return kept.mouse === 'auto' ? report.pointerHidden : kept.mouse === 'captured'
+        },
         // Whether the message was a report of the host.
         receive(text) {
             let message
@@ -99,7 +109,7 @@ export function createPicture({storage, send}) {
                 kept[name] = value
                 storage.setItem(SAVED, JSON.stringify(kept))
             }
-            if (report && name !== 'fit') ask()
+            if (report && name !== 'fit' && name !== 'mouse') ask()
         },
         // What there is to choose from, and what is chosen. Only the fit works with older hosts.
         choices() {
@@ -109,6 +119,7 @@ export function createPicture({storage, send}) {
             const fewer = LINES.filter(lines => lines < report.screen[1])
             return {
                 fit: [FITS, kept.fit],
+                ...(report.fullMouse && {mouse: [MOUSE, kept.mouse]}),
                 lines: [[null, ...fewer], fewer.includes(kept.lines) ? kept.lines : null],
                 fps: [withCurrent(RATES, fps), fps],
                 mbps: [withCurrent(MEGABITS, mbps), mbps],
