@@ -1,6 +1,7 @@
 """Drive organization and remembered-machine management in the native UI."""
 from pathlib import Path
 import json
+import socket
 import tempfile
 import time
 
@@ -62,6 +63,45 @@ def check_server_settings(url, home):
     print("The server key was asked for once, before anyone signed in, and saved privately.")
 
 
+def check_shown_address(addr, home):
+    """The server page shows the server that an answer is about, never one that was only typed."""
+    drv = GpuiDriver()
+
+    def wait_shown(wanted, *keys, timeout=5):
+        pattern = f"^{wanted}$"
+        drv.copy_code(lambda: drv.xdo("key", *keys, "ctrl+a", "ctrl+c"), pattern, timeout)
+
+    def type_address(address):
+        drv.open_page("server")
+        drv.xdo("key", "ctrl+a")
+        drv.xdo("type", address)
+
+    with socket.create_server(("127.0.0.1", 0)) as silent, process(
+        BIN / "raydesk", env={"HOME": home}
+    ) as app:
+        drv.wait_main_window(app, timeout=18)
+        time.sleep(1)
+        other = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        type_address(other)
+        drv.open_page("home")
+        with tempfile.TemporaryDirectory() as folder:
+            with server(folder, {"RAYDESK_SERVER_KEY": "another-key"}, addr) as url:
+                # The program asks for the key by itself, which is where the next key press goes.
+                wait_for(lambda: not drv.is_ready(), 15)
+                wait_shown(url, "shift+Tab")
+
+        drv.open_page("home")
+        type_address(other)
+        drv.xdo("key", "Return")
+        time.sleep(0.5)
+        drv.open_page("home")
+        drv.open_page("server")
+        silent.close()
+        wait_shown(other)
+    assert json.loads(settings_file(home).read_text())["server"] == url
+    print("The server page showed the server that had answered, or the one that had not.")
+
+
 with tempfile.TemporaryDirectory() as folder:
     work = Path(folder)
     addr = free_port()
@@ -69,6 +109,7 @@ with tempfile.TemporaryDirectory() as folder:
         owner = AccountClient.register(url, "alice", key=KEY)
         member = AccountClient.register(url, "bobby", key=KEY)
         check_server_settings(url, folder)
+    check_shown_address(addr, folder)
 
     # The address comes from the settings, and the saved password replaces the expired login.
     with server(work, {"RAYDESK_SERVER_KEY": KEY}, addr), process(

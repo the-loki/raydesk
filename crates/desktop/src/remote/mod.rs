@@ -279,23 +279,31 @@ impl Desk {
         cx.notify();
     }
 
+    /// Ends the session, if there is one, and keeps its last picture. The window stays as it is,
+    /// because X11 cannot change one that is about to close. Tells whether it was enlarged.
+    pub(crate) fn end_session(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        let mut r = self.remote.take()?;
+        self.surface.hide();
+        r.reset();
+        let last = r.last_picture();
+        let outdated = last.and_then(|last| self.pictures.keep(r.device, last));
+        for old in r.image.take().into_iter().chain(outdated) {
+            cx.drop_image(old, Some(w))
+        }
+        self.hub.clear_status();
+        Some(r.enlarged)
+    }
+
+    /// Ends the session and shows the first page again, as large as it was.
     pub fn disconnect(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(mut r) = self.remote.take() {
-            self.surface.hide();
-            r.reset();
-            let last = r.last_picture();
-            let outdated = last.and_then(|last| self.pictures.keep(r.device, last));
-            for old in r.image.take().into_iter().chain(outdated) {
-                cx.drop_image(old, Some(w))
-            }
-            draw_own_frame(true, w);
+        if let Some(enlarged) = self.end_session(w, cx) {
             let fullscreen = w.is_fullscreen();
             if fullscreen {
                 w.toggle_fullscreen();
             }
-            if r.enlarged && !fullscreen && w.is_maximized() {
+            if enlarged && !fullscreen && w.is_maximized() {
                 shrink(w);
-            } else if r.enlarged && fullscreen {
+            } else if enlarged && fullscreen {
                 // Some desktops tell only afterwards that the window is maximized again.
                 cx.spawn_in(w, async move |this, cx| {
                     cx.background_executor().timer(LEAVING).await;
@@ -307,7 +315,8 @@ impl Desk {
                 })
                 .detach();
             }
-            self.hub.clear_status();
+            // In the opposite order of the beginning, so that the frame adds nothing to the size.
+            draw_own_frame(true, w);
             // The computer counts as busy until it has noticed that nobody is there.
             self.refresh = Some(self.refresh_profile(Duration::from_secs(1), w, cx));
             self.page_focus(cx).focus(w, cx);
@@ -358,6 +367,11 @@ impl Desk {
 }
 
 impl Remote {
+    /// Whether nothing of the other computer can be seen yet.
+    pub(crate) fn is_waiting(&self) -> bool {
+        !self.core.has_picture()
+    }
+
     /// A small copy of the picture that was shown last, to recognize the computer by.
     fn last_picture(&self) -> Option<image::RgbaImage> {
         let (width, height) = self.core.dimensions();

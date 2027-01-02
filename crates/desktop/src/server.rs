@@ -41,7 +41,9 @@ impl Desk {
         };
         let fields = form(note)
             .when(known, |el| {
-                let (light, state) = if self.guest.is_some() {
+                let typed = &self.server.read(cx).value;
+                let connected = is_same_server(typed, &self.settings.server);
+                let (light, state) = if connected && self.guest.is_some() {
                     (pal.online, t!("server.connected"))
                 } else {
                     (pal.ink_faint, t!("server.disconnected"))

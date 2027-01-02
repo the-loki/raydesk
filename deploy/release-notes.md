@@ -1,17 +1,15 @@
 用浏览器或桌面应用远程操作 Windows 和 Linux 电脑。使用方法见[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md)，自建服务见[部署指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/deploy.md)。
 
-## 0.1.7 的变化
+## 0.1.8 的变化
 
-- **界面重新设计，桌面应用和网页一致。** 窗口更小。首页只有三部分：顶部的地址栏连接任何一台电脑，中间是各台电脑上次的画面，底部是这台电脑的共享开关。
-- **一个地址栏连接所有电脑。** 输入设备号、名称的一部分，或直接粘贴对方发来的整段内容，再按回车。
-- **会话菜单更快。** 点悬浮按钮展开一层菜单，对方屏幕、分辨率、帧率、码率和显示方式都在里面，后面写着现在的值。顶部的性能条改为半透明。
-- **连接后自动最大化**，断开后恢复原来的大小。也可以在「设置」中改为一连上就全屏。
-- **保持登录。** 桌面应用可以保存账号密码，登录过期后自动重新登录。网页登录默认保持 30 天。
-- **上次的画面不再丢失。** 桌面应用重启后仍然显示各台电脑上次的画面。
+- **全新的浅色界面，桌面应用和网页一致。** 左边固定是这台电脑的开关、设备号和密码，右边是各台电脑的列表，点一下就连接，不再用大图占满窗口。不再提供深色界面。
+- **服务器密钥更容易找到。** 左下方的「服务器」一直显示连接状态，点开就能查看和更换地址与密钥。网页上也有这一项。
+- **性能监控重新设计。** 顶部一行小字，分开写出编码器、解码器和视频格式，延迟用绿色、琥珀色和红色表示快慢。底色为半透明的深灰，鼠标移开后变淡。
+- **更小的圆角。** 窗口和里面的元素都使用同样的小圆角。在 Linux 上，主窗口改为自己绘制标题栏，GNOME 的 Wayland 会话因此也有了最小化和关闭按钮。控制别的电脑时和以前一样由桌面决定，在 GNOME 的 Wayland 会话中没有标题栏，可以从会话菜单断开。
 
-账号密码以明文保存在仅当前用户可读的设置文件中，「保存密码」默认打开，从下一次登录起生效。不想保存时，请在登录前关闭它。上次的画面也保存在本机，退出登录或移除电脑时删除。详见[信任说明](https://github.com/the-loki/raydesk/blob/v${version}/docs/trust.md)。
+没有新的权限、外部连接和依赖，保存在本机的内容也没有变化。详见[安全审查](https://github.com/the-loki/raydesk/blob/v${version}/docs/security-review.md#018-的变化)。
 
-从 0.1.4 或更新的版本升级没有先后要求，新旧版本可以混用。网页的新界面随服务器升级。原来各项功能的新位置见[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md#从-016-升级)。从更早的版本升级，请先看[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md#从-013-升级)中的说明和它后面的几节，以及[部署指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/deploy.md#从-010-升级)。
+从 0.1.4 或更新的版本升级没有先后要求，新旧版本可以混用。网页的新界面随服务器升级。原来各项功能的新位置见[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md#从-017-升级)。从更早的版本升级，请先看[使用指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/start.md#从-013-升级)中的说明和它后面的几节，以及[部署指南](https://github.com/the-loki/raydesk/blob/v${version}/docs/deploy.md#从-010-升级)。
 
 ## 下载
 

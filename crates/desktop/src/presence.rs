@@ -124,7 +124,7 @@ impl Desk {
     }
 
     fn clear_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.disconnect(w, cx);
+        self.end_session(w, cx);
         // The video surface belongs to the window and has to go first.
         self.surface = Default::default();
     }

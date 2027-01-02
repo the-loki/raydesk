@@ -41,6 +41,26 @@ fn is_free(w: &Window) -> bool {
     matches!(w.window_decorations(), Decorations::Client { tiling } if !tiling.is_tiled())
 }
 
+/// Whether the window can become larger or smaller there, where it touches nothing.
+fn is_loose(edge: ResizeEdge, tiling: Tiling) -> bool {
+    let Tiling {
+        top,
+        left,
+        right,
+        bottom,
+    } = tiling;
+    !match edge {
+        ResizeEdge::Top => top,
+        ResizeEdge::Bottom => bottom,
+        ResizeEdge::Left => left,
+        ResizeEdge::Right => right,
+        ResizeEdge::TopLeft => top || left,
+        ResizeEdge::TopRight => top || right,
+        ResizeEdge::BottomLeft => bottom || left,
+        ResizeEdge::BottomRight => bottom || right,
+    }
+}
+
 /// The corners of whatever fills the window.
 pub(crate) fn window_corner(w: &Window) -> Pixels {
     px(if is_free(w) { CORNER } else { 0. })
@@ -122,25 +142,52 @@ pub(crate) fn edges(w: &Window) -> Option<Div> {
             ResizeEdge::BottomLeft => corner(hold).bottom_0().left_0().cursor_nesw_resize(),
         }
     };
-    is_free(w).then(|| {
+    let Decorations::Client { tiling } = w.window_decorations() else {
+        return None;
+    };
+    let holds = EDGES.into_iter().filter(|edge| is_loose(*edge, tiling));
+    Some(
         div()
             .absolute()
             .inset_0()
-            .rounded(px(CORNER))
-            .border_1()
-            .border_color(rgba(palette().line_strong))
-            .children(
-                [
-                    ResizeEdge::Top,
-                    ResizeEdge::Bottom,
-                    ResizeEdge::Left,
-                    ResizeEdge::Right,
-                    ResizeEdge::TopLeft,
-                    ResizeEdge::TopRight,
-                    ResizeEdge::BottomLeft,
-                    ResizeEdge::BottomRight,
-                ]
-                .map(hold),
-            )
-    })
+            .when(!tiling.is_tiled(), |el| {
+                el.rounded(px(CORNER))
+                    .border_1()
+                    .border_color(rgba(palette().line_strong))
+            })
+            .children(holds.map(hold)),
+    )
+}
+
+const EDGES: [ResizeEdge; 8] = [
+    ResizeEdge::Top,
+    ResizeEdge::Bottom,
+    ResizeEdge::Left,
+    ResizeEdge::Right,
+    ResizeEdge::TopLeft,
+    ResizeEdge::TopRight,
+    ResizeEdge::BottomLeft,
+    ResizeEdge::BottomRight,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{EDGES, is_loose};
+    use gpui::{ResizeEdge, Tiling};
+
+    fn loose(tiling: Tiling) -> Vec<ResizeEdge> {
+        let edges = EDGES.into_iter();
+        edges.filter(|edge| is_loose(*edge, tiling)).collect()
+    }
+
+    #[test]
+    fn a_window_on_one_half_of_the_screen_is_resized_at_its_free_edge_only() {
+        let left_half = Tiling {
+            right: false,
+            ..Tiling::tiled()
+        };
+        assert_eq!(loose(left_half), [ResizeEdge::Right]);
+        assert_eq!(loose(Tiling::tiled()), []);
+        assert_eq!(loose(Tiling::default()), EDGES);
+    }
 }
