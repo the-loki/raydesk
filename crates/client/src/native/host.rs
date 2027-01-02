@@ -7,6 +7,7 @@ use super::{
     wire::{Frame, MAX_FEC_GROUP, VideoFrag},
 };
 use crate::{
+    gamepads::{GamepadLink, Rumble},
     input_wire::Message,
     signal::{Signal, StartNative},
     steering::Steering,
@@ -26,7 +27,7 @@ pub(crate) const BURST_GAP: Duration = Duration::from_millis(1);
 const MAX_RETRANSMITS: usize = 128;
 /// How long after a repair request each frame carries its own parity.
 const REPAIR_WINDOW: Duration = Duration::from_secs(5);
-const REPORT_COPY_DELAY: Duration = Duration::from_millis(50);
+const COPY_DELAY: Duration = Duration::from_millis(50);
 const STREAM_BATCH: usize = 8;
 
 pub(crate) struct EncodedFrame {
@@ -39,6 +40,29 @@ pub(crate) struct HostNativeHooks {
     pub encoded_rx: mpsc::Receiver<EncodedFrame>,
     pub input_tx: mpsc::Sender<Message>,
     pub steering: Steering,
+    pub gamepads: GamepadLink,
+}
+
+/// Something of which the controller needs the newest state only. It goes out when it changes and
+/// once more a little later, as nobody confirms it.
+struct News<T> {
+    state: watch::Receiver<T>,
+    again: Option<Instant>,
+}
+
+impl<T: Clone> News<T> {
+    fn new(state: watch::Receiver<T>) -> Self {
+        Self { state, again: None }
+    }
+
+    fn take(&mut self, now: Instant) -> Option<T> {
+        let changed = self.state.has_changed().unwrap_or(false);
+        let due = changed || self.again.is_some_and(|due| now >= due);
+        due.then(|| {
+            self.again = changed.then_some(now + COPY_DELAY);
+            self.state.borrow_and_update().clone()
+        })
+    }
 }
 
 /// The host's side of a session without sockets or a clock of its own.
@@ -46,9 +70,9 @@ pub(super) struct HostSession {
     stream: StreamEngine,
     input_tx: mpsc::Sender<Message>,
     steering: Steering,
-    reports: watch::Receiver<VideoReport>,
-    /// When the newest report goes out once more, as nobody confirms it.
-    report_again: Option<Instant>,
+    gamepads: GamepadLink,
+    reports: News<VideoReport>,
+    rumble: News<Rumble>,
     inputs: NativeInputReceiver,
     video: VideoSender,
     repair_until: Option<Instant>,
@@ -65,12 +89,14 @@ impl HostSession {
         stream: StreamEngine,
         input_tx: mpsc::Sender<Message>,
         steering: Steering,
+        gamepads: GamepadLink,
     ) -> Self {
         Self {
             stream,
             input_tx,
-            reports: steering.reports(),
-            report_again: None,
+            reports: News::new(steering.reports()),
+            rumble: News::new(gamepads.rumble.clone()),
+            gamepads,
             steering,
             inputs: NativeInputReceiver::default(),
             video: VideoSender::default(),
@@ -110,6 +136,7 @@ impl HostSession {
                 self.steering.feedback(now, highest_seq, total_lost, rtt_ms);
             }
             Frame::VideoSettings(wanted) => self.steering.ask(wanted),
+            Frame::Gamepads(state) => self.gamepads.take(state),
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
@@ -158,12 +185,8 @@ impl HostSession {
     pub(super) fn poll(&mut self, now: Instant) -> Vec<Frame> {
         self.hand_over_input(now);
         let mut out = std::mem::take(&mut self.urgent);
-        let changed = self.reports.has_changed().unwrap_or(false);
-        if changed || self.report_again.is_some_and(|due| now >= due) {
-            self.report_again = changed.then_some(now + REPORT_COPY_DELAY);
-            let report = self.reports.borrow_and_update().clone();
-            out.push(Frame::VideoReport(report));
-        }
+        out.extend(self.rumble.take(now).map(Frame::Rumble));
+        out.extend(self.reports.take(now).map(Frame::VideoReport));
         if now >= self.burst_start + BURST_GAP {
             self.burst_start = now;
             self.burst_sent = 0;
@@ -186,7 +209,8 @@ impl HostSession {
         } else {
             self.stream.next_deadline(now)
         };
-        [output, self.report_again, self.inputs.next_deadline()]
+        let inputs = self.inputs.next_deadline();
+        [output, self.reports.again, self.rumble.again, inputs]
             .into_iter()
             .flatten()
             .min()
@@ -204,8 +228,15 @@ pub(crate) async fn run_host(
     mut hooks: HostNativeHooks,
 ) -> Result<()> {
     let mut transport = TransportIo::establish(Role::Host, signal, start).await?;
-    let mut session = HostSession::new(Instant::now(), stream, hooks.input_tx, hooks.steering);
-    let mut reports = session.reports.clone();
+    let mut session = HostSession::new(
+        Instant::now(),
+        stream,
+        hooks.input_tx,
+        hooks.steering,
+        hooks.gamepads,
+    );
+    let mut reports = session.reports.state.clone();
+    let mut rumble = session.rumble.state.clone();
     let mut ready_tx = Some(hooks.ready_tx);
 
     loop {
@@ -234,6 +265,7 @@ pub(crate) async fn run_host(
                 None => TransportEvent::Closed,
             },
             Ok(()) = reports.changed(), if ready => TransportEvent::Idle,
+            Ok(()) = rumble.changed(), if ready => TransportEvent::Idle,
             // Input that found the queue full moves on as soon as there is room.
             true = has_room(&session.input_tx), if input_queue_full => TransportEvent::Idle,
             () = session.stream.serve_app(), if ready => TransportEvent::Idle,

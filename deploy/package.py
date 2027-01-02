@@ -57,6 +57,8 @@ def notices(target, path, portable=False, package=None):
                 files.add(folder/pkg["license_file"])
             if pkg["name"] == "openh264-sys2":
                 files.add(folder/"upstream/LICENSE")
+            if pkg["name"] == "gilrs":
+                files.add(folder/"SDL_GameControllerDB/LICENSE")
             for p in sorted(files):
                 if not p.is_file() or not p.resolve().is_relative_to(folder):
                     continue

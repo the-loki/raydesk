@@ -4,6 +4,7 @@ pub use crate::transfer::{Cause, FileInfo, Transfer, TransferEvent};
 use crate::{
     api::User,
     codec::{Captured, Room},
+    gamepads::{Gamepads, Rumble},
     native::{self, ViewerSessionIo, ViewerSinks},
     platform::Input,
     signal::Signal,
@@ -42,6 +43,8 @@ pub enum Event {
     },
     /// What the host does. Older ones never tell, and take no settings either.
     Report(VideoReport),
+    /// How strong the motors of the gamepads turn for the next moment.
+    Rumble(Rumble),
     Transfer(TransferEvent),
     Closed(String),
 }
@@ -57,6 +60,8 @@ struct Picture {
 pub struct Viewer {
     pub input: mpsc::Sender<Input>,
     pub files: mpsc::Sender<Transfer>,
+    /// The state of the gamepads here, which goes to hosts that can emulate them.
+    pub gamepads: watch::Sender<Gamepads>,
     settings: watch::Sender<VideoSettings>,
     frame: Arc<Mutex<Picture>>,
 }
@@ -90,6 +95,7 @@ struct Session {
     files: mpsc::Receiver<Transfer>,
     events: mpsc::UnboundedSender<Event>,
     settings: watch::Receiver<VideoSettings>,
+    gamepads: watch::Receiver<Gamepads>,
     frame: Arc<Mutex<Picture>>,
 }
 
@@ -104,12 +110,14 @@ pub fn connect(
     let (files, commands) = mpsc::channel(32);
     let (tx, events) = mpsc::unbounded_channel();
     let (settings, wanted) = watch::channel(VideoSettings::default());
+    let (gamepads, state) = watch::channel(Gamepads::default());
     let frame = Arc::new(Mutex::new(Picture::default()));
     let session = Session {
         input: keys,
         files: commands,
         events: tx.clone(),
         settings: wanted,
+        gamepads: state,
         frame: frame.clone(),
     };
     tokio::spawn(async move {
@@ -130,6 +138,7 @@ pub fn connect(
     let viewer = Viewer {
         input,
         files,
+        gamepads,
         settings,
         frame,
     };
@@ -166,10 +175,12 @@ impl Session {
         let ready_events = self.events.clone();
         let rtt_frame = self.frame.clone();
         let reports = self.events.clone();
+        let rumbles = self.events.clone();
         let io = ViewerSessionIo {
             input_rx: self.input,
             decode_loss_rx: decoder.lost,
             settings: self.settings,
+            gamepads: self.gamepads,
             on_ready: Box::new(move |relay| {
                 let _ = ready_events.send(Event::Ready { relay });
             }),
@@ -182,6 +193,9 @@ impl Session {
                 }),
                 on_report: Box::new(move |report| {
                     let _ = reports.send(Event::Report(report));
+                }),
+                on_rumble: Box::new(move |rumble| {
+                    let _ = rumbles.send(Event::Rumble(rumble));
                 }),
             },
         };

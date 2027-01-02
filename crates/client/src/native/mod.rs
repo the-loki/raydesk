@@ -29,6 +29,7 @@ mod tests {
         wire::{Frame, InputFrame},
     };
     use crate::{
+        gamepads::{Gamepad, Gamepads, Rumble, gamepad_pair},
         input_wire::Message,
         platform::Input,
         signal::{Signal, StartNative},
@@ -76,6 +77,7 @@ mod tests {
             encoded_rx,
             input_tx,
             steering: Steering::new(Instant::now(), 15).0,
+            gamepads: gamepad_pair().0,
         };
         HostEnd {
             ready,
@@ -110,6 +112,7 @@ mod tests {
             input_rx,
             decode_loss_rx,
             settings: watch::channel(VideoSettings::default()).1,
+            gamepads: watch::channel(Gamepads::default()).1,
             on_ready: Box::new(move |relay| {
                 let _ = ready_tx.send(relay);
             }),
@@ -119,6 +122,7 @@ mod tests {
                 spread_us: Default::default(),
                 on_rtt: Box::new(move |ms| *last_rtt.lock().unwrap() = Some(ms)),
                 on_report: Box::new(|_| {}),
+                on_rumble: Box::new(|_| {}),
             },
         };
         ViewerEnd {
@@ -312,7 +316,7 @@ mod tests {
         let (stream, engine) = stream_pair();
         let (steering, desk) = Steering::new(now, 15);
         let input_tx = mpsc::channel(8).0;
-        let host = HostSession::new(now, engine, input_tx, steering.clone());
+        let host = HostSession::new(now, engine, input_tx, steering.clone(), gamepad_pair().0);
         (stream, host, steering, desk)
     }
 
@@ -387,6 +391,7 @@ mod tests {
             spread_us: Default::default(),
             on_rtt: Box::new(|_| {}),
             on_report: Box::new(|_| {}),
+            on_rumble: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
 
@@ -434,6 +439,7 @@ mod tests {
             spread_us: Default::default(),
             on_rtt: Box::new(|_| {}),
             on_report: Box::new(move |report| told.lock().unwrap().push(report)),
+            on_rumble: Box::new(|_| {}),
         };
         let mut viewer = ViewerSession::new(start, engine, sinks);
         let asked = |frames: Vec<Frame>| {
@@ -481,6 +487,85 @@ mod tests {
             viewer.on_frame(frame, at(300), 0);
         }
         assert!(asked(viewer.poll(at(900), 0)).is_empty());
+    }
+
+    #[test]
+    fn gamepads_reach_only_hosts_that_take_them_and_survive_losses() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (link, mut gamepads) = gamepad_pair();
+        let (_files, engine) = stream_pair();
+        let (steering, desk) = Steering::new(start, 15);
+        let mut host = HostSession::new(start, engine, mpsc::channel(8).0, steering, link);
+        let (_downloads, engine) = stream_pair();
+        let turned = Arc::new(Mutex::new(Vec::new()));
+        let motors = turned.clone();
+        let sinks = ViewerSinks {
+            frame_tx: mpsc::channel(8).0,
+            wire_bytes: Arc::new(AtomicU64::new(0)),
+            spread_us: Default::default(),
+            on_rtt: Box::new(|_| {}),
+            on_report: Box::new(|_| {}),
+            on_rumble: Box::new(move |rumble| motors.lock().unwrap().push(rumble)),
+        };
+        let mut viewer = ViewerSession::new(start, engine, sinks);
+        let states = |viewer: &mut ViewerSession, ms| {
+            let mut frames = viewer.poll(at(ms), 0);
+            frames.retain(|frame| matches!(frame, Frame::Gamepads(_)));
+            frames
+        };
+
+        let pressed = Gamepad {
+            buttons: 1,
+            ..Default::default()
+        };
+        let state = Gamepads {
+            seq: 1,
+            pads: [Some(pressed), None, None, None],
+        };
+        viewer.set_gamepads(state, at(0));
+        assert!(states(&mut viewer, 0).is_empty());
+
+        desk.report.send_replace(VideoReport {
+            fps: 60,
+            mbps: 15,
+            gamepads: true,
+            ..Default::default()
+        });
+        for frame in host.poll(at(10)) {
+            viewer.on_frame(frame, at(10), 0);
+        }
+        // The first message is lost, the copy arrives.
+        assert_eq!(states(&mut viewer, 10).len(), 1);
+        assert!(states(&mut viewer, 20).is_empty());
+        assert!(viewer.deadline(at(20)) <= at(30));
+        for frame in states(&mut viewer, 30) {
+            host.on_frame(frame, at(30));
+        }
+        assert_eq!(*gamepads.state.borrow_and_update(), state);
+        let sent = |viewer: &mut ViewerSession, range: std::ops::Range<u64>| -> usize {
+            range.map(|ms| states(viewer, ms).len()).sum()
+        };
+        assert_eq!(sent(&mut viewer, 31..570), 2);
+        // The network may fail for longer than that.
+        assert_eq!(sent(&mut viewer, 10_000..11_000), 2);
+        viewer.set_gamepads(
+            Gamepads {
+                seq: 2,
+                ..Default::default()
+            },
+            at(11_000),
+        );
+        assert_eq!(sent(&mut viewer, 11_000..20_000), 4);
+
+        let strong = Rumble {
+            motors: [[255, 0], [0; 2], [0; 2], [0; 2]],
+        };
+        gamepads.rumble.send_replace(strong);
+        for frame in host.poll(at(2000)) {
+            viewer.on_frame(frame, at(2000), 0);
+        }
+        assert_eq!(*turned.lock().unwrap(), [strong]);
     }
 
     #[test]

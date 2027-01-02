@@ -269,6 +269,10 @@ export function createInputChannel({
             return true
         },
         send,
+        // Something of which only the newest counts, like a position.
+        sendState(text) {
+            if (!closed && isPointerOpen() && pointerBufferedAmount() <= 8192) sendPointer(text)
+        },
         pointer(kind, event, rect, videoWidth, videoHeight) {
             if (event.isPrimary === false) return {isHeld: false}
             const pos = mapViewportPoint(event, rect, videoWidth, videoHeight, held !== 0)

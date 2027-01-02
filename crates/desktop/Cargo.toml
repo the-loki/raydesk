@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 bytes.workspace = true
 clap = { version = "4", features = ["derive"] }
+gilrs = "0.11.2"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

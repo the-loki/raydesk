@@ -139,29 +139,7 @@ impl Screens {
         shared: Option<Shared>,
         stopped: Arc<AtomicBool>,
     ) -> Result<Self> {
-        let conn = Connection::connect_to_env()?;
-        let (globals, mut queue) = registry_queue_init::<Layout>(&conn)?;
-        let q = queue.handle();
-        let manager: ZxdgOutputManagerV1 = globals.bind(&q, 2..=3, ())?;
-        let mut layout = Layout::default();
-        for global in globals.contents().clone_list() {
-            if global.interface == WlOutput::interface().name {
-                let output: WlOutput = globals.registry().bind(global.name, 1, &q, ());
-                manager.get_xdg_output(&output, &q, layout.screens.len());
-                layout.screens.push(Shown {
-                    global: global.name,
-                    ..Default::default()
-                });
-            }
-        }
-        queue.roundtrip(&mut layout)?;
-        let real = connectors()?;
-        for shown in &layout.screens {
-            ensure!(
-                real.contains(&connector(&shown.name)),
-                t!("error.input.screen", name = shown.name)
-            );
-        }
+        let (queue, layout) = Layout::open()?;
         let shared = match shared {
             Some(shared) => layout.find(&shared),
             None => Some(0..1),
@@ -175,6 +153,11 @@ impl Screens {
             since: Instant::now(),
         })
     }
+}
+
+/// The desktop could also be one in a window of another, whose terminal this user has as well.
+pub(super) fn ensure_real() -> Result<()> {
+    Layout::open().map(drop)
 }
 
 /// The kind and the number of a connector. Only some desktops tell its subtype, as in HDMI-A-1.
@@ -193,6 +176,34 @@ fn connectors() -> Result<Vec<(String, String)>> {
 }
 
 impl Layout {
+    /// Fails if a screen of the desktop is not one of this computer.
+    fn open() -> Result<(EventQueue<Self>, Self)> {
+        let conn = Connection::connect_to_env()?;
+        let (globals, mut queue) = registry_queue_init::<Self>(&conn)?;
+        let q = queue.handle();
+        let manager: ZxdgOutputManagerV1 = globals.bind(&q, 2..=3, ())?;
+        let mut layout = Self::default();
+        for global in globals.contents().clone_list() {
+            if global.interface == WlOutput::interface().name {
+                let output: WlOutput = globals.registry().bind(global.name, 1, &q, ());
+                manager.get_xdg_output(&output, &q, layout.screens.len());
+                layout.screens.push(Shown {
+                    global: global.name,
+                    ..Default::default()
+                });
+            }
+        }
+        queue.roundtrip(&mut layout)?;
+        let real = connectors()?;
+        for shown in &layout.screens {
+            ensure!(
+                real.contains(&connector(&shown.name)),
+                t!("error.input.screen", name = shown.name)
+            );
+        }
+        Ok((queue, layout))
+    }
+
     fn find(&self, shared: &Shared) -> Option<Range<usize>> {
         let count = self.screens.len();
         let near = |a: (i32, i32), b: (i32, i32)| a.0.abs_diff(b.0) < 2 && a.1.abs_diff(b.1) < 2;

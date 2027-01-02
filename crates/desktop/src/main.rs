@@ -13,6 +13,7 @@ mod desk;
 mod dialog;
 mod field;
 mod frame;
+mod gamepads;
 mod home;
 mod hub;
 mod instance;

@@ -12,7 +12,7 @@ const FIRST_COPY_DELAY: Duration = Duration::from_millis(4);
 const FAST_RETRY_PERIOD: Duration = Duration::from_millis(35);
 const SLOW_RETRY_PERIOD: Duration = Duration::from_millis(90);
 const RETRY_LIFETIME: Duration = Duration::from_millis(900);
-const MOTION_COPY_GAPS: &[u64] = &[20, 80, 450];
+pub(super) const COPY_GAPS: &[u64] = &[20, 80, 450];
 const GAP_TIMEOUT: Duration = Duration::from_millis(1000);
 
 struct PendingOrdered {
@@ -47,7 +47,7 @@ impl NativeInputSender {
                 order: self.after_pointer,
                 input,
                 next: now,
-                gaps: MOTION_COPY_GAPS,
+                gaps: COPY_GAPS,
             });
             return;
         }

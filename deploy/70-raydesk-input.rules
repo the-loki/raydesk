@@ -1,2 +1,2 @@
-# Whoever sits at this computer may emulate a keyboard and a mouse, as may every program they run.
+# Whoever sits at this computer may emulate a keyboard, a mouse and gamepads, as may every program they run.
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

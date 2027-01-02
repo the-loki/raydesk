@@ -26,8 +26,8 @@ desktop=$1
 shift
 size=1024x768
 case "$desktop" in
-    x11) size=800x600 default="python -u tests/browser.py --direct && python -u tests/seat/x11.py" ;;
-    sway) size=800x600 default="python -u tests/wayland.py && python tests/seat/devices.py" ;;
+    x11) size=800x600 default="python -u tests/browser.py --direct && python -u tests/seat/x11.py && python -u tests/seat/gamepads.py" ;;
+    sway) size=800x600 default="python -u tests/wayland.py && python tests/seat/devices.py && python -u tests/seat/gamepads.py" ;;
     kde | gnome) default="python -u tests/portals.py && python tests/seat/devices.py" ;;
     *) exit 2 ;;
 esac

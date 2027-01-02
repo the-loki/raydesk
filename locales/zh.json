@@ -129,6 +129,7 @@
     "mouse_captured": "锁定",
     "mouse_free": "不锁定",
     "mouse_hint": "鼠标已锁定，按 Ctrl+Shift+O 松开",
+    "no_gamepads": "对方电脑不支持手柄",
     "their_screen": "对方屏幕",
     "screen_unchanged": "不更改（%{size}）",
     "sent_size": "画面分辨率",
@@ -265,7 +266,8 @@
     },
     "input": {
       "devices": "键盘和鼠标使用模拟设备",
-      "desktop": "键盘和鼠标经由桌面输入，%{reason}"
+      "desktop": "键盘和鼠标经由桌面输入，%{reason}",
+      "no_gamepads": "手柄不可用，%{reason}"
     }
   },
   "error": {

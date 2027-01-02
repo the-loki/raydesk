@@ -5,6 +5,7 @@ use crate::{
     access::Access,
     api::{Machine, Refused, Server, StatusCode, default_inbox_dir},
     codec::VideoFormat,
+    gamepads::{GamepadDesk, gamepad_pair},
     input_wire::{Message, Sequence},
     native::{self, HostNativeHooks},
     platform::{self, Controls, Display},
@@ -144,6 +145,12 @@ struct Host<'a> {
     user: String,
 }
 
+/// What the controller keeps telling this machine, and where the answers go.
+struct Told {
+    desk: SettingsDesk,
+    gamepads: GamepadDesk,
+}
+
 impl Host<'_> {
     /// Open the desktop once the transport is ready, then apply input, exchange files and
     /// deliver video until any part ends. Nothing here depends on the kind of transport.
@@ -153,9 +160,10 @@ impl Host<'_> {
         ready: oneshot::Receiver<()>,
         input: mpsc::Receiver<Message>,
         wire: impl Future<Output = Result<Wire>> + Send + 'static,
-        desk: SettingsDesk,
+        told: Told,
         video: impl FnOnce(Source) -> V,
     ) -> Result<()> {
+        let Told { desk, gamepads } = told;
         let run = async {
             ready.await?;
             let desktop = platform::start(&self.machine.enrollment.token, self.options.fps).await?;
@@ -192,12 +200,15 @@ impl Host<'_> {
                     .await
             }));
 
+            let gamepads = platform::gamepads(gamepads).await;
             let source = Source {
                 capture: desktop.capture,
                 wake,
                 desk,
                 screens,
+                gamepads: gamepads.is_some(),
             };
+            let _gamepads = gamepads.map(|serve| AbortOnDropHandle::new(tokio::spawn(serve)));
             tokio::select! {
                 result = &mut inputs => result?,
                 result = video(source) => result,
@@ -217,11 +228,13 @@ impl Host<'_> {
         let (encoded_tx, encoded_rx) = mpsc::channel(1);
         let (input_tx, input) = mpsc::channel(256);
         let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
+        let (link_to_pads, gamepads) = gamepad_pair();
         let hooks = HostNativeHooks {
             ready_tx,
             encoded_rx,
             input_tx,
             steering: steering.clone(),
+            gamepads: link_to_pads,
         };
         let options = self.options.clone();
         self.share(
@@ -229,7 +242,7 @@ impl Host<'_> {
             ready,
             input,
             std::future::ready(Ok(Wire::from_channel(channel))),
-            desk,
+            Told { desk, gamepads },
             |source| async move {
                 tokio::task::spawn_blocking(move || {
                     produce(source, options, encoded_tx, steering, VideoFormat::H264)

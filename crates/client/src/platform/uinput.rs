@@ -1,22 +1,29 @@
 //! A keyboard and a mouse that the kernel offers to the desktop like real ones.
 use super::*;
-use anyhow::{Context, bail};
+use anyhow::Context;
 use std::{
     fs::{self, File},
-    io::Write,
-    os::fd::AsRawFd,
+    io::{ErrorKind, Read, Write},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::fs::OpenOptionsExt,
+    },
     time::Instant,
 };
 
 const SYNC: u16 = 0;
-const KEY: u16 = 1;
+pub(super) const KEY: u16 = 1;
 const RELATIVE: u16 = 2;
-const ABSOLUTE: u16 = 3;
+pub(super) const ABSOLUTE: u16 = 3;
+const OTHER: u16 = 4;
+pub(super) const EFFECT: u16 = 0x15;
 const X: u16 = 0;
 const Y: u16 = 1;
 /// Each direction of a wheel in whole notches, and in parts of which a notch has 120.
 const WHEELS: [(u16, u16); 2] = [(6, 12), (8, 11)];
 const RANGE: i32 = 65536;
+/// The last button of the pointer device. Only the mouse has the side buttons.
+const MIDDLE: u16 = 0x112;
 
 /// A button that changes again sooner looks worn out to desktops. They hold the change back then,
 /// while the pointer moves on.
@@ -70,6 +77,13 @@ pub(super) fn ensure_shown(terminal: &str) -> Result<()> {
     Ok(())
 }
 
+/// The user may not want any device.
+pub(super) fn ensure_allowed() -> Result<()> {
+    let chosen = std::env::var("RAYDESK_INPUT");
+    ensure!(chosen.as_deref() != Ok("desktop"), t!("error.input.chosen"));
+    Ok(())
+}
+
 /// Prefers the devices to the desktop's own way, which stays in use wherever they do not work.
 pub(super) fn prefer<T, R>(other: T, reach: Result<R>) -> Box<dyn Inject>
 where
@@ -77,10 +91,8 @@ where
     R: Reach + 'static,
 {
     let devices = || {
-        if std::env::var("RAYDESK_INPUT").as_deref() == Ok("desktop") {
-            bail!(t!("error.input.chosen"));
-        }
-        Ok((reach?, Devices::create()?))
+        ensure_allowed()?;
+        anyhow::Ok((reach?, Devices::create()?))
     };
     match devices() {
         Ok((reach, devices)) => Box::new(Preferred::new(devices, reach, other)),
@@ -216,17 +228,32 @@ struct Devices {
 impl Devices {
     fn create() -> Result<Self> {
         let [keyboard, mouse, pointer] = NAMES;
-        let buttons = 0x110..0x115;
-        let wheels = || WHEELS.into_iter().flat_map(|(whole, part)| [whole, part]);
+        let buttons: Vec<u16> = (0x110..0x115).collect();
+        let keys: Vec<u16> = (1..128).filter_map(kernel_key).collect();
+        let [(across, across_part), (down, down_part)] = WHEELS;
+        let wheels = [across, across_part, down, down_part];
         Ok(Self {
-            keyboard: Device::create(keyboard, (1..128).filter_map(kernel_key), [], false)?,
-            mouse: Device::create(
-                mouse,
-                buttons.clone(),
-                [X, Y].into_iter().chain(wheels()),
-                false,
-            )?,
-            pointer: Device::create(pointer, buttons, wheels(), true)?,
+            keyboard: Device::create(&Model {
+                name: keyboard,
+                keys: &keys,
+                ..Default::default()
+            })?,
+            mouse: Device::create(&Model {
+                name: mouse,
+                keys: &buttons,
+                relative: &[&[X, Y][..], &wheels].concat(),
+                ..Default::default()
+            })?,
+            // The kernel also offers a device that has places as a joystick, which would never
+            // stand still. It makes an exception for one with exactly these parts.
+            pointer: Device::create(&Model {
+                name: pointer,
+                keys: &buttons[..3],
+                relative: &wheels,
+                absolute: &[(X, 0, RANGE - 1), (Y, 0, RANGE - 1)],
+                others: true,
+                ..Default::default()
+            })?,
             at: None,
             points: false,
             changed: None,
@@ -282,7 +309,12 @@ impl Devices {
                 // Plasma stops the pointer a little short of its place on another screen.
                 self.repeat(at)?;
             }
-            return self.last_moved().send(&[(KEY, code, 1)]);
+            let device = if code > MIDDLE {
+                &self.mouse
+            } else {
+                self.last_moved()
+            };
+            return device.send(&[(KEY, code, 1)]);
         }
         // The one that does not hold it ignores this.
         self.mouse.send(&[(KEY, code, 0)])?;
@@ -328,77 +360,122 @@ fn kernel_key(code: u16) -> Option<u16> {
     }
 }
 
+/// What a device looks like to the desktop and to programs.
+pub(super) struct Model<'a> {
+    pub name: &'a str,
+    /// The bus, the vendor, the product and the version.
+    pub id: [u16; 4],
+    pub keys: &'a [u16],
+    pub relative: &'a [u16],
+    /// Each axis with its smallest and its largest value.
+    pub absolute: &'a [(u16, i32, i32)],
+    /// Whether it says that it has events of another kind, which it never sends.
+    pub others: bool,
+    /// The kinds of effects that programs may store in it for its motors.
+    pub effects: &'a [u16],
+}
+
+impl Default for Model<'_> {
+    fn default() -> Self {
+        Self {
+            name: "",
+            // A virtual device of nobody.
+            id: [6, 0, 0, 1],
+            keys: &[],
+            relative: &[],
+            absolute: &[],
+            others: false,
+            effects: &[],
+        }
+    }
+}
+
+const GROUP: u32 = b'U' as u32;
+
 /// It disappears when the file is closed, which also lets go of everything it holds down.
-struct Device(File);
+pub(super) struct Device(File);
+
+impl AsRawFd for Device {
+    fn as_raw_fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+}
 
 impl Device {
-    fn create(
-        name: &str,
-        keys: impl IntoIterator<Item = u16>,
-        relative: impl IntoIterator<Item = u16>,
-        absolute: bool,
-    ) -> Result<Self> {
-        const GROUP: u32 = b'U' as u32;
-        let file = File::options()
+    /// Needs the permission of the system.
+    pub(super) fn open() -> Result<File> {
+        File::options()
+            .read(true)
             .write(true)
+            .custom_flags(libc::O_NONBLOCK)
             .open("/dev/uinput")
-            .context("/dev/uinput")?;
-        let set = |number, value: u16| {
-            let request = libc::_IOW::<libc::c_int>(GROUP, number);
-            // SAFETY: These requests take a number by value.
-            done(unsafe { libc::ioctl(file.as_raw_fd(), request, libc::c_int::from(value)) })
-        };
-        let (kind, key, rel, abs) = (100, 101, 102, 103);
-        set(kind, KEY)?;
-        for code in keys {
-            set(key, code)?;
-        }
-        for code in relative {
-            set(kind, RELATIVE)?;
-            set(rel, code)?;
-        }
-        if absolute {
-            set(kind, ABSOLUTE)?;
-            for code in [X, Y] {
-                set(abs, code)?;
-                let axis = libc::uinput_abs_setup {
-                    code,
-                    absinfo: libc::input_absinfo {
-                        value: 0,
-                        minimum: 0,
-                        maximum: RANGE - 1,
-                        fuzz: 0,
-                        flat: 0,
-                        resolution: 0,
-                    },
-                };
-                let request = libc::_IOW::<libc::uinput_abs_setup>(GROUP, 4);
-                // SAFETY: The request reads the structure it is named for.
-                done(unsafe { libc::ioctl(file.as_raw_fd(), request, &raw const axis) })?;
+            .context("/dev/uinput")
+    }
+
+    pub(super) fn create(model: &Model) -> Result<Self> {
+        let device = Self(Self::open()?);
+        let (kind, key, rel, abs, effect) = (100, 101, 102, 103, 107);
+        let all = [
+            (KEY, key, model.keys),
+            (RELATIVE, rel, model.relative),
+            (EFFECT, effect, model.effects),
+        ];
+        for (of, number, codes) in all {
+            for code in codes {
+                device.set(kind, of)?;
+                device.set(number, *code)?;
             }
         }
+        if model.others {
+            device.set(kind, OTHER)?;
+        }
+        for &(code, minimum, maximum) in model.absolute {
+            device.set(kind, ABSOLUTE)?;
+            device.set(abs, code)?;
+            let axis = libc::uinput_abs_setup {
+                code,
+                absinfo: libc::input_absinfo {
+                    value: 0,
+                    minimum,
+                    maximum,
+                    fuzz: 0,
+                    flat: 0,
+                    resolution: 0,
+                },
+            };
+            let request = libc::_IOW::<libc::uinput_abs_setup>(GROUP, 4);
+            // SAFETY: The request reads the structure it is named for.
+            done(unsafe { libc::ioctl(device.as_raw_fd(), request, &raw const axis) })?;
+        }
+        let [bustype, vendor, product, version] = model.id;
         let mut setup = libc::uinput_setup {
             id: libc::input_id {
-                bustype: 6,
-                vendor: 0,
-                product: 0,
-                version: 1,
+                bustype,
+                vendor,
+                product,
+                version,
             },
             name: [0; 80],
-            ff_effects_max: 0,
+            ff_effects_max: if model.effects.is_empty() { 0 } else { 16 },
         };
-        for (to, from) in setup.name.iter_mut().zip(name.bytes()) {
+        for (to, from) in setup.name.iter_mut().zip(model.name.bytes()) {
             *to = from as _;
         }
         let request = libc::_IOW::<libc::uinput_setup>(GROUP, 3);
         // SAFETY: The request reads the structure it is named for.
-        done(unsafe { libc::ioctl(file.as_raw_fd(), request, &raw const setup) })?;
+        done(unsafe { libc::ioctl(device.as_raw_fd(), request, &raw const setup) })?;
         // SAFETY: This request takes nothing.
-        done(unsafe { libc::ioctl(file.as_raw_fd(), libc::_IO(GROUP, 1)) })?;
-        Ok(Self(file))
+        done(unsafe { libc::ioctl(device.as_raw_fd(), libc::_IO(GROUP, 1)) })?;
+        Ok(device)
     }
 
-    fn send(&self, events: &[(u16, u16, i32)]) -> Result<()> {
+    fn set(&self, number: u32, value: u16) -> std::io::Result<()> {
+        let request = libc::_IOW::<libc::c_int>(GROUP, number);
+        // SAFETY: These requests take a number by value.
+        done(unsafe { libc::ioctl(self.as_raw_fd(), request, libc::c_int::from(value)) })
+    }
+
+    pub(super) fn send(&self, events: &[(u16, u16, i32)]) -> Result<()> {
         let mut bytes = Vec::with_capacity(4 * size_of::<libc::input_event>());
         for (kind, code, value) in events.iter().chain(&[(SYNC, 0, 0)]) {
             // The kernel fills in the time.
@@ -408,6 +485,104 @@ impl Device {
             bytes.extend(value.to_ne_bytes());
         }
         Ok((&self.0).write_all(&bytes)?)
+    }
+}
+
+/// Something that a program asks of the device, or that the kernel asks for it.
+#[derive(Debug, PartialEq)]
+pub(super) enum Request {
+    /// Keep an effect under this number, which replaces an older one.
+    Store(i16, Effect),
+    Forget(i16),
+    /// Play it so many times, or stop it.
+    Play(i16, u32),
+    /// How strong all effects are, of 255.
+    Gain(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Effect {
+    /// How strong the heavy and the light motor turn.
+    pub motors: [u8; 2],
+    /// Nothing if it has no end.
+    pub length: Option<Duration>,
+}
+
+const RUMBLE: u16 = 0x50;
+const WAVE: u16 = 0x51;
+const GAIN: u16 = 0x60;
+/// What the drivers of real gamepads offer, with three shapes of waves. Some programs insist on all.
+pub(super) const EFFECTS: [u16; 6] = [RUMBLE, WAVE, 0x58, 0x59, 0x5a, GAIN];
+
+impl Device {
+    /// Programs wait until what they ask for has been taken.
+    pub(super) fn requests(&self) -> Result<Vec<Request>> {
+        const KERNEL: u16 = 0x101;
+        let mut requests = Vec::new();
+        let mut event = [0; size_of::<libc::input_event>()];
+        loop {
+            match (&self.0).read(&mut event) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(requests),
+                read => ensure!(read? == event.len(), "a part of an event"),
+            }
+            let [.., a, b, c, d, e, f, g, h] = event;
+            let (kind, code) = (u16::from_ne_bytes([a, b]), u16::from_ne_bytes([c, d]));
+            let value = u32::from_ne_bytes([e, f, g, h]);
+            match (kind, code) {
+                (EFFECT, GAIN) => requests.push(Request::Gain((value >> 8).min(255) as u8)),
+                (EFFECT, _) => requests.push(Request::Play(code as i16, value)),
+                (KERNEL, 1) => requests.extend(self.stored(value)?),
+                (KERNEL, 2) => requests.push(Request::Forget(self.forgotten(value)?)),
+                _ => {}
+            }
+        }
+    }
+
+    fn stored(&self, request_id: u32) -> Result<Option<Request>> {
+        // SAFETY: The structure consists of numbers only.
+        let mut upload: libc::uinput_ff_upload = unsafe { std::mem::zeroed() };
+        upload.request_id = request_id;
+        let request = libc::_IOWR::<libc::uinput_ff_upload>(GROUP, 200);
+        // SAFETY: The request fills in the structure it is named for.
+        done(unsafe { libc::ioctl(self.as_raw_fd(), request, &raw mut upload) })?;
+        let effect = upload.effect;
+        let known = [RUMBLE, WAVE].contains(&effect.type_);
+        upload.retval = if known { 0 } else { -libc::EINVAL };
+        let request = libc::_IOW::<libc::uinput_ff_upload>(GROUP, 201);
+        // SAFETY: The request reads the structure it is named for.
+        done(unsafe { libc::ioctl(self.as_raw_fd(), request, &raw const upload) })?;
+        Ok(known.then(|| {
+            let [_, strong, _, weak, low, high, ..] = effect.u[0].to_ne_bytes();
+            let motors = if effect.type_ == RUMBLE {
+                // Two numbers of 16 bits, of which the upper halves are enough.
+                [strong, weak]
+            } else {
+                // Motors cannot follow a wave, so both turn as strong as it is high.
+                let height = i16::from_ne_bytes([low, high]).unsigned_abs();
+                [(height >> 7).min(255) as u8; 2]
+            };
+            let length = effect.replay.length;
+            let effect = Effect {
+                motors,
+                length: (length > 0).then(|| Duration::from_millis(length.into())),
+            };
+            Request::Store(upload.effect.id, effect)
+        }))
+    }
+
+    fn forgotten(&self, request_id: u32) -> Result<i16> {
+        let mut erase = libc::uinput_ff_erase {
+            request_id,
+            retval: 0,
+            effect_id: 0,
+        };
+        let request = libc::_IOWR::<libc::uinput_ff_erase>(GROUP, 202);
+        // SAFETY: The request fills in the structure it is named for.
+        done(unsafe { libc::ioctl(self.as_raw_fd(), request, &raw mut erase) })?;
+        let request = libc::_IOW::<libc::uinput_ff_erase>(GROUP, 203);
+        // SAFETY: The request reads the structure it is named for.
+        done(unsafe { libc::ioctl(self.as_raw_fd(), request, &raw const erase) })?;
+        Ok(erase.effect_id as i16)
     }
 }
 
@@ -567,6 +742,11 @@ mod tests {
             pointer[5..],
             [(1, 0x111, 1), SYN, (2, 6, 1), (2, 12, 120), SYN]
         );
+
+        devices.button(0x113, true).unwrap();
+        let [_, mouse, pointer] = kernel.take();
+        assert_eq!(mouse, [(1, 0x113, 1), SYN]);
+        assert_eq!(pointer[2..], place);
 
         // Whichever holds the button lets it go.
         devices.button(0x110, false).unwrap();

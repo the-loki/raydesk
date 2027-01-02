@@ -53,6 +53,8 @@ pub struct VideoReport {
     pub full_mouse: bool,
     /// Whether the program in front hides the pointer, if the desktop tells.
     pub pointer_hidden: Option<bool>,
+    /// Whether it can emulate gamepads.
+    pub gamepads: bool,
 }
 
 impl VideoReport {

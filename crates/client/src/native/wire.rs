@@ -1,5 +1,6 @@
 use super::crypto::MAX_PLAINTEXT;
 use crate::{
+    gamepads::{Gamepads, Rumble},
     platform::Input,
     video_settings::{VideoReport, VideoSettings},
 };
@@ -33,6 +34,8 @@ const TYPE_VIDEO_SETTINGS: u8 = 0x15;
 const TYPE_VIDEO_REPORT: u8 = 0x16;
 const TYPE_INPUT: u8 = 0x20;
 const TYPE_INPUT_ACK: u8 = 0x21;
+const TYPE_GAMEPADS: u8 = 0x22;
+const TYPE_RUMBLE: u8 = 0x23;
 const TYPE_STREAM_DATA: u8 = 0x30;
 const TYPE_STREAM_ACK: u8 = 0x31;
 
@@ -116,6 +119,8 @@ pub(crate) enum Frame {
         ack_order: u64,
         echo_ts_us: u64,
     },
+    Gamepads(Gamepads),
+    Rumble(Rumble),
     StreamData(StreamData),
     StreamAck(StreamAck),
 }
@@ -297,6 +302,14 @@ impl Frame {
                 buf.put_u8(TYPE_INPUT_ACK);
                 buf.put_u64(*ack_order);
                 buf.put_u64(*echo_ts_us);
+            }
+            Frame::Gamepads(state) => {
+                buf.put_u8(TYPE_GAMEPADS);
+                serde_json::to_writer((&mut buf).writer(), state)?;
+            }
+            Frame::Rumble(rumble) => {
+                buf.put_u8(TYPE_RUMBLE);
+                serde_json::to_writer((&mut buf).writer(), rumble)?;
             }
             Frame::StreamData(s) => {
                 ensure!(
@@ -558,6 +571,8 @@ impl Frame {
                     echo_ts_us: raw.get_u64(),
                 })
             }
+            TYPE_GAMEPADS => Ok(Frame::Gamepads(serde_json::from_slice(&raw)?)),
+            TYPE_RUMBLE => Ok(Frame::Rumble(serde_json::from_slice(&raw)?)),
             TYPE_STREAM_DATA => {
                 ensure!(raw.len() >= 13, t!("error.wire.stream_short"));
                 let msg_seq = raw.get_u32();
@@ -616,7 +631,10 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::video_settings::MAX_SCREENS;
+    use crate::{
+        gamepads::{Gamepad, MAX_GAMEPADS},
+        video_settings::MAX_SCREENS,
+    };
 
     #[test]
     fn all_inner_frames_round_trip_within_mtu_and_reject_malformed_bytes() {
@@ -680,6 +698,7 @@ mod tests {
                 screen: (4096, 2304),
                 screens: vec![(4096, 2304); MAX_SCREENS],
                 full_mouse: false,
+                gamepads: false,
                 pointer_hidden: Some(false),
             }),
             Frame::Input(InputFrame {
@@ -763,6 +782,17 @@ mod tests {
                 ack_order: 10,
                 echo_ts_us: 560,
             },
+            Frame::Gamepads(Gamepads {
+                seq: u32::MAX,
+                pads: [Some(Gamepad {
+                    buttons: 0x1_ffff,
+                    sticks: [i16::MIN; 4],
+                    triggers: [255; 2],
+                }); MAX_GAMEPADS],
+            }),
+            Frame::Rumble(Rumble {
+                motors: [[255; 2]; MAX_GAMEPADS],
+            }),
             Frame::StreamData(StreamData {
                 msg_seq: 99,
                 offset: 0,

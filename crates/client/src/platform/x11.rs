@@ -473,6 +473,26 @@ impl Inject for Pointer {
     }
 }
 
+/// The terminal of this desktop, if that is the one at the computer's own screen.
+pub(super) fn terminal() -> Result<String> {
+    let (conn, index) = x11rb::connect(None)?;
+    let root = conn.setup().roots[index].root;
+    terminal_of(&conn, root)
+}
+
+fn terminal_of(conn: &RustConnection, root: Window) -> Result<String> {
+    // Only a server at the computer's own screen has it.
+    let name = conn.intern_atom(false, b"XFree86_VT")?.reply()?.atom;
+    let number = conn
+        .get_property(false, root, name, AtomEnum::INTEGER, 0, 1)?
+        .reply()?
+        .value32()
+        .and_then(|mut values| values.next());
+    let terminal = format!("tty{}", number.unwrap_or_default());
+    uinput::ensure_shown(&terminal)?;
+    Ok(terminal)
+}
+
 /// The devices which the X server reads.
 struct Devices {
     conn: RustConnection,
@@ -485,18 +505,9 @@ impl Devices {
     fn find(root: Window, size: Arc<Mutex<(u16, u16)>>) -> Result<Self> {
         let (conn, _) = x11rb::connect(None)?;
         conn.xinput_xi_query_version(2, 0)?.reply()?;
-        // Only a server at the computer's own screen has it.
-        let name = conn.intern_atom(false, b"XFree86_VT")?.reply()?.atom;
-        let number = conn
-            .get_property(false, root, name, AtomEnum::INTEGER, 0, 1)?
-            .reply()?
-            .value32()
-            .and_then(|mut values| values.next());
-        let terminal = format!("tty{}", number.unwrap_or_default());
-        uinput::ensure_shown(&terminal)?;
         Ok(Self {
+            terminal: terminal_of(&conn, root)?,
             conn,
-            terminal,
             size,
             since: Instant::now(),
         })
@@ -548,7 +559,9 @@ impl uinput::Reach for Devices {
         }
         let all = self.conn.xinput_xi_query_device(Device::ALL)?.reply()?;
         let [Some(keyboard), Some(mouse), Some(pointer)] = uinput::NAMES.map(|name| {
-            let info = all.infos.iter().find(|i| i.name == name.as_bytes());
+            // The server lists new devices before it reads them.
+            let mut enabled = all.infos.iter().filter(|info| info.enabled);
+            let info = enabled.find(|info| info.name == name.as_bytes());
             info.map(|info| info.deviceid)
         }) else {
             return Ok(false);

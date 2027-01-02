@@ -66,6 +66,10 @@ impl Picture {
         self.report.as_ref().is_some_and(|report| report.full_mouse)
     }
 
+    pub(crate) fn takes_gamepads(&self) -> bool {
+        self.report.as_ref().is_some_and(|report| report.gamepads)
+    }
+
     /// Whether the other computer is to get movements of the mouse instead of places.
     pub(crate) fn captures_mouse(&self) -> bool {
         let hidden = self

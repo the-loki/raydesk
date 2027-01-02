@@ -36,6 +36,7 @@ futures-macro 0.3.34 macro token transformation without file, network or process
 generic-array 0.14.7 build compiler version probe, sets cfg flags
 getrandom 0.3.4 build compiler version probe, sets cfg flags
 getrandom 0.4.4 build sets cfg flags from cargo variables only
+gilrs 0.11.2 build copies the gamepad mappings of the target from a file inside the crate to OUT_DIR
 glutin_wgl_sys 0.6.1 build never compiled for the Linux or Windows targets
 gpui 0.3.0 build embeds the Windows manifest with the resource compiler
 gpui-macros 0.3.0 macro token transformation without file, network or process access
@@ -48,6 +49,7 @@ icu_locale_fallback_data 2.4.0 build sets cfg flags from cargo variables only
 icu_normalizer_data 2.4.0 build sets cfg flags from cargo variables only
 icu_properties_data 2.4.0 build sets cfg flags from cargo variables only
 icu_segmenter_data 2.4.0 build sets cfg flags from cargo variables only
+inotify-sys 0.1.8 build does nothing on the Linux and Windows targets
 interpolate_name 0.2.4 macro never compiled for the Linux or Windows targets
 jiff-static 0.2.46 macro never compiled for the Linux or Windows targets
 jni-sys 0.3.1 build never compiled for the Linux or Windows targets
@@ -59,6 +61,7 @@ libfuzzer-sys 0.4.13 build never compiled for the Linux or Windows targets
 libloading 0.8.9 prebuilt DLL fixtures of its own tests, never linked
 libm 0.2.16 build sets cfg flags from cargo variables only
 libsqlite3-sys 0.39.1 build compiles bundled SQLite 3.54.1, identical to the sqlite.org amalgamation
+libudev-sys 0.1.4 build finds the system library with pkg-config, compiles a probe for one function with rustc
 linktime-proc-macro 0.2.3 macro never compiled for the Linux or Windows targets
 mac-notification-sys 0.6.16 build never compiled for the Linux or Windows targets
 macro_rules_attribute-proc_macro 0.2.3 macro token transformation without file, network or process access

@@ -1,9 +1,10 @@
 use super::{
-    Host, HostOptions,
+    Host, HostOptions, Told,
     encode::{Source, produce},
 };
 use crate::{
     codec::VideoFormat,
+    gamepads::{GamepadLink, Rumble, gamepad_pair},
     input_wire::{self, InboundFrame, Message},
     native::{BURST_GAP, BURST_PACKETS},
     peer::{self, Peer, RemoteOffer},
@@ -45,20 +46,23 @@ impl Host<'_> {
         let (input_tx, input) = mpsc::channel(256);
         let (file_tx, mut file_rx) = mpsc::channel(1);
         let (steering, desk) = Steering::new(Instant::now(), self.options.mbps);
+        let (link_to_pads, gamepads) = gamepad_pair();
         let asked = steering.clone();
         peer.pc.on_data_channel(Box::new(move |dc| {
             let input_tx = input_tx.clone();
             let file_tx = file_tx.clone();
             let steering = asked.clone();
+            let gamepads = link_to_pads.clone();
             Box::pin(async move {
                 match dc.label() {
                     "files" => {
                         let _ = file_tx.try_send(Wire::open(dc).await);
                     }
-                    "pointer" => receive_input(dc, true, input_tx, steering),
+                    "pointer" => receive_input(dc, true, input_tx, steering, gamepads),
                     "control" => {
-                        receive_input(dc.clone(), false, input_tx, steering.clone());
-                        send_reports(dc, steering.reports());
+                        let (reports, rumble) = (steering.reports(), gamepads.rumble.clone());
+                        receive_input(dc.clone(), false, input_tx, steering, gamepads);
+                        send_reports(dc, reports, rumble);
                     }
                     _ => {}
                 }
@@ -77,7 +81,7 @@ impl Host<'_> {
                     .await
                     .context(t!("error.transfer.channel_closed"))
             },
-            desk,
+            Told { desk, gamepads },
             |source| stream_webrtc(source, options, track, sender, format, steering),
         )
         .await
@@ -89,6 +93,7 @@ fn receive_input(
     pointer: bool,
     input: mpsc::Sender<Message>,
     steering: Steering,
+    gamepads: GamepadLink,
 ) {
     let reply = Arc::downgrade(&dc);
     dc.on_message(Box::new(move |msg| {
@@ -100,6 +105,10 @@ fn receive_input(
             }
             Some(InboundFrame::Video(wanted)) => {
                 steering.ask(wanted);
+                return Box::pin(async {});
+            }
+            Some(InboundFrame::Gamepads(state)) => {
+                gamepads.take(state);
                 return Box::pin(async {});
             }
             None => return Box::pin(async {}),
@@ -121,14 +130,26 @@ fn receive_input(
 }
 
 /// Tells the browser what the host does, over the channel that loses nothing.
-fn send_reports(dc: Arc<RTCDataChannel>, mut reports: watch::Receiver<VideoReport>) {
+fn send_reports(
+    dc: Arc<RTCDataChannel>,
+    mut reports: watch::Receiver<VideoReport>,
+    mut rumble: watch::Receiver<Rumble>,
+) {
     let channel = Arc::downgrade(&dc);
     dc.on_open(Box::new(move || {
         Box::pin(async move {
             tokio::spawn(async move {
-                while reports.changed().await.is_ok() {
-                    let report = reports.borrow_and_update().clone();
-                    let Ok(text) = serde_json::to_string(&ReportMessage::Report(report)) else {
+                loop {
+                    let message = tokio::select! {
+                        Ok(()) = rumble.changed() => {
+                            ReportMessage::Rumble(*rumble.borrow_and_update())
+                        }
+                        Ok(()) = reports.changed() => {
+                            ReportMessage::Report(reports.borrow_and_update().clone())
+                        }
+                        else => return,
+                    };
+                    let Ok(text) = serde_json::to_string(&message) else {
                         return;
                     };
                     let Some(dc) = channel.upgrade() else { return };
@@ -145,6 +166,7 @@ fn send_reports(dc: Arc<RTCDataChannel>, mut reports: watch::Receiver<VideoRepor
 #[serde(tag = "type", rename_all = "camelCase")]
 enum ReportMessage {
     Report(VideoReport),
+    Rumble(Rumble),
 }
 
 /// Passes on what the browser tells about the pictures that arrived.

@@ -1,4 +1,4 @@
-use crate::{platform::Input, video_settings::VideoSettings};
+use crate::{gamepads::Gamepads, platform::Input, video_settings::VideoSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -128,6 +128,7 @@ impl Sequence {
 pub enum InboundFrame {
     RefreshVideo,
     Video(VideoSettings),
+    Gamepads(Gamepads),
     Event {
         message: Message,
         ack: Option<String>,
@@ -136,8 +137,9 @@ pub enum InboundFrame {
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-enum Setting {
+enum State {
     Video(VideoSettings),
+    Gamepads(Gamepads),
 }
 
 /// Decode a message from the browser's `control` or `pointer` data channel.
@@ -145,11 +147,12 @@ pub fn decode_frame(pointer: bool, is_string: bool, data: &[u8]) -> Option<Inbou
     if pointer && is_string && data == br#"{"type":"refresh"}"# {
         return Some(InboundFrame::RefreshVideo);
     }
-    if !pointer
-        && data.len() <= 512
-        && let Ok(Setting::Video(wanted)) = serde_json::from_slice(data)
-    {
-        return Some(InboundFrame::Video(wanted));
+    if data.len() <= 512 {
+        match serde_json::from_slice(data) {
+            Ok(State::Video(wanted)) if !pointer => return Some(InboundFrame::Video(wanted)),
+            Ok(State::Gamepads(state)) if pointer => return Some(InboundFrame::Gamepads(state)),
+            _ => {}
+        }
     }
     let message = Message::parse(pointer, data)?;
     let ack = match &message {

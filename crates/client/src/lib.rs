@@ -8,6 +8,7 @@ pub mod api;
 pub mod autostart;
 mod capture_schedule;
 pub mod codec;
+pub mod gamepads;
 pub mod host;
 mod input_wire;
 mod native;

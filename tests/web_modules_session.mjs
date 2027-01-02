@@ -3,6 +3,7 @@ import {test} from 'node:test'
 
 // Comes first, as the modules look for the page as soon as they are loaded.
 import './web_modules_support.mjs'
+import {createGamepads} from '../web/session_gamepads.js'
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
 import {createPicture, originalArea} from '../web/session_picture.js'
@@ -399,4 +400,95 @@ test('a picture in its original size is centered, or follows the pointer when it
     assert.deepEqual(at(large, 1, 0, 0), {x: 0, y: 0, width: 2000, height: 1200})
     assert.deepEqual(at(large, 1, 1000, 300), {x: -1000, y: -300, width: 2000, height: 1200})
     assert.deepEqual(at(large, 2, 700, 300), {x: 0, y: 0, width: 1000, height: 600})
+})
+
+// A gamepad as browsers show it, with the buttons that are pressed and how far each trigger is.
+function padWith({index = 0, mapping = 'standard', pressed = [], axes = [0, 0, 0, 0], triggers = [0, 0]}) {
+    const buttons = Array.from({length: 17}, (_, i) => {
+        const value = i === 6 || i === 7 ? triggers[i - 6] : Number(pressed.includes(i))
+        return {pressed: value > 0, value}
+    })
+    const played = []
+    const vibrationActuator = {
+        playEffect: async (kind, effect) => played.push([kind, effect]),
+        reset: async () => played.push('reset'),
+    }
+    return {index, mapping, buttons, axes, vibrationActuator, played}
+}
+
+function gamepadsWith(taken = true) {
+    const world = {pads: [null, null, null, null], isInFront: true, taken, time: 0, sent: [], refused: 0}
+    const gamepads = createGamepads({
+        gamepads: () => world.pads,
+        isInFront: () => world.isInFront,
+        isTaken: () => world.taken,
+        send: text => world.sent.push(JSON.parse(text)),
+        onRefused: () => world.refused++,
+        now: () => world.time,
+    })
+    return {world, gamepads}
+}
+
+test('the host gets the state of all gamepads when it changes, and copies while there are any', () => {
+    const {world, gamepads} = gamepadsWith()
+    assert.equal(gamepads.look(), false)
+    assert.deepEqual(world.sent, [])
+
+    world.pads[1] = padWith({index: 1, pressed: [0, 6, 14, 16], axes: [-1, 0.5, 0, 1], triggers: [0.2, 1]})
+    assert.equal(gamepads.look(), true)
+    const pad = {buttons: 1 | (1 << 14) | (1 << 16), sticks: [-32767, 16384, 0, 32767], triggers: [51, 255]}
+    assert.deepEqual(world.sent, [{type: 'gamepads', seq: 1, pads: [null, pad, null, null]}])
+    for (world.time = 1; world.time < 560; world.time++) gamepads.look()
+    assert.deepEqual(world.sent.map(state => state.seq), [1, 1, 1, 1])
+    // Nobody may hear the first copies, as in a network that fails for a moment.
+    for (; world.time < 60_000; world.time++) gamepads.look()
+    world.sent.length = 0
+    for (; world.time < 61_000; world.time++) gamepads.look()
+    assert.deepEqual(world.sent.map(state => state.seq), [1, 1])
+
+    world.pads[1] = null
+    assert.equal(gamepads.look(), true, 'Copies are still to come')
+    assert.deepEqual(world.sent.at(-1), {type: 'gamepads', seq: 2, pads: [null, null, null, null]})
+    for (; world.time < 63_000; world.time++) gamepads.look()
+    assert.equal(gamepads.look(), false)
+})
+
+test('gamepads rest while another window is in front', () => {
+    const {world, gamepads} = gamepadsWith()
+    world.pads[0] = padWith({pressed: [3], axes: [1, 0, 0, 0]})
+    gamepads.look()
+    world.isInFront = false
+    gamepads.look()
+    assert.deepEqual(world.sent.at(-1).pads[0], {buttons: 0, sticks: [0, 0, 0, 0], triggers: [0, 0]})
+})
+
+test('a host that cannot emulate gamepads gets nothing, and the user is told once', () => {
+    const {world, gamepads} = gamepadsWith(null)
+    world.pads[0] = padWith({pressed: [0]})
+    gamepads.look()
+    assert.equal(world.refused, 0, 'It has not answered yet')
+    world.taken = false
+    gamepads.look()
+    gamepads.look()
+    assert.equal(world.refused, 1)
+    assert.deepEqual(world.sent, [])
+})
+
+test('a gamepad without the standard order of buttons is left out', () => {
+    const {world, gamepads} = gamepadsWith()
+    world.pads[0] = padWith({mapping: '', pressed: [0]})
+    assert.equal(gamepads.look(), false)
+    assert.deepEqual(world.sent, [])
+})
+
+test('programs there turn the motors of the gamepad they belong to', () => {
+    const {world, gamepads} = gamepadsWith()
+    const [first, second] = [padWith({}), padWith({index: 1})]
+    world.pads = [first, second, null, null]
+    gamepads.receive('{"type":"rumble","motors":[[0,0],[255,51],[0,0],[0,0]]}')
+    assert.deepEqual(first.played, ['reset'])
+    const effect = {duration: 1000, strongMagnitude: 1, weakMagnitude: 0.2}
+    assert.deepEqual(second.played, [['dual-rumble', effect]])
+    for (const wrong of ['{', '{"type":"rumble"}', '{"type":"rumble","motors":[["x",1]]}']) gamepads.receive(wrong)
+    assert.equal(first.played.length, 1)
 })

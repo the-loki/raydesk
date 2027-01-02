@@ -118,6 +118,9 @@ impl Desk {
             } else {
                 s.push_clipboard(Cause::Return, cx);
             }
+            if let Some(remote) = &s.remote {
+                remote.gamepads.set_active(w.is_window_active());
+            }
             // A window that is not in front may not be drawn for long.
             s.follow_mouse(w, cx);
             cx.notify()
