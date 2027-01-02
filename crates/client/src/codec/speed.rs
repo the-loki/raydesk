@@ -110,14 +110,18 @@ fn pixel_speed() {
             double(black_box(&bgra.bgra[..n]), &mut large, wu * 4);
         });
     }
-    let parts = noise(1200 * 2);
-    let (a, b) = parts.split_at(1200);
-    let mut a = a.to_vec();
-    time("xor 1000 packets", || {
-        for _ in 0..1000 {
-            for (a, &b) in black_box(&mut a).iter_mut().zip(black_box(b)) {
-                *a ^= b;
-            }
-        }
+    use crate::native::parity::{GROUP, protect, recover};
+    let data = noise(GROUP * 1148);
+    let packets: Vec<&[u8]> = data.chunks(1148).collect();
+    let rows = 10;
+    time("parity of 64 packets", || {
+        black_box(protect(black_box(&packets), rows));
+    });
+    let parity = protect(&packets, rows);
+    let parity: Vec<_> = (0..).zip(parity.iter().map(Vec::as_slice)).collect();
+    let mut left: Vec<_> = packets.iter().copied().map(Some).collect();
+    left[..rows].fill(None);
+    time("10 lost ones of 64 packets", || {
+        black_box(recover(black_box(&left), &parity).unwrap());
     });
 }

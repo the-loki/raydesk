@@ -1,6 +1,7 @@
 mod crypto;
 mod host;
 mod input;
+pub(crate) mod parity;
 mod path;
 mod relay;
 mod socket;
@@ -333,7 +334,7 @@ mod tests {
             .iter()
             .map(|frame| match frame {
                 Frame::VideoFrag(frag) => format!("video {}", frag.seq),
-                Frame::VideoFec(_) => "parity".into(),
+                Frame::VideoParity(_) => "parity".into(),
                 Frame::InputAck { ack_order, .. } => format!("ack {ack_order}"),
                 Frame::StreamData(_) => "file".into(),
                 other => format!("{other:?}"),
@@ -347,7 +348,7 @@ mod tests {
         let at = |us| start + Duration::from_micros(us);
         let (mut files, mut host, _steering, _desk) = host_session(start);
         files.send_binary(vec![1; 1_000].into()).await.unwrap();
-        host.on_encoded(picture(40), at(0), 0);
+        host.on_encoded(picture(40), 0);
 
         let first: Vec<_> = (1..=32).map(|seq| format!("video {seq}")).collect();
         assert_eq!(names(&host.poll(at(0))), first);
@@ -370,15 +371,22 @@ mod tests {
         second.push("file".to_owned());
         assert_eq!(names(&host.poll(at(1_000))), second);
 
-        // Pictures carry parity after every group for a while after a loss.
-        host.on_encoded(picture(18), at(20_000), 0);
-        let mut repaired: Vec<_> = (41..=56).map(|seq| format!("video {seq}")).collect();
-        repaired.extend(["parity", "video 57", "video 58", "parity"].map(String::from));
+        // Pictures carry parity until hardly any losses are left, and always on long ways.
+        host.on_encoded(picture(9), 0);
+        let mut repaired: Vec<_> = (41..=49).map(|seq| format!("video {seq}")).collect();
+        repaired.extend(vec!["parity".to_owned(); 2]);
         assert_eq!(names(&host.poll(at(20_000))), repaired);
-        host.on_encoded(picture(1), at(5_000_200), 0);
-        let mut last = names(&host.poll(at(5_000_200)));
-        last.retain(|name| name != "file");
-        assert_eq!(last, ["video 59"]);
+        host.on_encoded(picture(2_000), 0);
+        for ms in 21..200 {
+            host.poll(at(ms * 1_000));
+        }
+        for (far, expected) in [(false, "video 2050"), (true, "video 2051 parity")] {
+            host.far = far;
+            host.on_encoded(picture(1), 0);
+            let mut last = names(&host.poll(at(200_000)));
+            last.retain(|name| name != "file");
+            assert_eq!(last.join(" "), expected);
+        }
     }
 
     #[test]
@@ -409,7 +417,7 @@ mod tests {
                     viewer.on_rtt(Duration::from_millis(rtt));
                 }
                 if ms % 20 == 0 {
-                    host.on_encoded(picture(1), now, ms * 1000);
+                    host.on_encoded(picture(1), ms * 1000);
                 }
                 for frame in host.poll(now) {
                     viewer.on_frame(frame, now, ms * 1000);

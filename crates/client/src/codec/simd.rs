@@ -65,7 +65,7 @@ vectorized! {
 
 /// Samples without any order, the same each time.
 #[cfg(test)]
-pub(super) fn noise(len: usize) -> Vec<u8> {
+pub(crate) fn noise(len: usize) -> Vec<u8> {
     let mut seed = 7u32;
     let next = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

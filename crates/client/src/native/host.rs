@@ -1,10 +1,11 @@
 use super::{
     crypto::Role,
     input::NativeInputReceiver,
+    parity,
     stream::StreamEngine,
     transport::{TransportEvent, TransportIo},
-    video::VideoSender,
-    wire::{Frame, MAX_FEC_GROUP, VideoFrag},
+    video::{VideoSender, protect},
+    wire::{Frame, VideoFrag},
 };
 use crate::{
     gamepads::{GamepadLink, Rumble},
@@ -26,8 +27,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 pub(crate) const BURST_PACKETS: usize = 32;
 pub(crate) const BURST_GAP: Duration = Duration::from_millis(1);
 const MAX_RETRANSMITS: usize = 128;
-/// How long after a repair request each frame carries its own parity.
-const REPAIR_WINDOW: Duration = Duration::from_secs(5);
+/// The loss is an average over about so many fragments.
+const LOSS_WINDOW: f64 = 2000.;
+/// Pictures carry parity when a larger part of the fragments gets lost.
+const RARE_LOSS: f64 = 0.0002;
 const COPY_DELAY: Duration = Duration::from_millis(50);
 const STREAM_BATCH: usize = 8;
 
@@ -77,7 +80,10 @@ pub(super) struct HostSession {
     rumble: News<Rumble>,
     inputs: NativeInputReceiver,
     video: VideoSender,
-    repair_until: Option<Instant>,
+    /// The part of the fragments that the controller misses.
+    loss: f64,
+    /// Asking again for lost packets would take so long that one sees it.
+    pub(super) far: bool,
     urgent: Vec<Frame>,
     retransmits: VecDeque<VideoFrag>,
     fresh: VecDeque<Frame>,
@@ -102,7 +108,8 @@ impl HostSession {
             steering,
             inputs: NativeInputReceiver::default(),
             video: VideoSender::default(),
-            repair_until: None,
+            loss: 0.,
+            far: false,
             urgent: Vec::new(),
             retransmits: VecDeque::new(),
             fresh: VecDeque::new(),
@@ -122,7 +129,7 @@ impl HostSession {
                 }
             }
             Frame::VideoNack(seqs) => {
-                self.repair_until = Some(now + REPAIR_WINDOW);
+                self.loss = (self.loss + seqs.len() as f64 / LOSS_WINDOW).min(0.5);
                 let room = MAX_RETRANSMITS.saturating_sub(self.retransmits.len());
                 self.retransmits
                     .extend(self.video.retransmit(&seqs).into_iter().take(room));
@@ -155,15 +162,18 @@ impl HostSession {
         self.fresh.is_empty()
     }
 
-    pub(super) fn on_encoded(&mut self, data: Bytes, now: Instant, now_us: u64) {
-        let repairing = self.repair_until.is_some_and(|until| now < until);
-        let (frags, fecs) = self.video.packetize(data, now_us, repairing);
-        let mut fecs = fecs.into_iter();
+    pub(super) fn on_encoded(&mut self, data: Bytes, now_us: u64) {
+        let loss = self.loss.max(if self.far { RARE_LOSS } else { 0. });
+        let frags = self.video.packetize(data, now_us);
+        self.loss *= 1. - (frags.len() as f64 / LOSS_WINDOW).min(1.);
         // Parity follows the group it protects.
-        for group in frags.chunks(usize::from(MAX_FEC_GROUP)) {
+        for group in frags.chunks(parity::GROUP) {
             self.fresh
                 .extend(group.iter().cloned().map(Frame::VideoFrag));
-            self.fresh.extend(fecs.next().map(Frame::VideoFec));
+            if loss >= RARE_LOSS {
+                self.fresh
+                    .extend(protect(group, loss).map(Frame::VideoParity));
+            }
         }
     }
 
@@ -266,7 +276,8 @@ pub(crate) async fn run_host(
             encoded = hooks.encoded_rx.recv(), if ready && session.wants_video() => match encoded {
                 Some(frame) => {
                     let now = Instant::now();
-                    session.on_encoded(frame.data, now, transport.now_us(now));
+                    session.far = transport.is_far();
+                    session.on_encoded(frame.data, transport.now_us(now));
                     TransportEvent::Idle
                 }
                 None => TransportEvent::Closed,

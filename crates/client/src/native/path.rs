@@ -18,6 +18,8 @@ const DIRECT_DEMOTE_SILENCE: Duration = Duration::from_millis(1500);
 const DEMOTE_PROBE_INTERVAL: Duration = Duration::from_millis(200);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ACTIVE_SILENCE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Round trips longer than this are long ways.
+const FAR_US: u32 = 20_000;
 
 const PATH_TAG_DIRECT: u8 = 0;
 const PATH_TAG_RELAY_UDP: u8 = 1;
@@ -128,6 +130,14 @@ impl PathState {
             ActivePath::Direct { rtt_us, .. } | ActivePath::Relay { rtt_us, .. } => Some(rtt_us),
             ActivePath::Connecting => None,
         }
+    }
+
+    /// Whether a lost packet that is asked for again comes later than the next picture. TCP does
+    /// not lose any.
+    pub fn is_far(&self) -> bool {
+        let relayed = matches!(self.active, ActivePath::Relay { .. });
+        let lossless = relayed && self.relay_mode == RelayMode::Tcp;
+        !lossless && self.rtt_us().is_some_and(|rtt| rtt > FAR_US)
     }
 
     pub fn set_relay_mode(&mut self, mode: RelayMode, now: Instant) {
@@ -528,6 +538,20 @@ mod tests {
         let ready = path.on_direct_pong(peer, 300, at(12)).unwrap();
         assert!(matches!(ready, PathAction::Ready { relay: false }));
         assert!(matches!(path.active(), ActivePath::Direct { .. }));
+    }
+
+    #[test]
+    fn a_way_is_far_when_asking_again_takes_longer_than_a_picture() {
+        let now = Instant::now();
+        let mut path = PathState::new(now, true);
+        assert!(!path.is_far());
+        path.set_relay_mode(RelayMode::Udp, now);
+        path.on_relay_pong(20_000, now);
+        assert!(!path.is_far());
+        path.on_relay_pong(30_000, now);
+        assert!(path.is_far());
+        path.set_relay_mode(RelayMode::Tcp, now);
+        assert!(!path.is_far());
     }
 
     #[test]

@@ -275,6 +275,10 @@ impl TransportIo {
     }
 
     /// Microseconds on this side's own clock, as carried in echoed timestamps.
+    pub(super) fn is_far(&self) -> bool {
+        self.path.is_far()
+    }
+
     pub(super) fn now_us(&self, now: Instant) -> u64 {
         now.saturating_duration_since(self.epoch).as_micros() as u64
     }

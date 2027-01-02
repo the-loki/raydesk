@@ -123,8 +123,8 @@ impl ViewerSession {
                 let step = self.assembler.push_frag(frag, now);
                 self.show(step, now);
             }
-            Frame::VideoFec(fec) => {
-                let step = self.assembler.push_fec(fec, now);
+            Frame::VideoParity(parity) => {
+                let step = self.assembler.push_parity(parity, now);
                 self.show(step, now);
             }
             Frame::InputAck {
