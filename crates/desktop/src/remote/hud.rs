@@ -10,7 +10,8 @@ use gpui::{prelude::*, *};
 use image::RgbaImage;
 use std::{borrow::Cow, sync::Arc, time::Instant};
 
-const PERF_BAR_RADIUS: f32 = 10.;
+const PERF_BAR_RADIUS: f32 = 6.;
+const CURVE: (f32, f32) = (40., 16.);
 
 fn format_mbps(bitrate_kbps: u32) -> String {
     format!("{:.1} Mbps", f64::from(bitrate_kbps) / 1000.0)
@@ -18,7 +19,7 @@ fn format_mbps(bitrate_kbps: u32) -> String {
 
 /// Short delays with a digit more, because there it counts.
 fn format_delay(ms: f32) -> Cow<'static, str> {
-    let count = if ms < 10. {
+    let count = if ms < 9.95 {
         format!("{ms:.1}")
     } else {
         format!("{ms:.0}")
@@ -30,7 +31,7 @@ fn format_delay(ms: f32) -> Cow<'static, str> {
 const GRAIN: (f32, f32) = (16., 8.);
 
 /// What frosted glass along the upper edge of the window lets through of a picture that fills
-/// `area`: its colors without the details.
+/// `area`: its colors, lightened and without the details.
 fn frosted(
     pixels: &[u8],
     (columns, rows): (u32, u32),
@@ -58,29 +59,96 @@ fn frosted(
                 *sum += u32::from(value);
             }
         }
-        let [blue, green, red] = sum.map(|sum| (sum / (15 * 7)) as u8);
-        image::Rgba([blue, green, red, 0xff])
+        let [blue, green, red] = sum.map(|sum| sum as f32 / (15. * 7.));
+        let gray = 0.07 * blue + 0.72 * green + 0.21 * red;
+        // White glass washes the colors out, so they are made stronger.
+        let strong = |color: f32| {
+            let color = gray + (color - gray) * 2.2;
+            (color * GLASS_LIGHT.0 + GLASS_LIGHT.1).round() as u8
+        };
+        image::Rgba([strong(blue), strong(green), strong(red), 0xff])
     })
 }
 
-/// A number with its unit, which is smaller.
-fn measured(value: Cow<'static, str>) -> Div {
-    let number = |number: &str| {
-        div()
-            .font_weight(FontWeight::MEDIUM)
-            .child(number.to_owned())
+/// Where the last values lie in a curve, the newest at the right and the greatest at the top.
+fn curve(values: &[f32]) -> Vec<Point<Pixels>> {
+    let (right, bottom) = (CURVE.0 - 3., CURVE.1 - 1.5);
+    let top = values.iter().copied().fold(1., f32::max);
+    let newest = values.len().saturating_sub(1);
+    let step = (right - 1.) / newest.max(1) as f32;
+    let place = |(n, value): (usize, &f32)| {
+        let x = right - (newest - n) as f32 * step;
+        point(px(x), px(bottom - value / top * (bottom - 3.5)))
     };
-    match value.split_once(' ') {
-        Some((count, unit)) => row().gap(px(3.)).child(number(count)).child(
-            div()
-                .relative()
-                .top(px(1.))
-                .text_size(px(10.))
-                .text_color(rgb(VEIL_INK_SOFT))
-                .child(unit.to_owned()),
-        ),
-        None => number(&value),
-    }
+    values.iter().enumerate().map(place).collect()
+}
+
+fn draw_curve(values: Vec<f32>) -> impl IntoElement {
+    let draw = move |bounds: Bounds<Pixels>, _: (), w: &mut Window, _: &mut App| {
+        let points: Vec<_> = curve(&values).iter().map(|p| bounds.origin + *p).collect();
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return;
+        };
+        let mut line = PathBuilder::stroke(px(1.25));
+        line.add_polygon(&points, false);
+        let mut area = points.clone();
+        area.extend([
+            point(last.x, bounds.bottom()),
+            point(first.x, bounds.bottom()),
+        ]);
+        let mut under = PathBuilder::fill();
+        under.add_polygon(&area, true);
+        let shade = |part| rgba(palette().ink << 8 | part);
+        let fade = linear_gradient(
+            180.,
+            linear_color_stop(shade(0x40), 0.),
+            linear_color_stop(shade(0), 1.),
+        );
+        if points.len() > 1
+            && let (Ok(under), Ok(line)) = (under.build(), line.build())
+        {
+            w.paint_path(under, fade);
+            w.paint_path(line, rgb(GLASS_INK_SOFT));
+        }
+        let dot = Bounds::centered_at(*last, size(px(3.5), px(3.5)));
+        w.paint_quad(fill(dot, rgb(palette().ink)).corner_radii(px(1.75)));
+    };
+    canvas(|_, _, _| (), draw)
+        .flex_none()
+        .w(px(CURVE.0))
+        .h(px(CURVE.1))
+}
+
+fn medium(content: impl Into<SharedString>) -> Div {
+    div()
+        .text_color(rgb(palette().ink))
+        .font_weight(FontWeight::MEDIUM)
+        .child(content.into())
+}
+
+/// A number with its unit, which is smaller. The width has room for a long one, so that the bar
+/// keeps still.
+fn measured(value: &str, width: f32) -> Div {
+    let (number, unit) = value.split_once(' ').unwrap_or((value, ""));
+    let unit = div()
+        .relative()
+        .top(px(0.5))
+        .text_size(px(10.))
+        .child(unit.to_owned());
+    row()
+        .min_w(px(width))
+        .gap(px(2.))
+        .child(medium(number.to_owned()))
+        .child(unit)
+}
+
+/// A delay with room for 888 ms.
+fn delay(ms: Option<f32>) -> Div {
+    measured(&ms.map_or("—".into(), format_delay), 36.)
+}
+
+fn named(name: Cow<'static, str>, value: Div) -> Div {
+    row().gap(px(4.)).child(name).child(value)
 }
 
 impl Remote {
@@ -98,66 +166,53 @@ impl Remote {
         }
     }
 
-    /// Frosted glass over the picture: first what changes all the time, and behind a line what the
-    /// picture is made with. Clicks go through it to the other side.
+    /// The delay as a line of its parts, and the number of each.
+    fn render_delay_parts(&self) -> [Div; 4] {
+        let shares = self.core.delay_shares();
+        let rest = palette().ink << 8 | 0x33;
+        let [network, encode, decode] = DELAY_PARTS.map(|color| color << 8 | 0xff);
+        let track = shares.into_iter().zip([network, encode, decode, rest]);
+        let track = track.map(|(share, color)| {
+            div()
+                .h_full()
+                .min_w(px(2.))
+                .flex_basis(px(0.))
+                .flex_grow(share)
+                .rounded(px(1.))
+                .bg(rgba(color))
+        });
+        let part = |n: usize, name, ms| {
+            row()
+                .gap(px(4.))
+                .child(dot(5., DELAY_PARTS[n]))
+                .child(named(name, delay(ms)))
+        };
+        let encoding = self.core.picture.report().map(|host| host.encode_ms);
+        let stats = self.core.stats();
+        [
+            row().w(px(56.)).h(px(4.)).gap(px(1.5)).children(track),
+            part(0, t!("session.network"), stats.rtt_ms),
+            part(1, t!("session.encode"), encoding),
+            part(2, t!("session.decode"), Some(stats.decode_ms)),
+        ]
+    }
+
+    /// One line of frosted glass over the picture: the pictures in a second, the delay with its
+    /// parts, the data, and what the picture is made with. Clicks go through it to the other side.
     pub(super) fn render_perf_bar(&self, viewport: Viewport) -> Div {
         let stats = self.core.stats();
         let report = self.core.picture.report();
-        let delay = |ms: Option<f32>| measured(ms.map_or("—".into(), format_delay));
-        let name = |name: Option<&str>| {
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .child(name.unwrap_or("—").to_owned())
-        };
-        let part = |label: Cow<'static, str>, value: Div| {
-            row()
-                .gap(px(6.))
-                .child(label)
-                .child(value.text_color(rgb(VEIL_INK)))
-        };
-        let encode = report.map(|host| host.encode_ms);
-        let rate = format_mbps(stats.bitrate_kbps).into();
+        let (fps, rates) = self.core.recent();
+        let known = |name: Option<&String>| medium(name.map_or("—", |name| name).to_owned());
         // Every part has the width of a window from which on there is room for it.
-        let parts = [
-            (
-                0.,
-                part(t!("session.total"), delay(self.core.total_delay())),
-            ),
-            (720., part(t!("session.network"), delay(stats.rtt_ms))),
-            (720., part(t!("session.encode"), delay(encode))),
-            (
-                720.,
-                part(t!("session.decode"), delay(Some(stats.decode_ms))),
-            ),
-            (480., part(t!("session.bitrate"), measured(rate))),
-            (
-                0.,
-                part(
-                    t!("session.frame_rate"),
-                    measured(stats.fps.to_string().into()),
-                ),
-            ),
-            (1100., div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff33))),
-            (
-                1100.,
-                part(
-                    t!("session.encoder"),
-                    name(report.map(|host| host.encoder.as_str())),
-                ),
-            ),
-            (
-                1100.,
-                part(t!("session.decoder"), name(Some(stats.decoder))),
-            ),
-            (
-                1100.,
-                name(report.map(|host| host.codec.as_str())).text_color(rgb(VEIL_INK)),
-            ),
-        ];
-        let parts = parts
-            .into_iter()
-            .filter(|(from, _)| viewport.width >= *from);
-        let layer = || div().absolute().top_0().left_0().size_full();
+        let from = |width: f32| viewport.width >= width;
+        let group = || row().h_full().gap(px(8.)).px(px(10.));
+        let line = || {
+            div()
+                .w(px(1.))
+                .h(px(12.))
+                .bg(rgba(palette().ink << 8 | 0x2e))
+        };
         let glass = self.frost.clone().map(|frost| {
             canvas(
                 |_, _, _| (),
@@ -174,25 +229,60 @@ impl Remote {
             )
             .size_full()
         });
+        let layer = || div().absolute().top_0().left_0().size_full();
         let bar = row()
             .relative()
             .h(px(PERF_BAR_HEIGHT))
-            .px(px(16.))
-            .gap(px(18.))
+            .px(px(3.))
             .rounded(px(PERF_BAR_RADIUS))
             .shadow(bar_shadow())
-            .text_size(px(12.))
-            .text_color(rgb(VEIL_INK_SOFT))
+            .text_size(px(11.))
+            .line_height(px(14.))
+            .text_color(rgb(GLASS_INK_SOFT))
             .whitespace_nowrap()
             .child(layer().children(glass))
             .child(
                 layer()
                     .rounded(px(PERF_BAR_RADIUS))
                     .border_1()
-                    .border_color(rgba(0xffffff1a))
-                    .bg(rgba(VEIL)),
+                    .border_color(rgba(0xffffff66))
+                    .bg(rgba(GLASS)),
             )
-            .children(parts.map(|(_, part)| part));
+            .child(
+                group()
+                    .child(measured(&format!("{} FPS", stats.fps), 40.))
+                    .when(from(780.), |el| el.child(draw_curve(fps))),
+            )
+            .child(line())
+            .child(
+                group()
+                    .child(named(t!("session.total"), delay(self.core.total_delay())))
+                    .when(from(690.), |el| el.children(self.render_delay_parts())),
+            )
+            .when(from(480.), |el| {
+                let rate = measured(&format_mbps(stats.bitrate_kbps), 57.);
+                el.child(line()).child(
+                    group()
+                        .child(rate)
+                        .when(from(780.), |el| el.child(draw_curve(rates))),
+                )
+            })
+            .when(from(1100.), |el| {
+                let encoder = known(report.map(|host| &host.encoder));
+                let codec = known(report.map(|host| &host.codec));
+                el.child(line()).child(
+                    group()
+                        .child(named(t!("session.encoder"), encoder))
+                        .child(named(t!("session.decoder"), medium(stats.decoder)))
+                        .child(
+                            codec
+                                .px(px(5.))
+                                .rounded(px(3.))
+                                .text_size(px(10.))
+                                .bg(rgba(palette().ink << 8 | 0x1a)),
+                        ),
+                )
+            });
         row()
             .absolute()
             .top(px(EDGE_MARGIN))
@@ -335,17 +425,30 @@ impl Remote {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_delay, format_mbps, frosted};
+    use super::{curve, format_delay, format_mbps, frosted};
     use crate::surface::CanvasArea;
 
     #[test]
     fn measurements_read_in_the_units_people_know() {
         assert_eq!(format_mbps(14_800), "14.8 Mbps");
         assert_eq!(format_delay(0.46), "0.5 ms");
+        assert_eq!(format_delay(9.97), "10 ms");
         assert_eq!(format_delay(12.4), "12 ms");
     }
     #[test]
-    fn frosted_glass_shows_the_colors_behind_it_without_the_details() {
+    fn a_curve_fills_its_width_with_the_newest_at_the_right_and_the_greatest_at_the_top() {
+        let places = |values: &[f32]| -> Vec<(f32, f32)> {
+            let points = curve(values);
+            points.iter().map(|p| (p.x.into(), p.y.into())).collect()
+        };
+        assert_eq!(places(&[]), []);
+        assert_eq!(places(&[0.]), [(37., 14.5)]);
+        let points = places(&[30., 60., 0.]);
+        assert_eq!(points, [(1., 9.), (19., 3.5), (37., 14.5)]);
+    }
+
+    #[test]
+    fn frosted_glass_shows_light_colors_of_what_is_behind_it_without_the_details() {
         let (white, black, blue) = ([255; 4], [0, 0, 0, 255], [255, 0, 0, 255]);
         // Lines like those of a text on the left half, one color on the right.
         let picture: Vec<u8> = (0..640 * 400)
@@ -361,21 +464,19 @@ mod tests {
             width: 1280.,
             height: 800.,
         };
-        let glass = frosted(&picture, (640, 400), area, (1280., 46.));
+        let glass = frosted(&picture, (640, 400), area, (1280., 42.));
         assert_eq!(glass.dimensions(), (80, 6));
         for x in 4..36 {
             let gray = glass.get_pixel(x, 3).0;
-            assert!(gray[..3].iter().all(|v| (100..156).contains(v)), "{gray:?}");
+            assert!(gray[..3].iter().all(|v| (150..200).contains(v)), "{gray:?}");
         }
-        assert_eq!(glass.get_pixel(60, 3).0, blue);
+        let [blue, green, red, _] = glass.get_pixel(60, 3).0;
+        assert!(blue == 255 && green < 80 && red < 80);
 
         // Nothing lies behind it where the picture begins further down.
         let lower = CanvasArea { y: 60., ..area };
-        let glass = frosted(&picture, (640, 400), lower, (1280., 46.));
-        assert!(
-            glass
-                .pixels()
-                .all(|pixel| pixel.0 == [0x10, 0x0e, 0x0e, 0xff])
-        );
+        let glass = frosted(&picture, (640, 400), lower, (1280., 42.));
+        let dark = |color: &[u8]| color.iter().all(|value| (70..90).contains(value));
+        assert!(glass.pixels().all(|pixel| dark(&pixel.0[..3])));
     }
 }

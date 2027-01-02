@@ -13,6 +13,7 @@ use raydesk_client::{
     viewer::{FileInfo, Transfer},
 };
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -22,7 +23,9 @@ pub(crate) const FAB_SIZE: f32 = 30.0;
 pub(crate) const FAB_RADIUS: f32 = FAB_SIZE * 9.0 / 64.0;
 pub(crate) const FAB_DEFAULT_ORIGIN: f32 = 12.0;
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
-pub(crate) const PERF_BAR_HEIGHT: f32 = 30.0;
+pub(crate) const PERF_BAR_HEIGHT: f32 = 26.0;
+/// How many seconds the curves of the performance bar go back.
+pub(crate) const REMEMBERED: usize = 30;
 pub(crate) const OVERLAY_GAP: f32 = 8.0;
 pub(crate) const MENU_WIDTH: f32 = 212.0;
 /// The border and the padding of a menu, above and below its lines.
@@ -217,6 +220,8 @@ pub(crate) struct SessionCore {
     ready: bool,
     relay: bool,
     stats: StreamStats,
+    /// The frame rate and the bitrate of the last seconds.
+    recent: VecDeque<(f32, f32)>,
     perf_bar_visible: bool,
     fab_pos: Point<f32>,
     fab_hovered: bool,
@@ -250,6 +255,7 @@ impl SessionCore {
             ready: false,
             relay: false,
             stats: StreamStats::default(),
+            recent: VecDeque::new(),
             perf_bar_visible: false,
             fab_pos: point(FAB_DEFAULT_ORIGIN, FAB_DEFAULT_ORIGIN),
             fab_hovered: false,
@@ -298,6 +304,22 @@ impl SessionCore {
             ..
         } = self.stats;
         Some(self.picture.report()?.delay_ms + rtt_ms? / 2.0 + receive_ms + decode_ms)
+    }
+
+    /// Of the total delay: the network, encoding, decoding, and everything else.
+    pub(crate) fn delay_shares(&self) -> [f32; 4] {
+        let (Some(total), Some(host)) = (self.total_delay(), self.picture.report()) else {
+            return [0., 0., 0., 1.];
+        };
+        let network = self.stats.rtt_ms.unwrap_or_default() / 2.0;
+        let (encode, decode) = (host.encode_ms, self.stats.decode_ms);
+        let rest = total - network - encode - decode;
+        [network, encode, decode, rest.max(0.)]
+    }
+
+    /// The frame rate and the bitrate of the last seconds, the newest at the end.
+    pub(crate) fn recent(&self) -> (Vec<f32>, Vec<f32>) {
+        self.recent.iter().copied().unzip()
     }
 
     pub(crate) fn inbox(&self) -> &[FileInfo] {
@@ -367,6 +389,11 @@ impl SessionCore {
     }
 
     pub(crate) fn on_stats(&mut self, stats: StreamStats, dimensions: (u32, u32)) {
+        if self.recent.len() == REMEMBERED {
+            self.recent.pop_front();
+        }
+        self.recent
+            .push_back((stats.fps as f32, stats.bitrate_kbps as f32));
         self.stats = stats;
         if dimensions.0 > 0 && dimensions.1 > 0 && self.dimensions.0 == 0 {
             self.dimensions = dimensions;

@@ -25,7 +25,15 @@ pub const PILL_EXPANDED_HEIGHT: f32 = 66.0;
 /// elsewhere, because the picture may be white.
 pub const VEIL: u32 = 0x141416bd;
 pub const VEIL_INK: u32 = 0xf6f6f8;
-pub const VEIL_INK_SOFT: u32 = 0xb6b7bd;
+pub const VEIL_INK_SOFT: u32 = 0xcdcdd2;
+/// Frosted glass over a picture, with dark text on it.
+pub const GLASS: u32 = 0xffffff73;
+pub const GLASS_INK_SOFT: u32 = 0x3c3f45;
+/// A color behind the glass keeps this part of its brightness and gets that much of white, so that
+/// the glass stays white over a dark picture.
+pub const GLASS_LIGHT: (f32, f32) = (0.81, 69.);
+/// The parts of the delay: the network, encoding, decoding.
+pub const DELAY_PARTS: [u32; 3] = [0x2a78d6, 0xeda100, 0x1baf7a];
 /// The color of the logo, where something has to stand out on a picture.
 pub const BRAND: u32 = 0xf4c430;
 
@@ -162,9 +170,9 @@ pub fn floating_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-/// Under the performance bar, where the window ends soon above a direct picture.
+/// Around and under the performance bar, where the window ends soon above a direct picture.
 pub fn bar_shadow() -> Vec<BoxShadow> {
-    vec![shade(0x00000033, 2., 6., 0.)]
+    vec![shade(0x14151833, 0., 0., 1.), shade(0x0000001f, 2., 6., 0.)]
 }
 
 fn lifted(line: u32) -> Vec<BoxShadow> {
@@ -301,7 +309,9 @@ pub fn svg_asset(path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{VEIL, VEIL_INK, VEIL_INK_SOFT, palette, svg_asset};
+    use super::{
+        GLASS, GLASS_INK_SOFT, GLASS_LIGHT, VEIL, VEIL_INK, VEIL_INK_SOFT, palette, svg_asset,
+    };
 
     fn luminance(color: u32) -> f32 {
         let channel = |shift: u32| {
@@ -355,6 +365,16 @@ mod tests {
         let under = under << 16 | under << 8 | under;
         assert!(contrast(VEIL_INK, under) >= 4.5);
         assert!(contrast(VEIL_INK_SOFT, under) >= 3.);
+    }
+
+    #[test]
+    fn the_glass_is_translucent_and_its_text_readable_on_a_black_picture() {
+        let part = (GLASS & 0xff) as f32 / 255.;
+        assert!(part < 0.5, "the picture hardly shines through");
+        let under = (255. * part + GLASS_LIGHT.1 * (1. - part)).round() as u32;
+        let under = under << 16 | under << 8 | under;
+        assert!(contrast(palette().ink, under) >= 4.5);
+        assert!(contrast(GLASS_INK_SOFT, under) >= 3.);
     }
 
     #[test]

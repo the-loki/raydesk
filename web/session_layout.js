@@ -68,6 +68,12 @@ function ensureLayoutVars() {
     return null
 }
 
+/** Divides the line of the delay among its parts. */
+export function divideDelay(shares) {
+    const vars = ensureLayoutVars()
+    for (const [part, share] of Object.entries(shares)) vars?.setProperty('--share-' + part, share)
+}
+
 /** Where the picture shows in its original size. */
 export function placePicture(area) {
     const vars = ensureLayoutVars()

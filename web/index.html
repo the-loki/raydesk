@@ -168,17 +168,33 @@
       <p class="drop-hint" aria-hidden="true"><span data-i18n="session.drop_files"></span></p>
     </section>
 
-    <dl id="perf-bar" class="perf-bar" data-i18n-aria-label="session.info">
-      <div><dt data-i18n="session.total"></dt><dd id="perf-total"></dd></div>
-      <div class="from-720"><dt data-i18n="session.network"></dt><dd id="perf-rtt"></dd></div>
-      <div class="from-720"><dt data-i18n="session.encode"></dt><dd id="perf-encode"></dd></div>
-      <div class="from-720"><dt data-i18n="session.decode"></dt><dd id="perf-decode"></dd></div>
-      <div class="from-480"><dt data-i18n="session.bitrate"></dt><dd id="perf-bitrate"></dd></div>
-      <div><dt data-i18n="session.frame_rate"></dt><dd id="perf-fps"></dd></div>
-      <div class="from-1100 perf-made"><dt data-i18n="session.encoder"></dt><dd id="perf-encoder"></dd></div>
-      <div class="from-1100"><dt data-i18n="session.decoder"></dt><dd id="perf-decoder"></dd></div>
-      <div class="from-1100"><dt class="sr-only" data-i18n="session.codec"></dt><dd id="perf-codec"></dd></div>
-    </dl>
+    <div id="perf-bar" class="perf-bar" role="group" data-i18n-aria-label="session.info">
+      <div>
+        <dl><dt class="sr-only" data-i18n="session.frame_rate"></dt><dd id="perf-fps"></dd></dl>
+        <svg id="perf-fps-curve" class="perf-curve from-780" width="40" height="16" aria-hidden="true">
+          <linearGradient id="perf-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141518" stop-opacity="0.25"></stop><stop offset="1" stop-color="#141518" stop-opacity="0"></stop></linearGradient>
+          <path fill="url(#perf-fade)"></path><path class="line"></path><circle r="1.75"></circle>
+        </svg>
+      </div>
+      <div>
+        <dl><dt data-i18n="session.total"></dt><dd id="perf-total"></dd></dl>
+        <div id="perf-track" class="perf-track from-690" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <dl class="perf-legend from-690"><dt data-i18n="session.network"></dt><dd id="perf-rtt"></dd></dl>
+        <dl class="perf-legend from-690"><dt data-i18n="session.encode"></dt><dd id="perf-encode"></dd></dl>
+        <dl class="perf-legend from-690"><dt data-i18n="session.decode"></dt><dd id="perf-decode"></dd></dl>
+      </div>
+      <div class="from-480">
+        <dl><dt class="sr-only" data-i18n="session.bitrate"></dt><dd id="perf-bitrate"></dd></dl>
+        <svg id="perf-bitrate-curve" class="perf-curve from-780" width="40" height="16" aria-hidden="true">
+          <path fill="url(#perf-fade)"></path><path class="line"></path><circle r="1.75"></circle>
+        </svg>
+      </div>
+      <div class="from-1100">
+        <dl><dt data-i18n="session.encoder"></dt><dd id="perf-encoder"></dd></dl>
+        <dl><dt data-i18n="session.decoder"></dt><dd id="perf-decoder"></dd></dl>
+        <dl class="perf-tag"><dt class="sr-only" data-i18n="session.codec"></dt><dd id="perf-codec"></dd></dl>
+      </div>
+    </div>
 
     <button type="button" id="session-fab" class="session-fab" data-i18n-aria-label="session.menu" aria-expanded="false" aria-controls="session-menu">
       <img src="/logo.png" width="30" height="30" alt="" draggable="false">

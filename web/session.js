@@ -5,7 +5,7 @@ import {mountOverlay} from './session_controls.js'
 import {createPeer} from './session_peer.js'
 import {createPicture} from './session_picture.js'
 import {mountPicture} from './session_picture_view.js'
-import {showTelemetry, summarizeTelemetry} from './session_telemetry.js'
+import {REMEMBERED, showTelemetry, summarizeTelemetry} from './session_telemetry.js'
 import {transfers} from './transfer.js'
 
 function wireInput({video, on, overlay, inputChannel, area}) {
@@ -74,6 +74,7 @@ export function connect(device, secret, notice, finish) {
     const on = (target, type, handler, opts) =>
         target.addEventListener(type, handler, {signal: ended, ...opts})
     let statusTimer, lastInbound, files
+    let recent = []
 
     const inputChannel = createInputChannel({
         isControlOpen: () => peer.control?.readyState === 'open',
@@ -122,7 +123,7 @@ export function connect(device, secret, notice, finish) {
         ended,
         inputChannel,
         onOpening() {
-            statusTimer = setInterval(refreshStatus, 1000)
+            statusTimer = setInterval(() => refreshStatus(true), 1000)
         },
         onConnected() {
             $('waiting').textContent = t('session.waiting_remote')
@@ -143,16 +144,18 @@ export function connect(device, secret, notice, finish) {
         },
     })
 
-    async function status() {
+    // The curves take only the values that come in every second.
+    async function status(regular) {
         const stats = await peer.stats()
         if (ended.aborted) return
         const summary = summarizeTelemetry(stats, lastInbound, picture.report())
         if (summary.inbound) lastInbound = summary.inbound
-        showTelemetry(summary)
+        if (regular) recent = [...recent, summary].slice(-REMEMBERED)
+        showTelemetry(summary, recent)
     }
 
-    function refreshStatus() {
-        status().catch(() => {})
+    function refreshStatus(regular = false) {
+        status(regular).catch(() => {})
     }
 
     // Leaves nothing of one session behind for the next.
