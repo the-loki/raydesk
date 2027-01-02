@@ -5532,7 +5532,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5558,7 +5558,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-client"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "arboard",
@@ -5609,7 +5609,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-server"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5637,7 +5637,7 @@ dependencies = [
 
 [[package]]
 name = "raydesk-shared"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "libc",
  "serde",
