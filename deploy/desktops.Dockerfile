@@ -31,6 +31,22 @@ RUN apt-get -o Acquire::Retries=5 install --no-install-recommends -y \
     qml6-module-qtquick-window qml6-module-qtqml-workerscript qml6-module-qtquick-dialogs qml6-module-qt-labs-platform \
     xdg-desktop-portal-kde qt6-wayland qml6-module-org-kde-kirigami qml6-module-qtquick-controls \
     qml6-module-qtquick-layouts qml6-module-qtquick-templates && rm -rf /var/lib/apt/lists/*
+FROM kde AS seat
+ARG TEST_UID=1000
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install --no-install-recommends -y \
+    qemu-system-x86 qemu-utils linux-image-amd64 initramfs-tools systemd-sysv udev libpam-systemd dbus-user-session login \
+    xserver-xorg-core xserver-xorg-input-libinput xserver-xorg-legacy xinit xinput libinput-tools sway \
+    gnome-shell gnome-settings-daemon xdg-desktop-portal-gnome xdg-desktop-portal-gtk && rm -rf /var/lib/apt/lists/*
+RUN user=$(getent passwd "$TEST_UID" | cut -d: -f1) && usermod -d /home/tester -s /bin/bash "$user" && passwd -d "$user" && \
+    install -d -o "$TEST_UID" /home/tester /src && echo '. /src/tests/seat/session.sh' > /home/tester/.bash_profile && \
+    printf '/dev/vda / ext4 defaults 0 1\nsrc /src 9p trans=virtio,version=9p2000.L,msize=1048576,cache=mmap 0 0\n' > /etc/fstab && \
+    printf 'allowed_users=anybody\n' > /etc/X11/Xwrapper.config && \
+    mkdir /etc/systemd/system/getty@tty1.service.d && \
+    printf '[Service]\nType=simple\nExecStart=\nExecStart=-/sbin/agetty --autologin %s --noclear %%%%I linux\n' "$user" \
+        > /etc/systemd/system/getty@tty1.service.d/login.conf && \
+    printf '[Unit]\nRequiresMountsFor=/src\nBefore=getty@tty1.service\n[Service]\nType=oneshot\nExecStart=/bin/sh /src/tests/seat/setup.sh\n[Install]\nWantedBy=multi-user.target\n' \
+        > /etc/systemd/system/seat.service && systemctl enable seat.service getty@tty1.service && \
+    systemctl set-default multi-user.target && printf '9p\n9pnet_virtio\n' >> /etc/initramfs-tools/modules && update-initramfs -u
 FROM test AS gnome
 RUN apt-get -o Acquire::Retries=5 install --no-install-recommends -y \
     gnome-shell gnome-settings-daemon xdg-desktop-portal-gnome xdg-desktop-portal-gtk \

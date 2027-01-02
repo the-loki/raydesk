@@ -21,7 +21,7 @@ from browser_page import (
     sign_in_here,
 )
 from harness import ART, host, process, register_host_code, server, wait_for
-from portal_dialog import choose, desktop, xdo
+from portal_dialog import choose, desktop, display, xdo
 
 
 def check_frame_rate(page, log):
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     with server(work) as url, process(sys.executable, "tests/wayland_surface.py", log,
                                       env={"GDK_BACKEND": "wayland"}):
         wait_for(log.exists)
-        if desktop == "GNOME":
+        if desktop == "GNOME" and display:
             time.sleep(.5)
             xdo("mousemove", 520, 507, "key", "Escape")
             time.sleep(.6)

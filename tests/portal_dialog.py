@@ -6,7 +6,8 @@ from PIL import ImageGrab
 from harness import ART, wait_for
 
 desktop = os.environ["PORTAL_TEST_DESKTOP"]
-display = os.environ["TEST_DISPLAY"]
+# Nothing on a screen of its own, where keys are pressed by a device.
+display = os.environ.get("TEST_DISPLAY")
 
 
 def xdo(*args):
@@ -22,6 +23,11 @@ def choose(allow):
             return spi.findDescendant(spi.Registry.getDesktop(0),
                 lambda a: a.name == label and a.getRole() == spi.ROLE_PUSH_BUTTON)
         assert wait_for(dialog_button).queryAction().doAction(0)
+        return
+    if not display:
+        from seat.keyboard import press
+        time.sleep(3)
+        press(*(["Tab", "space", "shift+Tab", "shift+Tab", "space"] if allow else ["Escape"]))
         return
     # The nested shell starts in overview mode. Its dialog has keyboard focus.
     def dialog():

@@ -28,6 +28,7 @@ def resize_desktop(page):
     root = remote.screen().root
     resources = root.xrandr_get_screen_resources()
     crtc = resources.crtcs[0]
+    before = remote.xrandr_get_crtc_info(crtc, resources.config_timestamp)
     # Xvfb has only one output mode. Detach it while resizing the live root.
     result = remote.xrandr_set_crtc_config(crtc, resources.config_timestamp, 0, 0, 0, randr.Rotate_0, [])
     assert result.status == 0
@@ -45,7 +46,7 @@ def resize_desktop(page):
         wait_for(centered,2)
     resources = root.xrandr_get_screen_resources()
     result = remote.xrandr_set_crtc_config(crtc, resources.config_timestamp, 0, 0,
-                                           resources.modes[0].id, randr.Rotate_0, resources.outputs)
+                                           before.mode, randr.Rotate_0, before.outputs)
     assert result.status == 0
     remote.close()
     print("Live X11 resolution change preserved video, keyboard and pointer alignment.")
