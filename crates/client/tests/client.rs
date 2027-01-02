@@ -202,7 +202,7 @@ async fn typed_user_client_manages_organizations_members_devices_and_passwords()
 use futures_util::{SinkExt, StreamExt};
 use raydesk_client::{
     access::{Access, RandomPassword},
-    host::{HostEvent, HostOptions, serve_once},
+    host::{Ended, HostEvent, HostOptions, serve_once},
 };
 use serde_json::Value;
 use tokio_tungstenite::{
@@ -362,10 +362,13 @@ async fn a_machine_without_an_account_answers_to_its_number_and_password() {
     assert!(matches!(direct(&machine).await, Event::Refused));
 
     alice.forget_device(id).await.unwrap();
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let gone = serve_once(&joined, HostOptions::default(), tx)
-        .await
-        .unwrap_err();
+    let goes_online = async |machine: &Machine| {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        serve_once(machine, HostOptions::default(), tx).await
+    };
+    // Without an organization it can go on under a new number.
+    assert_eq!(goes_online(&machine).await.unwrap(), Ended::Forgotten);
+    let gone = goes_online(&joined).await.unwrap_err();
     assert!(
         Refused::is(&gone, reqwest::StatusCode::UNAUTHORIZED),
         "{gone:#}"
@@ -385,7 +388,7 @@ fn t(key: &str) -> String {
 async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() {
     use raydesk_client::{
         platform::Input,
-        viewer::{self, Event, Transfer},
+        viewer::{self, Event, Transfer, TransferEvent},
     };
     use std::{fs, time::Duration};
     use x11rb::{connection::Connection, protocol::xproto::*};
@@ -447,12 +450,12 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                         "continuous retransmission of an idle screen"
                     );
                 }
-                Event::Complete(_) if step == 1 => {
+                Event::Transfer(TransferEvent::Complete(_)) if step == 1 => {
                     assert_eq!(fs::read(dir.path().join("host/sample.txt")).unwrap(), body);
                     view.files.send(Transfer::List).await.unwrap();
                     step = 2;
                 }
-                Event::Items(list) if step == 2 => {
+                Event::Transfer(TransferEvent::Items(list)) if step == 2 => {
                     assert_eq!(list.len(), 1);
                     assert_eq!(list[0].size, body.len() as u64);
                     view.files
@@ -461,7 +464,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                         .unwrap();
                     step = 3;
                 }
-                Event::Complete(_) if step == 3 => {
+                Event::Transfer(TransferEvent::Complete(_)) if step == 3 => {
                     assert_eq!(
                         fs::read(dir.path().join("viewer/sample.txt")).unwrap(),
                         body
@@ -477,7 +480,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
                         ((800, 600), "H.264")
                     );
                 }
-                Event::Progress { .. } | Event::Stats { .. } => {}
+                Event::Transfer(TransferEvent::Progress { .. }) | Event::Stats { .. } => {}
                 event => panic!("unexpected {event:?}"),
             }
             if connected

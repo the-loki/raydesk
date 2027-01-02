@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{User, default_inbox_dir},
     platform::Input,
-    viewer::{self, Cause, Event, Transfer, Viewer},
+    viewer::{self, Cause, Event, Transfer, TransferEvent, Viewer},
 };
 use raydesk_shared::Device;
 use std::{
@@ -172,38 +172,8 @@ impl Desk {
                                 s.refusal = message;
                                 return;
                             }
-                            Event::ClipboardReady(id) => {
-                                let active = w.is_window_active();
-                                let keys = r.core.on_clipboard_ready(id, active, now);
-                                r.transmit(keys);
-                                r.schedule_wake(now, cx);
-                            }
-                            Event::RemoteCopied => {
-                                r.core.on_remote_copied(w.is_window_active());
-                            }
-                            Event::RemoteEmptied => r.core.on_remote_emptied(),
-                            Event::Progress {
-                                name,
-                                transferred,
-                                total,
-                                upload,
-                            } => {
-                                r.core
-                                    .on_transfer_progress(name, transferred, total, upload);
-                            }
-                            Event::Complete(msg) => {
-                                if r.core.on_transfer_complete(msg, now) {
-                                    let _ = r.view.files.try_send(Transfer::List);
-                                }
-                                r.schedule_wake(now, cx);
-                            }
-                            Event::Items(items) => {
-                                r.core.on_inbox_items(items);
-                            }
-                            Event::Error(e) => {
-                                let keys = r.core.on_transfer_error(e, now);
-                                r.transmit(keys);
-                                r.schedule_wake(now, cx);
+                            Event::Transfer(event) => {
+                                r.on_transfer(event, w.is_window_active(), now, cx);
                             }
                         }
                         cx.notify();
@@ -464,6 +434,45 @@ impl Remote {
         if let Ok(slots) = self.view.input.try_reserve_many(events.len()) {
             for (slot, event) in slots.zip(events) {
                 slot.send(event);
+            }
+        }
+    }
+
+    fn on_transfer(
+        &mut self,
+        event: TransferEvent,
+        window_active: bool,
+        now: Instant,
+        cx: &mut Context<Desk>,
+    ) {
+        match event {
+            TransferEvent::ClipboardReady(id) => {
+                let keys = self.core.on_clipboard_ready(id, window_active, now);
+                self.transmit(keys);
+                self.schedule_wake(now, cx);
+            }
+            TransferEvent::RemoteCopied => self.core.on_remote_copied(window_active),
+            TransferEvent::RemoteEmptied => self.core.on_remote_emptied(),
+            TransferEvent::Progress {
+                name,
+                transferred,
+                total,
+                upload,
+            } => {
+                self.core
+                    .on_transfer_progress(name, transferred, total, upload);
+            }
+            TransferEvent::Complete(msg) => {
+                if self.core.on_transfer_complete(msg, now) {
+                    let _ = self.view.files.try_send(Transfer::List);
+                }
+                self.schedule_wake(now, cx);
+            }
+            TransferEvent::Items(items) => self.core.on_inbox_items(items),
+            TransferEvent::Error(e) => {
+                let keys = self.core.on_transfer_error(e, now);
+                self.transmit(keys);
+                self.schedule_wake(now, cx);
             }
         }
     }
