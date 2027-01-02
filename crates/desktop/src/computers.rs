@@ -589,6 +589,7 @@ mod tests {
         assert_eq!(meant("pc"), Some(12));
         assert_eq!(meant("pc-"), Some(11));
         assert_eq!(meant("studio"), Some(15));
+        assert_eq!(meant("dio 1"), Some(14));
         assert_eq!(meant("studio old"), Some(13));
         assert_eq!(meant("old"), None);
         assert_eq!(meant("here"), Some(16));

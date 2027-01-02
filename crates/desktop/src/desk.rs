@@ -465,7 +465,8 @@ impl Desk {
             let result = task.await.unwrap_or_else(|e| Err(e.into()));
             let _ = this.update_in(cx, |s, w, cx| {
                 // The login and the password are none of the business of another server.
-                if !is_same_server(&asked, &s.settings.server) {
+                let known = &s.settings.server;
+                if asked != *known && !is_same_server(&asked, known) {
                     return;
                 }
                 match result {

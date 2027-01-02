@@ -79,6 +79,8 @@ test('a name that fits several computers means the one with exactly that name', 
     assert.equal(number('pc'), 12)
     assert.equal(number('PC-'), 11)
     assert.equal(number('studio'), 15)
+    assert.equal(number('studio 1'), 14)
+    assert.equal(number('dio 1'), 14)
     assert.equal(number('studio old'), 13)
     assert.equal(number('old'), undefined)
 })

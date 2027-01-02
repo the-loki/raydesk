@@ -7,7 +7,7 @@ import './web_modules_input.mjs'
 import './web_modules_transfer.mjs'
 import './web_modules_clipboard.mjs'
 
-const EXPECTED_TESTS = 50
+const EXPECTED_TESTS = 51
 
 if (tests.length !== EXPECTED_TESTS) {
     throw new Error(

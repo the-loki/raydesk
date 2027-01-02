@@ -15,7 +15,8 @@ export function meant(computers, part) {
     const wanted = part.toLowerCase()
     const named = computers.filter(({device}) => device.name.toLowerCase().includes(wanted))
     const exact = named.filter(({device}) => device.name.toLowerCase() === wanted)
-    return (exact.find(isCallable) || exact[0] || named.find(isCallable))?.device
+    const online = named.filter(({state}) => state !== 'offline')
+    return (exact.find(isCallable) || exact[0] || online.find(isCallable) || online[0])?.device
 }
 
 /** What the server says about the account, the page that is open, and every request behind them. */
