@@ -47,7 +47,7 @@ impl Desk {
                     "change-password",
                     t!("settings.change"),
                     cx,
-                    |s, w, cx| s.edit(Action::AccessPassword, w, cx),
+                    |s, _, cx| s.edit(Action::AccessPassword, cx),
                 ))
             })
             .child(switch(
@@ -110,8 +110,8 @@ impl Desk {
                 t!("settings.belongs", organization = view.organization),
                 note,
                 lockable(
-                    text_link("leave", t!("sharing.unpair"), cx, |s, w, cx| {
-                        s.edit(Action::Leave, w, cx)
+                    text_link("leave", t!("sharing.unpair"), cx, |s, _, cx| {
+                        s.edit(Action::Leave, cx)
                     }),
                     locked,
                 ),
@@ -121,8 +121,8 @@ impl Desk {
                 t!("settings.free"),
                 t!("settings.free_note"),
                 lockable(
-                    text_link("adopt", t!("settings.adopt"), cx, |s, w, cx| {
-                        s.edit(Action::Adopt, w, cx)
+                    text_link("adopt", t!("settings.adopt"), cx, |s, _, cx| {
+                        s.edit(Action::Adopt, cx)
                     }),
                     locked,
                 ),

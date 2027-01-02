@@ -1,7 +1,7 @@
 //! What this machine shares and what each sharing window shows, without any window.
 
 use crate::{
-    theme::{PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH},
+    theme::{PILL_EXPANDED_HEIGHT, PILL_HEIGHT},
     tray::TrayState,
     ui::format_bytes,
 };
@@ -25,8 +25,6 @@ pub(crate) struct FileToastView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PillView {
-    pub title: String,
-    pub width: f32,
     pub height: f32,
     pub label: String,
     /// Whether someone controls this machine.
@@ -76,6 +74,8 @@ pub(crate) struct HostSharingCore {
     options: HostOptions,
     active: bool,
     status: String,
+    /// Whether the server did not answer the last time.
+    cut_off: bool,
     controller: Option<String>,
     recent_file: Option<ReceivedFileNotice>,
 }
@@ -92,6 +92,7 @@ impl HostSharingCore {
             },
             active: false,
             status,
+            cut_off: false,
             controller: None,
             recent_file: None,
         }
@@ -134,8 +135,19 @@ impl HostSharingCore {
         self.status = status.into();
     }
 
+    /// The server answered, or nobody waits for it any more.
     pub(crate) fn clear_status(&mut self) {
         self.status.clear();
+        self.cut_off = false;
+    }
+
+    pub(crate) fn on_unreachable(&mut self, status: impl Into<String>) {
+        self.status = status.into();
+        self.cut_off = true;
+    }
+
+    pub(crate) fn is_cut_off(&self) -> bool {
+        self.cut_off
     }
 
     /// Whether this machine has to be shared anew for the choice to hold.
@@ -189,7 +201,7 @@ impl HostSharingCore {
             return false;
         }
         self.active = true;
-        self.status.clear();
+        self.clear_status();
         self.controller = None;
         true
     }
@@ -198,12 +210,12 @@ impl HostSharingCore {
         self.active = false;
         self.controller = None;
         self.recent_file = None;
-        self.status.clear();
+        self.clear_status();
     }
 
     pub(crate) fn on_host_ready(&mut self) {
         self.controller = None;
-        self.status.clear();
+        self.clear_status();
     }
 
     pub(crate) fn on_session_active(&mut self, user: String) {
@@ -229,11 +241,11 @@ impl HostSharingCore {
         self.controller = None;
         match error {
             None => {
-                self.status.clear();
+                self.clear_status();
                 CLEAN_RECONNECT_DELAY
             }
             Some(err) => {
-                self.status = t!("sharing.retrying", reason = err).into();
+                self.on_unreachable(t!("sharing.retrying", reason = err));
                 ERROR_RECONNECT_DELAY
             }
         }
@@ -243,9 +255,8 @@ impl HostSharingCore {
         self.recent_file.take_if(|f| now >= f.expires_at);
     }
 
-    pub(crate) fn next_wake_at(&self, now: Instant) -> Option<Instant> {
-        let file = self.recent_file.as_ref()?;
-        (now < file.expires_at).then_some(file.expires_at)
+    pub(crate) fn next_wake_at(&self) -> Option<Instant> {
+        self.recent_file.as_ref().map(|file| file.expires_at)
     }
 
     /// The small window over the desktop, while this machine is shared.
@@ -272,8 +283,6 @@ impl HostSharingCore {
             PILL_HEIGHT
         };
         Some(PillView {
-            title: t!("sharing.window").into(),
-            width: PILL_WIDTH,
             height,
             label: label.into(),
             controlled: self.controller.is_some(),
@@ -307,7 +316,7 @@ impl HostSharingCore {
 #[cfg(test)]
 mod tests {
     use super::{FILE_NOTICE_TTL, HostSharingCore};
-    use crate::theme::{PILL_EXPANDED_HEIGHT, PILL_HEIGHT, PILL_WIDTH};
+    use crate::theme::{PILL_EXPANDED_HEIGHT, PILL_HEIGHT};
     use raydesk_client::{api::Machine, settings::Settings};
     use raydesk_shared::Enrollment;
     use std::{
@@ -340,9 +349,14 @@ mod tests {
         let waiting = core.view();
         assert!(waiting.shared);
         assert_eq!(waiting.status, "信令中断 · retrying in 5 s");
+        assert!(core.is_cut_off());
 
         core.on_host_ready();
         assert_eq!(core.view().status, "");
+        assert!(!core.is_cut_off());
+        // What cannot be saved says nothing about the server.
+        core.set_status("not saved");
+        assert!(!core.is_cut_off());
     }
 
     #[test]
@@ -354,10 +368,7 @@ mod tests {
         assert!(core.start_sharing());
         let pill = core.pill(t0).unwrap();
         assert!(pill.is_idle());
-        assert_eq!(
-            (pill.title.as_str(), pill.width, pill.height),
-            ("Raydesk sharing", PILL_WIDTH, PILL_HEIGHT)
-        );
+        assert_eq!(pill.height, PILL_HEIGHT);
         assert_eq!(pill.label, "Shared");
 
         core.on_session_active("alice".into());
@@ -367,12 +378,9 @@ mod tests {
             PathBuf::from("/tmp/Raydesk/设计稿.pdf"),
             t0,
         );
-        assert_eq!(core.next_wake_at(t0), Some(t0 + FILE_NOTICE_TTL));
+        assert_eq!(core.next_wake_at(), Some(t0 + FILE_NOTICE_TTL));
         let expanded = core.pill(t0 + Duration::from_secs(3)).unwrap();
-        assert_eq!(
-            (expanded.width, expanded.height),
-            (PILL_WIDTH, PILL_EXPANDED_HEIGHT)
-        );
+        assert_eq!(expanded.height, PILL_EXPANDED_HEIGHT);
         assert!(expanded.controlled);
         assert_eq!(expanded.label, "alice is in control");
         let toast = expanded.file_toast.expect("expanded inbox file toast");
@@ -383,7 +391,7 @@ mod tests {
         let collapsed = core.pill(t0 + FILE_NOTICE_TTL).unwrap();
         assert_eq!(collapsed.height, PILL_HEIGHT);
         assert!(collapsed.file_toast.is_none());
-        assert_eq!(core.next_wake_at(t0 + FILE_NOTICE_TTL), None);
+        assert_eq!(core.next_wake_at(), None);
 
         assert_eq!(
             core.on_connection_ended(Some("信令中断".into())),

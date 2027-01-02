@@ -1,10 +1,9 @@
 use raydesk_client::api::User;
 use raydesk_shared::{CreatedEntity, Device, IssuedCode, Org, Profile};
-use std::future::Future;
+use std::{borrow::Cow, future::Future};
 
 pub(crate) trait AccountClient: Clone + Send + Sync + 'static {
     fn profile(&self) -> impl Future<Output = anyhow::Result<Profile>> + Send;
-    fn current_profile(&self) -> impl Future<Output = anyhow::Result<Option<Profile>>> + Send;
     fn change_password(
         &self,
         current_password: &str,
@@ -25,16 +24,11 @@ pub(crate) trait AccountClient: Clone + Send + Sync + 'static {
         name: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn forget_device(&self, device: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
-    fn logout(&self) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 impl AccountClient for User {
     fn profile(&self) -> impl Future<Output = anyhow::Result<Profile>> + Send {
         User::profile(self)
-    }
-
-    fn current_profile(&self) -> impl Future<Output = anyhow::Result<Option<Profile>>> + Send {
-        User::current_profile(self)
     }
 
     fn change_password(
@@ -80,10 +74,17 @@ impl AccountClient for User {
     fn forget_device(&self, device: i64) -> impl Future<Output = anyhow::Result<()>> + Send {
         User::forget_device(self, device)
     }
+}
 
-    fn logout(&self) -> impl Future<Output = anyhow::Result<()>> + Send {
-        User::logout(self)
-    }
+/// What the main window shows while no computer is controlled. All but the first belong to the
+/// settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Page {
+    Home,
+    Sharing,
+    Account,
+    Program,
+    Server,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +115,8 @@ pub(crate) enum Action {
 pub(crate) struct DialogState {
     pub action: Action,
     pub code: Option<String>,
+    /// Whether the code was copied.
+    pub copied: bool,
 }
 
 /// What lies over the page.
@@ -127,73 +130,111 @@ pub(crate) enum Overlay {
 }
 
 pub(crate) enum MutationOutcome {
-    PasswordChanged,
+    PasswordChanged(String),
     IssuedCode(String),
     Updated {
         selected_org: Option<i64>,
+        forgotten: Option<i64>,
         profile: Option<Profile>,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SubmitEffect {
-    SignedOut,
+    /// The account has this password now.
+    SignedOut {
+        password: String,
+    },
     CodeIssued,
-    Completed,
+    Completed {
+        /// The computer that the account does not have any more.
+        forgotten: Option<i64>,
+    },
     Failed,
+}
+
+/// What a filled in dialog asks of the server.
+enum Change {
+    Password { current: String, new: String },
+    Create(String),
+    Join(String),
+    Rename(i64, String),
+    Invite(i64),
+    Pair(i64),
+    Forget(i64),
+    Remove { org: i64, member: i64 },
+}
+
+impl Change {
+    /// Returns what is missing as the error, and nothing for dialogs that ask something else.
+    fn read(action: &Action, inputs: &[String]) -> Option<Result<Self, Cow<'static, str>>> {
+        let typed = |index: usize| inputs.get(index).map_or("", String::as_str);
+        let text = || match typed(0).trim() {
+            "" => Err(t!("dialog.incomplete")),
+            text => Ok(text.to_owned()),
+        };
+        Some(match action {
+            Action::Password if typed(0).is_empty() || typed(1).is_empty() => {
+                Err(t!("dialog.incomplete"))
+            }
+            Action::Password if typed(1) != typed(2) => Err(t!("account.password_mismatch")),
+            Action::Password => Ok(Self::Password {
+                current: typed(0).to_owned(),
+                new: typed(1).to_owned(),
+            }),
+            Action::Create => text().map(Self::Create),
+            Action::Join => text().map(Self::Join),
+            Action::Rename(device) => text().map(|name| Self::Rename(device.id, name)),
+            Action::Invite(org) => Ok(Self::Invite(*org)),
+            Action::Pair(org) => Ok(Self::Pair(*org)),
+            Action::Forget(device) => Ok(Self::Forget(device.id)),
+            Action::Remove { org, id, .. } => Ok(Self::Remove {
+                org: *org,
+                member: *id,
+            }),
+            Action::Call(_) | Action::AccessPassword | Action::Adopt | Action::Leave => {
+                return None;
+            }
+        })
+    }
 }
 
 pub(crate) struct DialogMutation<C> {
     client: C,
-    action: Action,
-    value: String,
-    new_password: Option<String>,
+    change: Change,
 }
 
 impl<C: AccountClient> DialogMutation<C> {
     pub(crate) async fn run(self) -> anyhow::Result<MutationOutcome> {
-        let Self {
-            client,
-            action,
-            value,
-            new_password,
-        } = self;
-        if matches!(action, Action::Password) {
-            client
-                .change_password(&value, new_password.as_deref().unwrap_or_default())
-                .await?;
-            return Ok(MutationOutcome::PasswordChanged);
-        }
-        let (code, selected_org) = match action {
-            Action::Call(_)
-            | Action::Password
-            | Action::AccessPassword
-            | Action::Adopt
-            | Action::Leave => unreachable!(),
-            Action::Create => (None, Some(client.create_org(&value).await?.id)),
-            Action::Join => (None, Some(client.join_org(&value).await?.id)),
-            Action::Rename(device) => {
-                client.rename_device(device.id, &value).await?;
-                (None, None)
+        let Self { client, change } = self;
+        let (mut selected_org, mut forgotten) = (None, None);
+        match change {
+            Change::Password { current, new } => {
+                client.change_password(&current, &new).await?;
+                return Ok(MutationOutcome::PasswordChanged(new));
             }
-            Action::Invite(id) => (Some(client.issue_invite(id).await?.code), None),
-            Action::Pair(id) => (Some(client.issue_pairing(id).await?.code), None),
-            Action::Forget(device) => {
-                client.forget_device(device.id).await?;
-                (None, None)
+            Change::Invite(org) => {
+                let code = client.issue_invite(org).await?.code;
+                return Ok(MutationOutcome::IssuedCode(code));
             }
-            Action::Remove { org, id, .. } => {
-                client.remove_member(org, id).await?;
-                (None, None)
+            Change::Pair(org) => {
+                let code = client.issue_pairing(org).await?.code;
+                return Ok(MutationOutcome::IssuedCode(code));
             }
-        };
-        if let Some(code) = code {
-            return Ok(MutationOutcome::IssuedCode(code));
+            Change::Create(name) => selected_org = Some(client.create_org(&name).await?.id),
+            Change::Join(code) => selected_org = Some(client.join_org(&code).await?.id),
+            Change::Rename(device, name) => client.rename_device(device, &name).await?,
+            Change::Forget(device) => {
+                client.forget_device(device).await?;
+                forgotten = Some(device);
+            }
+            Change::Remove { org, member } => client.remove_member(org, member).await?,
         }
         // A successful mutation must not be retried if only the refresh failed.
         let profile = client.profile().await.ok();
         Ok(MutationOutcome::Updated {
             selected_org,
+            forgotten,
             profile,
         })
     }
@@ -202,22 +243,28 @@ impl<C: AccountClient> DialogMutation<C> {
 pub(crate) struct DesktopHub<C = User> {
     account: Option<(C, Profile)>,
     active_org: usize,
+    page: Page,
     overlay: Overlay,
     registering: bool,
     busy: bool,
+    /// What the page or the dialog says about the last thing that was asked of it.
     status: String,
+    /// Why the last call went nowhere.
+    refusal: String,
     revision: u64,
 }
 
 impl<C: AccountClient> DesktopHub<C> {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(page: Page) -> Self {
         Self {
             account: None,
             active_org: 0,
+            page,
             overlay: Overlay::None,
             registering: false,
             busy: false,
             status: String::new(),
+            refusal: String::new(),
             revision: 0,
         }
     }
@@ -240,6 +287,17 @@ impl<C: AccountClient> DesktopHub<C> {
 
     pub(crate) fn active_org(&self) -> Option<&Org> {
         self.profile()?.orgs.get(self.active_org)
+    }
+
+    pub(crate) fn page(&self) -> Page {
+        self.page
+    }
+
+    /// A page opens without anything that was said or asked before.
+    pub(crate) fn open_page(&mut self, page: Page) {
+        self.page = page;
+        self.close_overlay();
+        self.clear_notice();
     }
 
     pub(crate) fn overlay(&self) -> &Overlay {
@@ -269,8 +327,18 @@ impl<C: AccountClient> DesktopHub<C> {
         self.busy
     }
 
-    pub(crate) fn set_busy(&mut self, busy: bool) {
-        self.busy = busy;
+    /// Whether a request may begin. There is one at a time.
+    pub(crate) fn begin_request(&mut self) -> bool {
+        if self.busy {
+            return false;
+        }
+        self.busy = true;
+        self.status.clear();
+        true
+    }
+
+    pub(crate) fn end_request(&mut self) {
+        self.busy = false;
     }
 
     pub(crate) fn status(&self) -> &str {
@@ -281,43 +349,61 @@ impl<C: AccountClient> DesktopHub<C> {
         self.status = status.into();
     }
 
-    pub(crate) fn clear_status(&mut self) {
-        self.status.clear();
+    pub(crate) fn refuse(&mut self, reason: impl Into<String>) {
+        self.refusal = reason.into();
     }
 
-    pub(crate) fn begin_auth(&mut self) -> bool {
-        if self.busy {
-            return false;
-        }
-        self.busy = true;
+    pub(crate) fn clear_refusal(&mut self) {
+        self.refusal.clear();
+    }
+
+    /// What went wrong, over the page it happened on. Forms and dialogs say it themselves.
+    pub(crate) fn notice(&self) -> Option<&str> {
+        let in_form = match self.page {
+            Page::Account => !self.is_authenticated(),
+            Page::Server => true,
+            Page::Home | Page::Sharing | Page::Program => false,
+        };
+        let message = if !self.refusal.is_empty() {
+            &self.refusal
+        } else if in_form || matches!(self.overlay, Overlay::Dialog(_)) {
+            return None;
+        } else {
+            &self.status
+        };
+        (!message.is_empty()).then_some(message)
+    }
+
+    pub(crate) fn clear_notice(&mut self) {
+        self.refusal.clear();
         self.status.clear();
-        true
     }
 
     pub(crate) fn sign_in(&mut self, client: C, profile: Profile) {
-        self.busy = false;
         self.account = Some((client, profile));
         self.active_org = 0;
         self.status.clear();
         self.revision += 1;
     }
 
-    pub(crate) fn fail_auth(&mut self, message: String) {
-        self.busy = false;
-        self.status = message;
-    }
-
     pub(crate) fn take_client_for_logout(&mut self) -> Option<C> {
         self.account.take().map(|(c, _)| c)
     }
 
-    pub(crate) fn sign_out(&mut self, message: impl Into<String>) {
+    pub(crate) fn sign_out(&mut self) {
         self.account = None;
-        self.status = message.into();
+        self.status.clear();
         self.active_org = 0;
         self.overlay = Overlay::None;
         self.revision += 1;
         self.registering = false;
+    }
+
+    /// The reason stays readable over the password.
+    fn sign_in_again(&mut self, reason: Cow<'static, str>) {
+        self.sign_out();
+        self.open_page(Page::Account);
+        self.status = reason.into();
     }
 
     pub(crate) fn begin_profile_poll(&self, remote_active: bool) -> Option<(C, u64)> {
@@ -327,14 +413,6 @@ impl<C: AccountClient> DesktopHub<C> {
         self.account
             .as_ref()
             .map(|(client, _)| (client.clone(), self.revision))
-    }
-
-    pub(crate) async fn fetch_current_profile(client: C) -> anyhow::Result<Option<Profile>> {
-        client.current_profile().await
-    }
-
-    pub(crate) async fn revoke_session(client: C) {
-        let _ = client.logout().await;
     }
 
     pub(crate) fn apply_polled_profile(
@@ -350,7 +428,7 @@ impl<C: AccountClient> DesktopHub<C> {
             self.update_profile(next, None);
             false
         } else if !self.busy && !sharing_or_remote_active {
-            self.sign_out(t!("auth.expired"));
+            self.sign_in_again(t!("auth.expired"));
             true
         } else {
             false
@@ -381,7 +459,16 @@ impl<C: AccountClient> DesktopHub<C> {
     pub(crate) fn open_dialog(&mut self, action: Action) {
         self.status.clear();
         self.revision += 1;
-        self.overlay = Overlay::Dialog(DialogState { action, code: None });
+        self.overlay = Overlay::Dialog(DialogState {
+            action,
+            code: None,
+            copied: false,
+        });
+    }
+
+    /// Whether the dialog for this is open.
+    pub(crate) fn asks(&self, action: &Action) -> bool {
+        matches!(&self.overlay, Overlay::Dialog(dialog) if dialog.action == *action)
     }
 
     pub(crate) fn dismiss_dialog(&mut self) -> bool {
@@ -397,13 +484,17 @@ impl<C: AccountClient> DesktopHub<C> {
         }
     }
 
-    pub(crate) fn dialog_code(&self) -> Option<&str> {
-        match &self.overlay {
-            Overlay::Dialog(d) => d.code.as_deref(),
-            _ => None,
-        }
+    /// Takes the code that someone is going to pass on.
+    pub(crate) fn copy_code(&mut self) -> Option<String> {
+        let Overlay::Dialog(dialog) = &mut self.overlay else {
+            return None;
+        };
+        let code = dialog.code.clone()?;
+        dialog.copied = true;
+        Some(code)
     }
 
+    /// What the open dialog asks of the server, unless something is missing.
     pub(crate) fn prepare_submit(&mut self, inputs: &[String]) -> Option<DialogMutation<C>> {
         if self.busy {
             return None;
@@ -412,75 +503,51 @@ impl<C: AccountClient> DesktopHub<C> {
         let Overlay::Dialog(dialog) = &self.overlay else {
             return None;
         };
-        let action = dialog.action.clone();
-        let expects_input = matches!(
-            action,
-            Action::Password | Action::Create | Action::Join | Action::Rename(_)
-        );
-        let is_password = matches!(action, Action::Password);
-        let mut first = inputs.first().map(String::as_str).unwrap_or_default();
-        if !is_password {
-            first = first.trim();
-        }
-        if expects_input && first.is_empty() {
-            self.status = t!("dialog.incomplete").into();
-            return None;
-        }
-        let new_password = if is_password {
-            let new_pw = inputs.get(1).map(String::as_str).unwrap_or_default();
-            let confirm_pw = inputs.get(2).map(String::as_str).unwrap_or_default();
-            if new_pw.is_empty() {
-                self.status = t!("dialog.incomplete").into();
-                return None;
+        match Change::read(&dialog.action, inputs)? {
+            Ok(change) => Some(DialogMutation { client, change }),
+            Err(missing) => {
+                self.status = missing.into();
+                None
             }
-            if new_pw != confirm_pw {
-                self.status = t!("account.password_mismatch").into();
-                return None;
-            }
-            Some(new_pw.to_owned())
-        } else {
-            None
-        };
-        self.busy = true;
-        self.status.clear();
-        Some(DialogMutation {
-            client,
-            action,
-            value: first.to_owned(),
-            new_password,
-        })
+        }
     }
 
+    /// Takes the answer to what the dialog with this action asked. It may be gone by now.
     pub(crate) fn finish_submit(
         &mut self,
+        asked: &Action,
         result: anyhow::Result<MutationOutcome>,
     ) -> SubmitEffect {
-        self.busy = false;
+        let dialog = match &mut self.overlay {
+            Overlay::Dialog(dialog) if dialog.action == *asked => Some(dialog),
+            _ => None,
+        };
         match result {
-            Ok(MutationOutcome::PasswordChanged) => {
-                self.sign_out(t!("account.password_changed"));
-                SubmitEffect::SignedOut
+            Ok(MutationOutcome::PasswordChanged(password)) => {
+                self.sign_in_again(t!("account.password_changed"));
+                SubmitEffect::SignedOut { password }
             }
             Ok(MutationOutcome::IssuedCode(code)) => {
-                if let Overlay::Dialog(dialog) = &mut self.overlay {
-                    dialog.code = Some(code);
-                    SubmitEffect::CodeIssued
-                } else {
-                    SubmitEffect::Completed
-                }
+                let Some(dialog) = dialog else {
+                    return SubmitEffect::Completed { forgotten: None };
+                };
+                dialog.code = Some(code);
+                SubmitEffect::CodeIssued
             }
             Ok(MutationOutcome::Updated {
                 selected_org,
+                forgotten,
                 profile,
             }) => {
-                self.overlay = Overlay::None;
-                self.status.clear();
+                if dialog.is_some() {
+                    self.overlay = Overlay::None;
+                }
                 if let Some(profile) = profile {
                     self.update_profile(profile, selected_org);
                 } else {
                     self.status = t!("dialog.done").into();
                 }
-                SubmitEffect::Completed
+                SubmitEffect::Completed { forgotten }
             }
             Err(e) => {
                 self.status = e.to_string();

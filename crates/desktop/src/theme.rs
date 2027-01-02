@@ -262,7 +262,6 @@ const ICONS: &[(&str, &str)] = &[
         "picture",
         r##"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 15l3.2-4 2.6 2.8 1.7-1.8L17 15"/>"##,
     ),
-    ("plus", r##"<path d="M12 5v14M5 12h14"/>"##),
     (
         "refresh",
         r##"<path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/>"##,

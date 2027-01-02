@@ -106,17 +106,7 @@ impl Badge {
         }
     }
 
-    fn update(
-        &mut self,
-        fab: Option<FabOverlay>,
-        scale_factor: f32,
-        shm: &WlShm,
-        q: &QueueHandle<Events>,
-    ) {
-        let Some(fab) = fab else {
-            self.hide();
-            return;
-        };
+    fn update(&mut self, fab: FabOverlay, scale_factor: f32, shm: &WlShm, q: &QueueHandle<Events>) {
         let logical_size = fab.size.round().max(1.0) as i32;
         let scale = scale_factor.clamp(1.0, 2.0);
         let pixel_size = (fab.size * scale).round().clamp(1.0, 128.0) as u32;

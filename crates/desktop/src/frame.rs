@@ -3,6 +3,7 @@
 
 use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
+use std::time::Duration;
 
 pub(crate) const OWN_FRAME: Option<WindowDecorations> = if cfg!(windows) {
     None
@@ -16,8 +17,75 @@ pub(crate) const BEHIND_OWN_FRAME: WindowBackgroundAppearance = if cfg!(windows)
     WindowBackgroundAppearance::Transparent
 };
 
+/// How long a desktop takes at most to end the full screen of a window.
+const LEAVING: Duration = Duration::from_millis(250);
+
+/// What the main window took for a remote picture.
+#[derive(Default)]
+pub(crate) struct Room {
+    /// Whether it was maximized for it.
+    enlarged: bool,
+}
+
+impl Room {
+    /// Gives the picture the room of the screen, with the frame of the desktop around it.
+    pub(crate) fn take(fullscreen: bool, w: &mut Window) -> Self {
+        draw_own_frame(false, w);
+        if w.is_fullscreen() || (!fullscreen && w.is_maximized()) {
+            return Self::default();
+        }
+        if fullscreen {
+            w.toggle_fullscreen();
+        } else {
+            w.zoom_window();
+        }
+        Self {
+            enlarged: !fullscreen,
+        }
+    }
+
+    /// Makes the window as large as it was. Everything goes back in the opposite order, so that
+    /// the frame adds nothing to the size. X11 cannot change a window that is about to close.
+    pub(crate) fn give_back(self, w: &mut Window, cx: &mut Context<Desk>) {
+        let fullscreen = w.is_fullscreen();
+        if fullscreen {
+            w.toggle_fullscreen();
+        }
+        if self.enlarged && !fullscreen && w.is_maximized() {
+            shrink(w);
+        } else if self.enlarged && fullscreen {
+            // Some desktops tell only afterwards that the window is maximized again.
+            cx.spawn_in(w, async move |this, cx| {
+                cx.background_executor().timer(LEAVING).await;
+                let _ = this.update_in(cx, |s, w, _| {
+                    if s.remote.is_none() && w.is_maximized() {
+                        shrink(w);
+                    }
+                });
+            })
+            .detach();
+        }
+        draw_own_frame(true, w);
+    }
+}
+
+fn shrink(w: &mut Window) {
+    #[cfg(not(windows))]
+    w.zoom_window();
+    // There `zoom_window` only enlarges.
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+        let handle = HasWindowHandle::window_handle(w).map(|handle| handle.as_raw());
+        if let Ok(RawWindowHandle::Win32(window)) = handle {
+            unsafe { ShowWindowAsync(window.hwnd.get() as _, SW_RESTORE) };
+        }
+    }
+}
+
 /// Has the window draw its own frame, as far as the desktop lets it, or leaves that to the desktop.
-pub(crate) fn draw_own_frame(own: bool, w: &Window) {
+fn draw_own_frame(own: bool, w: &Window) {
     if let Some(frame) = OWN_FRAME {
         w.request_decorations(if own {
             frame

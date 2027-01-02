@@ -2,8 +2,9 @@
 //! and the tray icon stay.
 
 use crate::{
-    desk::{Desk, Page},
+    desk::Desk,
     frame::{BEHIND_OWN_FRAME, OWN_FRAME},
+    hub::Page,
     surface,
     theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH},
     tray::Request,
@@ -52,7 +53,10 @@ impl Desk {
         match request {
             Request::Open => self.show_main_window(cx),
             Request::ToggleSharing => self.toggle_sharing(cx),
-            Request::Quit => cx.quit(),
+            Request::Quit => {
+                self.end_session(cx);
+                cx.quit()
+            }
             Request::TrayShown(shown) => {
                 self.tray_shown = shown;
                 self.refresh_sharing_windows(cx);
@@ -116,21 +120,22 @@ impl Desk {
         })
         .detach();
         let desk = cx.weak_entity();
-        w.on_window_should_close(cx, move |w, cx| {
-            let _ = desk.update(cx, |s, cx| s.clear_main_window(w, cx));
+        w.on_window_should_close(cx, move |_, cx| {
+            let _ = desk.update(cx, |s, cx| s.clear_main_window(cx));
             true
         });
-        self.refresh = Some(self.refresh_profile(Duration::ZERO, w, cx));
+        self.refresh = Some(self.refresh_profile(Duration::ZERO, cx));
     }
 
-    fn clear_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.end_session(w, cx);
+    /// The window may still be changing on the desktop, so nothing here may touch it.
+    fn clear_main_window(&mut self, cx: &mut Context<Self>) {
+        self.end_session(cx);
         // The video surface belongs to the window and has to go first.
         self.surface = Default::default();
     }
 
     pub(crate) fn close_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.clear_main_window(w, cx);
+        self.clear_main_window(cx);
         w.remove_window();
     }
 
@@ -144,18 +149,15 @@ impl Desk {
     fn main_window_gone(&mut self, cx: &mut Context<Self>) {
         self.main_window = MainWindow::Closed;
         self.refresh = None;
-        if let Some(mut remote) = self.remote.take() {
-            remote.reset();
-        }
-        self.surface.hide();
-        self.surface = Default::default();
+        self.clear_main_window(cx);
         self.clipboard = Default::default();
         self.close_overlay();
-        if !self.settings.server.is_empty() {
-            self.page = Page::Home;
-        }
-        // The outcome of a request that was still running has no window to appear in.
-        self.hub.set_busy(false);
+        // Whoever has not chosen a server yet goes on with what they typed.
+        self.hub.open_page(if self.settings.server.is_empty() {
+            Page::Server
+        } else {
+            Page::Home
+        });
         if !self.tray_shown {
             cx.quit();
         }

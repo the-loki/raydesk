@@ -20,7 +20,7 @@ struct Words {
 }
 
 impl Desk {
-    pub(crate) fn edit(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit(&mut self, action: Action, cx: &mut Context<Self>) {
         self.hub.open_dialog(action.clone());
         let empty = String::new;
         let fields = match &action {
@@ -85,36 +85,38 @@ impl Desk {
             | Action::Remove { .. }
             | Action::Leave => Vec::new(),
         };
-        if let Some(input) = fields.first() {
-            input.read(cx).focus_handle().focus(w, cx);
-        } else {
-            self.focus.focus(w, cx);
-        }
+        self.focus_on(fields.first(), cx);
         let issue = matches!(action, Action::Invite(_) | Action::Pair(_));
         self.overlay_fields = fields;
         if issue {
-            self.submit(w, cx);
+            self.send(action, cx);
         }
     }
 
-    pub(crate) fn dismiss(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.hub.dismiss_dialog() {
             self.close_overlay();
-            self.page_focus(cx).focus(w, cx);
+            self.focus_page(cx);
+        }
+    }
+
+    /// Closes the dialog for this, which may have been left before the answer came.
+    pub(crate) fn close_dialog(&mut self, action: &Action, cx: &mut Context<Self>) {
+        if self.hub.asks(action) {
+            self.dismiss(cx);
         }
     }
 
     fn copy_code(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(code) = self.hub.dialog_code().map(str::to_owned) {
+        if let Some(code) = self.hub.copy_code() {
             keep_secret(&code);
             cx.write_to_clipboard(ClipboardItem::new_string(code));
-            self.code_copied = true;
         }
     }
 
     pub(crate) fn dialog_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
         match k.key.as_str() {
-            "escape" => self.dismiss(w, cx),
+            "escape" => self.dismiss(cx),
             "c" if k.modifiers.control || k.modifiers.platform => self.copy_code(w, cx),
             "tab" => {
                 if !self.overlay_fields.is_empty() {
@@ -128,68 +130,62 @@ impl Desk {
         cx.notify();
     }
 
+    fn typed(&self, index: usize, cx: &App) -> Option<String> {
+        let field = self.overlay_fields.get(index)?;
+        Some(field.read(cx).value.clone())
+    }
+
     fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let inputs: Vec<String> = self
-            .overlay_fields
-            .iter()
-            .map(|f| f.read(cx).value.clone())
-            .collect();
-        self.code_copied = false;
-        let mut forgotten = None;
-        if let Overlay::Dialog(dialog) = self.hub.overlay() {
-            match &dialog.action {
-                Action::Forget(device) => forgotten = Some(device.id),
-                Action::Call(device) => {
-                    let (device, secret) = (device.clone(), inputs[0].trim().to_owned());
-                    if secret.is_empty() {
-                        return self.hub.set_status(t!("access.missing"));
-                    }
-                    if self.caller().is_none() {
-                        return self.hub.set_status(t!("home.no_number"));
-                    }
-                    self.close_overlay();
-                    return self.open_session(device, Some(secret), w, cx);
+        let Overlay::Dialog(DialogState { action, .. }) = self.hub.overlay().clone() else {
+            return;
+        };
+        let first = self.typed(0, cx).unwrap_or_default();
+        match action {
+            Action::Call(device) => {
+                let secret = first.trim().to_owned();
+                if secret.is_empty() {
+                    return self.hub.set_status(t!("access.missing"));
                 }
-                Action::AccessPassword => return self.choose_access_password(&inputs[0], w, cx),
-                Action::Adopt => {
-                    return self.pair(&inputs[0], inputs.get(1).map(String::as_str), w, cx);
+                if self.caller().is_none() {
+                    return self.hub.set_status(t!("home.no_number"));
                 }
-                Action::Leave => return self.leave_organization(w, cx),
-                _ => {}
+                self.close_overlay();
+                self.open_session(device, Some(secret), w, cx);
             }
+            Action::AccessPassword => self.choose_access_password(&first, cx),
+            Action::Adopt => self.pair(&first, self.typed(1, cx), cx),
+            Action::Leave => self.leave_organization(cx),
+            action => self.send(action, cx),
         }
+    }
+
+    /// Has the server do what the dialog is about.
+    fn send(&mut self, action: Action, cx: &mut Context<Self>) {
+        let fields = self.overlay_fields.iter();
+        let inputs: Vec<_> = fields.map(|f| f.read(cx).value.clone()).collect();
         let Some(mutation) = self.hub.prepare_submit(&inputs) else {
             return;
         };
-        let new_password = inputs.get(1).cloned().unwrap_or_default();
-        self.focus.focus(w, cx);
-        let task = tokio::spawn(async move { mutation.run().await });
-        cx.spawn_in(w, async move |this, cx| {
-            let result = task.await.unwrap_or_else(|e| Err(e.into()));
-            let _ = this.update_in(cx, |s, w, cx| {
-                match s.hub.finish_submit(result) {
-                    SubmitEffect::SignedOut => {
-                        s.password_changed(&new_password, cx);
-                        s.sign_in_again(w, cx);
+        self.focus_on(None, cx);
+        self.request(mutation.run(), cx, move |s, result, cx| {
+            match s.hub.finish_submit(&action, result) {
+                SubmitEffect::SignedOut { password } => {
+                    s.password_changed(&password, cx);
+                    s.sign_in_again(cx);
+                }
+                SubmitEffect::CodeIssued => {}
+                SubmitEffect::Completed { forgotten } => {
+                    if let Some(id) = forgotten {
+                        s.forget_computer(id, cx);
                     }
-                    SubmitEffect::CodeIssued => {}
-                    SubmitEffect::Completed => {
-                        if let Some(id) = forgotten {
-                            s.forget_computer(id, cx);
-                        }
+                    if *s.hub.overlay() == Overlay::None {
                         s.close_overlay();
-                        s.page_focus(cx).focus(w, cx);
-                    }
-                    SubmitEffect::Failed => {
-                        if let Some(input) = s.overlay_fields.first() {
-                            input.read(cx).focus_handle().focus(w, cx);
-                        }
+                        s.focus_page(cx);
                     }
                 }
-                cx.notify()
-            });
-        })
-        .detach();
+                SubmitEffect::Failed => s.focus_on(s.overlay_fields.first(), cx),
+            }
+        });
     }
 
     fn words(&self, action: &Action) -> Words {
@@ -283,8 +279,10 @@ impl Desk {
                             .truncate(),
                     )
                     .child(
-                        icon_button("dismiss-x", t!("dialog.close"), "close", cx, Self::dismiss)
-                            .mr(px(-4.)),
+                        icon_button("dismiss-x", t!("dialog.close"), "close", cx, |s, _, cx| {
+                            s.dismiss(cx)
+                        })
+                        .mr(px(-4.)),
                     ),
             )
             .children(note.map(|note| {
@@ -317,7 +315,7 @@ impl Desk {
             });
         let confirm = if self.hub.is_busy() {
             t!("dialog.working")
-        } else if self.code_copied {
+        } else if dialog.copied {
             t!("code.copied")
         } else {
             confirm
@@ -336,8 +334,8 @@ impl Desk {
             .mt(px(16.))
             .gap(px(8.))
             .children(elsewhere.map(|pair| {
-                text_link("elsewhere", t!("code.elsewhere"), cx, move |s, w, cx| {
-                    s.edit(pair.clone(), w, cx)
+                text_link("elsewhere", t!("code.elsewhere"), cx, move |s, _, cx| {
+                    s.edit(pair.clone(), cx)
                 })
             }))
             .child(div().flex_1())
@@ -347,7 +345,7 @@ impl Desk {
                     t!("dialog.cancel"),
                     Look::Plain,
                     cx,
-                    Self::dismiss,
+                    |s, _, cx| s.dismiss(cx),
                 ))
             })
             .child(button("submit", confirm, look, cx, act).min_w(px(64.)));
@@ -362,8 +360,8 @@ impl Desk {
             .bg(rgba(pal.scrim))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, _, w, cx| {
-                    s.dismiss(w, cx);
+                cx.listener(|s, _, _, cx| {
+                    s.dismiss(cx);
                     cx.notify();
                 }),
             )

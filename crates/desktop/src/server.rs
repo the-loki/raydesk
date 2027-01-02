@@ -2,8 +2,10 @@
 
 use crate::{
     account::{form, submit},
-    desk::{Desk, Page},
+    desk::Desk,
+    hub::Page,
     invitation::Invitation,
+    sharing::Connection,
     theme::*,
     ui::*,
 };
@@ -42,16 +44,20 @@ impl Desk {
         let fields = form(note)
             .when(known, |el| {
                 let typed = &self.server.read(cx).value;
-                let connected = is_same_server(typed, &self.settings.server);
-                let (light, state) = if connected && self.guest.is_some() {
-                    (pal.online, t!("server.connected"))
+                let connection = if is_same_server(typed, &self.settings.server) {
+                    self.connection()
                 } else {
-                    (pal.ink_faint, t!("server.disconnected"))
+                    Connection::None
+                };
+                let state = if connection == Connection::Up {
+                    t!("server.connected")
+                } else {
+                    t!("server.disconnected")
                 };
                 el.child(
                     row()
                         .gap(px(7.))
-                        .child(dot(6., light))
+                        .child(dot(6., connection.light()))
                         .child(text(12., pal.ink, state)),
                 )
             })
@@ -66,7 +72,7 @@ impl Desk {
                     label,
                     Look::Next,
                     cx,
-                    Self::choose_server,
+                    |s, _, cx| s.choose_server(cx),
                 )))
             });
         page("server-fields", title, fields)
@@ -92,13 +98,13 @@ impl Desk {
         }
     }
 
-    pub(crate) fn page_after_server(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.show_page(Page::Home, w, cx);
+    pub(crate) fn page_after_server(&mut self, cx: &mut Context<Self>) {
+        self.show_page(Page::Home, cx);
         // The password in it is none of the business of another server.
         if let Some((invitation, server)) = self.invited.take()
             && (server.is_empty() || is_same_server(&server, &self.settings.server))
         {
-            self.accept(invitation, w, cx);
+            self.accept(invitation, cx);
         }
     }
 }

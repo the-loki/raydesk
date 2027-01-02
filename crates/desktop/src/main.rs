@@ -6,6 +6,7 @@ extern crate rust_i18n;
 i18n!("../../locales", fallback = "en");
 
 mod account;
+mod alarm;
 mod command;
 mod computers;
 mod desk;

@@ -1,4 +1,4 @@
-use super::{Remote, core::Viewport, queue_uploads};
+use super::{Remote, core::Viewport, listener, queue_uploads};
 use crate::{
     desk::Desk,
     frame::window_corner,
@@ -45,16 +45,14 @@ impl Remote {
                 el.child(self.render_picture(self.core.canvas_area(viewport), cx))
             })
             .when(!picture, |el| el.child(self.render_waiting(last, cx)))
-            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                if let Some(r) = &mut s.remote {
-                    let now = Instant::now();
-                    let uploads = r.core.on_file_drop(&paths.0, now);
-                    let files = r.view.files.clone();
-                    cx.spawn(async move |_, _| queue_uploads(files, uploads).await)
-                        .detach();
-                    r.schedule_wake(now, cx);
-                    cx.notify();
-                }
+            .on_drop(listener(cx, |r, paths: &ExternalPaths, _, cx| {
+                let now = Instant::now();
+                let uploads = r.core.on_file_drop(&paths.0, now);
+                let files = r.view.files.clone();
+                cx.spawn(async move |_, _| queue_uploads(files, uploads).await)
+                    .detach();
+                r.keep_time(now, cx);
+                true
             }));
 
         let mut view = div()
@@ -62,55 +60,19 @@ impl Remote {
             .relative()
             .rounded(window_corner(w))
             .bg(rgb(CANVAS))
-            .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
-                if let Some(r) = &mut s.remote
-                    && r.core.on_file_drag_hover()
-                {
-                    cx.notify();
-                }
-            }))
-            .on_file_drop_exit(cx.listener(|s, _, _, cx| {
-                if let Some(r) = &mut s.remote
-                    && r.core.on_file_drag_leave()
-                {
-                    cx.notify();
-                }
-            }))
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                if let Some(r) = &mut s.remote
-                    && r.core.update_fab_drag(
-                        point(f32::from(e.position.x), f32::from(e.position.y)),
-                        Viewport::from_window(w),
-                    )
-                {
-                    cx.notify();
-                }
+            .on_drag_move::<ExternalPaths>(listener(cx, |r, _, _, _| r.core.on_file_drag_hover()))
+            .on_file_drop_exit(listener(cx, |r, _, _, _| r.core.on_file_drag_leave()))
+            .on_mouse_move(listener(cx, |r, e: &MouseMoveEvent, w, _| {
+                let pointer = e.position.map(f32::from);
+                r.core.update_fab_drag(pointer, Viewport::from_window(w))
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                    if let Some(r) = &mut s.remote
-                        && r.core.end_fab_press(
-                            point(f32::from(e.position.x), f32::from(e.position.y)),
-                            Viewport::from_window(w),
-                        )
-                    {
-                        cx.notify();
-                    }
-                }),
+                listener(cx, |r, e, w, _| r.release_fab(e, w)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                    if let Some(r) = &mut s.remote
-                        && r.core.end_fab_press(
-                            point(f32::from(e.position.x), f32::from(e.position.y)),
-                            Viewport::from_window(w),
-                        )
-                    {
-                        cx.notify();
-                    }
-                }),
+                listener(cx, |r, e, w, _| r.release_fab(e, w)),
             )
             .child(canvas_el);
 
@@ -170,24 +132,18 @@ impl Remote {
                         .object_fit(ObjectFit::Fill),
                 )
             })
-            .on_any_mouse_down(cx.listener(|s, e: &MouseDownEvent, w, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.handle_pointer_button(e.position, e.button, true, w, cx);
-                }
+            .on_any_mouse_down(listener(cx, |r, e: &MouseDownEvent, w, _| {
+                r.pointer_button(e.position, e.button, true, w)
             }))
-            .capture_any_mouse_up(cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                if let Some(r) = &mut s.remote {
-                    r.handle_pointer_button(e.position, e.button, false, w, cx);
-                }
+            .capture_any_mouse_up(listener(cx, |r, e: &MouseUpEvent, w, _| {
+                r.pointer_button(e.position, e.button, false, w)
             }))
             .map(|mut el| {
                 for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
                     el = el.on_mouse_up_out(
                         button,
-                        cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                            if let Some(r) = &mut s.remote {
-                                r.handle_pointer_button(e.position, e.button, false, w, cx);
-                            }
+                        listener(cx, |r, e: &MouseUpEvent, w, _| {
+                            r.pointer_button(e.position, e.button, false, w)
                         }),
                     );
                 }
@@ -222,8 +178,7 @@ impl Remote {
                     s.surface.hide_pointer(true);
                 }
             }))
-            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, _| {
-                let Some(r) = &mut s.remote else { return };
+            .on_scroll(listener(cx, |r, e: &ScrollEvent, w, _| {
                 // GPUI reports three lines per wheel detent on Linux.
                 let delta = match e.delta {
                     ScrollDelta::Lines(p) => (p.x / 3.0, p.y / 3.0),
@@ -236,6 +191,7 @@ impl Remote {
                 ) {
                     r.send(ev);
                 }
+                false
             }))
     }
 
@@ -276,7 +232,7 @@ impl Remote {
                             t!("dialog.cancel"),
                             Look::Plain,
                             cx,
-                            Desk::disconnect,
+                            |s, _, cx| s.disconnect(cx),
                         )
                         .mt(px(16.))
                         .min_w(px(64.)),

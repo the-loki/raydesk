@@ -1,137 +1,115 @@
 //! Windows that float above the desktop: opening, tracking and closing them.
 
-use crate::desk::Desk;
+use super::pill::SharingPillWindow;
+use crate::{desk::Desk, theme::PILL_WIDTH};
 use gpui::{prelude::*, *};
 
 /// Distance of a floating window from the top and from the right of the screen.
 const MARGIN: f32 = 12.;
 
-/// One floating window and the request it was opened for. A request keeps its claim while the
-/// window is still opening and after the window manager closed it, so neither opens a second one.
+/// One floating window. It stays claimed while it is still opening and after the window manager
+/// closed it, so neither opens a second one.
 pub(super) struct WindowSlot<H> {
-    request: Option<u64>,
+    claimed: bool,
     window: Option<H>,
 }
 
 impl<H> Default for WindowSlot<H> {
     fn default() -> Self {
         Self {
-            request: None,
+            claimed: false,
             window: None,
         }
     }
 }
 
 impl<H> WindowSlot<H> {
-    pub(super) fn is_claimed_by(&self, request: u64) -> bool {
-        self.request == Some(request)
-    }
-
-    pub(super) fn claim(&mut self, request: u64) {
-        self.request = Some(request);
+    /// Returns whether the window has to be opened now.
+    pub(super) fn claim(&mut self) -> bool {
+        !std::mem::replace(&mut self.claimed, true)
     }
 
     /// Stores the window that finished opening, or returns it when nobody waits for it anymore.
-    pub(super) fn opened(&mut self, request: u64, window: Option<H>) -> Option<H> {
-        if self.request != Some(request) || self.window.is_some() {
+    pub(super) fn opened(&mut self, window: Option<H>) -> Option<H> {
+        if !self.claimed || self.window.is_some() {
             return window;
         }
-        if window.is_none() {
-            self.request = None;
-        }
+        self.claimed = window.is_some();
         self.window = window;
         None
     }
 
     pub(super) fn release(&mut self) -> Option<H> {
-        self.request = None;
+        self.claimed = false;
         self.window.take()
     }
 }
 
-fn floating_bounds(width: f32, height: f32, cx: &App) -> Bounds<Pixels> {
+fn floating_bounds(height: f32, cx: &App) -> Bounds<Pixels> {
+    let size = size(px(PILL_WIDTH), px(height));
     if let Some(display) = cx.primary_display() {
         let b = display.bounds();
-        let x = (b.right() - px(width + MARGIN)).max(b.left());
-        let y = b.top() + px(MARGIN);
-        Bounds::new(point(x, y), size(px(width), px(height)))
+        let x = (b.right() - size.width - px(MARGIN)).max(b.left());
+        Bounds::new(point(x, b.top() + px(MARGIN)), size)
     } else {
-        Bounds::centered(None, size(px(width), px(height)), cx)
+        Bounds::centered(None, size, cx)
     }
 }
 
-pub(super) async fn open_floating_window_async<V: Render + 'static>(
-    title: impl Into<SharedString>,
-    _namespace: &'static str,
-    (width, height): (f32, f32),
+/// Opens the small window above every other one, as far as the desktop allows that.
+pub(super) async fn open_floating_window(
+    desk: Entity<Desk>,
+    height: f32,
     cx: &mut AsyncApp,
-    build: impl Fn(&mut Window, &mut Context<V>) -> V + Clone + 'static,
 ) -> Option<AnyWindowHandle> {
-    let title = title.into();
-    let bounds = cx.update(|cx| floating_bounds(width, height, cx));
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        let layer_opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(title.clone()),
-                appears_transparent: true,
-                traffic_light_position: None,
-            }),
-            kind: WindowKind::LayerShell(layer_shell::LayerShellOptions {
-                namespace: _namespace.into(),
+    let bounds = cx.update(|cx| floating_bounds(height, cx));
+    let kinds = [
+        #[cfg(target_os = "linux")]
+        std::env::var_os("WAYLAND_DISPLAY").map(|_| {
+            WindowKind::LayerShell(layer_shell::LayerShellOptions {
+                namespace: "raydesk-sharing".into(),
                 layer: layer_shell::Layer::Overlay,
                 anchor: layer_shell::Anchor::TOP | layer_shell::Anchor::RIGHT,
                 exclusive_zone: Some(px(0.)),
                 exclusive_edge: None,
                 margin: Some((px(MARGIN), px(MARGIN), px(0.), px(0.))),
                 keyboard_interactivity: layer_shell::KeyboardInteractivity::OnDemand,
+            })
+        }),
+        Some(if cfg!(windows) {
+            WindowKind::PopUp
+        } else {
+            WindowKind::Floating
+        }),
+    ];
+    for kind in kinds.into_iter().flatten() {
+        let title = SharedString::from(t!("sharing.window"));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.clone()),
+                appears_transparent: true,
+                traffic_light_position: None,
             }),
+            kind,
             window_background: WindowBackgroundAppearance::Transparent,
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some("org.raydesk.Raydesk".into()),
             is_resizable: false,
             ..Default::default()
         };
-        let build_clone = build.clone();
-        let window_title = title.clone();
-        let task = cx.update(|cx| {
-            cx.open_window(layer_opts, move |w, cx| {
-                w.set_window_title(&window_title);
-                cx.new(|cx| build_clone(w, cx))
+        let desk = desk.clone();
+        let opening = cx.update(|cx| {
+            cx.open_window(options, move |w, cx| {
+                w.set_window_title(&title);
+                cx.new(|cx| SharingPillWindow::new(desk, cx))
             })
         });
-        if let Ok(handle) = task.await {
-            return Some(handle.into());
+        if let Ok(window) = opening.await {
+            return Some(window.into());
         }
     }
-
-    #[cfg(target_os = "windows")]
-    let kind = WindowKind::PopUp;
-    #[cfg(not(target_os = "windows"))]
-    let kind = WindowKind::Floating;
-
-    let fallback_opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.clone()),
-            appears_transparent: true,
-            traffic_light_position: None,
-        }),
-        kind,
-        window_background: WindowBackgroundAppearance::Transparent,
-        window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("org.raydesk.Raydesk".into()),
-        is_resizable: false,
-        ..Default::default()
-    };
-    let task = cx.update(|cx| {
-        cx.open_window(fallback_opts, move |w, cx| {
-            w.set_window_title(&title);
-            cx.new(|cx| build(w, cx))
-        })
-    });
-    task.await.ok().map(Into::into)
+    None
 }
 
 pub(super) fn close_window_handle(handle: AnyWindowHandle, cx: &mut Context<Desk>) {
@@ -147,12 +125,6 @@ pub(super) fn close_window_handle(handle: AnyWindowHandle, cx: &mut Context<Desk
             });
         })
         .detach();
-    }
-}
-
-pub(super) fn close_floating(slot: &mut WindowSlot<AnyWindowHandle>, cx: &mut Context<Desk>) {
-    if let Some(handle) = slot.release() {
-        close_window_handle(handle, cx);
     }
 }
 
@@ -172,25 +144,33 @@ mod tests {
     use super::WindowSlot;
 
     #[test]
-    fn a_floating_window_opens_once_per_request() {
+    fn a_floating_window_opens_once() {
         let mut slot = WindowSlot::default();
-        assert!(!slot.is_claimed_by(7));
-        slot.claim(7);
+        assert!(slot.claim());
         assert!(
-            slot.is_claimed_by(7),
+            !slot.claim(),
             "a second window would open while the first one is still opening"
         );
-        assert_eq!(slot.opened(7, Some("card")), None);
+        assert_eq!(slot.opened(Some("card")), None);
+        assert!(!slot.claim());
         assert_eq!(slot.release(), Some("card"));
 
-        // A window that finishes opening after its request ended is handed back for closing.
-        slot.claim(8);
+        // A window that finishes opening after nobody wants it is handed back for closing.
+        assert!(slot.claim());
         assert_eq!(slot.release(), None);
-        assert_eq!(slot.opened(8, Some("late")), Some("late"));
+        assert_eq!(slot.opened(Some("late")), Some("late"));
+
+        // So is the second one, when it was wanted again in between.
+        assert!(slot.claim());
+        assert_eq!(slot.release(), None);
+        assert!(slot.claim());
+        assert_eq!(slot.opened(Some("first")), None);
+        assert_eq!(slot.opened(Some("second")), Some("second"));
+        assert_eq!(slot.release(), Some("first"));
 
         // A failed attempt frees the slot for another try.
-        slot.claim(9);
-        assert_eq!(slot.opened(9, None), None);
-        assert!(!slot.is_claimed_by(9));
+        assert!(slot.claim());
+        assert_eq!(slot.opened(None), None);
+        assert!(slot.claim());
     }
 }
