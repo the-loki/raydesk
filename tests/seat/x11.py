@@ -1,5 +1,6 @@
 """Emulated devices on a real X server: the settings of the user, and somebody who switches to another terminal."""
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 import tempfile
@@ -44,6 +45,12 @@ def devices():
     return Path("/proc/bus/input/devices").read_text().count('Name="Raydesk ')
 
 
+def joysticks():
+    """Those of the devices that old games take for a joystick, which would never stand still."""
+    found = Path("/proc/bus/input/devices").read_text().split("\n\n")
+    return [text for text in found if 'Name="Raydesk ' in text and re.search(r"Handlers=.*\bjs\d", text)]
+
+
 def go_to(terminal):
     Path("/tmp/terminal").write_text(str(terminal))
     wait_for(lambda: Path("/sys/class/tty/tty0/active").read_text() == f"tty{terminal}\n", 5)
@@ -65,10 +72,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             pixel(page, 2)
             # Like a desktop that turns the buttons of every new mouse around.
             wait_for(lambda: devices() == 3, 5)
+            assert not joysticks(), joysticks()
             for name in ("Raydesk mouse", "Raydesk pointer"):
                 turned = ["xinput", "set-prop", name, "libinput Left Handed Enabled", "1"]
                 wait_for(lambda: sp.run(turned, stderr=sp.DEVNULL).returncode == 0, 3)
+            # The server lists devices that it does not read yet.
+            sp.run(["xinput", "disable", "Raydesk mouse"], check=True)
             time.sleep(1.5)
+            sp.run(["xinput", "enable", "Raydesk mouse"], check=True)
+            time.sleep(.5)
             log.write_text("")
             check_input(page)
             for key in ("KeyY", "Semicolon", "Minus"):

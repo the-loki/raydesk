@@ -3,6 +3,8 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 
+#[cfg(target_os = "linux")]
+mod gamepads;
 mod modes;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -113,6 +115,16 @@ pub(crate) async fn start(_grant: &str, _fps: u32) -> Result<Desktop> {
         return portal::open(_grant, _fps).await;
     }
     tokio::task::spawn_blocking(open).await?
+}
+
+/// Emulates the gamepads of the controller while this runs, if this system lets programs do so.
+#[cfg(target_os = "linux")]
+pub(crate) use gamepads::emulate as gamepads;
+
+/// Only signed drivers can offer a gamepad to programs here.
+#[cfg(windows)]
+pub(crate) async fn gamepads(_: crate::gamepads::GamepadDesk) -> Option<std::future::Ready<()>> {
+    None
 }
 
 pub fn open() -> Result<Desktop> {

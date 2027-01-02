@@ -129,6 +129,7 @@
     "mouse_captured": "Captured",
     "mouse_free": "Free",
     "mouse_hint": "The mouse is captured. Ctrl+Shift+O frees it.",
+    "no_gamepads": "The other computer does not support gamepads",
     "their_screen": "Their screen",
     "screen_unchanged": "Unchanged (%{size})",
     "sent_size": "Resolution",
@@ -265,7 +266,8 @@
     },
     "input": {
       "devices": "The keyboard and the mouse are emulated devices",
-      "desktop": "The keyboard and the mouse go through the desktop, %{reason}"
+      "desktop": "The keyboard and the mouse go through the desktop, %{reason}",
+      "no_gamepads": "Gamepads are not available, %{reason}"
     }
   },
   "error": {

@@ -1,12 +1,13 @@
 use super::{
     crypto::Role,
-    input::NativeInputSender,
+    input::{COPY_GAPS, NativeInputSender},
     stream::StreamEngine,
     transport::{TransportEvent, TransportIo},
     video::{AssemblerStep, NativeVideoAssembler},
     wire::Frame,
 };
 use crate::{
+    gamepads::{Gamepads, Rumble},
     platform::Input,
     signal::{Signal, StartNative},
     video_settings::{VideoReport, VideoSettings},
@@ -24,11 +25,15 @@ use tokio::sync::{mpsc, watch};
 const VIDEO_ACK_INTERVAL: Duration = Duration::from_millis(125);
 const STREAM_BATCH: usize = 8;
 const SETTINGS_RETRY: Duration = Duration::from_millis(250);
+/// The milliseconds between copies for as long as there is a gamepad. Otherwise a button would stay
+/// down after the network had failed for longer than the first copies take.
+const GAMEPADS_REPEAT: u64 = 500;
 
 pub(crate) struct ViewerSessionIo {
     pub input_rx: mpsc::Receiver<Input>,
     pub decode_loss_rx: mpsc::Receiver<()>,
     pub settings: watch::Receiver<VideoSettings>,
+    pub gamepads: watch::Receiver<Gamepads>,
     pub on_ready: Box<dyn FnMut(bool) + Send>,
     pub sinks: ViewerSinks,
 }
@@ -41,6 +46,7 @@ pub(crate) struct ViewerSinks {
     pub spread_us: Arc<AtomicU64>,
     pub on_rtt: Box<dyn FnMut(f32) + Send>,
     pub on_report: Box<dyn FnMut(VideoReport) + Send>,
+    pub on_rumble: Box<dyn FnMut(Rumble) + Send>,
 }
 
 /// The viewer's side of a session without sockets or a clock of its own.
@@ -56,6 +62,12 @@ pub(super) struct ViewerSession {
     /// The settings that the host follows. Older hosts never tell.
     in_force: Option<u32>,
     next_ask: Instant,
+    gamepads: Gamepads,
+    /// Only hosts that say so can emulate gamepads.
+    takes_gamepads: bool,
+    /// When the state of the gamepads goes out, and the milliseconds until each further copy.
+    next_gamepads: Option<Instant>,
+    gamepad_gaps: &'static [u64],
 }
 
 impl ViewerSession {
@@ -71,7 +83,17 @@ impl ViewerSession {
             wanted: VideoSettings::default(),
             in_force: None,
             next_ask: now,
+            gamepads: Gamepads::default(),
+            takes_gamepads: false,
+            next_gamepads: None,
+            gamepad_gaps: &[],
         }
+    }
+
+    pub(super) fn set_gamepads(&mut self, state: Gamepads, now: Instant) {
+        self.gamepads = state;
+        self.next_gamepads = Some(now);
+        self.gamepad_gaps = COPY_GAPS;
     }
 
     pub(super) fn set_video(&mut self, wanted: VideoSettings, now: Instant) {
@@ -113,9 +135,11 @@ impl ViewerSession {
             Frame::VideoReport(report) => {
                 if let Some(report) = report.checked() {
                     self.in_force = Some(report.revision);
+                    self.takes_gamepads = report.gamepads;
                     (self.sinks.on_report)(report);
                 }
             }
+            Frame::Rumble(rumble) => (self.sinks.on_rumble)(rumble),
             Frame::StreamData(data) => self.stream.on_data(data, now),
             Frame::StreamAck(ack) => self.stream.on_ack(ack, now),
             _ => {}
@@ -161,6 +185,14 @@ impl ViewerSession {
         self.show(late, now);
         let mut out = std::mem::take(&mut self.urgent);
         out.extend(self.inputs.poll(now, now_us).into_iter().map(Frame::Input));
+        if self.takes_gamepads && self.next_gamepads.is_some_and(|due| now >= due) {
+            let mut gaps = self.gamepad_gaps.iter();
+            let some = self.gamepads.pads.iter().any(Option::is_some);
+            let gap = gaps.next().or(some.then_some(&GAMEPADS_REPEAT));
+            self.next_gamepads = gap.map(|&gap| now + Duration::from_millis(gap));
+            self.gamepad_gaps = gaps.as_slice();
+            out.push(Frame::Gamepads(self.gamepads));
+        }
         if self.asks() && now >= self.next_ask {
             self.next_ask = now + SETTINGS_RETRY;
             out.push(Frame::VideoSettings(self.wanted));
@@ -189,6 +221,7 @@ impl ViewerSession {
             self.inputs.next_deadline(),
             self.stream.next_deadline(now),
             self.asks().then_some(self.next_ask),
+            self.next_gamepads.filter(|_| self.takes_gamepads),
         ]
         .into_iter()
         .flatten()
@@ -236,6 +269,10 @@ pub(crate) async fn run_viewer(
             }
             Ok(()) = io.settings.changed(), if ready => {
                 session.set_video(*io.settings.borrow_and_update(), Instant::now());
+                TransportEvent::Idle
+            }
+            Ok(()) = io.gamepads.changed(), if ready => {
+                session.set_gamepads(*io.gamepads.borrow_and_update(), Instant::now());
                 TransportEvent::Idle
             }
             () = session.stream.serve_app(), if ready => TransportEvent::Idle,

@@ -53,6 +53,7 @@ function checked(report) {
         screens: sizes,
         fullMouse: report.fullMouse === true,
         pointerHidden: report.pointerHidden === true,
+        gamepads: report.gamepads === true,
     }
 }
 

@@ -42,6 +42,7 @@ elf libgcc_s.so unwinding
 elf libpipewire-0.3.so Wayland screen capture
 elf libavcodec.so hardware video codecs
 elf libavutil.so hardware video codecs
+elf libudev.so gamepads at the computer that controls another one
 elf libva.so hardware video codecs
 elf libxcb.so X11 window
 elf libxkbcommon.so keyboard layouts

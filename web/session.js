@@ -2,6 +2,7 @@ import {$, notice} from './dom.js'
 import {t} from './i18n.js'
 import {createInputChannel, mapViewportPoint} from './input_channel.js'
 import {mountOverlay} from './session_controls.js'
+import {mountGamepads} from './session_gamepads.js'
 import {mountMouse} from './session_mouse.js'
 import {createPeer} from './session_peer.js'
 import {createPicture} from './session_picture.js'
@@ -151,6 +152,14 @@ export function connect(device, secret, finish) {
     })
     for (const name of ['focus', 'blur']) on(video, name, () => mouse.update())
 
+    const gamepads = mountGamepads({
+        on,
+        ended,
+        isTaken: () => picture.report()?.gamepads,
+        send: text => inputChannel.sendState(text),
+        onRefused: () => notice(t('session.no_gamepads')),
+    })
+
     const peer = createPeer({
         signal,
         on,
@@ -169,7 +178,7 @@ export function connect(device, secret, finish) {
             video.play().catch(() => notice(t('session.click_to_play')))
         },
         onReport(text) {
-            if (!picture.receive(text)) return
+            if (!picture.receive(text)) return gamepads.receive(text)
             pictureView.draw()
             overlay.relayout()
             inputChannel.useSideButtons(picture.report()?.fullMouse)

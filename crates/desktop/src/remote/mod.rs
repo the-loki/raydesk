@@ -14,6 +14,7 @@ use crate::{
     alarm::Alarm,
     desk::Desk,
     frame::Room,
+    gamepads::Reader,
     mouse::{Hold, Moved, Sum},
     pictures::small_height,
     theme::PICTURE_WIDTH,
@@ -53,6 +54,9 @@ pub(crate) struct Remote {
     /// What the window took for the picture.
     room: Room,
     mouse: HeldMouse,
+    pub(crate) gamepads: Reader,
+    /// Whether the user knows that they do nothing there.
+    excused: bool,
 }
 
 /// The mouse of this computer, as long as the other one gets its movements.
@@ -151,7 +155,9 @@ impl Desk {
                                 if let Some(wanted) = r.core.picture.on_report(report) {
                                     r.view.ask(wanted);
                                 }
+                                r.excuse_gamepads(now, cx);
                             }
+                            Event::Rumble(rumble) => return r.gamepads.turn(rumble),
                             Event::Closed(message) => {
                                 s.disconnect(cx);
                                 return s.hub.refuse(message);
@@ -171,6 +177,8 @@ impl Desk {
                 }
             }
         });
+        let gamepads = Reader::start(view.gamepads.clone());
+        gamepads.set_active(w.is_window_active());
         let mut core = SessionCore::new(name);
         core.picture = Picture::new(self.settings.picture);
         self.remote = Some(Remote {
@@ -185,6 +193,8 @@ impl Desk {
             rest: None,
             room: Room::default(),
             mouse: HeldMouse::default(),
+            gamepads,
+            excused: false,
         });
     }
 
@@ -533,6 +543,16 @@ impl Remote {
                 r.keep_time(Instant::now(), cx);
             }
         });
+    }
+
+    /// Whoever holds a gamepad would otherwise wonder why nothing happens.
+    fn excuse_gamepads(&mut self, now: Instant, cx: &mut Context<Desk>) {
+        let some = self.view.gamepads.borrow().pads.iter().any(Option::is_some);
+        if some && !self.excused && !self.core.picture.takes_gamepads() {
+            self.excused = true;
+            self.core.show_toast(t!("session.no_gamepads"), true, now);
+            self.keep_time(now, cx);
+        }
     }
 
     pub fn reset(&mut self) {
