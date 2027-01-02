@@ -1,79 +1,156 @@
-# Raydesk
+<p align="center">
+  <img src="web/logo.svg" width="88" alt="">
+</p>
 
-用浏览器或 Rust + GPUI 桌面应用，远程操作 Windows 和 Linux 电脑。每台电脑都有一个设备号，知道设备号和密码就能连接，不需要账号。登录账号后，自己的电脑不用密码就能直接连接，还可以和组织成员共同管理一组电脑。
+<h1 align="center">Raydesk</h1>
 
-[下载安装包](https://github.com/the-loki/raydesk/releases) · [连接第一台电脑](docs/start.md) · [自托管服务](docs/deploy.md) · [连接权限和数据去向](docs/trust.md) · [安全审查](docs/security-review.md) · [性能实测](docs/performance.md) · [复现测试](docs/validation.md)
+<p align="center">
+  Control Linux and Windows computers from a desktop app or a browser,<br>
+  through a server of your own.
+</p>
 
-![桌面应用的首页：左侧是这台电脑的共享开关、设备号和随机密码，以及服务器、账号和设置的入口，右侧的地址栏连接任何一台电脑，下面列出各台电脑](docs/images/home.webp)
+<p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-![桌面应用控制 Xfce，顶部是性能条，悬浮按钮旁展开了会话菜单和收件箱，里面有之前从浏览器发送的操作说明](docs/images/xfce-handoff-native.webp)
+<p align="center">
+  <a href="https://github.com/the-loki/raydesk/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/the-loki/raydesk?color=141416&label=release"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-141416"></a>
+  <img alt="Linux and Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-141416">
+</p>
 
-[浏览器里的同一台机器](docs/images/xfce-handoff-browser.webp)
+<p align="center">
+  <a href="https://github.com/the-loki/raydesk/releases/latest">Download</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#platforms">Platforms</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
 
-控制画面来自[跨端测试](docs/validation.md#x11-桌面实测)。浏览器先发送文件并保存远端文档。断开后，用全新配置的 GPUI 主控端登录同一账号，选择已登记被控机，取回文件并继续编辑。截图时文档已保存，画面静止后会自动降低更新频率。
+![Raydesk on KDE Plasma, controlling another Plasma desktop. The session menu is open beside the floating button, and a line at the top shows delay, frame rate and bitrate.](docs/images/session.webp)
 
-## 开始使用
+## Highlights
 
-1. **准备服务。** 自托管可用 [Docker Compose 部署指南](docs/deploy.md)。服务包仅包含 Raydesk（内置信令、网页主控与单端口中继）和 Caddy 两个镜像。已有服务时，使用管理员提供的地址和服务器密钥，两者都在「服务器」页面填写。
-2. **共享。** 在要控制的电脑上启动 `raydesk`，第一次使用时填写服务器地址，再打开首页左上方的开关。没有窗口时运行 `raydesk run --server 地址`。
-3. **连接。** 在共享的电脑上点「复制，发给对方」，把设备号、密码和链接一次发出去。对方在浏览器中打开链接，或把整段内容粘贴到自己的 Raydesk 的地址栏，就能连接。自己输入设备号和密码也可以。连接过的电脑会带着上次的画面留在首页，下次点一下即可。
-4. **登录（可选）。** 登录后点「添加电脑」，这台电脑就归到你的账号，用同一账号在任何地方都能直接连接，不需要密码。组织所有者可以邀请其他账号加入，成员能看到组织中的电脑，连接时仍要输入密码。
-5. **操作。** 远程画面铺满窗口，上面只有一个可以拖到任意位置的 Raydesk 按钮。点它展开菜单：全屏、性能监控、画面的各项设置、发送文件、收件箱、剪贴板、`Ctrl+Alt+Del` 等按键和断开。「性能监控」在画面顶边显示一行小字：总延迟、编码、网络和解码的耗时，按快慢显示为绿色、琥珀色或红色，然后是帧率和码率，圆点后面是正在使用的编码器、解码器和视频格式，也可以按 `Ctrl+Shift+M` 开关。菜单中可以直接改变对方屏幕的分辨率、传输的分辨率、显示方式（适应窗口、拉伸或原始大小）、帧率和码率，立即生效。把文件拖到画面上就会发送。两台电脑共用剪贴板，在一边复制后就能在另一边直接粘贴。按 `Ctrl+Alt+Esc` 断开，桌面应用也可以按 `Ctrl+Shift+F12`。
+- **No account needed.** Every computer has a number. Its number and its password are enough to connect.
+- **One click to your own computers.** Sign in, add them once, and open them from anywhere without a password.
+- **Nothing to install for the other side.** Chromium and Firefox control a computer too, also on a phone.
+- **Direct and encrypted.** Both ends connect directly whenever the network allows it. Otherwise the relay in the server passes on packets that it cannot read.
+- **Fast.** Hardware encoding with NVENC and VA-API, software encoding everywhere else, and up to 120 frames per second.
+- **One clipboard.** Copy text, pictures or files on one computer and paste them on the other. Drop files on the picture to send them.
+- **One small server.** A single program brings the web page, the accounts and the relay. Its data is one SQLite file.
+- **No telemetry.** Raydesk talks to your server and to the computers you connect to, and to nobody else.
 
-随机密码每 24 小时自动更换，可以随时手动更换，也可以在「设置」中改为每次使用后更换。需要长期使用同一个密码时，在「设置」中打开「固定密码」并自己设一个，它和随机密码同时有效。桌面应用平时留在系统托盘，关闭窗口不影响共享，开关和画质都会记住。
+![The main window on KDE Plasma: this computer with its switch, number and password on the left, the other computers on the right.](docs/images/home.webp)
 
-界面有中文和英文，默认跟随系统或浏览器的语言，桌面应用在「设置」中切换，网页在左下角切换。
+## Getting started
 
-共享需要已有的图形登录会话。请只连接有权操作的机器。连接的人能操作桌面、读写剪贴板并访问远端收件箱，密码只交给允许这样做的人。登录屏、Windows UAC 安全桌面和提权操作不在支持范围内。
+### 1. Run a server
 
-## 平台
-
-| 环境 | 主控端 | 被控机与验证范围 |
-| --- | --- | --- |
-| Linux X11 | GPUI（X11 共享内存呈现、悬浮窗口） | 屏幕共享、XTest 输入、剪贴板、在线改分辨率。用 Xvfb、Xfce 和 MATE 验证。 |
-| Linux Wayland | 原生 GPUI（Wayland 子表面共享内存呈现、LayerShell 悬浮窗） | GNOME、Plasma 使用桌面门户与 PipeWire。Sway 使用 wlroots 协议。三种桌面均在容器里验证。 |
-| Windows x86-64 | GPUI | 主显示器通过 DXGI 采集，可回退 GDI。在 Linux 容器交叉构建，发布流程用 Microsoft Defender 扫描并检查能否启动，尚未在真实桌面上验证共享与控制。 |
-| 浏览器 | Chromium、Firefox，电脑和手机上都能用 | 仅作主控端。在 Linux 上验证实际视频、键鼠、剪贴板、文件和中继。Firefox 的测试配置使用 Linux 被控端提供的 VP8。 |
-
-Wayland 能否记住授权取决于桌面门户；不支持 LayerShell 的合成器自动回退到普通悬浮窗。其他合成器需提供兼容的接口。浏览器剪贴板受权限和格式支持限制，文件从剪贴板取回时网页会启动下载。参见[文件大小限制和桌面环境要求](docs/start.md#剪贴板和文件)。
-
-## 架构与性能
-
-- **服务端与工作区**使用 Rust（`shared`、`server`、`client`、`desktop` 四个 crate）、Axum 和 SQLite。服务端二进制内置零内联脚本/样式的网页主控端以及单端口（`:3478` UDP + TCP）动态鉴权 STUN/TURN 与二进制中继（纯内存虚拟中继端口、无静态中继密钥、按会话即时撤权），无需单独部署前端或外部中继服务。它统一管理账号、组织、邀请码、登记码、设备号、被控机在线/占用状态与短暂重连窗口，以及活动控制会话的实时授权复查。
-- **连接**采用双传输架构：原生桌面主控端与被控机之间使用低延迟 `native-v1` 协议（临时 X25519 + ChaCha20-Poly1305 端到端加密、512 包防重放、并发打洞与无感直连升级、UDP/TCP 自动回退中继），视频采用原始 Annex-B 分片、按需 16 分片异或 FEC 与即时微 NACK，高优先级 P0 因果输入通道与 P2 信用流控文件通道彻底隔离；浏览器主控端保留标准 WebRTC 回退，经同一内置动态鉴权中继建立连接，并支持输入重试与停顿触发的关键帧刷新。
-- **画面**优先使用 H.264。常规 Linux 版支持 NVIDIA NVENC、VA-API 和 x264；浏览器缺少 H.264 时，可用 libvpx 软件编码 VP8。Windows 和[无需 FFmpeg 的可选 Linux 版](docs/validation.md#openh264-构建)按需加载 NVIDIA 驱动，硬件编码初始化失败时改用 OpenH264。桌面主控端支持 NVDEC 硬件解码和软件回退，按窗口大小缩放，X11 和 Wayland 均可通过共享内存直出呈现（X11 为自由拖动的悬浮标志动态更新圆角镂空，Wayland 使用子表面定位徽标），并在打开会话菜单或性能指标条时自动让出与恢复。
-- **画质选择**在共享的电脑上提供 30（5 Mbit/s）、60（15 Mbit/s）和 120 FPS（30 Mbit/s）三档上限，主控端可以在会话中另外选择。码率与分辨率随网络反馈自适应，静止画面自动降低刷新频率。实际帧率和延迟取决于桌面、编解码器、显示和网络，详见[验证范围](docs/validation.md)。
-
-以下为 0.1.0 基线（界面改版和模块重构前）的 1080p、NVENC 直连实测。每行三轮共 360 次按键，在主控窗口读到远端对应的画面变化时停止计时。两端和虚拟桌面在同一台 Linux 机器的容器中共享四个逻辑 CPU。
-
-| 版本 | 主控与虚拟显示 | 帧率上限 | 窗口动画 FPS | P50 毫秒 | P95 毫秒 |
-| --- | --- | --- | ---: | ---: | ---: |
-| 0.1.0 交付版 | GPUI · Xvfb | 默认 60 FPS | 60.05–60.06 | 5.31 | 11.86 |
-| 0.1.0 交付版 | Chromium · Xvfb | 默认 60 FPS | 60.03–60.04 | 22.41 | 31.26 |
-| 0.1.0 交付版 | Chromium · Xorg 120 Hz | 默认 60 FPS | 60.08–60.11 | 6.58 | 13.27 |
-| 更新前 | GPUI · Xvfb | 默认 60 FPS | 60.06–60.09 | 5.41 | 11.95 |
-| 更新前 | Chromium · Xvfb | 默认 60 FPS | 60.03–60.04 | 26.65 | 34.12 |
-| 更新前 | GPUI · Xvfb | 120 FPS | 117.71–120.08 | 5.24 | 8.26 |
-| 更新前 | Chromium · Xorg 120 Hz | 120 FPS | 118.29–120.02 | 16.59 | 20.71 |
-
-测试未计入物理屏幕扫描和公网传输，显示刷新率和同机其他任务会影响结果。详见[测量方法、资源用量与不同负载下的表现](docs/performance.md)。
-
-## 源码构建与测试
-
-开发和测试使用 Linux 容器。需要 Docker，不需要在宿主机安装 Rust、浏览器或桌面测试环境。
+To try Raydesk, install the `raydesk-server` package from the [releases](https://github.com/the-loki/raydesk/releases/latest) and start it:
 
 ```sh
-./dev image
-./dev tests/linux.sh
-deploy/packages.sh 12
+raydesk-server
 ```
 
-默认套件包含 Rust 单元测试与契约测试、网页模块测试、网页与桌面界面走查、GPUI 与 Chromium 实际控制、强制中继、剪贴板、文件往返、组织管理和 Sway。其他桌面、Firefox、隔离网络、弱网、图像对比、独立安装及 Windows 交叉构建的命令见[测试说明](docs/validation.md)。`deploy/packages.sh` 可构建 `12`、`13`（Debian）、`arch` 和 `windows` 安装包，产物位于 `dist/`。推送版本标签后，GitHub Actions 会构建全部安装包，完成[安全审核](docs/security-review.md#发布门禁)和安装测试后发布。
+Then open <http://localhost:9120>. The server only listens on this computer and keeps its data in `raydesk.db` in the current folder.
 
-单机试用可在兼容的 Linux 系统上运行 `raydesk-server`，打开 `http://127.0.0.1:9120`。默认只监听本机，供其他电脑使用时见[单独运行](docs/deploy.md#单独运行与已有反向代理)。
+For other computers in a network that you trust, give it an address and a key of your choice:
 
-## 许可证
+```sh
+RAYDESK_LISTEN=192.0.2.10:9120 RAYDESK_SERVER_KEY=choose-a-long-key raydesk-server
+```
 
-源码以 [MIT 许可证](LICENSE)发布。界面字体 [Aileron](https://dotcolon.net/fonts/aileron/) 由作者以 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) 放弃全部权利，可任意使用。中文使用系统已安装的字体，不随包分发。安装包还包含第三方依赖，各自的许可证随包提供。
+On the internet, run it with Docker Compose, which also sets up HTTPS. You need a domain and a public IPv4 address, and the ports 80, 443 and 3478 over TCP and 443 and 3478 over UDP:
 
-[术语](GLOSSARY.md) · [授权决策](docs/adr/0001-session-boundary.md) · [媒体协商](docs/adr/0002-media.md) · [丢包修复](docs/adr/0003-repair.md) · [内置中继](docs/adr/0004-embedded-relay.md)
+```sh
+git clone https://github.com/the-loki/raydesk.git && cd raydesk
+deploy/build.sh
+deploy/init.sh desk.example.com 203.0.113.5
+cd deploy && docker compose up -d --no-build
+```
+
+`deploy/.env` now contains the server key, which everyone who uses this server has to enter once.
+
+### 2. Install the app
+
+| System | Install |
+| --- | --- |
+| Arch Linux | `sudo pacman -U ./raydesk-*.pkg.tar.zst` |
+| Debian 12 and 13 | `sudo apt install ./raydesk_*.deb` |
+| Windows x86-64 | Unpack the zip file and start `raydesk.exe`. It is not signed, so SmartScreen asks first. |
+
+Every release comes with `SHA256SUMS` and a build attestation: `gh attestation verify FILE --repo the-loki/raydesk`.
+
+### 3. Connect
+
+1. Start Raydesk on the computer that you want to control, enter the address of the server, and turn on **Share this computer**.
+2. Press **Copy and send** and pass on the text. It contains the number, the password and a link.
+3. On the other side, open the link in a browser, or paste the whole text into Raydesk.
+
+To reach your own computers without a password, sign in on each of them and choose **Add a computer**.
+
+A computer without a window for Raydesk shares itself from the terminal:
+
+```sh
+raydesk run --server https://desk.example.com
+```
+
+If the server has a key, put it into `~/.config/raydesk/settings.json` first: `{"key": "the-server-key"}`.
+
+![The same computer in a browser on KDE Plasma.](docs/images/browser.webp)
+
+## Platforms
+
+| | Control | Be controlled |
+| --- | --- | --- |
+| Linux, X11 | Yes | Yes. Tested with Xfce and MATE. |
+| Linux, Wayland | Yes | GNOME and KDE Plasma through the desktop portal, Sway through wlroots. |
+| Windows x86-64 | Experimental | Experimental. Releases are built, scanned and started, but nobody has tried them on a real desktop yet. |
+| Chromium, Firefox | Yes, on computers and phones | – |
+
+Sound, the login screen and elevated windows of Windows (UAC) are not supported. A shared computer needs someone to be signed in to its desktop.
+
+## Security
+
+- The shared computer checks the password itself. The server passes it on and does not store it.
+- The random password changes every 24 hours, or after each use if you prefer that. A permanent password is off until you choose one. After five wrong tries, the computer takes no password for a minute.
+- The desktop app encrypts picture, input and files end to end with X25519 and ChaCha20-Poly1305. The browser uses WebRTC.
+- The server introduces both ends to each other and delivers the web page, so its administrator has to be someone you trust. Use HTTPS outside of a trusted network.
+
+Only connect to computers that you may operate. Whoever connects can use the desktop, the clipboard and the files in its inbox. [Permissions and where data goes](docs/trust.md) has the details, and the [security review](docs/security-review.md) lists what was checked and what is still open.
+
+## Performance
+
+With 1080p at 60 frames per second and NVENC, a key press showed on the controlling screen after 5.3 ms (median, 95th percentile 11.9 ms) in the desktop app, and after 22.4 ms in Chromium. Both ends ran on one machine, so the time of a network and of a real monitor comes on top. The numbers are from version 0.1.0. See [how they were measured](docs/performance.md).
+
+## Documentation
+
+The documents are in Chinese.
+
+- [Guide](docs/start.md): connecting, passwords, clipboard and files, picture settings, terminal
+- [Running a server](docs/deploy.md): Docker Compose, reverse proxies, environment variables, backups
+- [Permissions and where data goes](docs/trust.md) and the [security review](docs/security-review.md)
+- [Performance](docs/performance.md) and [how to repeat the tests](docs/validation.md)
+- [Glossary](GLOSSARY.md) and design decisions: [access](docs/adr/0001-session-boundary.md), [media](docs/adr/0002-media.md), [packet loss](docs/adr/0003-repair.md), [relay](docs/adr/0004-embedded-relay.md)
+
+## Building from source
+
+Everything builds and runs in containers, so Docker is all you need:
+
+```sh
+./dev image                # the image with all tools
+./dev cargo build --release --locked --workspace
+./dev tests/linux.sh       # the test suite
+deploy/packages.sh 13      # packages: 12 and 13 for Debian, arch, windows
+```
+
+| Crate | |
+| --- | --- |
+| `crates/client` | Capture, encoding, transport, clipboard and files |
+| `crates/desktop` | The `raydesk` program, with [GPUI](https://www.gpui.rs) |
+| `crates/server` | The `raydesk-server` program, with the page from `web/` |
+| `crates/shared` | What both of them exchange |
+
+## License
+
+[MIT](LICENSE). The typeface is [Aileron](https://dotcolon.net/fonts/aileron/), which its author released under CC0 1.0. Packages include the licenses of all other components.
