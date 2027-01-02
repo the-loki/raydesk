@@ -1,6 +1,8 @@
-use super::wire::{
-    MAX_FEC_GROUP, MAX_NACK_SEQS, MAX_VIDEO_PAYLOAD, VIDEO_FLAG_IDR, VIDEO_FLAG_LAST, VideoFec,
-    VideoFrag,
+use super::{
+    parity,
+    wire::{
+        MAX_NACK_SEQS, MAX_VIDEO_PAYLOAD, VIDEO_FLAG_IDR, VIDEO_FLAG_LAST, VideoFrag, VideoParity,
+    },
 };
 use bytes::Bytes;
 use std::{
@@ -16,13 +18,7 @@ const REORDER_WAIT: Duration = Duration::from_millis(55);
 const REPAIR_SLACK: Duration = Duration::from_millis(5);
 const PLI_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_FRAME_BYTES: usize = 8 << 20;
-const FEC_QUEUE_LIMIT: usize = 16;
-
-fn xor_into(dst: &mut [u8], src: &[u8]) {
-    for (a, &b) in dst.iter_mut().zip(src) {
-        *a ^= b;
-    }
-}
+const MAX_DAMAGED: usize = 16;
 
 /// Whether the picture starts anew. Its first slice tells, before any pixels.
 pub(crate) fn is_annex_b_idr(data: &[u8]) -> bool {
@@ -53,18 +49,13 @@ impl VideoSender {
         }
     }
 
-    pub fn packetize(
-        &mut self,
-        data: Bytes,
-        capture_ts_us: u64,
-        fec_enabled: bool,
-    ) -> (Vec<VideoFrag>, Vec<VideoFec>) {
+    pub fn packetize(&mut self, data: Bytes, capture_ts_us: u64) -> Vec<VideoFrag> {
         if data.is_empty() || data.len() > MAX_FRAME_BYTES {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         }
         let frag_count = data.len().div_ceil(MAX_VIDEO_PAYLOAD);
         if frag_count > usize::from(u16::MAX) {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         }
         let frame_id = self.next_frame_id;
         self.next_frame_id = self.next_frame_id.wrapping_add(1).max(1);
@@ -93,38 +84,7 @@ impl VideoSender {
         let stale = self.history.len().saturating_sub(HISTORY_WINDOW);
         self.history.drain(..stale);
         self.history.extend(frags.iter().cloned());
-
-        let mut fecs = Vec::new();
-        if fec_enabled {
-            for group in frags.chunks(usize::from(MAX_FEC_GROUP)) {
-                let mut len_xor = 0u16;
-                let mut frag_idx_xor = 0u16;
-                let mut max_len = 0usize;
-                for f in group {
-                    len_xor ^= f.payload.len() as u16;
-                    frag_idx_xor ^= f.frag_idx;
-                    max_len = max_len.max(f.payload.len());
-                }
-                let mut parity = vec![0u8; max_len];
-                for f in group {
-                    xor_into(&mut parity, &f.payload);
-                }
-                let last_flags = group.last().unwrap().flags;
-                let flags = (if idr { VIDEO_FLAG_IDR } else { 0 }) | (last_flags & VIDEO_FLAG_LAST);
-                fecs.push(VideoFec {
-                    frame_id,
-                    first_seq: group[0].seq,
-                    group_count: group.len() as u8,
-                    flags,
-                    len_xor,
-                    frag_idx_xor,
-                    frag_count: frag_count as u16,
-                    capture_ts_us,
-                    parity: Bytes::from(parity),
-                });
-            }
-        }
-        (frags, fecs)
+        frags
     }
 
     pub fn retransmit(&self, seqs: &[u16]) -> Vec<VideoFrag> {
@@ -138,6 +98,75 @@ impl VideoSender {
                     .cloned()
             })
             .collect()
+    }
+}
+
+/// Parity for up to `parity::GROUP` consecutive fragments of a picture, on a link that loses this
+/// part of all packets.
+pub(crate) fn protect(group: &[VideoFrag], loss: f64) -> impl Iterator<Item = VideoParity> {
+    let parts: Vec<&[u8]> = group.iter().map(|frag| &frag.payload[..]).collect();
+    let rows = parity::protect(&parts, parity::rows_for(group.len(), loss));
+    let first = &group[0];
+    (0..).zip(rows).map(move |(row, parity)| VideoParity {
+        frame_id: first.frame_id,
+        first_seq: first.seq,
+        first_idx: first.frag_idx,
+        group_count: group.len() as u8,
+        row,
+        flags: first.flags & VIDEO_FLAG_IDR,
+        last_len: group[group.len() - 1].payload.len() as u16,
+        frag_count: first.frag_count,
+        capture_ts_us: first.capture_ts_us,
+        parity: parity.into(),
+    })
+}
+
+/// A group of fragments with losses, and the parity that has come for it.
+struct Damaged {
+    group: VideoParity,
+    rows: Vec<(u8, Bytes)>,
+}
+
+impl Damaged {
+    /// The lost fragments, as soon as there is enough to calculate them.
+    fn recover(&self, recent: &[Option<VideoFrag>]) -> Option<Vec<VideoFrag>> {
+        let group = &self.group;
+        let seqs = (0..group.group_count.into()).map(|at| group.first_seq.wrapping_add(at));
+        let came = |seq: u16| {
+            let frag = recent[usize::from(seq) % HISTORY_WINDOW].as_ref();
+            frag.filter(|frag| frag.seq == seq && frag.frame_id == group.frame_id)
+        };
+        let parts: Vec<_> = seqs
+            .clone()
+            .map(|seq| came(seq).map(|frag| &frag.payload[..]))
+            .collect();
+        let rows: Vec<_> = self
+            .rows
+            .iter()
+            .map(|(row, data)| (*row, &data[..]))
+            .collect();
+        let lost = (0..).zip(seqs).filter(|&(_, seq)| came(seq).is_none());
+        let found = lost.zip(parity::recover(&parts, &rows)?);
+        let restore = |((at, seq), mut payload): ((u16, u16), Vec<u8>)| {
+            let frag_idx = group.first_idx + at;
+            let mut flags = group.flags & VIDEO_FLAG_IDR;
+            if frag_idx + 1 == group.frag_count {
+                flags |= VIDEO_FLAG_LAST;
+            }
+            if at + 1 == u16::from(group.group_count) {
+                payload.truncate(group.last_len.into());
+            }
+            VideoFrag {
+                frame_id: group.frame_id,
+                seq,
+                frag_idx,
+                frag_count: group.frag_count,
+                flags,
+                capture_ts_us: group.capture_ts_us,
+                payload: payload.into(),
+            }
+        };
+        Some(found.map(restore).collect())
     }
 }
 
@@ -191,8 +220,8 @@ pub(crate) struct NativeVideoAssembler {
     /// When to ask again for what is missing.
     next_nack: Option<Instant>,
     rtt: Duration,
-    fec_history: Vec<Option<VideoFrag>>,
-    pending_fec: VecDeque<VideoFec>,
+    recent: Vec<Option<VideoFrag>>,
+    damaged: VecDeque<Damaged>,
     assembly: FrameAssembly,
     next_unit_seq: Option<u16>,
     wait_idr: bool,
@@ -214,8 +243,8 @@ impl Default for NativeVideoAssembler {
             deadline: None,
             next_nack: None,
             rtt: Duration::from_millis(20),
-            fec_history: vec![None; HISTORY_WINDOW],
-            pending_fec: VecDeque::new(),
+            recent: vec![None; HISTORY_WINDOW],
+            damaged: VecDeque::new(),
             assembly: FrameAssembly::default(),
             next_unit_seq: None,
             wait_idr: true,
@@ -289,13 +318,13 @@ impl NativeVideoAssembler {
 
     fn record_rx_telemetry(&mut self, frag: &VideoFrag, now: Instant) -> bool {
         let slot = usize::from(frag.seq) % HISTORY_WINDOW;
-        let already_seen = self.fec_history[slot]
+        let already_seen = self.recent[slot]
             .as_ref()
             .is_some_and(|f| f.seq == frag.seq && f.frame_id == frag.frame_id);
         if already_seen {
             return false;
         }
-        self.fec_history[slot] = Some(frag.clone());
+        self.recent[slot] = Some(frag.clone());
         self.unique_received = self.unique_received.wrapping_add(1);
         self.ack_bytes += (20 + frag.payload.len()) as u64;
         self.ack_window_start.get_or_insert(now);
@@ -412,70 +441,28 @@ impl NativeVideoAssembler {
         }
     }
 
-    fn try_recover_fec(&self, fec: &VideoFec) -> Option<VideoFrag> {
-        let count = usize::from(fec.group_count);
-        if !(1..=usize::from(MAX_FEC_GROUP)).contains(&count) {
-            return None;
-        }
-        let mut len_xor = fec.len_xor;
-        let mut idx_xor = fec.frag_idx_xor;
-        let mut missing: Option<(u16, usize)> = None;
-        let mut parts: [Option<&Bytes>; MAX_FEC_GROUP as usize] = [None; MAX_FEC_GROUP as usize];
-
-        for (i, slot) in parts.iter_mut().take(count).enumerate() {
-            let seq = fec.first_seq.wrapping_add(i as u16);
-            match &self.fec_history[usize::from(seq) % HISTORY_WINDOW] {
-                Some(f) if f.seq == seq && f.frame_id == fec.frame_id => {
-                    if f.payload.len() > fec.parity.len() {
-                        return None;
+    fn repair(&mut self, now: Instant, step: &mut AssemblerStep) {
+        let mut damaged = std::mem::take(&mut self.damaged);
+        damaged.retain(|group| match group.recover(&self.recent) {
+            Some(found) => {
+                for frag in found {
+                    // The host learns about losses from what it is asked for.
+                    if frag.seq.wrapping_sub(self.end_reorder) as i16 >= 0 {
+                        step.nack.push(frag.seq);
                     }
-                    len_xor ^= f.payload.len() as u16;
-                    idx_xor ^= f.frag_idx;
-                    *slot = Some(&f.payload);
+                    self.insert_frag(frag, now, step);
                 }
-                _ if missing.is_some() => return None,
-                _ => missing = Some((seq, i)),
+                false
             }
-        }
-        let (seq, missing_i) = missing?;
-        let length = usize::from(len_xor);
-        if length == 0 || length > fec.parity.len() || idx_xor >= fec.frag_count {
-            return None;
-        }
-        let mut recovered = fec.parity[..length].to_vec();
-        for part in parts.iter().flatten() {
-            xor_into(&mut recovered, part);
-        }
-        let is_last = missing_i + 1 == count && (fec.flags & VIDEO_FLAG_LAST) != 0;
-        let flags = (fec.flags & VIDEO_FLAG_IDR) | if is_last { VIDEO_FLAG_LAST } else { 0 };
-        Some(VideoFrag {
-            frame_id: fec.frame_id,
-            seq,
-            frag_idx: idx_xor,
-            frag_count: fec.frag_count,
-            flags,
-            capture_ts_us: fec.capture_ts_us,
-            payload: Bytes::from(recovered),
-        })
-    }
-
-    fn drain_pending_fec(&mut self, now: Instant, step: &mut AssemblerStep) {
-        let mut remaining = VecDeque::new();
-        while let Some(fec) = self.pending_fec.pop_front() {
-            if let Some(recovered) = self.try_recover_fec(&fec) {
-                self.insert_frag(recovered, now, step);
-            } else {
-                // Keep recent unconsumed FEC blocks in case a reordered data packet arrives next.
-                let dist = fec
-                    .first_seq
-                    .wrapping_sub(self.next_reorder.unwrap_or(fec.first_seq))
-                    as i16;
-                if dist >= -(MAX_FEC_GROUP as i16) && remaining.len() < FEC_QUEUE_LIMIT {
-                    remaining.push_back(fec);
-                }
-            }
-        }
-        self.pending_fec = remaining;
+            None => true,
+        });
+        // Nobody waits any more for what lies before the next fragment.
+        let next = self.next_reorder;
+        damaged.retain(|Damaged { group, .. }| {
+            let end = group.first_seq.wrapping_add(group.group_count.into());
+            next.is_none_or(|next| end.wrapping_sub(next) as i16 > 0)
+        });
+        self.damaged = damaged;
     }
 
     fn insert_frag(&mut self, frag: VideoFrag, now: Instant, step: &mut AssemblerStep) {
@@ -528,25 +515,35 @@ impl NativeVideoAssembler {
     pub fn push_frag(&mut self, frag: VideoFrag, now: Instant) -> AssemblerStep {
         let mut step = AssemblerStep::default();
         self.insert_frag(frag, now, &mut step);
-        if !self.pending_fec.is_empty() {
-            self.drain_pending_fec(now, &mut step);
+        if !self.damaged.is_empty() {
+            self.repair(now, &mut step);
         }
         step
     }
 
-    pub fn push_fec(&mut self, fec: VideoFec, now: Instant) -> AssemblerStep {
+    pub fn push_parity(&mut self, parity: VideoParity, now: Instant) -> AssemblerStep {
         let mut step = AssemblerStep::default();
-        if let Some(recovered) = self.try_recover_fec(&fec) {
-            self.insert_frag(recovered, now, &mut step);
-            if !self.pending_fec.is_empty() {
-                self.drain_pending_fec(now, &mut step);
+        let row = (parity.row, parity.parity.clone());
+        let same = |other: &&mut Damaged| {
+            let other = &other.group;
+            (other.frame_id, other.first_seq, other.group_count)
+                == (parity.frame_id, parity.first_seq, parity.group_count)
+                && other.parity.len() == parity.parity.len()
+        };
+        match self.damaged.iter_mut().find(same) {
+            Some(group) if group.rows.iter().any(|(number, _)| *number == row.0) => {}
+            Some(group) => group.rows.push(row),
+            None => {
+                if self.damaged.len() == MAX_DAMAGED {
+                    self.damaged.pop_front();
+                }
+                self.damaged.push_back(Damaged {
+                    group: parity,
+                    rows: vec![row],
+                });
             }
-        } else {
-            if self.pending_fec.len() >= FEC_QUEUE_LIMIT {
-                self.pending_fec.pop_front();
-            }
-            self.pending_fec.push_back(fec);
         }
+        self.repair(now, &mut step);
         step
     }
 
@@ -608,18 +605,18 @@ mod tests {
         let mut asm = NativeVideoAssembler::default();
 
         // P-frame before initial IDR is gated and requests throttled PLI.
-        let (p_frags, _) = sender.packetize(p_frame(50), 1000, false);
+        let p_frags = sender.packetize(p_frame(50), 1000);
         assert_eq!(p_frags.len(), 1);
         let s1 = asm.push_frag(p_frags[0].clone(), at(0));
         assert!(s1.frames.is_empty() && s1.send_pli);
 
-        let (p_frags2, _) = sender.packetize(p_frame(50), 2000, false);
+        let p_frags2 = sender.packetize(p_frame(50), 2000);
         let s2 = asm.push_frag(p_frags2[0].clone(), at(100));
         assert!(s2.frames.is_empty() && !s2.send_pli);
 
         // Multi-fragment IDR crossing u16 wraparound (seq 0, 1, 2, 3) passes through intact.
         let big_idr = idr_frame(MAX_VIDEO_PAYLOAD * 3 + 123);
-        let (idr_frags, _) = sender.packetize(big_idr.clone(), 3000, false);
+        let idr_frags = sender.packetize(big_idr.clone(), 3000);
         assert_eq!(idr_frags.len(), 4);
         let mut decoded = Vec::new();
         for f in idr_frags {
@@ -631,7 +628,7 @@ mod tests {
 
         // Next P-frame decodes immediately now that IDR lock is acquired.
         let next_p = p_frame(MAX_VIDEO_PAYLOAD + 77);
-        let (pf, _) = sender.packetize(next_p.clone(), 4000, false);
+        let pf = sender.packetize(next_p.clone(), 4000);
         assert!(asm.push_frag(pf[0].clone(), at(276)).frames.is_empty());
         let done = asm.push_frag(pf[1].clone(), at(279));
         assert_eq!(done.frames, vec![next_p.to_vec()]);
@@ -639,48 +636,64 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_xor_fec_recovers_tail_mid_and_reordered_single_loss_without_pli() {
+    fn parity_replaces_lost_fragments_wherever_they_were() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let mut sender = VideoSender::new(100);
+        let mut sender = VideoSender::new(65_500);
         let mut asm = NativeVideoAssembler::default();
 
-        // 16-frag IDR frame with tail fragment dropped; FEC heals with zero NACK/PLI.
+        // The end of the picture is lost, which nobody notices before the parity comes.
         let idr = idr_frame(MAX_VIDEO_PAYLOAD * 15 + 300);
-        let (frags, fecs) = sender.packetize(idr.clone(), 1000, true);
-        assert_eq!(frags.len(), 16);
-        assert_eq!(fecs.len(), 1);
-        for f in &frags[..15] {
-            let step = asm.push_frag(f.clone(), at(0));
-            assert!(step.frames.is_empty() && step.nack.is_empty() && !step.send_pli);
+        let frags = sender.packetize(idr.clone(), 1000);
+        for frag in &frags[..13] {
+            assert!(asm.push_frag(frag.clone(), at(0)).nack.is_empty());
         }
-        let healed = asm.push_fec(fecs[0].clone(), at(1));
-        assert_eq!(healed.frames, vec![idr.to_vec()]);
-        assert!(healed.nack.is_empty() && !healed.send_pli);
+        let mut parity = protect(&frags, 0.01);
+        for _ in 0..2 {
+            let step = asm.push_parity(parity.next().unwrap(), at(1));
+            assert_eq!(step, AssemblerStep::default());
+        }
+        let last = parity.next().unwrap();
+        let healed = asm.push_parity(last.clone(), at(1));
+        assert!(healed.frames == [idr.to_vec()] && !healed.send_pli);
+        assert_eq!(healed.nack, [65_513, 65_514, 65_515]);
+        assert_eq!(asm.push_parity(last, at(1)), AssemblerStep::default());
 
-        // 16-frag P-frame with mid fragment dropped AND FEC arriving BEFORE final fragment.
-        let pf = p_frame(MAX_VIDEO_PAYLOAD * 15 + 200);
-        let (p_frags, p_fecs) = sender.packetize(pf.clone(), 2000, true);
-        let mut nacks = Vec::new();
-        for (i, f) in p_frags.iter().enumerate() {
-            if i == 5 || i == 15 {
-                continue;
+        // Losses in both groups of a large picture, and parity that overtakes fragments.
+        let picture = p_frame(MAX_VIDEO_PAYLOAD * 90 + 200);
+        let frags = sender.packetize(picture.clone(), 2000);
+        let lost = [0, 1, 30, 63, 64, 90];
+        let mut frames = Vec::new();
+        for group in frags.chunks(parity::GROUP) {
+            for parity in protect(group, 0.01) {
+                frames.extend(asm.push_parity(parity, at(10)).frames);
             }
-            nacks.extend(asm.push_frag(f.clone(), at(10)).nack);
+            for frag in group {
+                if !lost.contains(&frag.frag_idx) {
+                    frames.extend(asm.push_frag(frag.clone(), at(11)).frames);
+                }
+            }
         }
-        assert_eq!(nacks, vec![p_frags[5].seq]);
-        // FEC arrives while both #5 and #15 are missing: queued until #15 arrives!
-        let early_fec = asm.push_fec(p_fecs[0].clone(), at(11));
-        assert!(early_fec.frames.is_empty());
-        // #15 arrives -> triggers queued FEC to recover #5 and immediately emit full frame!
-        let completed = asm.push_frag(p_frags[15].clone(), at(12));
-        assert_eq!(completed.frames, vec![pf.to_vec()]);
-        assert!(!completed.send_pli && asm.deadline().is_none());
+        assert!(frames == [picture.to_vec()]);
+        assert!(asm.deadline().is_none() && asm.damaged.is_empty());
 
-        // Ack telemetry discounts recovered packet: 0 cumulative lost across 32 fragments!
-        let stats = asm.take_ack_stats(at(125)).unwrap();
-        assert_eq!(stats.total_lost, 0);
-        assert!(stats.recv_rate_kbps > 0);
+        // What parity replaced does not count as lost.
+        assert_eq!(asm.take_ack_stats(at(125)).unwrap().total_lost, 0);
+    }
+
+    #[test]
+    fn parity_of_a_picture_that_was_given_up_is_forgotten() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut sender = VideoSender::new(1);
+        let mut asm = NativeVideoAssembler::default();
+        asm.push_frag(sender.packetize(idr_frame(50), 0)[0].clone(), at(0));
+        let frags = sender.packetize(p_frame(MAX_VIDEO_PAYLOAD * 3), 0);
+        asm.push_frag(frags[3].clone(), at(0));
+        asm.push_parity(protect(&frags, 0.01).next().unwrap(), at(0));
+        assert!(asm.on_timeout(at(55)).send_pli);
+        asm.push_frag(sender.packetize(p_frame(50), 0)[0].clone(), at(60));
+        assert!(asm.damaged.is_empty());
     }
 
     #[test]
@@ -691,7 +704,7 @@ mod tests {
         let mut asm = NativeVideoAssembler::default();
 
         let idr = idr_frame(MAX_VIDEO_PAYLOAD * 2 + 50);
-        let (frags, _) = sender.packetize(idr.clone(), 1000, false);
+        let frags = sender.packetize(idr.clone(), 1000);
         assert_eq!(frags.len(), 3);
 
         // Drop middle fragment (seq 501), deliver 500 and 502.
@@ -710,7 +723,7 @@ mod tests {
 
         // Unrecovered loss times out at +55ms, re-enters wait_idr, and requests PLI.
         let p = p_frame(MAX_VIDEO_PAYLOAD + 10);
-        let (pf, _) = sender.packetize(p, 2000, false);
+        let pf = sender.packetize(p, 2000);
         let missing = asm.push_frag(pf[1].clone(), at(100));
         assert_eq!(missing.nack, vec![pf[0].seq]);
         assert!(!asm.on_timeout(at(154)).send_pli);
@@ -730,9 +743,9 @@ mod tests {
         let mut sender = VideoSender::new(500);
         let mut asm = NativeVideoAssembler::default();
         asm.on_rtt(Duration::from_millis(rtt_ms));
-        let (first, _) = sender.packetize(idr_frame(50), 0, false);
+        let first = sender.packetize(idr_frame(50), 0);
         assert_eq!(asm.push_frag(first[0].clone(), now).frames.len(), 1);
-        let pictures = (0..pictures).map(|_| sender.packetize(p_frame(50), 0, false).0);
+        let pictures = (0..pictures).map(|_| sender.packetize(p_frame(50), 0));
         (asm, pictures.flatten().collect())
     }
 
@@ -793,9 +806,9 @@ mod tests {
         let mut sender = VideoSender::new(65_000);
         let mut asm = NativeVideoAssembler::default();
         let previous = idr_frame(MAX_VIDEO_PAYLOAD * 3);
-        let (mut frags, _) = sender.packetize(previous.clone(), 1000, false);
+        let mut frags = sender.packetize(previous.clone(), 1000);
         let large = idr_frame(2 << 20);
-        frags.extend(sender.packetize(large.clone(), 2000, false).0);
+        frags.extend(sender.packetize(large.clone(), 2000));
         assert!(frags.len() > 1800);
 
         let mut frames = Vec::new();
@@ -813,7 +826,7 @@ mod tests {
 
         // Later small frames release the large one.
         for _ in 0..600 {
-            sender.packetize(p_frame(50), 3000, false);
+            sender.packetize(p_frame(50), 3000);
         }
         assert!(
             sender

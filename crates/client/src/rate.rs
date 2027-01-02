@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use webrtc::rtcp::reception_report::ReceptionReport;
 
+/// For how long a link counts as full after the bitrate had to fall.
+const TIGHT: Duration = Duration::from_secs(30);
+
 struct Sample {
     at: Instant,
     sequence: u32,
@@ -40,6 +43,11 @@ impl Rate {
     pub fn set_limit(&mut self, limit: u32) {
         self.limit = limit;
         self.current = self.current.min(limit);
+    }
+
+    pub fn is_tight(&self, now: Instant) -> bool {
+        self.pressure
+            .is_some_and(|last| now.duration_since(last) < TIGHT)
     }
 
     pub fn bitrate(&self) -> u32 {

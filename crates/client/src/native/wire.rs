@@ -12,7 +12,6 @@ pub(crate) const MAX_VIDEO_PAYLOAD: usize = 1148;
 pub(crate) const MAX_STREAM_PAYLOAD: usize = 1152;
 pub(crate) const MAX_STREAM_MSG_LEN: u32 = crate::transfer::CHUNK as u32;
 pub(crate) const MAX_NACK_SEQS: usize = 32;
-pub(crate) const MAX_FEC_GROUP: u8 = 16;
 pub(crate) const MAX_SACKS: usize = 8;
 
 pub(crate) const VIDEO_FLAG_IDR: u8 = 1 << 0;
@@ -27,13 +26,14 @@ pub(crate) const STREAM_FLAG_FIN: u8 = 1 << 1;
 const TYPE_PING: u8 = 0x01;
 const TYPE_PONG: u8 = 0x02;
 const TYPE_VIDEO_FRAG: u8 = 0x10;
-const TYPE_VIDEO_FEC: u8 = 0x11;
 const TYPE_VIDEO_NACK: u8 = 0x12;
 const TYPE_VIDEO_PLI: u8 = 0x13;
 const TYPE_VIDEO_ACK: u8 = 0x14;
 const TYPE_VIDEO_SETTINGS: u8 = 0x15;
 const TYPE_VIDEO_REPORT: u8 = 0x16;
 const TYPE_SOUND: u8 = 0x17;
+/// 0x11 was the parity of versions up to 0.1.9.
+const TYPE_VIDEO_PARITY: u8 = 0x18;
 const TYPE_INPUT: u8 = 0x20;
 const TYPE_INPUT_ACK: u8 = 0x21;
 const TYPE_GAMEPADS: u8 = 0x22;
@@ -52,17 +52,30 @@ pub(crate) struct VideoFrag {
     pub payload: Bytes,
 }
 
+/// One parity row of some consecutive fragments of a picture. All but the last one of them are as
+/// long as the row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct VideoFec {
+pub(crate) struct VideoParity {
     pub frame_id: u32,
     pub first_seq: u16,
+    pub first_idx: u16,
     pub group_count: u8,
+    pub row: u8,
     pub flags: u8,
-    pub len_xor: u16,
-    pub frag_idx_xor: u16,
+    pub last_len: u16,
     pub frag_count: u16,
     pub capture_ts_us: u64,
     pub parity: Bytes,
+}
+
+impl VideoParity {
+    fn is_valid(&self) -> bool {
+        (1..=super::parity::GROUP).contains(&self.group_count.into())
+            && self.row < 255 - self.group_count
+            && self.first_idx.checked_add(self.group_count.into()) <= Some(self.frag_count)
+            && (1..=self.parity.len()).contains(&self.last_len.into())
+            && self.parity.len() <= MAX_VIDEO_PAYLOAD
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -103,7 +116,7 @@ pub(crate) enum Frame {
         path_tag: u8,
     },
     VideoFrag(VideoFrag),
-    VideoFec(VideoFec),
+    VideoParity(VideoParity),
     VideoNack(Vec<u16>),
     VideoPli {
         last_good_frame_id: u32,
@@ -171,22 +184,17 @@ impl Frame {
                 buf.put_u64(f.capture_ts_us);
                 buf.put_slice(&f.payload);
             }
-            Frame::VideoFec(f) => {
-                ensure!(
-                    (1..=MAX_FEC_GROUP).contains(&f.group_count)
-                        && !f.parity.is_empty()
-                        && f.parity.len() <= MAX_VIDEO_PAYLOAD
-                        && f.frag_count > 0,
-                    t!("error.wire.repair")
-                );
-                buf.reserve(23 + f.parity.len());
-                buf.put_u8(TYPE_VIDEO_FEC);
+            Frame::VideoParity(f) => {
+                ensure!(f.is_valid(), t!("error.wire.repair"));
+                buf.reserve(24 + f.parity.len());
+                buf.put_u8(TYPE_VIDEO_PARITY);
                 buf.put_u32(f.frame_id);
                 buf.put_u16(f.first_seq);
+                buf.put_u16(f.first_idx);
                 buf.put_u8(f.group_count);
+                buf.put_u8(f.row);
                 buf.put_u8(f.flags);
-                buf.put_u16(f.len_xor);
-                buf.put_u16(f.frag_idx_xor);
+                buf.put_u16(f.last_len);
                 buf.put_u16(f.frag_count);
                 buf.put_u64(f.capture_ts_us);
                 buf.put_slice(&f.parity);
@@ -418,34 +426,22 @@ impl Frame {
                     payload: raw,
                 }))
             }
-            TYPE_VIDEO_FEC => {
-                ensure!(raw.len() > 22, t!("error.wire.repair_short"));
-                let frame_id = raw.get_u32();
-                let first_seq = raw.get_u16();
-                let group_count = raw.get_u8();
-                let flags = raw.get_u8();
-                let len_xor = raw.get_u16();
-                let frag_idx_xor = raw.get_u16();
-                let frag_count = raw.get_u16();
-                let capture_ts_us = raw.get_u64();
-                ensure!(
-                    (1..=MAX_FEC_GROUP).contains(&group_count)
-                        && frag_count > 0
-                        && !raw.is_empty()
-                        && raw.len() <= MAX_VIDEO_PAYLOAD,
-                    t!("error.wire.repair_part")
-                );
-                Ok(Frame::VideoFec(VideoFec {
-                    frame_id,
-                    first_seq,
-                    group_count,
-                    flags,
-                    len_xor,
-                    frag_idx_xor,
-                    frag_count,
-                    capture_ts_us,
+            TYPE_VIDEO_PARITY => {
+                ensure!(raw.len() > 23, t!("error.wire.repair_short"));
+                let parity = VideoParity {
+                    frame_id: raw.get_u32(),
+                    first_seq: raw.get_u16(),
+                    first_idx: raw.get_u16(),
+                    group_count: raw.get_u8(),
+                    row: raw.get_u8(),
+                    flags: raw.get_u8(),
+                    last_len: raw.get_u16(),
+                    frag_count: raw.get_u16(),
+                    capture_ts_us: raw.get_u64(),
                     parity: raw,
-                }))
+                };
+                ensure!(parity.is_valid(), t!("error.wire.repair_part"));
+                Ok(Frame::VideoParity(parity))
             }
             TYPE_VIDEO_NACK => {
                 ensure!(!raw.is_empty(), t!("error.wire.nack_short"));
@@ -662,6 +658,39 @@ mod tests {
         video_settings::MAX_SCREENS,
     };
 
+    fn parity() -> VideoParity {
+        VideoParity {
+            frame_id: 42,
+            first_seq: 65520,
+            first_idx: 64,
+            group_count: 64,
+            row: 9,
+            flags: VIDEO_FLAG_IDR,
+            last_len: 7,
+            frag_count: 128,
+            capture_ts_us: 999_999,
+            parity: Bytes::from(vec![0x55; MAX_VIDEO_PAYLOAD]),
+        }
+    }
+
+    #[test]
+    fn parity_that_does_not_fit_its_picture_is_refused() {
+        let wrong: [fn(&mut VideoParity); 6] = [
+            |p| p.group_count = 0,
+            |p| p.group_count = 65,
+            |p| p.row = 191,
+            |p| p.first_idx = 65,
+            |p| p.last_len = 0,
+            |p| p.last_len = MAX_VIDEO_PAYLOAD as u16 + 1,
+        ];
+        for change in wrong {
+            let mut parity = parity();
+            change(&mut parity);
+            assert!(!parity.is_valid(), "{parity:?}");
+        }
+        assert!(parity().is_valid());
+    }
+
     #[test]
     fn all_inner_frames_round_trip_within_mtu_and_reject_malformed_bytes() {
         let frames = vec![
@@ -684,17 +713,7 @@ mod tests {
                 capture_ts_us: 999_999,
                 payload: Bytes::from(vec![0xAA; MAX_VIDEO_PAYLOAD]),
             }),
-            Frame::VideoFec(VideoFec {
-                frame_id: 42,
-                first_seq: 65520,
-                group_count: MAX_FEC_GROUP,
-                flags: VIDEO_FLAG_IDR,
-                len_xor: 1024,
-                frag_idx_xor: 7,
-                frag_count: 16,
-                capture_ts_us: 999_999,
-                parity: Bytes::from(vec![0x55; MAX_VIDEO_PAYLOAD]),
-            }),
+            Frame::VideoParity(parity()),
             Frame::VideoNack((0..MAX_NACK_SEQS as u16).collect()),
             Frame::VideoPli {
                 last_good_frame_id: 41,

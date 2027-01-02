@@ -80,6 +80,13 @@ impl Steering {
         }
     }
 
+    /// How many bits may leave in a second, if the link was full a short time ago. Small queues
+    /// on the way drop the end of a picture that comes all at once.
+    pub fn pace(&self, now: Instant) -> Option<u32> {
+        let rate = &self.state().rate;
+        rate.is_tight(now).then(|| rate.bitrate() / 2 * 3)
+    }
+
     pub fn bitrate(&self) -> u32 {
         self.state().rate.bitrate()
     }
