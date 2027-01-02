@@ -128,7 +128,6 @@ int rd_nv_rate(NvEncoder *e, uint32_t rate) {
     NV_ENC_RECONFIGURE_PARAMS next = {0};
     next.version = NV_ENC_RECONFIGURE_PARAMS_VER;
     next.reInitEncodeParams = e->init;
-    next.forceIDR = 1;
     return e->api.nvEncReconfigureEncoder(e->session, &next);
 }
 

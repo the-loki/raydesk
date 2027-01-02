@@ -192,7 +192,7 @@ impl CaptureScheduler {
                 picture,
                 bitrate: self.bitrate,
                 bitrate_changed,
-                keyframe: forced_keyframe || bitrate_changed,
+                keyframe: forced_keyframe,
                 ticket,
             };
         }
@@ -458,7 +458,7 @@ mod tests {
 
         // Congestion cuts target bitrate to 2 Mbps at 200ms (still inside 2s): probe grace ends
         // immediately, and 5 heavy frames reduce 800x600 -> 400x300.
-        for step in 0..6u64 {
+        for step in 0..5u64 {
             let now = at(200 + step * 20);
             let _ = sched.begin_capture(now);
             let CapturePlan::Encode {
@@ -477,9 +477,10 @@ mod tests {
                 panic!("expected encode under reduced bitrate");
             };
             assert_eq!(bitrate, 2_000_000);
+            assert!(!keyframe);
             let _ = sched.complete_encode(now, ticket, keyframe, 20_000);
-            if step == 5 {
-                let next_now = at(320);
+            if step == 4 {
+                let next_now = at(300);
                 let _ = sched.begin_capture(next_now);
                 let CapturePlan::Encode {
                     picture: halved,
