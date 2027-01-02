@@ -5,11 +5,13 @@ import os
 import tempfile
 import time
 
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from browser_page import connect, sign_in
 from gpui_driver import GpuiDriver
-from gpui_geometry import LAUNCHER_SIZE, centered_origin
+from gpui_geometry import LAUNCHER_SIZE, centered_origin, title_point
+from gpui_probes import is_hub_background
 from gpui_scenery import (
     make_controller_backdrop,
     make_host_desktop_backdrop,
@@ -78,6 +80,42 @@ def host_on(display, work, url, code, name):
     log = work / "host.log"
     with log.open("w") as out, host(work, url, code, log=out, env={"DISPLAY": display}, name=name):
         yield log
+
+
+def check_frame(drv, app, backdrop):
+    """The window draws its frame itself: small corners, edges that resize it, and its own buttons."""
+    with Image.open(backdrop) as picture:
+        behind = picture.convert("RGB")
+    width, height = drv.size
+    ox, oy = drv.origin
+    for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+        shown, wanted = drv.window_pixel(x, y), behind.getpixel((ox + x, oy + y))
+        assert max(abs(a - b) for a, b in zip(shown, wanted)) < 40, f"A square corner at {x}, {y}: {shown}"
+    assert drv.has_own_frame()
+
+    def drag(start, by):
+        drv.move_point(start[0] - 4, start[1] - 4)
+        time.sleep(0.1)
+        drv.move_point(*start)
+        time.sleep(0.1)
+        drv.xdo("mousedown", 1)
+        for part in (0.5, 1):
+            time.sleep(0.15)
+            drv.move_point(start[0] + by[0] * part, start[1] + by[1] * part)
+        time.sleep(0.15)
+        drv.xdo("mouseup", 1)
+
+    in_window = lambda x, y: is_hub_background(drv.window_pixel(x, y))
+    drag((width - 2, 200), (60, 0))
+    wait_for(lambda: in_window(width + 55, 200), 4)
+    drv.size = (width + 60, height)
+    drag(title_point("move", drv.size[0]), (-80, 40))
+    wait_for(lambda: not in_window(8, 2) and in_window(-72, 300), 4)
+    drv.origin = (ox - 80, oy + 40)
+    drv.capture(LIVE_DIR / "10-moved.png")
+    drv.click_point(*title_point("close", drv.size[0]))
+    wait_for(lambda: app.poll() is not None, 5)
+    print("The window has small corners, moves, resizes and closes with its own frame.")
 
 
 def check_controller(work, url, index):
@@ -151,6 +189,7 @@ def check_controller(work, url, index):
             wait_for(ctrl.hub_is_visible, 5)
             time.sleep(0.5)
             ctrl.capture(LIVE_DIR / "09-last-picture.png")
+            check_frame(ctrl, app, backdrop)
 
 
 def check_host_sharing(work, url, browser):

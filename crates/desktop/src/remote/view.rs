@@ -1,6 +1,7 @@
 use super::{Remote, core::Viewport, queue_uploads};
 use crate::{
     desk::Desk,
+    frame::window_corner,
     surface::{CanvasArea, NativeSurface},
     theme::*,
     ui::*,
@@ -38,6 +39,7 @@ impl Remote {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(window_corner(w))
             .bg(rgb(CANVAS))
             .when(picture, |el| {
                 el.child(self.render_picture(self.core.canvas_area(viewport), cx))
@@ -58,6 +60,7 @@ impl Remote {
         let mut view = div()
             .size_full()
             .relative()
+            .rounded(window_corner(w))
             .bg(rgb(CANVAS))
             .on_drag_move::<ExternalPaths>(cx.listener(|s, _, _, cx| {
                 if let Some(r) = &mut s.remote

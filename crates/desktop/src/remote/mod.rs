@@ -10,7 +10,7 @@ use self::{
     core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
     picture::{Choice, Picture},
 };
-use crate::{desk::Desk, pictures::small_height, theme::PICTURE_WIDTH};
+use crate::{desk::Desk, frame::draw_own_frame, pictures::small_height, theme::PICTURE_WIDTH};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{User, default_inbox_dir},
@@ -130,6 +130,7 @@ impl Desk {
                                 let Some(f) = r.view.take_frame() else { return };
                                 if r.core.on_frame(f.width, f.height) {
                                     log::info!("First video surface {}x{}", f.width, f.height);
+                                    draw_own_frame(false, w);
                                     r.enlarged = make_room(s.settings.fullscreen, w);
                                 }
                                 let placement = r
@@ -287,6 +288,7 @@ impl Desk {
             for old in r.image.take().into_iter().chain(outdated) {
                 cx.drop_image(old, Some(w))
             }
+            draw_own_frame(true, w);
             let fullscreen = w.is_fullscreen();
             if fullscreen {
                 w.toggle_fullscreen();

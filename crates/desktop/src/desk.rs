@@ -1,5 +1,6 @@
 use crate::{
     field::{Field, Kind},
+    frame::{edges, has_own_frame, side_grip, title_bar, window_corner},
     hub::{DesktopHub, Overlay},
     invitation::Invitation,
     pictures::LastPictures,
@@ -686,12 +687,14 @@ impl Render for Desk {
                 Page::Program => self.program_page(cx).into_any_element(),
                 Page::Server => self.server_page(cx).into_any_element(),
             };
+            let own_frame = has_own_frame(w);
             let sheet = div()
                 .relative()
                 .flex_1()
-                .min_w_0()
+                .min_h_0()
                 .m(px(SHEET_GAP))
                 .ml_0()
+                .when(own_frame, |el| el.mt_0())
                 .rounded(px(CORNER))
                 .bg(rgb(pal.page))
                 .shadow(sheet_edge())
@@ -700,22 +703,31 @@ impl Render for Desk {
             div()
                 .flex()
                 .size_full()
+                .when(own_frame, |el| el.child(side_grip()))
                 .child(self.side(cx))
-                .child(sheet)
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .when(own_frame, |el| el.child(title_bar(cx)))
+                        .child(sheet),
+                )
                 .into_any_element()
         };
         let over = match self.hub.overlay() {
             _ if !idle => None,
             Overlay::None => None,
             Overlay::Computer(_) => Some(deferred(Self::menu_backdrop(cx)).with_priority(90)),
-            Overlay::Dialog(dialog) => {
-                Some(deferred(self.render_dialog(dialog, cx)).with_priority(100))
-            }
+            Overlay::Dialog(dialog) => Some(
+                deferred(self.render_dialog(dialog, cx).rounded(window_corner(w)))
+                    .with_priority(100),
+            ),
         };
 
         div()
             .size_full()
             .relative()
+            .rounded(window_corner(w))
             .bg(rgb(pal.window))
             .text_color(rgb(pal.ink))
             .text_size(px(12.))
@@ -735,5 +747,8 @@ impl Render for Desk {
             }))
             .child(body)
             .children(over)
+            .when(idle, |el| {
+                el.children(edges(w).map(|edges| deferred(edges).with_priority(110)))
+            })
     }
 }
