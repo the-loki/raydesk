@@ -1,6 +1,7 @@
 use super::*;
 use crate::codec::{Captured, frame_len};
 use anyhow::{Context, bail};
+use std::time::Instant;
 use windows::{
     Win32::{
         Foundation::HMODULE,
@@ -17,6 +18,7 @@ use windows::{
 
 mod display;
 pub(super) mod sound;
+pub(super) mod timers;
 
 pub(super) fn open() -> Result<Desktop> {
     let _dpi = PhysicalPixels::enter();
@@ -52,6 +54,7 @@ struct Duplication {
     staging: ID3D11Texture2D,
     /// Whether the pointer is on this screen and not in the picture yet.
     pointer_apart: bool,
+    waited: Duration,
 }
 
 impl Duplication {
@@ -109,16 +112,21 @@ impl Duplication {
                 context: context.context(t!("error.windows.context"))?,
                 staging: staging.context(t!("error.windows.texture"))?,
                 pointer_apart: true,
+                waited: Duration::ZERO,
             })
         }
     }
 
     /// None denotes an unchanged screen. True asks GDI to composite the separate pointer.
-    fn copy(&mut self, canvas: &mut Canvas) -> Result<Option<bool>> {
+    fn copy(&mut self, canvas: &mut Canvas, wait: Duration) -> Result<Option<bool>> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
+        let wait = wait.as_millis() as u32;
+        let idle = Instant::now();
         unsafe {
-            if let Err(e) = self.output.AcquireNextFrame(0, &mut info, &mut resource) {
+            let next = self.output.AcquireNextFrame(wait, &mut info, &mut resource);
+            self.waited += idle.elapsed();
+            if let Err(e) = next {
                 if e.code() == DXGI_ERROR_WAIT_TIMEOUT {
                     return Ok(None);
                 }
@@ -212,8 +220,7 @@ impl Screen {
 }
 
 impl Capture for Screen {
-    /// Does not wait, as the encoder comes back for the next picture anyway.
-    fn picture(&mut self, _wait: Duration) -> Result<Option<Picture>> {
+    fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
         let _dpi = PhysicalPixels::enter();
         if resolution() != self.shown {
             // The last picture may still be in use. It keeps its own memory.
@@ -224,7 +231,7 @@ impl Capture for Screen {
         }
         let canvas = self.canvas.as_mut().unwrap();
         let pointer_apart = match &mut self.backend {
-            Some(d) => match d.copy(canvas) {
+            Some(d) => match d.copy(canvas, wait) {
                 Ok(Some(apart)) => apart,
                 Ok(None) => return Ok(None),
                 // Windows ends every capture when the resolution changes.
@@ -251,6 +258,11 @@ impl Capture for Screen {
 
     fn pointer_hidden(&self) -> Option<bool> {
         self.pointer_hidden
+    }
+
+    fn take_waited(&mut self) -> Duration {
+        let backend = self.backend.as_mut();
+        backend.map_or(Duration::ZERO, |d| std::mem::take(&mut d.waited))
     }
 }
 
@@ -495,4 +507,26 @@ impl Inject for KeyboardMouse {
         }
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "needs a Windows desktop on a graphics card"]
+fn a_capture_waits_for_the_screen_to_change() -> Result<()> {
+    const MOMENT: Duration = Duration::from_millis(200);
+    let mut screen = Screen::open()?;
+    ensure!(screen.backend.is_some(), "the screen has no graphics card");
+    let end = Instant::now() + Duration::from_secs(10);
+    while screen.picture(MOMENT)?.is_some() {
+        ensure!(Instant::now() < end, "the screen never rests");
+    }
+    assert!(screen.take_waited() >= MOMENT);
+
+    let start = Instant::now();
+    let mover = std::thread::spawn(|| {
+        std::thread::sleep(MOMENT / 4);
+        mouse(MOUSEEVENTF_MOVE, 5, 5, 0)
+    });
+    assert!(screen.picture(MOMENT)?.is_some());
+    assert!(start.elapsed() < MOMENT * 3 / 4, "{:?}", start.elapsed());
+    mover.join().unwrap()
 }

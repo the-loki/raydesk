@@ -161,6 +161,8 @@ impl Session {
         };
         let _ = self.events.send(Event::Accepted(name));
 
+        #[cfg(windows)]
+        let _timers = crate::platform::PreciseTimers::start();
         let (stream_channel, stream_engine) = native::stream_pair();
         let wire = Wire::from_channel(stream_channel);
         let arrivals = Arrivals::default();

@@ -170,6 +170,8 @@ impl Host<'_> {
             gamepads,
             sound,
         } = told;
+        #[cfg(windows)]
+        let _timers = platform::PreciseTimers::start();
         let run = async {
             ready.await?;
             // Asked early, as the picture does not wait for a sound server that hangs.
