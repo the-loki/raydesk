@@ -303,7 +303,7 @@ impl Desk {
                         .mt(px(12.))
                         .p(px(10.))
                         .min_h(px(38.))
-                        .rounded(px(7.))
+                        .rounded(px(CORNER))
                         .bg(rgb(pal.well))
                         .font_family(FONT_MONO)
                         .text_size(px(11.))

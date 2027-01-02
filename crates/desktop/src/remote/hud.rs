@@ -108,7 +108,7 @@ impl Remote {
             .into_iter()
             .filter(|(from, _)| viewport.width >= *from);
         let gray = |part: f32| Hsla::from(rgb(BAR)).opacity(part);
-        let ground = div().absolute().inset_0().rounded(px(2.));
+        let ground = div().absolute().inset_0().rounded(px(CORNER));
         // The last known position stays inside after the pointer has left the window.
         let ground = if self.over_bar && w.is_window_hovered() {
             ground.bg(gray(BAR_UNDER_POINTER)).into_any_element()

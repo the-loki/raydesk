@@ -287,7 +287,7 @@ fn render_drop_overlay() -> Stateful<Div> {
         .id("drop-overlay")
         .absolute()
         .inset(px(10.))
-        .rounded(px(8.))
+        .rounded(px(CORNER))
         .border_1()
         .border_color(rgb(BRAND))
         .bg(rgba(VEIL))

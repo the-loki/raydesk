@@ -33,7 +33,7 @@
   min-width: 0;
   height: 32px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--corner);
   color: var(--soft);
   text-align: left;
   transition: background-color var(--fast), color var(--fast);
@@ -63,7 +63,7 @@
   flex: none;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: var(--corner);
   background: var(--avatar);
   color: var(--ink);
   font-size: 9px;
@@ -90,7 +90,7 @@
 
 .sheet {
   margin: 8px 8px 8px 0;
-  border-radius: 12px;
+  border-radius: var(--corner);
   background: var(--page);
   box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(20, 21, 24, 0.06);
   overflow-y: auto;
@@ -120,7 +120,7 @@
   gap: 10px;
   height: 46px;
   padding: 0 8px 0 15px;
-  border-radius: 11px;
+  border-radius: var(--corner);
   background: var(--well);
   transition: box-shadow var(--fast);
 }
@@ -150,7 +150,7 @@
   flex: none;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--corner);
   background: var(--action);
   transition: background-color var(--fast);
 }
@@ -183,7 +183,7 @@
   gap: 14px;
   height: 60px;
   padding: 0 12px;
-  border-radius: 11px;
+  border-radius: var(--corner);
 }
 
 /* Takes the clicks of the whole row, except those on its menu. */
@@ -213,7 +213,7 @@
   flex: none;
   width: 66px;
   height: 42px;
-  border-radius: 7px;
+  border-radius: var(--corner);
   background: var(--blank);
   color: var(--faint);
   overflow: hidden;
@@ -395,7 +395,7 @@
   height: 28px;
   padding: 0 20px 0 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--corner);
   background: none;
   font-weight: 500;
   text-overflow: ellipsis;

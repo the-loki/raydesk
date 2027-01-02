@@ -40,6 +40,13 @@ def check_look(page, label):
             inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1
     }).map(image => image.src)""")
     assert not cropped, f"Cropped pictures on {label}: {cropped}"
+    # Only the small lights are round.
+    round_ones = page.evaluate("""() => [...document.querySelectorAll('body *')].flatMap(el =>
+        ['', '::before', '::after'].map(part => [el, part, getComputedStyle(el, part)])
+    ).filter(([el, part, style]) => el.checkVisibility() && style.content !== 'none' &&
+        parseFloat(style.borderRadius) > 4 && !(parseFloat(style.width) <= 6)
+    ).map(([el, part, style]) => `${el.tagName}#${el.id}.${el.className}${part} ${style.borderRadius}`)""")
+    assert not round_ones, f"Round corners on {label}: {round_ones}"
     check_no_inline_styles(page)
     check_no_horizontal_overflow(page, label)
 

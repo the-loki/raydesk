@@ -81,7 +81,7 @@
   height: 24px;
   margin: 0 auto;
   padding: 0 12px;
-  border-radius: 2px;
+  border-radius: var(--corner);
   background: var(--bar-at-rest);
   color: var(--veil-ink);
   font-size: 11px;

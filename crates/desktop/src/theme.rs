@@ -14,6 +14,9 @@ pub const SHEET_GAP: f32 = 8.0;
 /// Space between the edges of the sheet and what it shows.
 pub const PAGE_MARGIN: f32 = 20.0;
 
+/// The corners of everything but the small lights and the logo.
+pub const CORNER: f32 = 4.0;
+
 /// How many pixels wide the last picture of a computer is kept.
 pub const PICTURE_WIDTH: u32 = 480;
 
