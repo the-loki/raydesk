@@ -144,6 +144,20 @@ pub enum Input {
         dx: i16,
         dy: i16,
     },
+    /// A captured mouse, which has no position. It counts how far it has moved since the session
+    /// began, wrapping around, so that each event makes up for those that were lost before it.
+    MoveBy {
+        x: i32,
+        y: i32,
+        seq: u32,
+    },
+    ButtonBy {
+        x: i32,
+        y: i32,
+        seq: u32,
+        button: u8,
+        down: bool,
+    },
     Key {
         code: String,
         down: bool,
@@ -151,8 +165,20 @@ pub enum Input {
     Reset,
 }
 
+impl Input {
+    /// The place of a mere movement among all movements, of which only the latest matters.
+    pub(crate) fn motion(&self) -> Option<u32> {
+        match self {
+            Self::Move { seq, .. } | Self::MoveBy { seq, .. } => Some(*seq),
+            _ => None,
+        }
+    }
+}
+
 trait Inject: Send {
     fn motion(&mut self, x: u16, y: u16) -> Result<()>;
+    /// Moves the pointer from where it is.
+    fn shift(&mut self, dx: i16, dy: i16) -> Result<()>;
     fn button(&mut self, button: u8, down: bool) -> Result<()>;
     fn key(&mut self, code: u16, down: bool) -> Result<()>;
     fn scroll(&mut self, dx: i16, dy: i16) -> Result<()>;
@@ -161,6 +187,8 @@ trait Inject: Send {
 pub struct Controls {
     inject: Box<dyn Inject>,
     seq: Option<u32>,
+    /// How far a captured mouse has moved already.
+    moved: (i32, i32),
     buttons: BTreeSet<u8>,
     keys: BTreeSet<u16>,
 }
@@ -170,20 +198,54 @@ impl Controls {
         Self {
             inject: Box::new(inject),
             seq: None,
+            moved: (0, 0),
             buttons: BTreeSet::new(),
             keys: BTreeSet::new(),
         }
+    }
+
+    fn is_outdated(&mut self, seq: u32) -> bool {
+        let outdated = self.seq.is_some_and(|s| (seq.wrapping_sub(s) as i32) <= 0);
+        if !outdated {
+            self.seq = Some(seq);
+        }
+        outdated
+    }
+
+    fn press(&mut self, button: u8, down: bool) -> Result<bool> {
+        ensure!(button <= 2, "unsupported button");
+        if down {
+            self.buttons.insert(button);
+        } else if !self.buttons.remove(&button) {
+            return Ok(false);
+        }
+        self.inject.button(button, down)?;
+        Ok(down)
     }
 
     /// Return true when an applied input should bring the next capture forward.
     pub fn apply(&mut self, event: Input) -> Result<bool> {
         let refresh = match event {
             Input::Move { x, y, seq } => {
-                if self.seq.is_some_and(|s| (seq.wrapping_sub(s) as i32) <= 0) {
+                if self.is_outdated(seq) {
                     return Ok(false);
                 }
-                self.seq = Some(seq);
                 self.inject.motion(x, y)?;
+                true
+            }
+            Input::MoveBy { x, y, seq } => {
+                if self.is_outdated(seq) {
+                    return Ok(false);
+                }
+                let before = std::mem::replace(&mut self.moved, (x, y));
+                let step = |from: i32, to: i32| {
+                    to.wrapping_sub(from).clamp(i16::MIN.into(), i16::MAX.into()) as i16
+                };
+                let (dx, dy) = (step(before.0, x), step(before.1, y));
+                if (dx, dy) == (0, 0) {
+                    return Ok(false);
+                }
+                self.inject.shift(dx, dy)?;
                 true
             }
             Input::Button {
@@ -193,15 +255,18 @@ impl Controls {
                 button,
                 down,
             } => {
-                ensure!(button <= 2, "unsupported button");
                 let moved = self.apply(Input::Move { x, y, seq })?;
-                if down {
-                    self.buttons.insert(button);
-                } else if !self.buttons.remove(&button) {
-                    return Ok(moved);
-                }
-                self.inject.button(button, down)?;
-                down || moved
+                self.press(button, down)? || moved
+            }
+            Input::ButtonBy {
+                x,
+                y,
+                seq,
+                button,
+                down,
+            } => {
+                let moved = self.apply(Input::MoveBy { x, y, seq })?;
+                self.press(button, down)? || moved
             }
             Input::Key { code, down } => {
                 let Some(code) = keycode(&code) else {
@@ -332,6 +397,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Recorded {
         Motion(u16, u16),
+        Shift(i16, i16),
         Button(u8, bool),
         Key(u16, bool),
         Scroll(i16, i16),
@@ -352,6 +418,11 @@ mod tests {
             Ok(())
         }
 
+        fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
+            self.0.lock().unwrap().push(Recorded::Shift(dx, dy));
+            Ok(())
+        }
+
         fn button(&mut self, button: u8, down: bool) -> Result<()> {
             self.0.lock().unwrap().push(Recorded::Button(button, down));
             Ok(())
@@ -366,6 +437,45 @@ mod tests {
             self.0.lock().unwrap().push(Recorded::Scroll(dx, dy));
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_captured_mouse_makes_up_for_lost_movements_with_the_next_one() {
+        let log = MemoryInject::default();
+        let mut controls = Controls::new(log.clone());
+        let mut moved = |x, y, seq| {
+            let refresh = controls.apply(Input::MoveBy { x, y, seq }).unwrap();
+            (refresh, log.take())
+        };
+        assert_eq!(moved(10, -5, 1), (true, vec![Recorded::Shift(10, -5)]));
+        assert_eq!(moved(30, 0, 3), (true, vec![Recorded::Shift(20, 5)]));
+        assert_eq!(moved(20, 0, 2), (false, vec![]));
+        assert_eq!(moved(30, 0, 4), (false, vec![]));
+        // The sum wraps around, and no single step is larger than a mouse could make it.
+        assert_eq!(
+            moved(i32::MAX, 0, 5),
+            (true, vec![Recorded::Shift(i16::MAX, 0)])
+        );
+        assert_eq!(
+            moved(i32::MIN + 4, 0, 6),
+            (true, vec![Recorded::Shift(5, 0)])
+        );
+
+        let click = |x, seq, down| Input::ButtonBy {
+            x: i32::MIN + x,
+            y: 0,
+            seq,
+            button: 0,
+            down,
+        };
+        controls.apply(click(7, 7, true)).unwrap();
+        controls.apply(click(7, 8, false)).unwrap();
+        let expected = [
+            Recorded::Shift(3, 0),
+            Recorded::Button(0, true),
+            Recorded::Button(0, false),
+        ];
+        assert_eq!(log.take(), expected);
     }
 
     #[test]

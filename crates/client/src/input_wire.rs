@@ -27,22 +27,23 @@ impl Message {
             return None;
         }
         if let Ok(event) = serde_json::from_slice::<Input>(data) {
-            return match (&event, pointer) {
-                (Input::Move { .. }, true) => Some(Self::Motion(Copy {
+            return match (event.motion().is_some(), pointer) {
+                (true, true) => Some(Self::Motion(Copy {
                     order: 0,
                     input: event,
                 })),
-                (Input::Move { .. }, false) | (_, true) => None,
-                (_, false) => Some(Self::Ordered(event)),
+                (false, false) => Some(Self::Ordered(event)),
+                _ => None,
             };
         }
         if !pointer {
             return None;
         }
         let copy: Copy = serde_json::from_slice(data).ok()?;
-        Some(match copy.input {
-            Input::Move { .. } => Self::Motion(copy),
-            _ => Self::Numbered(copy),
+        Some(if copy.input.motion().is_some() {
+            Self::Motion(copy)
+        } else {
+            Self::Numbered(copy)
         })
     }
 }
@@ -69,9 +70,9 @@ impl Sequence {
                     return false;
                 }
                 // Only the latest position matters, even if the datagrams were reordered.
-                if let (Input::Move { seq, .. }, Some(Input::Move { seq: old, .. })) =
-                    (&input, self.motion.get(&slot))
-                    && seq.wrapping_sub(*old) as i32 <= 0
+                let held = self.motion.get(&slot).and_then(Input::motion);
+                if let (Some(seq), Some(old)) = (input.motion(), held)
+                    && seq.wrapping_sub(old) as i32 <= 0
                 {
                     return true;
                 }
@@ -275,6 +276,21 @@ mod tests {
         assert_eq!(drain(&mut sequence), expected);
         assert!(sequence.accept(decode(false, &up).0));
         assert!(drain(&mut sequence).is_empty());
+
+        let captured = br#"{"order":2,"input":{"type":"moveBy","x":-3,"y":70000,"seq":5}}"#;
+        let Some(InboundFrame::Event { message, ack }) = decode_frame(true, true, captured) else {
+            panic!("expected a movement");
+        };
+        assert_eq!(ack, None);
+        assert!(sequence.accept(message));
+        assert!(matches!(
+            sequence.pop(),
+            Some(Input::MoveBy {
+                x: -3,
+                y: 70_000,
+                seq: 5
+            })
+        ));
 
         // Motion belongs on the pointer channel, bare actions on the reliable one.
         let position = json(motion(5, 4)).to_string();

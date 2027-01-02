@@ -423,6 +423,9 @@ impl Inject for KeyboardMouse {
             0,
         )
     }
+    fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
+        mouse(MOUSEEVENTF_MOVE, dx.into(), dy.into(), 0)
+    }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
         let flag = match (button, down) {
             (0, true) => MOUSEEVENTF_LEFTDOWN,

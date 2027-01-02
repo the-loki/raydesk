@@ -107,13 +107,20 @@ fn capture_and_control_a_real_x11_root() {
         (pos.root_x, pos.root_y) == (799, 0)
     });
     until(|| capture(&mut *desktop.capture, Duration::ZERO).is_some());
+    for (x, y, seq) in [(-100, 40, 3), (-90, 90, 4)] {
+        assert!(input.apply(Input::MoveBy { x, y, seq }).unwrap());
+    }
+    until(|| {
+        let pos = conn.query_pointer(root).unwrap().reply().unwrap();
+        (pos.root_x, pos.root_y) == (709, 90)
+    });
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
     input
         .apply(Input::Button {
             x: 0,
             y: 65535,
-            seq: 3,
+            seq: 5,
             button: 0,
             down: true,
         })

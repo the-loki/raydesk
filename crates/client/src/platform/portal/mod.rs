@@ -243,6 +243,15 @@ impl Inject for PortalInput {
             Default::default(),
         ))
     }
+    fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
+        let g = &self.grant;
+        self.send(g.remote.notify_pointer_motion(
+            &g.session,
+            dx.into(),
+            dy.into(),
+            Default::default(),
+        ))
+    }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
         let g = &self.grant;
         let code = match button {

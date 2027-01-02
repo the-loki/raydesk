@@ -268,6 +268,26 @@ impl Frame {
                     Input::Reset => {
                         buf.put_u8(5);
                     }
+                    Input::MoveBy { x, y, seq } => {
+                        buf.put_u8(6);
+                        buf.put_i32(*x);
+                        buf.put_i32(*y);
+                        buf.put_u32(*seq);
+                    }
+                    Input::ButtonBy {
+                        x,
+                        y,
+                        seq,
+                        button,
+                        down,
+                    } => {
+                        buf.put_u8(7);
+                        buf.put_i32(*x);
+                        buf.put_i32(*y);
+                        buf.put_u32(*seq);
+                        buf.put_u8(*button);
+                        buf.put_u8(u8::from(*down));
+                    }
                 }
             }
             Frame::InputAck {
@@ -499,6 +519,29 @@ impl Frame {
                         ensure!(raw.is_empty(), t!("error.wire.reset"));
                         Input::Reset
                     }
+                    6 => {
+                        ensure!(raw.len() == 12, t!("error.wire.move"));
+                        Input::MoveBy {
+                            x: raw.get_i32(),
+                            y: raw.get_i32(),
+                            seq: raw.get_u32(),
+                        }
+                    }
+                    7 => {
+                        ensure!(raw.len() == 14, t!("error.wire.button"));
+                        let (x, y) = (raw.get_i32(), raw.get_i32());
+                        let seq = raw.get_u32();
+                        let button = raw.get_u8();
+                        let down = raw.get_u8();
+                        ensure!(down <= 1, t!("error.wire.button_state"));
+                        Input::ButtonBy {
+                            x,
+                            y,
+                            seq,
+                            button,
+                            down: down == 1,
+                        }
+                    }
                     _ => bail!(t!("error.wire.input_type")),
                 };
                 Ok(Frame::Input(InputFrame {
@@ -675,6 +718,28 @@ mod tests {
                     seq: 11,
                     dx: 1,
                     dy: -4,
+                },
+            }),
+            Frame::Input(InputFrame {
+                flags: INPUT_FLAG_ORDERED,
+                order: 8,
+                sent_ts_us: 558,
+                input: Input::ButtonBy {
+                    x: -70_000,
+                    y: 70_000,
+                    seq: 12,
+                    button: 1,
+                    down: true,
+                },
+            }),
+            Frame::Input(InputFrame {
+                flags: INPUT_FLAG_BARRIER,
+                order: 8,
+                sent_ts_us: 558,
+                input: Input::MoveBy {
+                    x: i32::MIN,
+                    y: i32::MAX,
+                    seq: 13,
                 },
             }),
             Frame::Input(InputFrame {

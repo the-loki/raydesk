@@ -413,6 +413,10 @@ impl Inject for Pointer {
             pixel(y, height.into()) as i16,
         )
     }
+    fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
+        const RELATIVE: u8 = 1;
+        self.event(MOTION_NOTIFY_EVENT, RELATIVE, dx, dy)
+    }
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
         self.event(
             if down {
