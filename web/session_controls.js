@@ -100,6 +100,15 @@ export function mountOverlay({view, video, on, notice, showChoices, onOpened, on
         }
     })
 
+    // Clicks go through the performance bar, so it does not notice the pointer itself.
+    const bar = $('perf-bar')
+    on(view, 'pointermove', e => {
+        const {left, right, bottom} = bar.getBoundingClientRect()
+        const over = e.clientX >= left && e.clientX <= right && e.clientY <= bottom
+        bar.toggleAttribute('data-hovered', over)
+    })
+    on(view, 'pointerleave', () => bar.removeAttribute('data-hovered'))
+
     on($('perf-switch'), 'click', () => act(overlay.togglePerf))
     for (const name of LIST_NAMES) {
         on(rows[name], 'click', () => act(() => overlay.togglePopover(name)))

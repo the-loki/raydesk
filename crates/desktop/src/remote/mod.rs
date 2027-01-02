@@ -39,8 +39,8 @@ pub(crate) struct Remote {
     view: Viewer,
     /// The upper rows of the last picture, as far as the window shows them itself.
     image: Option<Arc<RenderImage>>,
-    /// What shines through the performance bar.
-    frost: Option<Arc<RenderImage>>,
+    /// Whether the pointer is over the performance bar.
+    over_bar: bool,
     /// The last picture, unless `image` has taken it over as a whole.
     pixels: Option<bytes::Bytes>,
     /// Runs after these rows were drawn, until they may be drawn again.
@@ -226,7 +226,7 @@ impl Desk {
             core,
             view,
             image: None,
-            frost: None,
+            over_bar: false,
             pixels: None,
             rest: None,
             enlarged: false,
@@ -284,10 +284,7 @@ impl Desk {
             r.reset();
             let last = r.last_picture();
             let outdated = last.and_then(|last| self.pictures.keep(r.device, last));
-            for old in [r.image.take(), r.frost.take(), outdated]
-                .into_iter()
-                .flatten()
-            {
+            for old in r.image.take().into_iter().chain(outdated) {
                 cx.drop_image(old, Some(w))
             }
             let fullscreen = w.is_fullscreen();
@@ -362,20 +359,16 @@ impl Remote {
     /// A small copy of the picture that was shown last, to recognize the computer by.
     fn last_picture(&self) -> Option<image::RgbaImage> {
         let (width, height) = self.core.dimensions();
-        let pixels = self.shown_pixels()?;
+        let pixels = match &self.pixels {
+            Some(pixels) => &pixels[..],
+            None => self.image.as_ref()?.as_bytes(0)?,
+        };
         let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)?;
         Some(image::imageops::thumbnail(
             &frame,
             PICTURE_WIDTH,
             small_height(width, height),
         ))
-    }
-
-    fn shown_pixels(&self) -> Option<&[u8]> {
-        match &self.pixels {
-            Some(pixels) => Some(pixels),
-            None => self.image.as_ref()?.as_bytes(0),
-        }
     }
 
     fn last_pixels(&self) -> Option<bytes::Bytes> {

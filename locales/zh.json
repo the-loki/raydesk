@@ -161,7 +161,7 @@
     "frame_rate": "帧率",
     "bitrate": "码率",
     "codec": "视频格式",
-    "milliseconds": "%{count} ms",
+    "milliseconds": "%{count}ms",
     "paste_text": "浏览器没有允许读取剪贴板。把文字粘贴到这里，再发送。",
     "keys": "发送按键"
   },

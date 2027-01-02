@@ -28,9 +28,9 @@
   --veil: rgba(20, 20, 22, 0.74);
   --veil-ink: #f6f6f8;
   --veil-soft: #cdcdd2;
-  /* Frosted glass over a picture that was lightened, with dark text on it. */
-  --glass: rgba(255, 255, 255, 0.45);
-  --glass-soft: #3c3f45;
+  /* Under the performance bar while the pointer is over it, and otherwise. */
+  --bar: rgba(42, 44, 48, 0.9);
+  --bar-at-rest: rgba(42, 44, 48, 0.72);
   /* The color of the logo, where something has to stand out on a picture. */
   --brand: #f4c430;
 
@@ -60,6 +60,11 @@
   --danger-hover: #d3544b;
   --danger-pressed: #b23b33;
   --danger-text: #b8382e;
+
+  /* Delays on that bar: not felt, felt, disturbing. */
+  --pace-good: #7fe0a8;
+  --pace-fair: #f7c66f;
+  --pace-slow: #ffa79c;
 
   --raised: 0 0 0 1px var(--edge), 0 1px 2px rgba(20, 21, 24, 0.08);
   --shadow: 0 12px 36px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);

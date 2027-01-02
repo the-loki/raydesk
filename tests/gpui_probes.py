@@ -25,10 +25,10 @@ def is_hub_background(rgb):
     return is_close(rgb, WINDOW)
 
 
-def is_glass(rgb, channel):
-    """White glass over a picture in one color, which shines through."""
+def is_bar(rgb, channel):
+    """Dark gray over a picture in one color, which shines through."""
     others = [value for index, value in enumerate(rgb) if index != channel]
-    return min(rgb) > 105 and rgb[channel] > max(others) + 30
+    return 65 < rgb[channel] < 110 and rgb[channel] > max(others) + 20
 
 
 def is_floating_surface(rgb):
@@ -122,10 +122,15 @@ def check_bar(drv, is_direct):
     for act, channel in ((drv.click_canvas, 1), (lambda: drv.xdo("key", "x"), 0)):
         act()
         wait_for(lambda: drv.canvas_has_channel(channel), 4)
-        # Above the texts, all along the bar, and between the bar and the edge.
+        # Under the texts, all along the bar, and nothing of it below.
         for aside in (-100, 0, 100):
-            wait_for(lambda: is_glass(drv.window_pixel(drv.size[0] // 2 + aside, 11), channel), 4)
-        wait_for(lambda: drv.window_pixel(drv.size[0] // 2, 4)[channel] > 150, 4)
+            wait_for(lambda: is_bar(drv.window_pixel(drv.size[0] // 2 + aside, 23), channel), 4)
+        wait_for(lambda: drv.window_pixel(drv.size[0] // 2, 28)[channel] > 150, 4)
+        # Its ground is denser while the pointer is over it.
+        drv.move_point(drv.size[0] // 2, 14)
+        wait_for(lambda: 30 < max(drv.window_pixel(drv.size[0] // 2, 23)) < 65, 4)
+        drv.move_point(drv.size[0] // 2, drv.size[1] // 2)
+        wait_for(lambda: is_bar(drv.window_pixel(drv.size[0] // 2, 23), channel), 4)
     drv.save_native_screenshot("performance-bar")
     drv.toggle_perf_bar(pause=0.4)
     wait_for(is_direct, 4)

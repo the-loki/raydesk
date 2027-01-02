@@ -216,6 +216,8 @@ def enroll_machines(owner, work, url):
         off_dir.mkdir()
         app_cmd = [Path("target/debug/raydesk"), "--config", off_dir / "machine.json"]
         sp.run([*app_cmd, "pair", "--server", url, "--name", host_name], input=code_off + "\n", text=True, check=True)
+        # The button of the empty list gives way to another one.
+        expect(owner.get_by_text(host_name, exact=True).first).to_be_visible(timeout=7000)
     return code_live
 
 
