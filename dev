@@ -20,6 +20,7 @@ elif [ "${1:-}" = gpu ]; then
 else
     set -- "$image" "$@"
 fi
-exec docker run ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm -i --init --shm-size=1g --user "$(id -u):$(id -g)" \
+# The databases of the tests stay in memory, so a busy disk does not hold them up.
+exec docker run --tmpfs /tmp:exec ${RAYDESK_CPUSET:+--cpuset-cpus="$RAYDESK_CPUSET"} --rm -i --init --shm-size=1g --user "$(id -u):$(id -g)" \
     -e HOME=/src/.cache/home -e CARGO_HOME=/src/.cache/cargo \
     -e CARGO_NET_RETRY=8 -v "$PWD:/src" -w /src "$@"
