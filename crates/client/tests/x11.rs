@@ -21,6 +21,27 @@ fn until(mut done: impl FnMut() -> bool) {
     }
 }
 
+/// What games and libraries show instead of a pointer.
+fn blank_cursor(conn: &impl Connection, root: Window) -> Cursor {
+    let (shape, cursor) = (conn.generate_id().unwrap(), conn.generate_id().unwrap());
+    let gc = conn.generate_id().unwrap();
+    conn.create_pixmap(1, shape, root, 8, 8).unwrap();
+    conn.create_gc(gc, shape, &CreateGCAux::new().foreground(0))
+        .unwrap();
+    let all = Rectangle {
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+    };
+    conn.poly_fill_rectangle(shape, gc, &[all]).unwrap();
+    conn.create_cursor(cursor, shape, shape, 0, 0, 0, 0, 0, 0, 0, 0)
+        .unwrap()
+        .check()
+        .unwrap();
+    cursor
+}
+
 #[test]
 #[ignore = "needs a private X server"]
 fn capture_and_control_a_real_x11_root() {
@@ -116,6 +137,27 @@ fn capture_and_control_a_real_x11_root() {
     });
     assert_eq!(&frame.bgra[..3], &[0xaa, 0x55, 0x22]);
     assert_eq!(&current.bgra[..3], &[0x55, 0x44, 0x33]);
+    let shows = |cursor: Cursor| {
+        conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().cursor(cursor))
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(false)
+    });
+    shows(blank_cursor(&conn, root));
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(true)
+    });
+    shows(x11rb::NONE);
+    until(|| {
+        capture(&mut *desktop.capture, Duration::ZERO);
+        desktop.capture.pointer_hidden() == Some(false)
+    });
+    let input = &mut desktop.input;
     input
         .apply(Input::Button {
             x: 0,

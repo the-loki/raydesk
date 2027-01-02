@@ -679,6 +679,8 @@ mod tests {
                 picture: (4096, 2304),
                 screen: (4096, 2304),
                 screens: vec![(4096, 2304); MAX_SCREENS],
+                moves_by: false,
+                pointer_hidden: Some(false),
             }),
             Frame::Input(InputFrame {
                 flags: INPUT_FLAG_BARRIER,

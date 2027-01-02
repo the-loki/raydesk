@@ -26,6 +26,7 @@ pub(crate) const BURST_GAP: Duration = Duration::from_millis(1);
 const MAX_RETRANSMITS: usize = 128;
 /// How long after a repair request each frame carries its own parity.
 const REPAIR_WINDOW: Duration = Duration::from_secs(5);
+const REPORT_COPY_DELAY: Duration = Duration::from_millis(50);
 const STREAM_BATCH: usize = 8;
 
 pub(crate) struct EncodedFrame {
@@ -46,6 +47,8 @@ pub(super) struct HostSession {
     input_tx: mpsc::Sender<Message>,
     steering: Steering,
     reports: watch::Receiver<VideoReport>,
+    /// When the newest report goes out once more, as nobody confirms it.
+    report_again: Option<Instant>,
     inputs: NativeInputReceiver,
     video: VideoSender,
     repair_until: Option<Instant>,
@@ -67,6 +70,7 @@ impl HostSession {
             stream,
             input_tx,
             reports: steering.reports(),
+            report_again: None,
             steering,
             inputs: NativeInputReceiver::default(),
             video: VideoSender::default(),
@@ -154,7 +158,9 @@ impl HostSession {
     pub(super) fn poll(&mut self, now: Instant) -> Vec<Frame> {
         self.hand_over_input(now);
         let mut out = std::mem::take(&mut self.urgent);
-        if self.reports.has_changed().unwrap_or(false) {
+        let changed = self.reports.has_changed().unwrap_or(false);
+        if changed || self.report_again.is_some_and(|due| now >= due) {
+            self.report_again = changed.then_some(now + REPORT_COPY_DELAY);
             let report = self.reports.borrow_and_update().clone();
             out.push(Frame::VideoReport(report));
         }
@@ -180,7 +186,7 @@ impl HostSession {
         } else {
             self.stream.next_deadline(now)
         };
-        [output, self.inputs.next_deadline()]
+        [output, self.report_again, self.inputs.next_deadline()]
             .into_iter()
             .flatten()
             .min()

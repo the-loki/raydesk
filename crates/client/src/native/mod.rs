@@ -482,4 +482,33 @@ mod tests {
         }
         assert!(asked(viewer.poll(at(900), 0)).is_empty());
     }
+
+    #[test]
+    fn a_report_comes_again_in_case_the_first_one_was_lost() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (_files, mut host, _steering, desk) = host_session(start);
+        let mut sent = |ms| {
+            let hidden = |frame| match frame {
+                Frame::VideoReport(report) => report.pointer_hidden,
+                _ => None,
+            };
+            let told: Vec<_> = host.poll(at(ms)).into_iter().filter_map(hidden).collect();
+            (told, host.deadline(at(ms)))
+        };
+        let tell = |hidden| {
+            desk.report.send_modify(|report| report.pointer_hidden = Some(hidden));
+        };
+        tell(true);
+        assert_eq!(sent(0), (vec![true], Some(at(50))));
+        assert!(sent(49).0.is_empty());
+        assert_eq!(sent(50), (vec![true], None));
+        assert!(sent(500).0.is_empty());
+        // Only the newest one is worth repeating.
+        tell(true);
+        assert_eq!(sent(600).0, [true]);
+        tell(false);
+        assert_eq!(sent(620), (vec![false], Some(at(670))));
+        assert_eq!(sent(670), (vec![false], None));
+    }
 }

@@ -49,6 +49,10 @@ pub struct VideoReport {
     /// The resolution of the screen, and those it can change to.
     pub screen: (u32, u32),
     pub screens: Vec<(u32, u32)>,
+    /// Whether it takes the movements of a captured mouse. Older hosts do not.
+    pub moves_by: bool,
+    /// Whether the program in front hides the pointer, if the desktop tells.
+    pub pointer_hidden: Option<bool>,
 }
 
 impl VideoReport {

@@ -49,6 +49,8 @@ struct Duplication {
     output: IDXGIOutputDuplication,
     context: ID3D11DeviceContext,
     staging: ID3D11Texture2D,
+    /// Whether the pointer is on this screen and not in the picture yet.
+    pointer_apart: bool,
 }
 
 impl Duplication {
@@ -105,6 +107,7 @@ impl Duplication {
                 output,
                 context: context.context(t!("error.windows.context"))?,
                 staging: staging.context(t!("error.windows.texture"))?,
+                pointer_apart: true,
             })
         }
     }
@@ -119,6 +122,10 @@ impl Duplication {
                     return Ok(None);
                 }
                 return Err(e).context(t!("error.windows.screen"));
+            }
+            // Pictures without news of the pointer say nothing about it.
+            if info.LastMouseUpdateTime != 0 {
+                self.pointer_apart = info.PointerPosition.Visible.as_bool();
             }
             // Queue the GPU copy before releasing the acquired surface, even on errors.
             let result = resource
@@ -148,7 +155,7 @@ impl Duplication {
             self.context.Unmap(&self.staging, 0);
             ensure!(valid, t!("error.windows.row_size"));
         }
-        Ok(Some(info.PointerPosition.Visible.as_bool()))
+        Ok(Some(self.pointer_apart))
     }
 }
 
@@ -159,6 +166,7 @@ struct Screen {
     height: u32,
     backend: Option<Duplication>,
     canvas: Option<Canvas>,
+    pointer_hidden: Option<bool>,
 }
 
 fn lost(error: &anyhow::Error) -> bool {
@@ -197,6 +205,7 @@ impl Screen {
             height,
             backend,
             canvas: None,
+            pointer_hidden: None,
         })
     }
 }
@@ -213,9 +222,9 @@ impl Capture for Screen {
             self.canvas = Some(Canvas::new(self.width, self.height)?);
         }
         let canvas = self.canvas.as_mut().unwrap();
-        let cursor = match &mut self.backend {
+        let pointer_apart = match &mut self.backend {
             Some(d) => match d.copy(canvas) {
-                Ok(Some(visible)) => visible,
+                Ok(Some(apart)) => apart,
                 Ok(None) => return Ok(None),
                 // Windows ends every capture when the resolution changes.
                 Err(e) if lost(&e) => {
@@ -229,11 +238,33 @@ impl Capture for Screen {
                 true
             }
         };
-        if cursor {
-            canvas.cursor()
+        let pointer = pointer();
+        self.pointer_hidden = pointer.map(|(_, hidden)| hidden);
+        if let Some((cursor, false)) = pointer
+            && pointer_apart
+        {
+            canvas.cursor(cursor)
         }
         Ok(Some(Picture::Memory(canvas.frame()?)))
     }
+
+    fn pointer_hidden(&self) -> Option<bool> {
+        self.pointer_hidden
+    }
+}
+
+/// The pointer, and whether a program hides it.
+fn pointer() -> Option<(CURSORINFO, bool)> {
+    let mut cursor = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetCursorInfo(&mut cursor) }.ok()?;
+    // Windows also hides the pointer of a computer without a mouse, or after a touch. The
+    // controller needs to see it then.
+    let shown = cursor.flags == CURSOR_SHOWING || cursor.flags == CURSOR_SUPPRESSED;
+    let has_mouse = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } != 0;
+    Some((cursor, !shown && has_mouse))
 }
 
 // A top-down BGRA bitmap shared by the fallback capture and pointer compositing.
@@ -324,22 +355,9 @@ impl Canvas {
         }
         Ok(())
     }
-    fn cursor(&mut self) {
-        let mut cursor = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as u32,
-            ..Default::default()
-        };
+    fn cursor(&mut self, mut cursor: CURSORINFO) {
         let mut icon = ICONINFO::default();
         unsafe {
-            if GetCursorInfo(&mut cursor).is_err() {
-                return;
-            }
-            // Windows also hides the pointer of a computer without a mouse, or after a touch.
-            // The controller needs to see it then. Programs that hide it want it hidden.
-            let shown = cursor.flags == CURSOR_SHOWING || cursor.flags == CURSOR_SUPPRESSED;
-            if !shown && GetSystemMetrics(SM_MOUSEPRESENT) != 0 {
-                return;
-            }
             if cursor.hCursor.is_invalid() {
                 cursor.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
             }

@@ -52,6 +52,12 @@ pub trait Capture: Send {
     /// The card is of no use here, so the pixels come through memory from now on.
     fn leave_card(&mut self, _reason: anyhow::Error) {}
 
+    /// Whether the program in front hid the pointer when the last picture was taken, as games do.
+    /// Nothing where the desktop does not tell.
+    fn pointer_hidden(&self) -> Option<bool> {
+        None
+    }
+
     /// How long the captures since the last call waited for the screen to change.
     fn take_waited(&mut self) -> Duration {
         Duration::ZERO
