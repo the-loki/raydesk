@@ -516,6 +516,8 @@ done
 
 Windows 的播放和采集用 Wine 10 运行 `raydesk-client` 的 `what_the_speakers_play_is_heard` 测试检查，输出设备由 PulseAudio 提供。没有在 Windows 实机上验证。
 
+`short_waits_end_in_time` 检查定时精度，`a_capture_waits_for_the_screen_to_change` 检查桌面复制是否等到画面变化才返回。Wine 的定时器本来就准确，也没有桌面复制，所以两项需要在真实的 Windows 桌面上运行。GitHub 的 Windows Server 2025 上两项均通过。
+
 ## 浏览器系统剪贴板
 
 ```sh

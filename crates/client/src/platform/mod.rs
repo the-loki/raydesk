@@ -106,7 +106,10 @@ pub(crate) use portal::forget_grant;
 #[cfg(target_os = "linux")]
 pub(crate) use pulse::{Ear, Speaker};
 #[cfg(windows)]
-pub(crate) use win::sound::{Ear, Speaker};
+pub(crate) use win::{
+    sound::{Ear, Speaker},
+    timers::PreciseTimers,
+};
 
 pub(crate) async fn start(_grant: &str, _fps: u32) -> Result<Desktop> {
     #[cfg(target_os = "linux")]
