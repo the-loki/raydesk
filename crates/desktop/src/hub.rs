@@ -117,6 +117,8 @@ pub(crate) struct DialogState {
     pub code: Option<String>,
     /// Whether the code was copied.
     pub copied: bool,
+    /// Whether the dialog asked for something, rather than waits for its turn.
+    pub asked: bool,
 }
 
 /// What lies over the page.
@@ -249,7 +251,7 @@ pub(crate) struct DesktopHub<C = User> {
     busy: bool,
     /// What the page or the dialog says about the last thing that was asked of it.
     status: String,
-    /// Why the last call went nowhere.
+    /// What is said over any page, such as why the last call went nowhere.
     refusal: String,
     revision: u64,
 }
@@ -334,6 +336,9 @@ impl<C: AccountClient> DesktopHub<C> {
         }
         self.busy = true;
         self.status.clear();
+        if let Overlay::Dialog(dialog) = &mut self.overlay {
+            dialog.asked = true;
+        }
         true
     }
 
@@ -463,6 +468,7 @@ impl<C: AccountClient> DesktopHub<C> {
             action,
             code: None,
             copied: false,
+            asked: false,
         });
     }
 
@@ -471,16 +477,32 @@ impl<C: AccountClient> DesktopHub<C> {
         matches!(&self.overlay, Overlay::Dialog(dialog) if dialog.action == *action)
     }
 
-    pub(crate) fn dismiss_dialog(&mut self) -> bool {
-        if self.busy {
-            return false;
+    /// The open dialog, if all that it is there for is a code that it has not asked for yet.
+    pub(crate) fn wanted_code(&self) -> Option<&Action> {
+        match &self.overlay {
+            Overlay::Dialog(dialog) if !dialog.asked => Some(&dialog.action)
+                .filter(|action| matches!(action, Action::Invite(_) | Action::Pair(_))),
+            _ => None,
         }
-        if matches!(self.overlay, Overlay::Dialog(_)) {
-            self.overlay = Overlay::None;
-            self.status.clear();
-            true
+    }
+
+    pub(crate) fn dismiss_dialog(&mut self) -> bool {
+        match &self.overlay {
+            Overlay::Dialog(dialog) if !(self.busy && dialog.asked) => {
+                self.overlay = Overlay::None;
+                self.status.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Says what went wrong in the dialog that asked, or over the page if that is gone by now.
+    pub(crate) fn fail(&mut self, asked: &Action, reason: impl Into<String>) {
+        if self.asks(asked) {
+            self.status = reason.into();
         } else {
-            false
+            self.refuse(reason);
         }
     }
 
@@ -539,18 +561,21 @@ impl<C: AccountClient> DesktopHub<C> {
                 forgotten,
                 profile,
             }) => {
-                if dialog.is_some() {
+                let is_open = dialog.is_some();
+                if is_open {
                     self.overlay = Overlay::None;
                 }
                 if let Some(profile) = profile {
                     self.update_profile(profile, selected_org);
-                } else {
+                } else if is_open {
                     self.status = t!("dialog.done").into();
+                } else {
+                    self.refuse(t!("dialog.done"));
                 }
                 SubmitEffect::Completed { forgotten }
             }
             Err(e) => {
-                self.status = e.to_string();
+                self.fail(asked, e.to_string());
                 SubmitEffect::Failed
             }
         }

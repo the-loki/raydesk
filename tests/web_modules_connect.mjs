@@ -35,6 +35,7 @@ test('text without a complete invitation is left alone', () => {
         '#384272776',
         '#384272776.2946855',
         '#384272776.294685591',
+        '#1000000000000000000000.29468559',
         'https://desk.example.com/#computers',
     ]) {
         assert.equal(parseInvitation(text), null, `Expected no invitation in "${text}"`)

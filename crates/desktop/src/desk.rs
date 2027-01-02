@@ -343,6 +343,11 @@ impl Desk {
             .map_or_else(|| self.focus.clone(), |f| f.read(cx).focus_handle())
     }
 
+    /// Whether the page for the server tells why that never let this program in.
+    pub(crate) fn needs_another_key(&self) -> bool {
+        self.hub.page() == Page::Server && self.guest.is_none() && !self.hub.status().is_empty()
+    }
+
     pub(crate) fn page_focus(&self, cx: &App) -> FocusHandle {
         self.keyboard(self.page_field(), cx)
     }
@@ -374,6 +379,13 @@ impl Desk {
         self.focus_on(self.page_field(), cx);
     }
 
+    /// Goes on in a field of this page, unless it was left.
+    fn focus_in(&self, page: Page, field: &Entity<Field>, cx: &mut Context<Self>) {
+        if self.hub.page() == page {
+            self.focus_on(Some(field), cx);
+        }
+    }
+
     /// Asks a server for something that the page waits for. The answer counts even if the window
     /// was closed meanwhile, as it can change whether this computer is shared.
     pub(crate) fn request<T: Send + 'static>(
@@ -391,6 +403,7 @@ impl Desk {
             let _ = this.update(cx, |s, cx| {
                 s.hub.end_request();
                 answer(s, result, cx);
+                s.ask_for_code(cx);
                 cx.notify();
             });
         })
@@ -434,7 +447,7 @@ impl Desk {
                 } else {
                     &s.server
                 };
-                s.focus_on(Some(field), cx);
+                s.focus_in(Page::Server, field, cx);
                 s.hub.set_status(format!("{e:#}"));
             }
         });
@@ -479,6 +492,9 @@ impl Desk {
     }
 
     pub(crate) fn auth(&mut self, cx: &mut Context<Self>) {
+        if self.hub.is_busy() {
+            return;
+        }
         let url = self.settings.server.clone();
         let asked = url.clone();
         let account = SavedAccount {
@@ -532,12 +548,11 @@ impl Desk {
                         s.open_page(Page::Server, cx);
                     }
                     s.hub.set_status(e.to_string());
-                    let field = if key_refused {
-                        &s.server_key
+                    if key_refused {
+                        s.focus_page(cx);
                     } else {
-                        &s.password
-                    };
-                    s.focus_on(Some(field), cx);
+                        s.focus_in(Page::Account, &s.password, cx);
+                    }
                 }
             }
         });

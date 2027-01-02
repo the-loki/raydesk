@@ -269,7 +269,7 @@ async fn share(mut machine: Machine, path: &Path, options: &HostOptions) -> Mach
         };
         match result {
             Ok(Ended::Forgotten) => return machine,
-            Err(e) => {
+            Err(e) | Ok(Ended::Failed(e)) => {
                 eprintln!("{}", t!("cli.connection_ended", reason = e : {:#}));
                 sleep(Duration::from_secs(3)).await;
             }

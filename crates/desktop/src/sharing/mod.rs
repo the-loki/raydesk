@@ -169,7 +169,7 @@ impl Desk {
                 s.share_anew(cx);
                 s.close_dialog(&Action::Adopt, cx);
             }
-            Err(e) => s.hub.set_status(e.to_string()),
+            Err(e) => s.hub.fail(&Action::Adopt, e.to_string()),
         });
     }
 
@@ -341,10 +341,7 @@ impl Desk {
                     let now = Instant::now();
                     // Single-use passwords change with every caller.
                     s.remember_sharing();
-                    let delay = s
-                        .sharing
-                        .core
-                        .on_connection_ended(result.err().map(|e| e.to_string()));
+                    let delay = s.sharing.core.on_connection_ended(result);
                     s.sync_sharing_windows(now, cx);
                     cx.notify();
                     delay
@@ -454,7 +451,8 @@ impl Desk {
                 s.join_server(cx);
             }
             Err(e) => {
-                s.hub.set_status(t!("sharing.unpair_failed", reason = e));
+                let reason = t!("sharing.unpair_failed", reason = e);
+                s.hub.fail(&Action::Leave, reason);
                 s.resume_sharing(cx);
             }
         });

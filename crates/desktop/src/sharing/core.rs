@@ -5,7 +5,13 @@ use crate::{
     tray::TrayState,
     ui::format_bytes,
 };
-use raydesk_client::{access::Access, api::Machine, host::HostOptions, settings::Settings};
+use anyhow::Result;
+use raydesk_client::{
+    access::Access,
+    api::Machine,
+    host::{Ended, HostOptions},
+    settings::Settings,
+};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -237,15 +243,20 @@ impl HostSharingCore {
         });
     }
 
-    pub(crate) fn on_connection_ended(&mut self, error: Option<String>) -> Duration {
+    /// Returns how long to wait before the machine goes online again.
+    pub(crate) fn on_connection_ended(&mut self, ended: Result<Ended>) -> Duration {
         self.controller = None;
-        match error {
-            None => {
+        match ended {
+            Ok(Ended::Served | Ended::Forgotten) => {
                 self.clear_status();
                 CLEAN_RECONNECT_DELAY
             }
-            Some(err) => {
-                self.on_unreachable(t!("sharing.retrying", reason = err));
+            Ok(Ended::Failed(reason)) => {
+                self.status = t!("sharing.retrying", reason = reason).into();
+                ERROR_RECONNECT_DELAY
+            }
+            Err(reason) => {
+                self.on_unreachable(t!("sharing.retrying", reason = reason));
                 ERROR_RECONNECT_DELAY
             }
         }
@@ -317,7 +328,8 @@ impl HostSharingCore {
 mod tests {
     use super::{FILE_NOTICE_TTL, HostSharingCore};
     use crate::theme::{PILL_EXPANDED_HEIGHT, PILL_HEIGHT};
-    use raydesk_client::{api::Machine, settings::Settings};
+    use anyhow::anyhow;
+    use raydesk_client::{api::Machine, host::Ended, settings::Settings};
     use raydesk_shared::Enrollment;
     use std::{
         path::PathBuf,
@@ -345,7 +357,7 @@ mod tests {
     fn a_connection_error_stays_visible_while_sharing_waits_to_retry() {
         let mut core = sharing(&Settings::default());
         assert!(core.start_sharing());
-        core.on_connection_ended(Some("信令中断".into()));
+        core.on_connection_ended(Err(anyhow!("信令中断")));
         let waiting = core.view();
         assert!(waiting.shared);
         assert_eq!(waiting.status, "信令中断 · retrying in 5 s");
@@ -356,6 +368,10 @@ mod tests {
         assert!(!core.is_cut_off());
         // What cannot be saved says nothing about the server.
         core.set_status("not saved");
+        assert!(!core.is_cut_off());
+        // Neither does a session that broke.
+        core.on_connection_ended(Ok(Ended::Failed(anyhow!("no picture"))));
+        assert_eq!(core.view().status, "no picture · retrying in 5 s");
         assert!(!core.is_cut_off());
     }
 
@@ -394,10 +410,13 @@ mod tests {
         assert_eq!(core.next_wake_at(), None);
 
         assert_eq!(
-            core.on_connection_ended(Some("信令中断".into())),
+            core.on_connection_ended(Err(anyhow!("信令中断"))),
             Duration::from_secs(5)
         );
-        assert_eq!(core.on_connection_ended(None), Duration::from_millis(350));
+        assert_eq!(
+            core.on_connection_ended(Ok(Ended::Served)),
+            Duration::from_millis(350)
+        );
 
         core.stop_sharing();
         assert!(!core.is_active());
@@ -450,7 +469,7 @@ mod tests {
         assert!(!core.choose_video(120, 30));
         core.toggle_password();
         assert!(!core.choose_password("another".into()));
-        core.on_connection_ended(None);
+        core.on_connection_ended(Ok(Ended::Served));
         assert_eq!(core.view().random, Some(renewed));
         assert_eq!(core.view().fps, 60);
         assert!(core.choose_video(120, 30) && !core.choose_video(120, 30));

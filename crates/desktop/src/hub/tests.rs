@@ -287,6 +287,39 @@ async fn an_answer_leaves_a_dialog_alone_that_did_not_ask() {
 }
 
 #[test]
+fn a_failure_is_not_told_in_a_dialog_that_did_not_ask() {
+    let mut hub = signed_in();
+    let asked = Action::Rename(dev(22, "Render Node", true, true));
+    hub.open_dialog(asked.clone());
+    assert!(hub.begin_request());
+    hub.open_page(Page::Home);
+    hub.open_dialog(Action::Create);
+    hub.end_request();
+    let failure = Err(anyhow::anyhow!("offline"));
+    assert_eq!(hub.finish_submit(&asked, failure), SubmitEffect::Failed);
+    assert_eq!((hub.status(), hub.notice()), ("", Some("offline")));
+}
+
+#[test]
+fn only_a_dialog_that_asked_waits_for_the_answer() {
+    let mut hub = signed_in();
+    hub.open_dialog(Action::Create);
+    assert!(hub.begin_request());
+    assert!(!hub.dismiss_dialog());
+    hub.open_page(Page::Home);
+    hub.open_dialog(Action::Invite(2));
+    assert!(hub.dismiss_dialog());
+
+    // A code is asked for as soon as that is possible, and only once.
+    hub.open_dialog(Action::Invite(2));
+    hub.end_request();
+    assert_eq!(hub.wanted_code(), Some(&Action::Invite(2)));
+    assert!(hub.begin_request());
+    hub.end_request();
+    assert_eq!(hub.wanted_code(), None);
+}
+
+#[test]
 fn a_request_runs_alone() {
     let mut hub = signed_in();
     hub.set_status("not saved");

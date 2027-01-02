@@ -153,11 +153,11 @@ impl Desk {
         self.clipboard = Default::default();
         self.close_overlay();
         // Whoever has not chosen a server yet goes on with what they typed.
-        self.hub.open_page(if self.settings.server.is_empty() {
-            Page::Server
-        } else {
-            Page::Home
-        });
+        if self.settings.server.is_empty() {
+            self.hub.open_page(Page::Server);
+        } else if !self.needs_another_key() {
+            self.hub.open_page(Page::Home);
+        }
         if !self.tray_shown {
             cx.quit();
         }

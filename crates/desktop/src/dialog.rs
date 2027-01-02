@@ -86,9 +86,13 @@ impl Desk {
             | Action::Leave => Vec::new(),
         };
         self.focus_on(fields.first(), cx);
-        let issue = matches!(action, Action::Invite(_) | Action::Pair(_));
         self.overlay_fields = fields;
-        if issue {
+        self.ask_for_code(cx);
+    }
+
+    /// A dialog that passes on a code asks for it as soon as nothing else is asked.
+    pub(crate) fn ask_for_code(&mut self, cx: &mut Context<Self>) {
+        if let Some(action) = self.hub.wanted_code().cloned() {
             self.send(action, cx);
         }
     }
@@ -183,7 +187,10 @@ impl Desk {
                         s.focus_page(cx);
                     }
                 }
-                SubmitEffect::Failed => s.focus_on(s.overlay_fields.first(), cx),
+                SubmitEffect::Failed if s.hub.asks(&action) => {
+                    s.focus_on(s.overlay_fields.first(), cx);
+                }
+                SubmitEffect::Failed => {}
             }
         });
     }

@@ -116,6 +116,7 @@ def check_invitation(page, url):
         leave()
         with page.expect_response("**/api/guest"):
             held.pop().continue_()
+        page.wait_for_timeout(100)
         expect(page.locator("#call-submit")).to_be_enabled()
         expect(page.locator("#session")).to_be_hidden()
     expect(question(page)).to_have_count(0)
@@ -332,6 +333,32 @@ def check_late_answers(owner):
         answer()
     owner.wait_for_timeout(100)
     expect(dialog).to_have_count(0)
+
+    button(owner, "添加电脑").click()
+    answer()
+    read_code(owner, "登记码")
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    owner.keyboard.press("Escape")
+    button(owner, "alice").click()
+    button(owner, "邀请成员").click()
+    invite = read_code(owner, "邀请码")
+    with owner.expect_response("**/api/orgs/*/pairings"):
+        answer()
+    owner.wait_for_timeout(100)
+    assert read_code(owner, "邀请码") == invite
+    owner.keyboard.press("Escape")
+    owner.keyboard.press("Escape")
+
+    # Without the code there is nothing to copy, and the next try begins with the button.
+    button(owner, "添加电脑").click()
+    answer()
+    read_code(owner, "登记码")
+    dialog.get_by_label("组织", exact=True).select_option(label="alice 的电脑")
+    wait_for(lambda: owner.wait_for_timeout(20) or held)
+    held.pop().abort()
+    expect(dialog).to_have_count(0)
+    expect(message(owner)).to_be_visible()
     owner.unroute("**/api/orgs/*/pairings")
 
 
@@ -340,6 +367,7 @@ def check_last_picture(owner):
     connect(owner, name="Studio-Node")
     pixel(owner, 2)
     owner.keyboard.press("Control+Shift+M")
+    open_session_menu(owner)
     owner.mouse.move(640, 12)
     expect(owner.locator("#perf-bar")).to_have_attribute("data-hovered", "")
     owner.keyboard.press("Control+Alt+Escape")
@@ -420,7 +448,7 @@ def verify_all_ux_flows(pw, work, url):
 
         guest = open_page(browser, problems, 1024, 700, permissions=clipboard)
         check_invitation(guest, url)
-        owner = open_page(browser, problems, 1280, 800, permissions=clipboard)
+        owner = open_page(browser, problems, 1280, 800, expected="net::ERR_FAILED", permissions=clipboard)
         check_desktop_pages(owner, url)
         invite_code = create_org_and_invite(owner)
         code_live = enroll_machines(owner, work, url)

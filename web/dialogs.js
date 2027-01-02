@@ -87,19 +87,28 @@ export function mountDialogs({workbench, refresh, showView}) {
     }
 
     let asked
-    /** Shows a new code, unless another one was asked for or nobody waits any more. */
-    async function issuePairing(organizationId, isWaiting = () => true) {
+    /** Shows a new code, unless another one was asked for or whoever asked went on meanwhile. */
+    async function offerCode(words, issue) {
         const question = (asked = {})
-        const code = await workbench.issuePairing(organizationId)
-        if (asked !== question || !isWaiting()) return
-        showCode({
-            title: t('home.add'),
-            help: t('code.pairing_help'),
-            label: t('code.pairing'),
-            copy: t('code.copy_pairing'),
-            code,
-        })
+        try {
+            const code = await issue()
+            if (asked === question && !$('app').hidden) showCode({...words, code})
+        } catch (e) {
+            if (asked === question) $('code').close()
+            notice(e.message)
+        }
     }
+
+    const offerPairing = organizationId =>
+        offerCode(
+            {
+                title: t('home.add'),
+                help: t('code.pairing_help'),
+                label: t('code.pairing'),
+                copy: t('code.copy_pairing'),
+            },
+            () => workbench.issuePairing(organizationId)
+        )
 
     function addComputer() {
         const {organizations, organization} = workbench.snapshot()
@@ -109,27 +118,32 @@ export function mountDialogs({workbench, refresh, showView}) {
         $('code-org').replaceChildren(
             ...owned.map(({id, name}) => new Option(name, id, false, id === chosen.id))
         )
-        issuePairing(chosen.id).catch(e => notice(e.message))
+        offerPairing(chosen.id)
     }
     $('add').onclick = $('empty-add').onclick = addComputer
     $('code-org').onchange = event => {
         // The code of the other organization would take the computer there.
         $('code-value').value = ''
         $('copy-code').disabled = true
-        issuePairing(Number(event.target.value), () => $('code').open).catch(e => notice(e.message))
+        offerPairing(Number(event.target.value))
     }
-    action('invite', async () => {
+    action('invite', () => {
         $('code-org-field').hidden = true
-        showCode({
-            title: t('members.invite'),
-            help: t('code.invite_help'),
-            label: t('code.invite'),
-            copy: t('code.copy_invite'),
-            code: await workbench.issueInvite(),
-        })
+        return offerCode(
+            {
+                title: t('members.invite'),
+                help: t('code.invite_help'),
+                label: t('code.invite'),
+                copy: t('code.copy_invite'),
+            },
+            () => workbench.issueInvite()
+        )
     })
     $('code').onclose = () => {
+        // The event comes late enough for the next code to be asked for by then.
+        if ($('code').open) return
         $('code-value').value = ''
+        asked = null
     }
     $('copy-code').onclick = async () => {
         $('code-value').select()

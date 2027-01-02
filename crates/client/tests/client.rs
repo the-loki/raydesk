@@ -367,7 +367,7 @@ async fn a_machine_without_an_account_answers_to_its_number_and_password() {
         serve_once(machine, HostOptions::default(), tx).await
     };
     // Without an organization it can go on under a new number.
-    assert_eq!(goes_online(&machine).await.unwrap(), Ended::Forgotten);
+    assert!(matches!(goes_online(&machine).await, Ok(Ended::Forgotten)));
     let gone = goes_online(&joined).await.unwrap_err();
     assert!(
         Refused::is(&gone, reqwest::StatusCode::UNAUTHORIZED),
@@ -503,7 +503,7 @@ async fn native_viewer_receives_live_frames_controls_host_and_transfers_files() 
             }
         }
         user.logout().await.unwrap();
-        host.await.unwrap().unwrap();
+        assert!(matches!(host.await.unwrap(), Ok(Ended::Served)));
         while let Some(event) = events.recv().await {
             if matches!(event, Event::Closed(_)) {
                 return;

@@ -57,11 +57,13 @@ pub enum HostEvent {
     },
 }
 
-/// How the time on the server ended.
-#[derive(Debug, PartialEq, Eq)]
+/// How the time on the server ended, unless the server could not be reached or went away.
+#[derive(Debug)]
 pub enum Ended {
     /// After a caller, who may also have been turned away. The machine can go online again.
     Served,
+    /// The session with a caller broke, which says nothing about the server.
+    Failed(anyhow::Error),
     /// The server does not know the machine any more, which belongs to no organization.
     Forgotten,
 }
@@ -127,11 +129,11 @@ pub async fn serve_once(
         events,
         user,
     };
-    match start {
-        StartSession::Native(start) => host.serve_native(link, start).await?,
-        StartSession::WebRtc(start) => host.serve_webrtc(link, start).await?,
-    }
-    Ok(Ended::Served)
+    let served = match start {
+        StartSession::Native(start) => host.serve_native(link, start).await,
+        StartSession::WebRtc(start) => host.serve_webrtc(link, start).await,
+    };
+    Ok(served.map_or_else(Ended::Failed, |()| Ended::Served))
 }
 
 /// An accepted session on this machine.
