@@ -403,7 +403,7 @@ pub(crate) const MENU_ROW: f32 = 26.;
 /// Between the edge of a menu and its lines.
 pub(crate) const MENU_PADDING: f32 = 4.;
 /// A hairline between two groups, with the room around it.
-pub(crate) const MENU_LINE: f32 = 9.;
+pub(crate) const MENU_LINE: f32 = 7.;
 
 /// One line of a menu. The caller adds what belongs at its end and its action.
 pub(crate) fn menu_row(

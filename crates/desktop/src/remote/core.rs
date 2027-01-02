@@ -205,6 +205,9 @@ pub(crate) struct SessionCore {
     dimensions: (u32, u32),
     /// Where the pointer was last.
     pointer: (f32, f32),
+    /// Whether the mouse is captured, and how far it has moved that way since the session began.
+    captured: bool,
+    moved: (f64, f64),
     modifiers: KeyModifiers,
     seq: u32,
     scroll: (f32, f32),
@@ -239,6 +242,8 @@ impl SessionCore {
             picture: Picture::default(),
             dimensions: (0, 0),
             pointer: (0.0, 0.0),
+            captured: false,
+            moved: (0.0, 0.0),
             modifiers: KeyModifiers::default(),
             seq: 0,
             scroll: (0.0, 0.0),
@@ -829,8 +834,41 @@ impl SessionCore {
     }
 
     pub(crate) fn pointer_move(&mut self, pos: (f32, f32), viewport: Viewport) -> Option<Input> {
+        if self.captured {
+            return None;
+        }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         self.ready.then_some(Input::Move { x, y, seq })
+    }
+
+    /// Whether the mouse has to be captured, as far as the session goes.
+    pub(crate) fn wants_mouse(&self) -> bool {
+        self.has_picture() && !self.is_menu_open() && self.picture.captures_mouse()
+    }
+
+    pub(crate) fn set_captured(&mut self, captured: bool) {
+        self.captured = captured;
+    }
+
+    /// The sum of all movements of the captured mouse, which wraps around.
+    fn steps(&self) -> (i32, i32) {
+        (self.moved.0 as i64 as i32, self.moved.1 as i64 as i32)
+    }
+
+    pub(crate) fn mouse_moved(&mut self, by: (f64, f64)) -> Option<Input> {
+        if !self.captured || !self.ready {
+            return None;
+        }
+        let before = self.steps();
+        self.moved.0 += by.0;
+        self.moved.1 += by.1;
+        let (x, y) = self.steps();
+        if (x, y) == before {
+            return None;
+        }
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        Some(Input::MoveBy { x, y, seq })
     }
 
     pub(crate) fn pointer_button(
@@ -849,6 +887,16 @@ impl SessionCore {
             return None;
         } else {
             self.held &= !bit;
+        }
+        if self.captured {
+            let (x, y) = self.steps();
+            return self.ready.then_some(Input::ButtonBy {
+                x,
+                y,
+                seq,
+                button: code,
+                down,
+            });
         }
         self.ready.then_some(Input::Button {
             x,
@@ -869,6 +917,9 @@ impl SessionCore {
         let dy = wheel_steps(&mut self.scroll.1, delta.1);
         if dx == 0 && dy == 0 {
             return None;
+        }
+        if self.captured {
+            return self.ready.then_some(Input::Wheel { dx, dy });
         }
         let (x, y, seq) = self.map_coords(pos, viewport)?;
         self.ready.then_some(Input::WheelAt { x, y, seq, dx, dy })
@@ -1013,7 +1064,9 @@ impl SessionCore {
                 }
                 self.give_up_paste()
             }
-            Input::Button { down: true, .. } => self.give_up_paste(),
+            Input::Button { down: true, .. } | Input::ButtonBy { down: true, .. } => {
+                self.give_up_paste()
+            }
             _ => Vec::new(),
         };
         out.push(event);

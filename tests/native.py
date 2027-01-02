@@ -270,7 +270,7 @@ def picture_settings(drv, work):
     drv.choose_picture("fit", 0)
     drv.choose_picture("fps", 2)
     drv.choose_picture("mbps", 2, choices=4)
-    assert saved() == {"fit": "contain", "fps": 120, "mbps": 30, "lines": None}, saved()
+    assert saved() == {"fit": "contain", "mouse": "auto", "fps": 120, "mbps": 30, "lines": None}, saved()
     drv.click_session_menu("screen")
     time.sleep(1.2)
     drv.save_native_screenshot("picture-settings")
@@ -342,9 +342,49 @@ def app(work, url, endpoint):
         drv.xdo("keyup", "a")
         drv.xdo("windowfocus", "--sync", drv.wid)
         picture_settings(drv, work)
+        captured_mouse(drv, work)
         drv.disconnect_shortcut()
         wait_for(drv.hub_is_visible)
         print("GPUI login, saved device, remote video, click, key and disconnect passed.")
+
+
+def captured_mouse(drv, work):
+    """A program that hides the pointer gets movements instead of places until it shows it again."""
+    log = work / "buttons"
+    pointer = lambda screen: remote_screen(screen)[1]
+    at = drv.window_geometry()
+    middle = at["X"] + at["WIDTH"] // 2, at["Y"] + at["HEIGHT"] // 2
+
+    def is_held():
+        return all(abs(at - to) <= 10 for at, to in zip(pointer(None), middle))
+
+    drv.click_canvas(0.25, 0.25)
+    wait_for(lambda: pointer(":91") == (200, 150), 2)
+    drv.xdo("key", "h")
+    wait_for(is_held, 3)
+    drv.save_native_screenshot("captured-mouse")
+    log.write_text("")
+    for _ in range(4):
+        drv.xdo("mousemove_relative", "--", 100, -10)
+    wait_for(lambda: pointer(":91") == (600, 110), 2)
+    assert is_held(), "The mouse left the middle of the window"
+    drv.xdo("click", 1)
+    wait_for(lambda: len(log.read_text().splitlines()) == 2, 2)
+    assert log.read_text().splitlines()[0] == "ButtonPress 600 110", log.read_text()
+
+    # The menu frees it for as long as it is open.
+    drv.xdo("key", "ctrl+shift+o")
+    time.sleep(0.3)
+    drv.xdo("mousemove_relative", "--", 0, 120)
+    assert not is_held()
+    drv.xdo("key", "ctrl+shift+o")
+    wait_for(is_held, 3)
+
+    drv.xdo("key", "Escape")
+    time.sleep(0.5)
+    drv.click_canvas(0.25, 0.25)
+    wait_for(lambda: pointer(":91") == (200, 150), 2)
+    print("The mouse was captured while the program there had hidden the pointer.")
 
 
 @contextmanager

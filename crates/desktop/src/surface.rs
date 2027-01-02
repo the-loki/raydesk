@@ -3,7 +3,7 @@
 mod selection;
 #[cfg(target_os = "linux")]
 #[path = "wayland.rs"]
-mod wayland;
+pub(crate) mod wayland;
 #[cfg(target_os = "linux")]
 #[path = "x11.rs"]
 mod x11;
@@ -210,8 +210,10 @@ pub(crate) trait Presenter {
 #[cfg(target_os = "linux")]
 mod imp {
     use super::{LastPicture, Presenter, SurfacePlacement, selection, wayland, x11};
+    use crate::mouse::{self, Hold, Moved};
     use bytes::Bytes;
     use gpui::{Platform, Window};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use raydesk_client::viewer::{Cause, Transfer, Viewer};
     use std::rc::Rc;
 
@@ -289,6 +291,20 @@ mod imp {
                 p.hide_pointer(hidden);
             }
         }
+
+        /// Keeps the pointer inside the window and reads how far the mouse moves.
+        pub(crate) fn hold_mouse(&self, w: &Window, moved: Moved) -> anyhow::Result<Hold> {
+            if let Some(ctx) = &self.wayland {
+                let window = ctx.surface_of(w)?;
+                return Ok(Hold::new(mouse::wayland::capture(ctx, &window, moved)?));
+            }
+            match HasWindowHandle::window_handle(w)?.as_raw() {
+                RawWindowHandle::Xcb(window) => {
+                    Ok(Hold::new(mouse::x11::capture(window.window.get(), moved)?))
+                }
+                _ => anyhow::bail!("expected an X11 window"),
+            }
+        }
     }
 
     pub(crate) fn connect_platform(
@@ -312,6 +328,7 @@ mod imp {
 #[cfg(not(target_os = "linux"))]
 mod imp {
     use super::{LastPicture, SurfacePlacement};
+    use crate::mouse::{Hold, Moved};
     use bytes::Bytes;
     use gpui::{Platform, Window};
     use raydesk_client::viewer::{Cause, Transfer, Viewer};
@@ -370,6 +387,18 @@ mod imp {
                     windows_sys::Win32::UI::WindowsAndMessaging::ShowCursor(i32::from(!hidden))
                 };
             }
+        }
+
+        /// Keeps the pointer inside the window and reads how far the mouse moves.
+        pub(crate) fn hold_mouse(&self, _w: &Window, _moved: Moved) -> anyhow::Result<Hold> {
+            #[cfg(windows)]
+            if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(_w)
+                && let raw_window_handle::RawWindowHandle::Win32(window) = handle.as_raw()
+            {
+                let window = window.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                return Ok(Hold::new(crate::mouse::windows::capture(window, _moved)?));
+            }
+            anyhow::bail!("this window cannot hold the pointer")
         }
     }
 

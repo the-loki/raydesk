@@ -10,7 +10,10 @@ use self::{
     core::{KeyPress, PointerButton, SessionCore, StreamStats, Viewport},
     picture::{Choice, Picture},
 };
-use crate::{alarm::Alarm, desk::Desk, frame::Room, pictures::small_height, theme::PICTURE_WIDTH};
+use crate::{
+    alarm::Alarm, desk::Desk, frame::Room, mouse::Hold, pictures::small_height,
+    theme::PICTURE_WIDTH,
+};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::{User, default_inbox_dir},
@@ -26,6 +29,8 @@ use tokio::sync::mpsc;
 
 /// The least time between two drawings of the rows beside a direct picture.
 const ROWS_PAUSE: Duration = Duration::from_millis(50);
+/// The least time between two messages about the captured mouse.
+const MOUSE_PAUSE: Duration = Duration::from_millis(1);
 
 pub(crate) struct Remote {
     pub(crate) device: i64,
@@ -43,6 +48,17 @@ pub(crate) struct Remote {
     rest: Option<Task<()>>,
     /// What the window took for the picture.
     room: Room,
+    mouse: HeldMouse,
+}
+
+/// The mouse of this computer, as long as the other one gets its movements.
+#[derive(Default)]
+struct HeldMouse {
+    /// The size of the window that the mouse was wanted in when that was decided last.
+    wanted: Option<Size<Pixels>>,
+    hold: Option<(Hold, Task<()>)>,
+    /// Whether the user knows how to free it.
+    explained: bool,
 }
 
 impl Desk {
@@ -163,7 +179,69 @@ impl Desk {
             pixels: None,
             rest: None,
             room: Room::default(),
+            mouse: HeldMouse::default(),
         });
+    }
+
+    fn wanted_mouse(&self, w: &Window) -> Option<Size<Pixels>> {
+        let r = self.remote.as_ref()?;
+        // The pointer is not taken away from other windows.
+        let here = w.is_window_active() && w.is_window_hovered();
+        (here && r.core.wants_mouse()).then(|| w.viewport_size())
+    }
+
+    /// Whether the mouse has to be captured or freed.
+    pub(crate) fn is_mouse_due(&self, w: &Window) -> bool {
+        let r = self.remote.as_ref();
+        r.is_some_and(|r| r.mouse.wanted != self.wanted_mouse(w))
+    }
+
+    /// Captures the mouse or frees it, as the program on the other computer wants it by now.
+    pub(crate) fn follow_mouse(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if !self.is_mouse_due(w) {
+            return;
+        }
+        let wanted = self.wanted_mouse(w);
+        let Some(r) = &mut self.remote else { return };
+        r.mouse.wanted = wanted;
+        r.mouse.hold = None;
+        r.core.set_captured(false);
+        if wanted.is_none() {
+            return;
+        }
+        let (moved, mut steps) = mpsc::unbounded_channel();
+        let hold = match self.surface.hold_mouse(w, moved) {
+            Ok(hold) => hold,
+            Err(error) => return log::warn!("The mouse stays free: {error:#}"),
+        };
+        self.surface.hide_pointer(true);
+        r.core.set_captured(true);
+        let reader = cx.spawn(async move |desk, cx| {
+            while let Some((mut x, mut y)) = steps.recv().await {
+                while let Ok(more) = steps.try_recv() {
+                    (x, y) = (x + more.0, y + more.1);
+                }
+                let sent = desk.update(cx, |desk, _| {
+                    if let Some(r) = &mut desk.remote
+                        && let Some(event) = r.core.mouse_moved((x, y))
+                    {
+                        r.send(event);
+                    }
+                });
+                if sent.is_err() {
+                    break;
+                }
+                // What a fast mouse tells within this time goes out together.
+                cx.background_executor().timer(MOUSE_PAUSE).await;
+            }
+        });
+        r.mouse.hold = Some((hold, reader));
+        if !std::mem::replace(&mut r.mouse.explained, true) {
+            let now = Instant::now();
+            r.core.show_toast(t!("session.mouse_hint"), false, now);
+            r.keep_time(now, cx);
+            cx.notify();
+        }
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
@@ -380,7 +458,8 @@ impl Remote {
 
     fn send(&mut self, event: Input) {
         if self.core.is_ready()
-            && (!matches!(event, Input::Move { .. }) || self.view.input.capacity() > 32)
+            && (!matches!(event, Input::Move { .. } | Input::MoveBy { .. })
+                || self.view.input.capacity() > 32)
         {
             let events = self.core.in_order(event);
             self.transmit(events);

@@ -19,6 +19,7 @@ from harness import (
     network,
     process,
     register_host_code,
+    remote_screen,
     server,
     wait_for,
     x11_display,
@@ -165,6 +166,27 @@ def connect(drv, channel):
     wait_for(lambda: is_yellow(drv.window_pixel(15, 27)) and drv.canvas_has_channel(channel), 12)
 
 
+def captured_mouse(drv):
+    """A program that hides the pointer gets movements instead of places until it shows it again."""
+    def is_at(x, y):
+        now = remote_screen(":91")[1]
+        return abs(now[0] - x) <= 2 and abs(now[1] - y) <= 2
+
+    drv.click_canvas(0.25, 0.25)
+    wait_for(lambda: is_at(200, 150), 3)
+    drv.xdo("key", "h")
+    time.sleep(1)
+    # The picture is larger here than the screen there, which places would tell.
+    drv.xdo("mousemove_relative", "--", 200, -20)
+    wait_for(lambda: is_at(400, 130), 3)
+    drv.capture(ART / f"{prefix}-captured-mouse.png")
+    drv.xdo("key", "Escape")
+    time.sleep(1)
+    drv.click_canvas()
+    wait_for(lambda: is_at(400, 300), 3)
+    print("The mouse was captured while the program there had hidden the pointer.")
+
+
 def exercise(app, drv, work):
     assert desktop == "GNOME" or "DISPLAY" not in os.environ
     wid = drv.wait_main_window(compositor_min_width=LAUNCHER_SIZE[0])
@@ -187,6 +209,9 @@ def exercise(app, drv, work):
     if directory := os.getenv("FRAMEBUFFER"):
         check_pointer(drv, directory)
     drv.check_input(5)
+    captured_mouse(drv)
+    drv.xdo("key", "x")
+    drv.wait_channel(0)
 
     def buffers():
         return Path(f"/proc/{app.pid}/maps").read_text().count("/memfd:raydesk-video")

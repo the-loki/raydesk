@@ -128,6 +128,7 @@
     "mouse_auto": "Automatic",
     "mouse_captured": "Captured",
     "mouse_free": "Free",
+    "mouse_hint": "The mouse is captured. Ctrl+Shift+O frees it.",
     "their_screen": "Their screen",
     "screen_unchanged": "Unchanged (%{size})",
     "sent_size": "Resolution",

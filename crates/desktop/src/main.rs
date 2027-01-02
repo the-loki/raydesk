@@ -17,6 +17,7 @@ mod home;
 mod hub;
 mod instance;
 mod invitation;
+mod mouse;
 mod pictures;
 mod preferences;
 mod presence;

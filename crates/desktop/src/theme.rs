@@ -259,6 +259,10 @@ const ICONS: &[(&str, &str)] = &[
         r##"<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M12 16.5V20M8 20h8"/>"##,
     ),
     (
+        "mouse",
+        r##"<rect x="6.5" y="3.5" width="11" height="17" rx="5.5"/><path d="M12 7.5v3"/>"##,
+    ),
+    (
         "picture",
         r##"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 15l3.2-4 2.6 2.8 1.7-1.8L17 15"/>"##,
     ),

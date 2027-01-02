@@ -158,6 +158,7 @@ impl Remote {
                     }
                     return;
                 }
+                s.follow_mouse(w, cx);
                 if let Some(r) = &mut s.remote {
                     if r.core.is_fab_pressed() {
                         return;

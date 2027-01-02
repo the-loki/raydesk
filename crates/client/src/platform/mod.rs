@@ -245,7 +245,8 @@ impl Controls {
                 }
                 let before = std::mem::replace(&mut self.moved, (x, y));
                 let step = |from: i32, to: i32| {
-                    to.wrapping_sub(from).clamp(i16::MIN.into(), i16::MAX.into()) as i16
+                    to.wrapping_sub(from)
+                        .clamp(i16::MIN.into(), i16::MAX.into()) as i16
                 };
                 let (dx, dy) = (step(before.0, x), step(before.1, y));
                 if (dx, dy) == (0, 0) {

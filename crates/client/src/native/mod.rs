@@ -497,7 +497,8 @@ mod tests {
             (told, host.deadline(at(ms)))
         };
         let tell = |hidden| {
-            desk.report.send_modify(|report| report.pointer_hidden = Some(hidden));
+            desk.report
+                .send_modify(|report| report.pointer_hidden = Some(hidden));
         };
         tell(true);
         assert_eq!(sent(0), (vec![true], Some(at(50))));

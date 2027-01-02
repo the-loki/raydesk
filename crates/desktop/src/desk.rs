@@ -708,6 +708,9 @@ impl Desk {
 
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_mouse_due(w) {
+            cx.defer_in(w, |s, w, cx| s.follow_mouse(w, cx));
+        }
         let pal = palette();
         let idle = self.remote.is_none();
         // The desktop draws the frame around the picture only.

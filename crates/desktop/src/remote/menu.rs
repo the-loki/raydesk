@@ -9,7 +9,7 @@ use crate::{desk::Desk, theme::*, ui::*};
 use gpui::{prelude::*, *};
 use raydesk_client::{
     api::default_inbox_dir,
-    settings::Fit,
+    settings::{Fit, Mouse},
     viewer::{Cause, FileInfo, Transfer},
 };
 use std::{borrow::Cow, time::Instant};
@@ -54,6 +54,9 @@ fn choice_value(choice: Choice, picture: &Picture) -> Cow<'static, str> {
         Choice::Fit(Fit::Contain) => t!("session.fit_contain"),
         Choice::Fit(Fit::Stretch) => t!("session.fit_stretch"),
         Choice::Fit(Fit::Original) => t!("session.fit_original"),
+        Choice::Mouse(Mouse::Auto) => t!("session.mouse_auto"),
+        Choice::Mouse(Mouse::Captured) => t!("session.mouse_captured"),
+        Choice::Mouse(Mouse::Free) => t!("session.mouse_free"),
     }
 }
 
@@ -67,6 +70,7 @@ fn heading(popover: SessionPopover) -> (&'static str, &'static str, Cow<'static,
         SessionPopover::Picture(Setting::Fps) => ("fps", "clock", t!("session.frame_rate")),
         SessionPopover::Picture(Setting::Mbps) => ("mbps", "bars", t!("session.bitrate")),
         SessionPopover::Picture(Setting::Fit) => ("fit", "fit", t!("session.fit")),
+        SessionPopover::Picture(Setting::Mouse) => ("mouse", "mouse", t!("session.mouse")),
         SessionPopover::Files => ("inbox", "folder", t!("session.inbox")),
         SessionPopover::Clipboard => ("clipboard", "clipboard", t!("session.clipboard")),
         SessionPopover::Keys => ("keys", "keyboard", t!("session.keys")),

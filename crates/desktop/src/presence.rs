@@ -118,6 +118,8 @@ impl Desk {
             } else {
                 s.push_clipboard(Cause::Return, cx);
             }
+            // A window that is not in front may not be drawn for long.
+            s.follow_mouse(w, cx);
             cx.notify()
         })
         .detach();

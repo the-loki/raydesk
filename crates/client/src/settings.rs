@@ -58,6 +58,7 @@ pub struct SavedAccount {
 #[serde(default)]
 pub struct PictureSettings {
     pub fit: Fit,
+    pub mouse: Mouse,
     pub fps: Option<u32>,
     pub mbps: Option<u32>,
     pub lines: Option<u32>,
@@ -71,6 +72,17 @@ pub enum Fit {
     Stretch,
     /// One pixel of the picture on each of the screen.
     Original,
+}
+
+/// When the mouse stays inside the picture and only tells how far it moves, as games want it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mouse {
+    /// While the program on the other computer hides the pointer.
+    #[default]
+    Auto,
+    Captured,
+    Free,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
