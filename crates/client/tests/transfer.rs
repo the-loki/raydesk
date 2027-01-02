@@ -175,7 +175,10 @@ async fn a_program_that_reads_while_another_one_copies_gets_its_answer() {
                 None => tokio::time::sleep(Duration::from_millis(1)).await,
             }
             let waited = asked.elapsed();
-            assert!(waited < Duration::from_secs(2), "No answer in round {round}");
+            assert!(
+                waited < Duration::from_secs(2),
+                "No answer in round {round}"
+            );
         };
         assert_ne!(answer.property, NONE);
     }

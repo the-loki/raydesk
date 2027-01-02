@@ -97,7 +97,7 @@ raydesk run --server https://desk.example.com
 
 If the server has a key, put it into `~/.config/raydesk/settings.json` first: `{"key": "the-server-key"}`.
 
-![The same computer in a browser on KDE Plasma.](docs/images/browser.webp)
+![Another computer, controlled in a browser on KDE Plasma.](docs/images/browser.webp)
 
 ## Platforms
 

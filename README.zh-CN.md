@@ -97,7 +97,7 @@ raydesk run --server https://desk.example.com
 
 服务器设有密钥时，先把它写入 `~/.config/raydesk/settings.json`：`{"key": "服务器的密钥"}`。
 
-![在 KDE Plasma 的浏览器中控制同一台电脑](docs/images/browser.zh-CN.webp)
+![在 KDE Plasma 的浏览器中控制另一台电脑](docs/images/browser.zh-CN.webp)
 
 ## 支持的系统
 
