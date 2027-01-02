@@ -14,7 +14,21 @@ def xdo(*args):
     sp.run(["xdotool", *map(str, args)], check=True, env={**os.environ, "DISPLAY": display})
 
 
-def choose(allow):
+def leave_overview():
+    """GNOME starts with an overview of its windows, which takes the first key for itself."""
+    if desktop != "GNOME":
+        return
+    time.sleep(.5)
+    if display:
+        xdo("mousemove", 520, 507, "key", "Escape")
+    else:
+        from seat.keyboard import press
+        press("Escape")
+    time.sleep(.6)
+
+
+def choose(allow, second=False):
+    """GNOME shares the only screen, or the second of two."""
     if desktop == "KDE":
         import pyatspi as spi
         label = "Share" if allow else "Cancel"
@@ -27,7 +41,8 @@ def choose(allow):
     if not display:
         from seat.keyboard import press
         time.sleep(3)
-        press(*(["Tab", "space", "shift+Tab", "shift+Tab", "space"] if allow else ["Escape"]))
+        share = ["Tab", "Tab", "Tab", "space", "Tab", "Tab"] if second else ["shift+Tab", "shift+Tab"]
+        press(*(["Tab", "space", *share, "space"] if allow else ["Escape"]))
         return
     # The nested shell starts in overview mode. Its dialog has keyboard focus.
     def dialog():

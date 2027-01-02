@@ -242,14 +242,20 @@ impl Devices {
             step(x, place.at.0, place.size.0, place.all.0),
             step(y, place.at.1, place.size.1, place.all.1),
         );
-        if self.at.replace(to) == Some(to) {
-            // The kernel keeps a repeated place to itself, though another mouse may have moved
-            // the pointer since.
-            self.pointer.send(&[(ABSOLUTE, X, to.0 ^ 1)])?;
-        }
         self.points = true;
+        if self.at.replace(to) == Some(to) {
+            // Another mouse may have moved the pointer since.
+            return self.repeat(to);
+        }
         self.pointer
             .send(&[(ABSOLUTE, X, to.0), (ABSOLUTE, Y, to.1)])
+    }
+
+    /// The kernel keeps a place to itself that is the same as before.
+    fn repeat(&self, at: (i32, i32)) -> Result<()> {
+        self.pointer.send(&[(ABSOLUTE, X, at.0 ^ 1)])?;
+        self.pointer
+            .send(&[(ABSOLUTE, X, at.0), (ABSOLUTE, Y, at.1)])
     }
 
     fn shift(&mut self, dx: i16, dy: i16) -> Result<()> {
@@ -270,6 +276,12 @@ impl Devices {
     fn button(&mut self, code: u16, down: bool) -> Result<()> {
         self.changed = Some((code, Instant::now()));
         if down {
+            if self.points
+                && let Some(at) = self.at
+            {
+                // Plasma stops the pointer a little short of its place on another screen.
+                self.repeat(at)?;
+            }
             return self.last_moved().send(&[(KEY, code, 1)]);
         }
         // The one that does not hold it ignores this.
@@ -544,12 +556,15 @@ mod tests {
         assert!(pointer.is_empty());
 
         devices.motion(0, 0, only()).unwrap();
+        let [_, _, place] = kernel.take();
         devices.button(0x111, true).unwrap();
         devices.scroll(1, 0).unwrap();
         let [_, mouse, pointer] = kernel.take();
         assert!(mouse.is_empty());
+        // The place once more, before the button goes down there.
+        assert_eq!(pointer[2..5], place);
         assert_eq!(
-            pointer[3..],
+            pointer[5..],
             [(1, 0x111, 1), SYN, (2, 6, 1), (2, 12, 120), SYN]
         );
 

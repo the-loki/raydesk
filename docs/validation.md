@@ -167,7 +167,17 @@ for desktop in x11 sway kde gnome; do
 done
 ```
 
-每次运行都确认桌面收到的按键、按钮和位置来自模拟设备。X11 还检查键盘布局，以及屏幕切换到另一个终端后输入不会跟过去。X11 和 Sway 检查左手鼠标，Sway 也检查自然滚动。`SEAT_KERNEL=video=Virtual-2:1024x768e` 为虚拟机接上第二个屏幕，命令可以写在桌面名称之后，日志和全部输入事件在 `target/seat/out`。
+每次运行都确认桌面收到的按键、按钮和位置来自模拟设备。X11 还检查键盘布局，以及屏幕切换到另一个终端后输入不会跟过去。X11 和 Sway 检查左手鼠标，Sway 也检查自然滚动。命令可以写在桌面名称之后，日志和全部输入事件在 `target/seat/out`。
+
+Plasma 同时共享全部屏幕，GNOME 共享其中一个，测试选择第二个。下面的命令为虚拟机接上第二个屏幕，检查点击落在正确的屏幕和位置。GNOME 给它的默认分辨率太大，软件编码跟不上，所以先改小。
+
+```sh
+export SEAT_KERNEL=video=Virtual-2:1024x768e BIN=target/trixie/debug
+check="python -u tests/seat/screens.py && python tests/seat/devices.py"
+tests/seat.sh kde "$check"
+tests/seat.sh gnome "gdctl set -L -M Virtual-1 --mode 1024x768@60.004 \
+    -L --primary -M Virtual-2 --mode 1280x768@59.870 --right-of Virtual-1 && $check"
+```
 
 ### 门户动态画面
 
