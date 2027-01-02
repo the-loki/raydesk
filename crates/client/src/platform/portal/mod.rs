@@ -176,6 +176,8 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
     let capture = Box::new(Screen {
         grant: grant.clone(),
         stream,
+        #[cfg(ffmpeg)]
+        card_failed: false,
     });
     let input = PortalInput {
         grant,
@@ -199,6 +201,8 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
 struct Screen {
     grant: Arc<Grant>,
     stream: pipewire::Stream,
+    #[cfg(ffmpeg)]
+    card_failed: bool,
 }
 impl Capture for Screen {
     fn picture(&mut self, wait: Duration) -> Result<Option<Picture>> {
@@ -206,10 +210,22 @@ impl Capture for Screen {
             !self.grant.stopped.load(Ordering::Acquire),
             t!("error.portal.withdrawn")
         );
-        Ok(self.stream.read(wait)?.map(Picture::Memory))
+        self.stream.read(wait)
     }
     fn pace(&mut self, fps: u32) -> Result<()> {
         self.stream.pace(fps)
+    }
+    #[cfg(ffmpeg)]
+    fn keep_on_card(&mut self, on: bool) {
+        if let Err(error) = self.stream.keep_on_card(on && !self.card_failed) {
+            eprintln!("{error:#}");
+        }
+    }
+    #[cfg(ffmpeg)]
+    fn leave_card(&mut self, reason: anyhow::Error) {
+        eprintln!("the screen is read back into memory: {reason:#}");
+        self.card_failed = true;
+        self.keep_on_card(false);
     }
     fn take_waited(&mut self) -> Duration {
         std::mem::take(&mut self.stream.waited)

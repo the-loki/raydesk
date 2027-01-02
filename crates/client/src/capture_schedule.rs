@@ -667,7 +667,7 @@ mod tests {
         let card = std::sync::Arc::new(crate::codec::Card {
             width: 800,
             height: 600,
-            device: 0,
+            device: None,
             modifier: 0,
             planes: vec![],
         });

@@ -23,7 +23,7 @@ typedef struct {
 
 // A BGRX picture in the memory of the graphics card.
 typedef struct {
-    uint64_t device, modifier;
+    uint64_t device, modifier; // no device if every card can read it
     uint32_t width, height, count;
     int fds[PLANES];
     uint32_t offsets[PLANES], strides[PLANES];
@@ -287,7 +287,7 @@ static int draw(Video *v, const CardBuffers *picture, VASurfaceID target) {
 }
 
 int rd_encode_card(Video *v, const CardBuffers *picture, int keyframe, const uint8_t **out) {
-    if (!v->hardware || !v->device || v->device != picture->device) return -1;
+    if (!v->hardware || (picture->device && v->device != picture->device)) return -1;
     AVFrame *next = av_frame_alloc();
     if (!next || av_hwframe_get_buffer(v->ctx->hw_frames_ctx, next, 0) < 0 ||
         draw(v, picture, (VASurfaceID)(uintptr_t)next->data[3]) < 0) {

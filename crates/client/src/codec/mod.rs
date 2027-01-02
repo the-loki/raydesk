@@ -22,6 +22,8 @@ pub use decoder::Decoder;
 
 mod picture;
 #[cfg(ffmpeg)]
+pub(crate) use ffmpeg::render_nodes;
+#[cfg(ffmpeg)]
 pub use picture::Plane;
 pub use picture::{Card, Picture};
 

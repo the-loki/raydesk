@@ -31,11 +31,12 @@ def choose(allow, second=False):
     """GNOME shares the only screen, or the second of two."""
     if desktop == "KDE":
         import pyatspi as spi
-        label = "Share" if allow else "Cancel"
+        # The newer names are those of Plasma 6.8.
+        labels = ("Share", "Allow") if allow else ("Cancel", "Deny")
 
         def dialog_button():
             return spi.findDescendant(spi.Registry.getDesktop(0),
-                lambda a: a.name == label and a.getRole() == spi.ROLE_PUSH_BUTTON)
+                lambda a: a.name in labels and a.getRole() == spi.ROLE_PUSH_BUTTON)
         assert wait_for(dialog_button).queryAction().doAction(0)
         return
     if not display:
