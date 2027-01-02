@@ -54,9 +54,9 @@ def wait_for(condition, timeout=10, interval=0.05):
     raise TimeoutError(f"condition timed out in {timeout}s")
 
 
-def free_port(bind_host="127.0.0.1"):
+def free_port():
     with socket.socket() as sock:
-        sock.bind((bind_host, 0))
+        sock.bind(("127.0.0.1", 0))
         return sock.getsockname()
 
 
@@ -81,9 +81,9 @@ def server(work, env=None, addr=None):
 
 
 @contextmanager
-def network(work, relay=None):
-    use_relay = ("--relay" in sys.argv) if relay is None else bool(relay)
-    if not use_relay:
+def network():
+    """The settings of a server whose sessions have to take the relay, if this test is about it."""
+    if "--relay" not in sys.argv:
         yield {}
         return
     ip = socket.gethostbyname(socket.gethostname())
@@ -355,8 +355,8 @@ class AccountClient:
         )
 
 
-def register_host_code(url, name="alice", password=DEFAULT_PASSWORD, org_id=1):
-    return AccountClient.register(url, name=name, password=password).issue_pairing(org_id)
+def register_host_code(url):
+    return AccountClient.register(url).issue_pairing()
 
 
 def check_final_pointer(screen, x=600):

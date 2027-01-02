@@ -8,7 +8,9 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser_input import delayed_drag, delayed_input, delayed_wheel, letterbox, lost_final_move
 from browser_page import (
+    check_input,
     close_session_menu,
+    connect,
     enroll,
     exchange_clipboard,
     exchange_files,
@@ -36,14 +38,11 @@ def resize_desktop(page):
             const video = document.querySelector('video')
             return video.videoWidth === w && video.videoHeight === h
         }""", arg=[w,h], timeout=5000)
-        page.locator("video").click()
+        check_input(page)
         def centered():
             p = root.query_pointer()
             return abs(p.root_x-w/2) < 2 and abs(p.root_y-h/2) < 2
         wait_for(centered,2)
-        pixel(page,1)
-        page.keyboard.press("x")
-        pixel(page,0)
     resources = root.xrandr_get_screen_resources()
     result = remote.xrandr_set_crtc_config(crtc, resources.config_timestamp, 0, 0,
                                            resources.modes[0].id, randr.Rotate_0, resources.outputs)
@@ -53,15 +52,11 @@ def resize_desktop(page):
 
 
 def operate(page,work):
-    connect = page.locator("article.machine").locator("button.connect").first
-    expect(connect).to_be_enabled(timeout=8000)
+    expect(page.locator("article.machine").first).to_be_visible(timeout=8000)
     page.screenshot(path=ART/"devices.png")
-    connect.click()
+    connect(page)
     pixel(page,2)
-    page.locator("video").click()
-    pixel(page,1)
-    page.keyboard.press("x")
-    pixel(page,0)
+    check_input(page)
     route="中继" if "--relay" in sys.argv else "直连"
     expect(page.locator("#route")).to_contain_text(route)
     print("Selected ICE path",page.locator("#route").text_content())
@@ -121,7 +116,7 @@ def operate(page,work):
 def main():
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         work=Path(temp)
-        with network(work) as settings, server(work, settings) as url:
+        with network() as settings, server(work, settings) as url:
             verify_assets(url)
             browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True)
             context=browser.new_context(viewport={"width":1380,"height":870},permissions=["clipboard-read","clipboard-write"])

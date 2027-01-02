@@ -1,5 +1,9 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import './web_modules_support.mjs'
 import {computerState, createWorkbench} from '../web/workbench.js'
-import {assert, test} from './web_modules_support.mjs'
 
 function sampleProfile() {
     return {

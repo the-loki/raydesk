@@ -1,8 +1,12 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import './web_modules_support.mjs'
 import {EDGE_MARGIN, FAB_SIZE, clampFabPos, computeOverlayLayout} from '../web/session_layout.js'
 import {createSessionOverlay} from '../web/session_overlay.js'
 import {createPicture, originalArea} from '../web/session_picture.js'
 import {summarizeTelemetry} from '../web/session_telemetry.js'
-import {assert, test} from './web_modules_support.mjs'
 
 const WINDOW = {width: 1280, height: 800}
 

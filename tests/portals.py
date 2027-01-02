@@ -9,10 +9,12 @@ import time
 from playwright.sync_api import expect, sync_playwright
 
 from browser_page import (
+    check_input,
     close_session_menu,
+    connect,
+    disconnect,
     exchange_clipboard,
     exchange_files,
-    open_session_menu,
     open_session_popover,
     pixel,
     sign_in_here,
@@ -38,10 +40,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 page = browser.new_page(permissions=["clipboard-read", "clipboard-write"])
                 page.goto(url)
                 sign_in_here(page)
-                connect = page.locator("article.machine").locator("button.connect").first
-                disconnect = page.get_by_role("button", name="断开连接", exact=True)
                 video = page.locator("video")
-                connect.click(timeout=12000)
+                connect(page)
                 choose(False)
                 expect(page.locator("#session")).to_be_hidden(timeout=5000)
                 assert log.read_text().strip() == "start"
@@ -49,14 +49,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 # The host is offline for a moment. The page then offers it again.
                 time.sleep(3)
                 page.reload()
-                connect.click(timeout=12000)
+                connect(page)
                 choose(True)
                 pixel(page, 2)
                 assert video.evaluate("v=>[v.videoWidth,v.videoHeight]") == [1024, 768]
-                video.click()
-                pixel(page, 1)
-                page.keyboard.press("x")
-                pixel(page, 0)
+                check_input(page)
                 page.keyboard.press("Shift+a")
                 wait_for(lambda: "key A" in log.read_text(), 3)
                 assert "click 512 38" in log.read_text(), log.read_text()
@@ -67,10 +64,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                        check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
                 here = "navigator.clipboard.readText()"
                 wait_for(lambda: page.evaluate(here) == "file:///tmp/plain-text-only")
-                open_session_menu(page)
-                disconnect.click()
+                disconnect(page)
                 time.sleep(.7)
-                connect.click(timeout=12000)
+                connect(page)
                 pixel(page, 1)
                 video.click()
                 pixel(page, 1)
@@ -81,8 +77,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 assert page.evaluate(here) == "file:///tmp/plain-text-only"
                 close_session_menu(page)
                 exchange_clipboard(page, work, wayland=True)
-                open_session_menu(page)
-                disconnect.click()
+                disconnect(page)
                 time.sleep(1)
                 offered = sp.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5)
                 assert "text/uri-list" in offered.stdout.split(), offered

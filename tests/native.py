@@ -33,22 +33,10 @@ from harness import (
 HOST_SOURCE_SIZE = (800, 600)
 FULLSCREEN_MONITOR_SIZE = (1152, 800)
 
-# Legacy compatibility exports for older scripts.
-register = register_host_code
 
-
-def screenshot(name):
-    return GpuiDriver().save_native_screenshot(name)
-
-
-def pixel(index):
-    return GpuiDriver().canvas_has_channel(index)
-
-
-@contextmanager
-def login(work, url, connect=True):
-    with launch_gpui(work, url, connect=connect) as drv:
-        yield drv.wid
+def check_remote_pointer(x, y):
+    at = remote_screen(":91")[1]
+    assert at == (x, y), at
 
 
 def clipboard(drv, work, endpoint):
@@ -167,11 +155,8 @@ def resize_video(drv, work):
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
     drv.click_canvas()
-    wait_for(lambda: drv.canvas_has_channel(1))
-    pos = sp.check_output(
-        ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
-    ).decode()
-    assert "x:400 y:300" in pos, pos
+    drv.wait_channel(1)
+    check_remote_pointer(400, 300)
     (work / "buttons").write_text("")
     drv.drag_canvas(0.25, 0.5, 0.5, 0.5, 0.75, 0.5)
     check_drag(work, ":91")
@@ -184,7 +169,7 @@ def resize_video(drv, work):
     drv.xdo("click", 5)
     check_wheel(work, 600, ":91")
     drv.xdo("key", "x")
-    wait_for(lambda: drv.canvas_has_channel(0))
+    drv.wait_channel(0)
     if os.getenv("EXPECT_XSHM"):
         sp.run(
             ["xclip", "-selection", "clipboard", "-in"],
@@ -227,33 +212,21 @@ def resize_video(drv, work):
     drv.resize_window(800, 592)
     if os.getenv("EXPECT_XSHM"):
         wait_for(direct, 5)
-    drv.click_canvas()
-    wait_for(lambda: drv.canvas_has_channel(1))
-    pos = sp.check_output(
-        ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
-    ).decode()
-    assert "x:400 y:300" in pos, pos
-    drv.xdo("key", "x")
-    wait_for(lambda: drv.canvas_has_channel(0))
+    drv.check_input()
+    check_remote_pointer(400, 300)
     if os.getenv("EXPECT_DIRECT_DECODE"):
         wait_for(lambda: "X11 direct decode 789x592" in (work / "viewer.log").read_text(), 4)
     print("Downscaled video with odd pixel width preserved pointer alignment.")
     if os.getenv("EXPECT_XSHM"):
         drv.resize_window(1600, 1200)
         wait_for(direct, 4)
-        drv.click_canvas()
-        wait_for(lambda: drv.canvas_has_channel(1))
-        pos = sp.check_output(
-            ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
-        ).decode()
-        assert "x:400 y:300" in pos, pos
-        drv.xdo("key", "x")
-        wait_for(lambda: drv.canvas_has_channel(0))
+        drv.check_input()
+        check_remote_pointer(400, 300)
         print("A half-resolution image stayed on the shared surface with correct input.")
     drv.resize_window(1040, 712)
     wait_for(lambda: not window.query_tree().children)
     drv.click_canvas()
-    wait_for(lambda: drv.canvas_has_channel(1))
+    drv.wait_channel(1)
     drv.resize_window(*LAUNCHER_SIZE)
     time.sleep(0.25)
     display.close()
@@ -325,27 +298,21 @@ def change_remote_screen(drv):
 def app(work, url, endpoint):
     with launch_gpui(work, url) as drv:
         try:
-            wait_for(lambda: drv.canvas_has_channel(2), 15)
+            drv.wait_channel(2, 15)
         except Exception:
             drv.save_native_screenshot("error")
             raise
         drv.save_native_screenshot("control")
         if directory := os.getenv("FRAMEBUFFER"):
             check_pointer(drv, directory)
-        drv.click_canvas()
-        wait_for(lambda: drv.canvas_has_channel(1))
-        drv.xdo("key", "x")
-        wait_for(lambda: drv.canvas_has_channel(0))
+        drv.check_input()
         resize_video(drv, work)
         clipboard(drv, work, endpoint)
         drv.resize_window(904, 664)
         time.sleep(0.4)
         drv.click_canvas()
-        wait_for(lambda: drv.canvas_has_channel(1))
-        pos = sp.check_output(
-            ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
-        ).decode()
-        assert "x:400 y:300" in pos, pos
+        drv.wait_channel(1)
+        check_remote_pointer(400, 300)
         from Xlib.display import Display
 
         d = Display(":91")
@@ -424,7 +391,7 @@ def wait_maximized(drv):
 def fullscreen(work, url):
     screen_w, screen_h = FULLSCREEN_MONITOR_SIZE
     with window_manager(), launch_gpui(work, url) as drv:
-        wait_for(lambda: drv.canvas_has_channel(2), 15)
+        drv.wait_channel(2, 15)
 
         def wait_window_size(size):
             wait_for(lambda: window_size(drv) == size, 4)
@@ -436,11 +403,8 @@ def fullscreen(work, url):
             drv.size = FULLSCREEN_MONITOR_SIZE
             wait_for(drv.fullscreen_top_is_video, 5)
             drv.click_canvas(fullscreen=True)
-            wait_for(lambda: drv.canvas_has_channel(1))
-            pos = sp.check_output(
-                ["xdotool", "getmouselocation"], env={**os.environ, "DISPLAY": ":91"}
-            ).decode()
-            assert f"x:{screen_w // 2} y:{screen_h // 2}" in pos, pos
+            drv.wait_channel(1)
+            check_remote_pointer(screen_w // 2, screen_h // 2)
             drv.toggle_session_menu(fullscreen=True, pause=0.35)
             wait_for(lambda: drv.menu_overlay_is_visible(fullscreen=True), 5)
             drv.save_native_screenshot("overlay")
@@ -481,7 +445,7 @@ def stopped(work, url, endpoint):
     home = work / "again"
     home.mkdir()
     with window_manager(), launch_gpui(home, url) as drv:
-        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.wait_channel(1, 15)
         wait_maximized(drv)
         change_remote_screen(drv)
         endpoint.terminate()
@@ -504,7 +468,7 @@ def other_account(work, url, log):
         drv.save_native_screenshot("other-account-refused")
         assert not drv.canvas_has_channel(1), "A wrong password opened the machine"
         drv.retry_password(random_password(log))
-        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.wait_channel(1, 15)
         drv.disconnect_shortcut()
     print("Another account entered with the password of the machine only.")
 
@@ -524,7 +488,7 @@ def without_account(work, url, log):
         drv.save_native_screenshot("dial-refused")
         assert not drv.canvas_has_channel(1), "A wrong password opened the machine"
         drv.retry_password(random_password(log))
-        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.wait_channel(1, 15)
         drv.disconnect_shortcut()
         wait_for(lambda: drv.hub_is_visible(), 5)
     with process(BIN / "raydesk", env=env) as app:
@@ -534,13 +498,13 @@ def without_account(work, url, log):
         time.sleep(1)
         drv.save_native_screenshot("recent")
         drv.connect_first()
-        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.wait_channel(1, 15)
         drv.disconnect_shortcut()
         wait_for(lambda: drv.hub_is_visible(), 5)
         time.sleep(0.4)
         drv.save_native_screenshot("recent-again")
         drv.connect_first()
-        wait_for(lambda: drv.canvas_has_channel(1), 15)
+        drv.wait_channel(1, 15)
         close_window(drv.wid)
         assert app.wait(5) == 0, "Closing the window during a session was no clean end"
     print("Without an account, the number and the password opened the machine, and then one click did.")
@@ -549,7 +513,7 @@ def without_account(work, url, log):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        with network(work) as ice, server(work, ice) as url:
+        with network() as ice, server(work, ice) as url:
             code = register_host_code(url)
             os.environ["XDG_RUNTIME_DIR"] = tmp
             full = "--fullscreen" in sys.argv
@@ -562,11 +526,10 @@ def main():
                     "tests/surface.py",
                     env={"DISPLAY": ":91", "TEST_PASTED": str(work / "pasted")},
                 ):
-                    viewer_display = os.environ["DISPLAY"]
-                    os.environ["DISPLAY"] = ":91"
                     log = work / "host.log"
-                    with log.open("w") as out, host(work, url, code, log=out) as endpoint:
-                        os.environ["DISPLAY"] = viewer_display
+                    with log.open("w") as out, host(
+                        work, url, code, log=out, env={"DISPLAY": ":91"}
+                    ) as endpoint:
                         if full:
                             fullscreen(work, url)
                             other_account(work, url, log)

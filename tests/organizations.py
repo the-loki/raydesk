@@ -5,7 +5,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, pixel
+from browser_page import connect, connect_button, pixel, sign_up
 from harness import ART, host, process, random_password, server
 
 KEY="studio server key"
@@ -67,18 +67,7 @@ def signup(browser, url, user, width):
     page=browser.new_page(viewport={"width":width,"height":880})
     page.set_default_timeout(5000)
     page.goto(url)
-    button(page,"登录").click()
-    button(page,"注册账号").click()
-    page.get_by_label("用户名",exact=True).fill(user)
-    page.get_by_label("密码",exact=True).fill("test-passphrase-long")
-    key=page.locator("#auth").get_by_label("服务器密钥",exact=True)
-    expect(key).to_be_visible()
-    button(page,"创建账号").click()
-    expect(page.get_by_text("服务器密钥不正确")).to_be_visible()
-    expect(key).to_be_focused()
-    page.keyboard.type(KEY)
-    page.keyboard.press("Enter")
-    expect(button(page,"添加电脑")).to_be_visible()
+    sign_up(page,user,KEY)
     return page
 
 
@@ -183,7 +172,7 @@ def main():
                 log=work/"host.log"
                 with log.open("w") as out,process(sys.executable,"tests/surface.py"),host(work,url,pair,log=out):
                     card=owner.locator("article.machine")
-                    expect(card.locator("button.connect")).to_be_visible(timeout=8000)
+                    expect(connect_button(owner)).to_be_visible(timeout=8000)
                     choose_action(owner,"Studio Linux","重命名")
                     answer(owner,"电脑名称","绘图工作站","保存")
                     expect(owner.get_by_role("heading",name="绘图工作站")).to_be_visible()

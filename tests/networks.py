@@ -11,7 +11,7 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, pixel, sign_in_here
+from browser_page import check_input, connect, pixel, sign_in_here
 from gpui_driver import launch_gpui
 from harness import ART, BIN, host, process, register_host_code, wait_for
 
@@ -114,10 +114,7 @@ def viewer(work):
             pixel(page,2)
             assert policies == [False], policies
             expect(page.locator("#route")).to_contain_text("中继", timeout=5000)
-            page.locator("video").click()
-            pixel(page,1)
-            page.keyboard.press("x")
-            pixel(page,0)
+            check_input(page)
             print("Chromium automatic TURN fallback with", transport, "delivered video and input.")
             page.screenshot(path=ART / f"automatic-{transport}.png")
         finally:
@@ -125,11 +122,8 @@ def viewer(work):
     os.environ.update(VK_ICD_FILENAMES="/dev/null", XDG_RUNTIME_DIR=str(work))
     with launch_gpui(work, url) as drv:
         try:
-            wait_for(lambda: drv.canvas_has_channel(0), 20)
-            drv.click_canvas()
-            wait_for(lambda: drv.canvas_has_channel(1))
-            drv.xdo("key", "x")
-            wait_for(lambda: drv.canvas_has_channel(0))
+            drv.wait_channel(0, 20)
+            drv.check_input()
             drv.save_native_screenshot(f"automatic-{transport}")
         except Exception:
             drv.save_native_screenshot(f"automatic-{transport}-failure")

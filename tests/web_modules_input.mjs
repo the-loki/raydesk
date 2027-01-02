@@ -1,5 +1,9 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import {createFakeClock} from './web_modules_support.mjs'
 import {createInputChannel, mapViewportPoint} from '../web/input_channel.js'
-import {assert, createFakeClock, test} from './web_modules_support.mjs'
 
 test('input channel maps letterbox coordinates, clamps active drags, and tracks chorded buttons', () => {
     const rect = {left: 0, top: 0, width: 1920, height: 1080}

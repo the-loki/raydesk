@@ -10,7 +10,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import enroll, pixel
+from browser_page import check_input, connect, connect_button, disconnect, enroll, pixel
 from gpui_driver import launch_gpui
 from gpui_geometry import hub_surface_probe_point, window_canvas_probe_point
 from gpui_probes import is_dominant_channel, is_hub_background
@@ -103,28 +103,18 @@ def verify(report):
 def browser_sessions(work, url):
     def session(n):
         nonlocal page
-        connect = page.locator("article.machine").locator("button.connect").first
-        expect(connect).to_be_enabled(timeout=10000)
+        expect(connect_button(page)).to_be_visible(timeout=10000)
         started = time.monotonic()
-        connect.click()
+        connect(page)
         pixel(page, 0 if n else 2)
         first_ms = round(1000 * (time.monotonic() - started), 2)
-        page.locator("video").click()
-        pixel(page, 1)
-        page.keyboard.press("x")
-        pixel(page, 0)
+        check_input(page)
         if n % 3 == 2:
             page.close()
             page = context.new_page()
             page.goto(url)
         else:
-            direct = page.get_by_role("button", name="断开连接", exact=True)
-            if direct.count() and direct.first.is_visible():
-                direct.first.click()
-            else:
-                page.get_by_role("button", name="会话菜单", exact=True).click()
-                page.get_by_role("button", name="断开连接", exact=True).click()
-            expect(page.locator("#session")).to_be_hidden()
+            disconnect(page)
             assert page.locator("video").evaluate("v => !v.srcObject")
         return first_ms
 
@@ -178,7 +168,7 @@ def desktop_sessions(work, url):
                     first_picture(0 if n else 2)
                     first_ms = round(1000 * (time.monotonic() - started), 2)
                     drv.click_canvas()
-                    wait_for(lambda: drv.canvas_has_channel(1))
+                    drv.wait_channel(1)
                 except TimeoutError:
                     drv.save_native_screenshot("reconnect-failed")
                     print(
@@ -193,7 +183,7 @@ def desktop_sessions(work, url):
                     raise
                 assert window.query_tree().children
                 drv.xdo("key", "x")
-                wait_for(lambda: drv.canvas_has_channel(0))
+                drv.wait_channel(0)
                 drv.disconnect_shortcut(desktop="GNOME")
 
                 def devices_visible():
@@ -227,7 +217,7 @@ def desktop_sessions(work, url):
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     os.environ.setdefault("XDG_RUNTIME_DIR", tmp)
-    with network(work) as ice, server(work, ice) as url:
+    with network() as ice, server(work, ice) as url:
         (pid,) = named("raydesk-server")
         before = sample({"server": pid})["server"]
         report = desktop_sessions(work, url) if "--native" in sys.argv else browser_sessions(work, url)

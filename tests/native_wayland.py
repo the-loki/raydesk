@@ -64,10 +64,7 @@ def clipboard(drv, work):
     wait_for(lambda: original * 0.45 < red_area() < original * 0.94)
     drv.close_session_menu(pause=0.1)
     wait_for(lambda: red_area() > 0.96 * original)
-    drv.click_canvas()
-    wait_for(lambda: drv.canvas_has_channel(1))
-    drv.xdo("key", "x")
-    wait_for(lambda: drv.canvas_has_channel(0))
+    drv.check_input()
     print("The video followed the floating menu and accepted mouse and keyboard input again.")
 
     text = "Wayland 主控输入".encode()
@@ -183,19 +180,13 @@ def exercise(app, drv, work):
     drv.open_page("account", pause=1)
     drv.capture(ART / f"{prefix}-login.png")
     drv.login_keyboard()
-    if desktop == "sway":
-        wait_for(drv.is_signed_in, 15)
-        drv.wait_connect_ready()
-    else:
-        time.sleep(1.2)
+    wait_for(drv.is_signed_in, 15)
+    drv.wait_connect_ready()
     drv.capture(ART / f"{prefix}-home.png")
     connect(drv, 2)
     if directory := os.getenv("FRAMEBUFFER"):
         check_pointer(drv, directory)
-    drv.click_canvas()
-    wait_for(lambda: drv.canvas_has_channel(1), 5)
-    drv.xdo("key", "x")
-    wait_for(lambda: drv.canvas_has_channel(0), 5)
+    drv.check_input(5)
 
     def buffers():
         return Path(f"/proc/{app.pid}/maps").read_text().count("/memfd:raydesk-video")
@@ -218,10 +209,7 @@ def exercise(app, drv, work):
     for n in range(cycles):
         if n:
             connect(drv, 0)
-            drv.click_canvas()
-            wait_for(lambda: drv.canvas_has_channel(1))
-            drv.xdo("key", "x")
-            wait_for(lambda: drv.canvas_has_channel(0))
+            drv.check_input()
         drv.disconnect_shortcut(desktop=desktop)
         drv.origin, drv.size = ORIGIN, WAYLAND_VIEWER_SIZE
         wait_for(drv.hub_is_visible, 3)
@@ -245,7 +233,7 @@ with tempfile.TemporaryDirectory() as tmp:
         wayland_env=os.environ if desktop == "sway" else None,
         use_grim=(desktop == "sway"),
     )
-    with network(work) as ice, server(work, ice) as url, x11_host(work, url), log.open(
+    with network() as ice, server(work, ice) as url, x11_host(work, url), log.open(
         "w"
     ) as errors, process(
         BIN / "raydesk",

@@ -1,9 +1,13 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import './web_modules_support.mjs'
 import {lookUp} from '../web/address.js'
 import {mountForm} from '../web/forms.js'
 import {parseInvitation} from '../web/invitation.js'
 import {createRecent} from '../web/recent.js'
 import {mountServer} from '../web/server_page.js'
-import {assert, test} from './web_modules_support.mjs'
 
 const LINK = 'https://desk.example.com/#384272776.29468559'
 

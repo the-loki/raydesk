@@ -1,6 +1,10 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+
+// Comes first, as the modules look for the page as soon as they are loaded.
+import {createFakeClock} from './web_modules_support.mjs'
 // The clipboard exchange that nobody asks for, between a page and a host played by the test.
 import {createTransferProtocol} from '../web/transfer_protocol.js'
-import {assert, createFakeClock, test} from './web_modules_support.mjs'
 
 const picture = bytes => new Blob([new Uint8Array(bytes)], {type: 'image/png'})
 

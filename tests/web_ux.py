@@ -7,7 +7,7 @@ import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_page import connect, open_session_menu, pixel
+from browser_page import connect, disconnect, open_session_menu, pixel, sign_up
 from harness import (
     add_resolution,
     host,
@@ -18,7 +18,7 @@ from harness import (
     verify_assets,
     wait_for,
 )
-from page_checks import check_look, check_no_horizontal_overflow, picture, register_account
+from page_checks import check_look, check_no_horizontal_overflow, picture
 from web_ux_session import verify_session
 
 
@@ -150,7 +150,8 @@ def check_invitation(page, url):
 
 
 def check_desktop_pages(owner, url):
-    register_account(owner, url, "alice")
+    owner.goto(url, wait_until="networkidle")
+    sign_up(owner, "alice")
     check_look(owner, "computers without any")
     expect(owner.locator("#empty")).to_be_visible()
     button(owner, "alice").click()
@@ -223,7 +224,8 @@ def enroll_machines(owner, work, url):
 
 
 def check_phone_member(member, url, invite_code):
-    register_account(member, url, "bobby")
+    member.goto(url, wait_until="networkidle")
+    sign_up(member, "bobby")
     check_look(member, "phone computers without any")
     button(member, "bobby").click()
     button(member, "加入组织").click()
@@ -376,8 +378,7 @@ def check_member_password(member, log):
     member.wait_for_function("() => document.querySelector('video').videoWidth === 1280")
     open_session_menu(member)
     picture(member, "web-phone-menu")
-    button(member, "断开连接").click()
-    expect(member.locator("#dial")).to_be_visible()
+    disconnect(member)
 
 
 def check_recent(guest, url, number, log):
@@ -385,8 +386,7 @@ def check_recent(guest, url, number, log):
     guest.goto(f"{url}/#{number}.{random_password(log)}")
     button(question(guest), "连接").click()
     guest.wait_for_function("() => document.querySelector('video').videoWidth === 1280")
-    open_session_menu(guest)
-    button(guest, "断开连接").click()
+    disconnect(guest)
     grouped = f"{number[:-6]} {number[-6:-3]} {number[-3:]}".strip()
     expect(card(guest, grouped)).to_be_visible()
     expect(guest.locator("#empty")).to_be_hidden()
@@ -448,8 +448,7 @@ def verify_all_ux_flows(pw, work, url):
             connect(owner, name="Studio-Node")
             pixel(owner, 2)
             verify_session(owner, work)
-            button(owner, "断开连接").click()
-            expect(owner.locator("#dial")).to_be_visible()
+            disconnect(owner)
             wait_for(lambda: remote_screen()[0] == (1280, 800), timeout=5)
             check_forget(owner)
 
