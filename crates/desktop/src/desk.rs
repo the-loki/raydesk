@@ -380,9 +380,9 @@ impl Desk {
         self.focus_on(self.page_field(), cx);
     }
 
-    /// Goes on in a field of this page, unless it was left.
+    /// Goes on in a field of this page, unless someone is elsewhere by now.
     fn focus_in(&self, page: Page, field: &Entity<Field>, cx: &mut Context<Self>) {
-        if self.hub.page() == page {
+        if self.hub.is_used(page) {
             self.focus_on(Some(field), cx);
         }
     }
@@ -437,10 +437,10 @@ impl Desk {
                 }
                 s.settings.choose_server(address);
                 s.settings.key = key;
-                if moves || s.hub.page() == Page::Server {
+                if moves || s.hub.is_used(Page::Server) {
                     s.show_page(Page::Home, cx);
+                    s.accept_invited(cx);
                 }
-                s.accept_invited(cx);
                 s.keep_settings();
                 s.join_server(cx);
             }
@@ -530,6 +530,8 @@ impl Desk {
                     let saved = s.settings.account.as_ref();
                     let goes_on = saved.is_some_and(|saved| saved.name == account.name);
                     if s.settings.login.is_some() && !goes_on {
+                        // A dialog of that account would act for the new one.
+                        s.close_overlay();
                         s.leave_account(cx);
                     }
                     s.settings.login = Some(user.login());
@@ -538,7 +540,7 @@ impl Desk {
                     if s.settings.account.is_none() {
                         s.password.update(cx, |f, cx| f.clear(cx));
                     }
-                    if s.hub.page() == Page::Account {
+                    if s.hub.is_used(Page::Account) {
                         s.show_page(Page::Home, cx);
                     }
                     s.keep_settings();
@@ -550,7 +552,7 @@ impl Desk {
                     {
                         s.forget_account(cx);
                     }
-                    if key_refused {
+                    if key_refused && s.hub.is_used(Page::Account) {
                         s.open_page(Page::Server, cx);
                         s.hub.set_status(e.to_string());
                         s.focus_page(cx);

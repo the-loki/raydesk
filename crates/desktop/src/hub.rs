@@ -363,9 +363,14 @@ impl<C: AccountClient> DesktopHub<C> {
         self.refusal = reason.into();
     }
 
+    /// Whether someone is still at this page, and not in a dialog over it.
+    pub(crate) fn is_used(&self, page: Page) -> bool {
+        self.page == page && !matches!(self.overlay, Overlay::Dialog(_))
+    }
+
     /// Says what went wrong in the form of this page, or over whatever is open by now.
     pub(crate) fn fail_page(&mut self, page: Page, reason: impl Into<String>) {
-        if self.page == page && !matches!(self.overlay, Overlay::Dialog(_)) {
+        if self.is_used(page) {
             self.set_status(reason);
         } else {
             self.refuse(reason);

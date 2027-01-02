@@ -313,6 +313,18 @@ fn a_failure_is_not_told_in_a_dialog_that_did_not_ask() {
 }
 
 #[test]
+fn a_page_is_in_use_until_someone_leaves_it_or_opens_a_dialog() {
+    let mut hub = DesktopHub::<MemoryAccountClient>::new(Page::Server);
+    assert!(hub.is_used(Page::Server));
+    assert!(!hub.is_used(Page::Account));
+    hub.open_page(Page::Account);
+    hub.open_dialog(Action::Password);
+    assert!(!hub.is_used(Page::Account));
+    assert!(hub.dismiss_dialog());
+    assert!(hub.is_used(Page::Account));
+}
+
+#[test]
 fn a_failure_of_a_page_is_not_told_in_other_forms() {
     let mut hub = DesktopHub::<MemoryAccountClient>::new(Page::Account);
     hub.fail_page(Page::Account, "offline");
