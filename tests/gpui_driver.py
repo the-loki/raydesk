@@ -12,6 +12,8 @@ from gpui_geometry import (
     FAB_DEFAULT_ORIGIN,
     FULLSCREEN_TOP_PROBE,
     LAUNCHER_SIZE,
+    SHEET_GAP,
+    TITLE_HEIGHT,
     POPOVER_SIZES,
     account_point,
     address_point,
@@ -32,6 +34,8 @@ from gpui_geometry import (
     session_popover_point,
     session_release_point,
     settings_point,
+    title_point,
+    title_probe_point,
     sharing_pill_button_point,
     side_point,
 )
@@ -124,6 +128,7 @@ class GpuiDriver:
         # Whether the other computer offers resolutions, which adds a line to the menu.
         self.offers_screen = True
         self._popover_open = False
+        self._own_frame = None
 
     def xdo(self, *args):
         if self._xdo_runner is not None:
@@ -260,19 +265,32 @@ class GpuiDriver:
         self.xdo("type", password)
         self.xdo("key", "Return")
 
+    def has_own_frame(self):
+        """Whether the window draws its frame itself. It does not say so while a dialog is open."""
+        if self._own_frame is None and self.hub_is_visible():
+            self._own_frame = is_hub_background(self.window_pixel(*title_probe_point(self.size[0])))
+        return self._own_frame
+
+    def _lower(self):
+        """How much lower everything in the sheet is then."""
+        return TITLE_HEIGHT - SHEET_GAP if self.has_own_frame() else 0
+
+    def click_in_sheet(self, x, y, pause=0.0, sync=False):
+        self.click_point(x, y + self._lower(), pause=pause, sync=sync)
+
     def click_form(self, control, pause=0.2):
-        self.click_point(*form_point(control), pause=pause)
+        self.click_in_sheet(*form_point(control), pause=pause)
 
     def connect_first(self, index=0, pause=0.0):
         self.click_computer("connect", index, pause=pause)
 
     def wait_connect_ready(self, index=0, timeout=15):
         """Waits for the green light of a computer on the first page."""
-        light = computer_point("light", index, self.size[0])
-        wait_for(lambda: is_green(self.window_pixel(*light)), timeout)
+        x, y = computer_point("light", index, self.size[0])
+        wait_for(lambda: is_green(self.window_pixel(x, y + self._lower())), timeout)
 
     def click_computer(self, action, index=0, pause=0.35, sync=False):
-        self.click_point(*computer_point(action, index, self.size[0]), pause=pause, sync=sync)
+        self.click_in_sheet(*computer_point(action, index, self.size[0]), pause=pause, sync=sync)
 
     def choose_for_computer(self, action, index=0, pause=0.35):
         """Open the menu of a computer and take one of its entries."""
@@ -280,11 +298,12 @@ class GpuiDriver:
         self.click_computer(action, index, pause=pause)
 
     def click_account(self, control, pause=0.35, **where):
-        self.click_point(*account_point(control, width=self.size[0], **where), pause=pause)
+        self.click_in_sheet(*account_point(control, width=self.size[0], **where), pause=pause)
 
     def add_by_code(self, pause=0.4):
         """Ask for the code that takes in a computer without a desktop."""
-        self.click_point(*empty_add_point(*self.size), pause=0.1)
+        x, y = empty_add_point(*self.size)
+        self.click_point(x, y + self._lower() // 2, pause=0.1)
         self.wait_modal_open()
         self.save_native_screenshot("add-computer")
         self.click_point(*elsewhere_point(*self.size), pause=pause)
@@ -355,7 +374,7 @@ class GpuiDriver:
         """Open the page of a setting and tell where in it the setting is."""
         page, x, y = settings_point(control, self.size[0])
         self.open_page(page)
-        return x, y
+        return x, y + self._lower()
 
     def click_setting(self, control, pause=0.3):
         self.click_point(*self._setting(control), pause=pause)
@@ -409,14 +428,14 @@ class GpuiDriver:
     def paste_address(self):
         """Put what was copied into the address bar."""
         self.open_page("home")
-        self.click_point(*address_point(), pause=0.1)
+        self.click_in_sheet(*address_point(), pause=0.1)
         self.xdo("key", "ctrl+a", "ctrl+v")
 
     def dial(self, number, password=""):
         """Call another computer by its number, which asks for its password. A wrong one brings the
         question back."""
         self.open_page("home")
-        self.click_point(*address_point(), pause=0.1)
+        self.click_in_sheet(*address_point(), pause=0.1)
         self.xdo("key", "ctrl+a")
         self.xdo("type", str(number))
         self.xdo("key", "Return")

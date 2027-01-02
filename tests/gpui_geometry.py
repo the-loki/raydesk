@@ -3,6 +3,8 @@
 LAUNCHER_SIZE = (640, 432)
 SIDE_WIDTH = 186
 SHEET_GAP = 8
+# The sheet begins lower in a window with buttons of its own.
+TITLE_HEIGHT = 26
 PAGE_MARGIN = 20
 # Between the edge of the sheet and the address bar or the computers, and what a computer adds.
 LIST_MARGIN = 12
@@ -208,6 +210,16 @@ def side_point(control, height=LAUNCHER_SIZE[1]):
     if control not in points:
         raise ValueError(f"unknown control beside the sheet: {control}")
     return points[control]
+
+
+def title_probe_point(width=LAUNCHER_SIZE[0]):
+    """Where the sheet begins, unless the window has its own buttons there."""
+    return (width - 100, 16)
+
+
+def title_point(control, width=LAUNCHER_SIZE[0]):
+    """The buttons of a window that draws its own frame, and what moves it."""
+    return {"close": (width - 18, 13), "minimize": (width - 40, 13), "move": (width - 200, 13)}[control]
 
 
 def address_point():

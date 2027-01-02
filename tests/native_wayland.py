@@ -27,7 +27,7 @@ from harness import (
 desktop = os.environ["XDG_CURRENT_DESKTOP"]
 # Sway gives the window the whole screen, the others put it in the middle.
 WAYLAND_VIEWER_SIZE = (1040, 712) if desktop == "sway" else LAUNCHER_SIZE
-ORIGIN = {"GNOME": (280, 210), "KDE": (280, 211)}.get(desktop)
+ORIGIN = {"GNOME": (280, 210), "KDE": (280, 194)}.get(desktop)
 # Below the top bar or the title, once the window was maximized for a session.
 MAXIMIZED = {"GNOME": ((0, 32), (1200, 788)), "KDE": ((0, 36), (1200, 784))}.get(
     desktop, (ORIGIN, WAYLAND_VIEWER_SIZE)

@@ -160,6 +160,8 @@ def native(url):
                 wait_for(lambda: (work / "paste").exists() and (work / "paste").read_bytes() == text)
                 drv.disconnect_shortcut(desktop="GNOME")
                 wait_for(drv.hub_is_visible, 4)
+                time.sleep(0.6)
+                drv.capture(ART / f"{desktop}-home.png")
                 print(desktop, wm, "GPUI click, keyboard, clipboard paste and disconnect passed.")
 
 

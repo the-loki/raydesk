@@ -3,6 +3,7 @@
 
 use crate::{
     desk::{Desk, Page},
+    frame::{BEHIND_OWN_FRAME, OWN_FRAME},
     surface,
     theme::{LAUNCHER_HEIGHT, LAUNCHER_MIN_HEIGHT, LAUNCHER_MIN_WIDTH, LAUNCHER_WIDTH},
     tray::Request,
@@ -71,6 +72,8 @@ impl Desk {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(LAUNCHER_MIN_WIDTH), px(LAUNCHER_MIN_HEIGHT))),
             app_id: Some("org.raydesk.Raydesk".into()),
+            window_decorations: OWN_FRAME,
+            window_background: BEHIND_OWN_FRAME,
             ..Default::default()
         };
         let desk = cx.entity();
@@ -114,14 +117,21 @@ impl Desk {
         .detach();
         let desk = cx.weak_entity();
         w.on_window_should_close(cx, move |w, cx| {
-            // The video surface belongs to the window and has to go first.
-            let _ = desk.update(cx, |s, cx| {
-                s.disconnect(w, cx);
-                s.surface = Default::default();
-            });
+            let _ = desk.update(cx, |s, cx| s.clear_main_window(w, cx));
             true
         });
         self.refresh = Some(self.refresh_profile(Duration::ZERO, w, cx));
+    }
+
+    fn clear_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.disconnect(w, cx);
+        // The video surface belongs to the window and has to go first.
+        self.surface = Default::default();
+    }
+
+    pub(crate) fn close_main_window(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.clear_main_window(w, cx);
+        w.remove_window();
     }
 
     fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {

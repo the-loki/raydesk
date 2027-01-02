@@ -11,6 +11,7 @@ mod computers;
 mod desk;
 mod dialog;
 mod field;
+mod frame;
 mod home;
 mod hub;
 mod instance;

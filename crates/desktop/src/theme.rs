@@ -7,10 +7,12 @@ use std::{borrow::Cow, sync::LazyLock};
 pub const LAUNCHER_WIDTH: f32 = 640.0;
 pub const LAUNCHER_HEIGHT: f32 = 432.0;
 pub const LAUNCHER_MIN_WIDTH: f32 = 560.0;
-pub const LAUNCHER_MIN_HEIGHT: f32 = 412.0;
+pub const LAUNCHER_MIN_HEIGHT: f32 = 430.0;
 /// The side of the main window, and the gap around the sheet beside it.
 pub const SIDE_WIDTH: f32 = 186.0;
 pub const SHEET_GAP: f32 = 8.0;
+/// Above the sheet, where the window has its own buttons.
+pub const TITLE_HEIGHT: f32 = 26.0;
 /// Space between the edges of the sheet and what it shows.
 pub const PAGE_MARGIN: f32 = 20.0;
 
@@ -251,6 +253,7 @@ const ICONS: &[(&str, &str)] = &[
         "minimize",
         r##"<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M15 4v3.5A1.5 1.5 0 0 0 16.5 9H20M9 20v-3.5A1.5 1.5 0 0 0 7.5 15H4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20"/>"##,
     ),
+    ("minus", r##"<path d="M6 12h12"/>"##),
     (
         "monitor",
         r##"<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M12 16.5V20M8 20h8"/>"##,

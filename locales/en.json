@@ -107,6 +107,9 @@
     "you": "You",
     "remove_named": "Remove %{name}"
   },
+  "window": {
+    "minimize": "Minimize"
+  },
   "dialog": {
     "incomplete": "Fill in every field",
     "done": "Done",

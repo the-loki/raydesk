@@ -107,6 +107,9 @@
     "you": "你",
     "remove_named": "移除 %{name}"
   },
+  "window": {
+    "minimize": "最小化"
+  },
   "dialog": {
     "incomplete": "请填写完整信息",
     "done": "操作已完成",
