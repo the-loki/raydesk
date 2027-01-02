@@ -1,8 +1,4 @@
 # Runs as root before the user of the virtual machine logs in.
-cp /src/deploy/70-raydesk-input.rules /usr/lib/udev/rules.d/
-udevadm control --reload
-modprobe uinput
-udevadm trigger --name-match=uinput
 # Two programs reach each other only through a network that is not the loopback.
 printf '[NetDev]\nName=net0\nKind=dummy\n' >/etc/systemd/network/net0.netdev
 printf '[Match]\nName=net0\n[Network]\nAddress=10.77.0.2/24\nGateway=10.77.0.1\n' >/etc/systemd/network/net0.network

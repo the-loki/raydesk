@@ -66,6 +66,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
                 choose(True)
                 pixel(page, 2)
                 assert video.evaluate("v=>[v.videoWidth,v.videoHeight]") == [1024, 768]
+                # Emulated devices take over after a moment, where there are any.
+                time.sleep(1.5)
                 check_input(page)
                 page.keyboard.press("Shift+a")
                 wait_for(lambda: "key A" in log.read_text(), 3)

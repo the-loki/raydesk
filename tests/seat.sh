@@ -27,8 +27,8 @@ shift
 size=1024x768
 case "$desktop" in
     x11) size=800x600 default="python -u tests/browser.py --direct && python -u tests/seat/x11.py" ;;
-    sway) size=800x600 default="python -u tests/wayland.py" ;;
-    kde | gnome) default="python -u tests/portals.py" ;;
+    sway) size=800x600 default="python -u tests/wayland.py && python tests/seat/devices.py" ;;
+    kde | gnome) default="python -u tests/portals.py && python tests/seat/devices.py" ;;
     *) exit 2 ;;
 esac
 rm -rf "$seat/out"

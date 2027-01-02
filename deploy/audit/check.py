@@ -148,7 +148,8 @@ def addresses(root):
 EXECUTABLES = re.compile(r"(usr/bin|raydesk-[^/]+(/bin)?)/raydesk(-server)?(\.exe)?")
 DATA = re.compile(r"""usr/share/(doc|licenses)/raydesk(-server)?/(copyright|LICENSE|README\.md|THIRD-PARTY\.txt)
     |usr/share/applications/raydesk\.desktop|usr/share/icons/hicolor/scalable/apps/raydesk\.svg
-    |usr/lib/systemd/user/raydesk\.service|raydesk-[^/]+/(LICENSE|README\.md|THIRD-PARTY\.txt)
+    |usr/lib/systemd/user/raydesk\.service|usr/lib/udev/rules\.d/70-raydesk-input\.rules
+    |raydesk-[^/]+/(LICENSE|README\.md|THIRD-PARTY\.txt|70-raydesk-input\.rules)
     |DEBIAN/(control|md5sums)|\.(PKGINFO|BUILDINFO|MTREE)""", re.X)
 
 

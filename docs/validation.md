@@ -167,7 +167,7 @@ for desktop in x11 sway kde gnome; do
 done
 ```
 
-X11 还检查键盘布局、左手鼠标，以及屏幕切换到另一个终端后输入不会跟过去。`SEAT_KERNEL=video=Virtual-2:1024x768e` 为虚拟机接上第二个屏幕，命令可以写在桌面名称之后，日志和全部输入事件在 `target/seat/out`。
+每次运行都确认桌面收到的按键、按钮和位置来自模拟设备。X11 还检查键盘布局，以及屏幕切换到另一个终端后输入不会跟过去。X11 和 Sway 检查左手鼠标，Sway 也检查自然滚动。`SEAT_KERNEL=video=Virtual-2:1024x768e` 为虚拟机接上第二个屏幕，命令可以写在桌面名称之后，日志和全部输入事件在 `target/seat/out`。
 
 ### 门户动态画面
 

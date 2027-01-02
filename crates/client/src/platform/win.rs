@@ -21,7 +21,7 @@ pub(super) fn open() -> Result<Desktop> {
     let _dpi = PhysicalPixels::enter();
     Ok(Desktop {
         capture: Box::new(Screen::open()?),
-        input: Controls::new(KeyboardMouse),
+        input: Controls::new(Box::new(KeyboardMouse)),
         // Several monitors would have to be arranged anew.
         display: (unsafe { GetSystemMetrics(SM_CMONITORS) } == 1)
             .then(|| Box::new(display::Monitor::open()) as _),

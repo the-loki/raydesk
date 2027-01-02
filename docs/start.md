@@ -171,8 +171,8 @@ Wayland 桌面首次连接时可能要求在本机选择屏幕，能否记住取
 - 名称以 `-openh264.tar.gz` 结尾的 Linux 包可在无 FFmpeg 的 Debian 12、13 amd64 桌面使用。它保留对 PipeWire 和图形库的依赖。该包和 Windows 版都可在被控端尝试 NVIDIA NVENC 硬件编码，初始化失败时使用内置的 OpenH264。连接时浏览器需支持 WebRTC H.264。需要 VA-API 或 VP8 的场景请用常规 Linux 版。
 - 桌面主控可使用 NVIDIA NVDEC 解码，无法使用时回退到软件。若显卡正在处理其他任务，可在启动主控前设置环境变量 `RAYDESK_DECODER=cpu` 强制软件解码。此选项与被控端的 `--cpu` 编码选项相互独立。浏览器自行管理解码。
 - GNOME、Plasma 需要 PipeWire、xdg-desktop-portal 和桌面对应的门户后端。支持虚拟键鼠与屏幕复制协议的 wlroots 桌面可直接使用。设置 `RAYDESK_CAPTURE=portal` 可以指定桌面门户。X11 需要 XTest。
-- Linux 被控端优先模拟一套键盘和鼠标，桌面和游戏把它们当作真实设备。安装包为此加入 udev 规则 `70-raydesk-input.rules`，允许正坐在本机屏幕前的用户创建模拟设备。这个用户运行的其他程序也会得到这项权限，Steam 的安装包同样如此。不想开放时运行 `sudo ln -s /dev/null /etc/udev/rules.d/70-raydesk-input.rules` 并重启。使用解压包时，把包内的同名文件复制到 `/etc/udev/rules.d/` 并重启才有这项权限。
-- 没有这项权限、共享的是虚拟桌面、屏幕切换到了别的用户，或者 GNOME 开启了左手鼠标或自然滚动时，输入自动改走桌面自己的通道，只是部分游戏可能不认。`raydesk run` 会显示用的是哪一种和原因。设置 `RAYDESK_INPUT=desktop` 可以始终使用桌面的通道。
+- Linux 被控端优先模拟一套键盘和鼠标，桌面和游戏把它们当作真实设备。安装包为此加入 udev 规则 `70-raydesk-input.rules`，允许正坐在本机屏幕前的用户创建模拟设备。规则在重启后生效，之前使用桌面自己的输入通道。这个用户运行的其他程序也会得到这项权限，Steam 的安装包同样如此。切换用户后，前一个用户的程序仍可能借此向后一个用户的桌面和登录界面输入，几个人共用一台电脑时建议关闭。关闭时运行 `sudo ln -s /dev/null /etc/udev/rules.d/70-raydesk-input.rules` 并重启。使用解压包时，把包内的同名文件复制到 `/etc/udev/rules.d/` 并重启才有这项权限。
+- 没有这项权限、共享的是虚拟桌面、屏幕切换到了别的用户、GNOME 开启了左手鼠标或自然滚动，或者使用 Sway 以外的 wlroots 桌面时，输入自动改走桌面自己的通道，只是部分游戏可能不认。`raydesk run` 会显示用的是哪一种和原因。设置 `RAYDESK_INPUT=desktop` 可以始终使用桌面的通道。
 - 浏览器建议使用支持 WebRTC H.264 的 Chromium。Linux 被控端也能通过带 libvpx 编码器的 FFmpeg 为仅支持 VP8 等格式的浏览器提供画面。浏览器不允许读取剪贴板时，会话菜单「剪贴板」中的「发送到对方」会给出一个文本框，粘贴后发送。
 - 提示设备不在线时，核对设备号，并确认对方已打开共享、使用的是同一个服务器。若只能在同一网络连接，检查服务端内置中继的 `3478`（UDP 与 TCP）端口及 `RAYDESK_PUBLIC_IP` 配置。系统不信任证书时请联系管理员核实证书链。
 - 自托管资料与源码见 [Raydesk 仓库](https://github.com/the-loki/raydesk)。单机试用可在 Linux 上启动 `raydesk-server`，用同一机器的浏览器访问 `http://127.0.0.1:9120`。跨机访问应使用 HTTPS 和可信域名。

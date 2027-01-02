@@ -41,7 +41,8 @@ def check_catalogs():
     assert not chinese, f"English texts in Chinese: {chinese}"
 
     section = "|".join(sorted({key.split(".")[0] for key in keys}))
-    key = re.compile(rf"""["'](({section})(\.(?!js\b|css\b|json\b)[a-z_]+)+)["']""")
+    # Services of the desktop are named in a similar way.
+    key = re.compile(rf"""["'](?!org\.(?:gnome|freedesktop)\.)(({section})(\.(?!js\b|css\b|json\b)[a-z_]+)+)["']""")
     used = set()
     for path in [*Path("crates").glob("*/src/**/*.rs"), *Path("web").glob("*.js"), Path("web/index.html")]:
         if path.name == "tests.rs":

@@ -144,14 +144,22 @@ pub(super) async fn open(key: &str, fps: u32) -> Result<Desktop> {
         .first()
         .context(t!("error.portal.no_screen"))?;
     let node = output.pipe_wire_node_id();
+    let (width, height) = output.size().context(t!("error.portal.no_size"))?;
+    ensure!(width > 0 && height > 0, t!("error.portal.size"));
+    let (shared, stopped) = (
+        screens::Shared {
+            at: output.position(),
+            size: (width, height),
+        },
+        grant.stopped.clone(),
+    );
     let screens = async {
         screens::leaves_mice_alone(&bus).await?;
         let terminal = screens::terminal().await?;
-        screens::Screens::open(terminal, output.position(), grant.stopped.clone())
+        let open = || screens::Screens::open(terminal, Some(shared), stopped);
+        tokio::task::spawn_blocking(open).await?
     };
     let screens = screens.await;
-    let (width, height) = output.size().context(t!("error.portal.no_size"))?;
-    ensure!(width > 0 && height > 0, t!("error.portal.size"));
     if let Some(path) = path {
         if let Some(token) = response.restore_token() {
             if let Err(err) = save_token(&path, token) {

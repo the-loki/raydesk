@@ -48,6 +48,9 @@ impl Place {
 /// liking. They need a fraction of this.
 pub(super) const SETTLED: Duration = Duration::from_secs(1);
 
+/// A desktop that has not begun to listen by now never will.
+const PATIENCE: Duration = Duration::from_secs(5);
+
 /// What tells whether the desktop whose screen is shared listens to the devices.
 pub(super) trait Reach: Send {
     /// Whether it has begun to, which takes a moment after they appear. Asked until it has.
@@ -80,16 +83,7 @@ where
         Ok((reach?, Devices::create()?))
     };
     match devices() {
-        Ok((reach, devices)) => {
-            eprintln!("{}", t!("status.input.devices"));
-            Box::new(Preferred {
-                devices: Some(devices),
-                listening: false,
-                held: BTreeSet::new(),
-                reach,
-                other,
-            })
-        }
+        Ok((reach, devices)) => Box::new(Preferred::new(devices, reach, other)),
         Err(error) => {
             let reason = format!("{error:#}");
             eprintln!("{}", t!("status.input.desktop", reason = reason));
@@ -100,6 +94,7 @@ where
 
 struct Preferred<T, R> {
     devices: Option<Devices>,
+    since: Instant,
     listening: bool,
     /// What the other way holds down, and so must let go as well.
     held: BTreeSet<u32>,
@@ -108,11 +103,29 @@ struct Preferred<T, R> {
 }
 
 impl<T: Inject, R: Reach> Preferred<T, R> {
+    fn new(devices: Devices, reach: R, other: T) -> Self {
+        Self {
+            devices: Some(devices),
+            since: Instant::now(),
+            listening: false,
+            held: BTreeSet::new(),
+            reach,
+            other,
+        }
+    }
+
     fn devices(&mut self) -> Option<(&mut Devices, Place)> {
         self.devices.as_ref()?;
         let place = self.reach.place().and_then(|place| {
             if !self.listening && self.held.is_empty() {
                 self.listening = self.reach.is_listening()?;
+                if self.listening {
+                    eprintln!("{}", t!("status.input.devices"));
+                }
+                ensure!(
+                    self.listening || self.since.elapsed() < PATIENCE,
+                    t!("error.input.unheard")
+                );
             }
             Ok(place)
         });
@@ -156,6 +169,9 @@ impl<T: Inject, R: Reach> Inject for Preferred<T, R> {
 
     fn button(&mut self, button: u8, down: bool) -> Result<()> {
         let code = button_code(button)?;
+        if let Some(devices) = self.devices.as_ref().filter(|_| self.listening) {
+            devices.steady(code as u16);
+        }
         if let Some((devices, _)) = self.devices() {
             return devices.button(code as u16, down);
         }
@@ -176,6 +192,10 @@ impl<T: Inject, R: Reach> Inject for Preferred<T, R> {
             Some((devices, _)) => devices.scroll(dx, dy),
             None => self.other.scroll(dx, dy),
         }
+    }
+
+    fn watch(&mut self) {
+        self.devices();
     }
 }
 
@@ -238,12 +258,16 @@ impl Devices {
             .send(&[(RELATIVE, X, dx.into()), (RELATIVE, Y, dy.into())])
     }
 
-    fn button(&mut self, code: u16, down: bool) -> Result<()> {
+    /// Waits until this button may change again.
+    fn steady(&self, code: u16) {
         if let Some((last, at)) = self.changed
             && last == code
         {
             std::thread::sleep(STEADY.saturating_sub(at.elapsed()));
         }
+    }
+
+    fn button(&mut self, code: u16, down: bool) -> Result<()> {
         self.changed = Some((code, Instant::now()));
         if down {
             return self.last_moved().send(&[(KEY, code, 1)]);
@@ -537,14 +561,20 @@ mod tests {
 
     #[test]
     fn only_the_same_button_waits_before_it_changes_again() {
-        let (_kernel, mut devices) = Kernel::new();
+        let (_kernel, devices) = Kernel::new();
+        let desk = Desk {
+            listening: Arc::new(true.into()),
+            shown: Arc::new(true.into()),
+        };
+        let mut input = Preferred::new(devices, desk, Other::default());
+        input.watch();
         let start = Instant::now();
-        devices.button(0x110, true).unwrap();
-        devices.button(0x111, true).unwrap();
+        input.button(0, true).unwrap();
+        input.button(2, true).unwrap();
         assert!(start.elapsed() < STEADY);
-        devices.button(0x111, false).unwrap();
+        input.button(2, false).unwrap();
         assert!(start.elapsed() >= STEADY);
-        devices.button(0x110, false).unwrap();
+        input.button(0, false).unwrap();
         assert!(start.elapsed() < STEADY * 2);
     }
 
@@ -610,16 +640,11 @@ mod tests {
         let (mut kernel, devices) = Kernel::new();
         let (listening, shown) = (Arc::new(AtomicBool::new(false)), Arc::new(true.into()));
         let other = Other::default();
-        let mut input = Preferred {
-            devices: Some(devices),
-            listening: false,
-            held: BTreeSet::new(),
-            reach: Desk {
-                listening: listening.clone(),
-                shown: Arc::clone(&shown),
-            },
-            other: other.clone(),
+        let desk = Desk {
+            listening: listening.clone(),
+            shown: Arc::clone(&shown),
         };
+        let mut input = Preferred::new(devices, desk, other.clone());
         let took = || std::mem::take(&mut *other.0.lock().unwrap());
 
         input.key(29, true).unwrap();
@@ -653,5 +678,27 @@ mod tests {
         input.key(31, false).unwrap();
         assert_eq!(took(), [(31, true), (31, false)]);
         assert!(kernel.take()[0].is_empty());
+    }
+
+    #[test]
+    fn the_devices_go_without_an_event_when_they_cannot_be_used_any_more() {
+        let desk = |listening: bool, shown: bool| Desk {
+            listening: Arc::new(listening.into()),
+            shown: Arc::new(shown.into()),
+        };
+        let devices = || Kernel::new().1;
+        let mut heard = Preferred::new(devices(), desk(true, true), Other::default());
+        heard.watch();
+        assert!(heard.devices.is_some());
+        heard.reach.shown.store(false, Ordering::Relaxed);
+        heard.watch();
+        assert!(heard.devices.is_none());
+
+        let mut unheard = Preferred::new(devices(), desk(false, true), Other::default());
+        unheard.watch();
+        assert!(unheard.devices.is_some());
+        unheard.since -= PATIENCE;
+        unheard.watch();
+        assert!(unheard.devices.is_none());
     }
 }

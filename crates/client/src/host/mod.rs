@@ -267,6 +267,9 @@ fn follow_screen(
     }
 }
 
+/// How soon a desktop that left the screen loses what is held down there.
+const WATCH: Duration = Duration::from_millis(250);
+
 fn apply_input(
     mut controls: Controls,
     mut input: mpsc::Receiver<Message>,
@@ -279,9 +282,14 @@ fn apply_input(
         tokio::select! {
             biased;
             _ = stop.cancelled() => None,
-            message = input.recv() => message,
+            message = input.recv() => message.map(Some),
+            _ = tokio::time::sleep(WATCH) => Some(None),
         }
     }) {
+        let Some(message) = message else {
+            controls.watch();
+            continue;
+        };
         sequence.accept(message);
         while let Some(event) = sequence.pop() {
             if controls.apply(event)? {

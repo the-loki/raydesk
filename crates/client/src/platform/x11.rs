@@ -562,6 +562,8 @@ impl uinput::Reach for Devices {
 
     fn place(&mut self) -> Result<uinput::Place> {
         uinput::ensure_shown(&self.terminal)?;
+        // Fails once the server has ended, which leaves its terminal to another program.
+        self.conn.poll_for_event()?;
         let (width, height) = *self.size.lock().unwrap();
         Ok(uinput::Place::alone(width, height))
     }

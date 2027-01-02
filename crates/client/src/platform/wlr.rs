@@ -82,7 +82,10 @@ pub(super) fn open(terminal: Result<String>) -> Result<Desktop> {
         locked: 0,
         epoch: Instant::now(),
     };
-    let screens = terminal.and_then(|t| screens::Screens::open(t, None, Default::default()));
+    let screens = terminal.and_then(|terminal| {
+        screens::turn_back()?;
+        screens::Screens::open(terminal, None, Default::default())
+    });
     let input = Controls::new(uinput::prefer(input, screens));
     let capture = Box::new(Screen {
         copier,

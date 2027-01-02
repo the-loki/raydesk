@@ -11,7 +11,8 @@ if [ "$(tty)" = /dev/tty1 ]; then
             x11) xinit "$seat/client.sh" -- /usr/bin/Xorg :0 vt1 -nolisten tcp ;;
             sway)
                 export XDG_CURRENT_DESKTOP=sway
-                printf 'default_border none\nfocus_follows_mouse no\nxwayland disable\ninput type:pointer accel_profile flat\nexec %s\n' \
+                # Like somebody who uses the mouse with the other hand and scrolls as on a phone.
+                printf 'default_border none\nfocus_follows_mouse no\nxwayland disable\ninput type:pointer {\naccel_profile flat\nleft_handed enabled\nnatural_scroll enabled\n}\nexec %s\n' \
                     "$seat/client.sh" >/tmp/sway
                 sway -c /tmp/sway
                 ;;

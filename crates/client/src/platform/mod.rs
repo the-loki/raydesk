@@ -193,6 +193,8 @@ trait Inject: Send {
     fn button(&mut self, button: u8, down: bool) -> Result<()>;
     fn key(&mut self, code: u16, down: bool) -> Result<()>;
     fn scroll(&mut self, dx: i16, dy: i16) -> Result<()>;
+    /// Called now and then while there is no input.
+    fn watch(&mut self) {}
 }
 
 pub struct Controls {
@@ -232,6 +234,11 @@ impl Controls {
         }
         self.inject.button(button, down)?;
         Ok(down)
+    }
+
+    /// To be called now and then while there is no input.
+    pub(crate) fn watch(&mut self) {
+        self.inject.watch();
     }
 
     /// Return true when an applied input should bring the next capture forward.

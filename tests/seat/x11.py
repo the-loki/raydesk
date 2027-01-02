@@ -20,10 +20,16 @@ root.configure(background="#204cdb")
 def note(entry):
     with open(sys.argv[1], "a") as f:
         f.write(entry + "\\n")
-root.bind("<KeyPress>", lambda e: note(e.keysym))
-root.bind("<KeyPress-x>", lambda e: root.configure(background="#e52f2f"), add="+")
-root.bind("<ButtonPress>", lambda e: note(f"button {e.num}"))
-root.bind("<ButtonPress-1>", lambda e: root.configure(background="#12bb54"), add="+")
+def key(e):
+    note(e.keysym)
+    if e.keysym == "x":
+        root.configure(background="#e52f2f")
+def button(e):
+    note(f"button {e.num}")
+    if e.num == 1:
+        root.configure(background="#12bb54")
+root.bind("<KeyPress>", key)
+root.bind("<ButtonPress>", button)
 root.focus_force()
 note("start")
 root.mainloop()
@@ -78,10 +84,15 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
 
             page.keyboard.down("a")
             go_to(3)
-            assert devices() == 3
+            # The key that is still down would change what somebody types there.
+            wait_for(lambda: devices() == 0, 1)
+            time.sleep(.3)
+            before = len(sent.read_text())
             page.keyboard.up("a")
             page.keyboard.type("secret")
-            wait_for(lambda: devices() == 0, 3)
+            time.sleep(.5)
+            after = sent.read_text()[before:]
+            assert "KEYBOARD_KEY" not in after, after
             go_to(1)
             log.write_text("")
             page.keyboard.press("KeyY")

@@ -79,8 +79,7 @@ elif Path("/etc/arch-release").exists():
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             sp.run(["bsdtar","-xf",package,"-C",root],check=True)
-            script={".INSTALL"} if app=="raydesk" else set()
-            assert {p.name for p in root.iterdir()}=={".BUILDINFO",".MTREE",".PKGINFO","usr"}|script
+            assert {p.name for p in root.iterdir()}=={".BUILDINFO",".MTREE",".PKGINFO","usr"}
             info=(root/".PKGINFO").read_text()
             assert f"pkgname = {app}\n" in info and "depend = glibc\n" in info
             # The recorded library version stops pacman from pairing the package with another FFmpeg.
@@ -125,8 +124,7 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             sp.run(["dpkg-deb","--raw-extract",package,root],check=True)
-            script={"postinst"} if app=="raydesk" else set()
-            assert {p.name for p in (root/"DEBIAN").iterdir()}=={"control"}|script
+            assert set(p.name for p in (root/"DEBIAN").iterdir())=={"control"}
             terms=(root/"usr/share/doc"/app/"copyright").read_bytes()
             assert terms.startswith(license)
             installed(root,app,bins,terms)

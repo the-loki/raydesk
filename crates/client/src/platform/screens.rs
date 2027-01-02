@@ -3,6 +3,9 @@ use super::uinput::{Place, Reach, SETTLED, ensure_shown};
 use anyhow::{Context, Result, ensure};
 use ashpd::zbus::{self, OwnedVariant, Variant};
 use std::{
+    io::{ErrorKind, Read, Write},
+    ops::Range,
+    os::unix::net::UnixStream,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +13,9 @@ use std::{
     time::Instant,
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_output::WlOutput,
@@ -63,10 +68,46 @@ pub(super) async fn leaves_mice_alone(bus: &zbus::Connection) -> Result<()> {
     Ok(())
 }
 
+/// Sway can be told to leave these mice alone. The other desktops without a portal do not tell
+/// whether they turn every mouse around.
+pub(super) fn turn_back() -> Result<()> {
+    let path = std::env::var_os("SWAYSOCK").context(t!("error.input.settings"))?;
+    let mut sway = UnixStream::connect(path)?;
+    sway.set_read_timeout(Some(SETTLED))?;
+    let commands = ["Raydesk_mouse", "Raydesk_pointer"].map(|name| {
+        ["left_handed", "natural_scroll"].map(|s| format!("input 0:0:{name} {s} disabled"))
+    });
+    let commands = commands.concat().join("; ");
+    // The kind of the message that runs commands is 0, and the answer has the same head.
+    let mut message = b"i3-ipc".to_vec();
+    message.extend((commands.len() as u32).to_ne_bytes());
+    message.extend(0u32.to_ne_bytes());
+    message.extend(commands.as_bytes());
+    sway.write_all(&message)?;
+    let mut head = [0; 14];
+    sway.read_exact(&mut head)?;
+    let len = u32::from_ne_bytes(head[6..10].try_into()?);
+    let mut answers = Vec::new();
+    sway.take(len.into()).read_to_end(&mut answers)?;
+    let answers: Vec<serde_json::Value> = serde_json::from_slice(&answers)?;
+    ensure!(
+        answers.iter().all(|answer| answer["success"] == true),
+        t!("error.input.turned")
+    );
+    Ok(())
+}
+
+/// What the desktop tells about the part of it that is shared.
+pub(super) struct Shared {
+    pub at: Option<(i32, i32)>,
+    pub size: (i32, i32),
+}
+
 pub(super) struct Screens {
     queue: EventQueue<Layout>,
     layout: Layout,
-    shared: usize,
+    /// One of the screens, or all of them.
+    shared: Range<usize>,
     terminal: String,
     stopped: Arc<AtomicBool>,
     since: Instant,
@@ -87,12 +128,15 @@ struct Shown {
     size: (i32, i32),
 }
 
+/// The place and the size of an area.
+type Area = ((i32, i32), (i32, i32));
+
 impl Screens {
-    /// The shared one is at this place, or the first. The devices are of no use any more when
-    /// the desktop ends the sharing.
+    /// The first screen is shared if the desktop tells nothing. The devices are of no use any
+    /// more when the desktop ends the sharing.
     pub(super) fn open(
         terminal: String,
-        at: Option<(i32, i32)>,
+        shared: Option<Shared>,
         stopped: Arc<AtomicBool>,
     ) -> Result<Self> {
         let conn = Connection::connect_to_env()?;
@@ -118,9 +162,9 @@ impl Screens {
                 t!("error.input.screen", name = shown.name)
             );
         }
-        let shared = match at {
-            Some(at) => layout.screens.iter().position(|s| s.at == at),
-            None => Some(0),
+        let shared = match shared {
+            Some(shared) => layout.find(&shared),
+            None => Some(0..1),
         };
         Ok(Self {
             shared: shared.context(t!("error.input.place"))?,
@@ -149,19 +193,44 @@ fn connectors() -> Result<Vec<(String, String)>> {
 }
 
 impl Layout {
-    /// Nothing once it cannot be known any more.
-    fn place(&self, shared: usize) -> Option<Place> {
-        let screens = &self.screens;
-        let shown = screens.get(shared).filter(|_| !self.changed)?;
+    fn find(&self, shared: &Shared) -> Option<Range<usize>> {
+        let count = self.screens.len();
+        let near = |a: (i32, i32), b: (i32, i32)| a.0.abs_diff(b.0) < 2 && a.1.abs_diff(b.1) < 2;
+        let mut matches = (0..count)
+            .map(|i| i..i + 1)
+            .chain(std::iter::once(0..count))
+            .filter(|part| {
+                self.area(part).is_some_and(|(at, size)| {
+                    near(size, shared.size) && shared.at.is_none_or(|place| near(at, place))
+                })
+            });
+        let found = matches.next()?;
+        // Screens of the same size look alike if the desktop does not tell the place.
+        let area = self.area(&found);
+        matches
+            .all(|other| self.area(&other) == area)
+            .then_some(found)
+    }
+
+    /// What these screens cover together.
+    fn area(&self, part: &Range<usize>) -> Option<Area> {
+        let screens = self.screens.get(part.clone())?;
         let left = screens.iter().map(|s| s.at.0).min()?;
         let top = screens.iter().map(|s| s.at.1).min()?;
         let right = screens.iter().map(|s| s.at.0 + s.size.0).max()?;
         let bottom = screens.iter().map(|s| s.at.1 + s.size.1).max()?;
+        Some(((left, top), (right - left, bottom - top)))
+    }
+
+    /// Nothing once it cannot be known any more.
+    fn place(&self, shared: &Range<usize>) -> Option<Place> {
+        let (at, size) = self.area(shared).filter(|_| !self.changed)?;
+        let (origin, all) = self.area(&(0..self.screens.len()))?;
         let both = |(x, y): (i32, i32)| (f64::from(x), f64::from(y));
-        (shown.size.0 > 0 && shown.size.1 > 0).then(|| Place {
-            at: both((shown.at.0 - left, shown.at.1 - top)),
-            size: both(shown.size),
-            all: both((right - left, bottom - top)),
+        (size.0 > 0 && size.1 > 0).then(|| Place {
+            at: both((at.0 - origin.0, at.1 - origin.1)),
+            size: both(size),
+            all: both(all),
         })
     }
 }
@@ -179,10 +248,14 @@ impl Reach for Screens {
         ensure_shown(&self.terminal)?;
         // Takes what has arrived, and does not wait for more.
         if let Some(events) = self.queue.prepare_read() {
-            let _ = events.read();
+            match events.read() {
+                Err(WaylandError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+                // The desktop has ended, which leaves its terminal to another program.
+                read => _ = read?,
+            }
         }
         self.queue.dispatch_pending(&mut self.layout)?;
-        let place = self.layout.place(self.shared);
+        let place = self.layout.place(&self.shared);
         place.context(t!("error.input.changed"))
     }
 }
@@ -241,34 +314,52 @@ mod tests {
         assert_ne!(connector("WL-1"), connector("X11-1"));
     }
 
-    #[test]
-    fn the_shared_screen_is_placed_within_all_of_them() {
+    fn two_screens() -> Layout {
         let screen = |at, size| Shown {
             at,
             size,
             ..Default::default()
         };
-        let mut layout = Layout {
+        Layout {
             screens: vec![
                 screen((-1280, 200), (1280, 720)),
                 screen((0, 0), (1920, 1080)),
             ],
             changed: false,
-        };
+        }
+    }
+
+    #[test]
+    fn the_shared_screen_is_placed_within_all_of_them() {
+        let mut layout = two_screens();
         let all = (3200., 1080.);
-        let place = Place {
-            at: (0., 200.),
-            size: (1280., 720.),
-            all,
-        };
-        assert_eq!(layout.place(0), Some(place));
-        let place = Place {
-            at: (1280., 0.),
-            size: (1920., 1080.),
-            all,
-        };
-        assert_eq!(layout.place(1), Some(place));
+        let place = |at, size| Some(Place { at, size, all });
+        assert_eq!(layout.place(&(0..1)), place((0., 200.), (1280., 720.)));
+        assert_eq!(layout.place(&(1..2)), place((1280., 0.), (1920., 1080.)));
+        assert_eq!(layout.place(&(0..2)), place((0., 0.), all));
         layout.changed = true;
-        assert_eq!(layout.place(1), None);
+        assert_eq!(layout.place(&(1..2)), None);
+    }
+
+    #[test]
+    fn what_is_shared_is_one_screen_or_all_of_them() {
+        let mut layout = two_screens();
+        let find = |layout: &Layout, at, size| layout.find(&Shared { at, size });
+        assert_eq!(find(&layout, Some((0, 0)), (1920, 1080)), Some(1..2));
+        // Parts of a pixel are rounded in different ways.
+        assert_eq!(find(&layout, Some((0, 0)), (1919, 1080)), Some(1..2));
+        assert_eq!(find(&layout, None, (1280, 720)), Some(0..1));
+        assert_eq!(find(&layout, None, (3200, 1080)), Some(0..2));
+        // The place of the first screen, and the size of all of them.
+        layout.screens[0].at = (-1280, 0);
+        assert_eq!(find(&layout, Some((-1280, 0)), (3200, 1080)), Some(0..2));
+
+        assert_eq!(find(&layout, Some((0, 0)), (1280, 720)), None);
+        assert_eq!(find(&layout, None, (640, 480)), None);
+        layout.screens[0].size = (1920, 1080);
+        assert_eq!(find(&layout, None, (1920, 1080)), None);
+        // Two screens that show the same.
+        layout.screens[0].at = (0, 0);
+        assert_eq!(find(&layout, None, (1920, 1080)), Some(0..1));
     }
 }

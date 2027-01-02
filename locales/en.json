@@ -536,7 +536,9 @@
       "layout": "the emulated keyboard cannot get the layout",
       "place": "the desktop does not tell where the shared screen is",
       "screen": "%{name} is not a screen of this computer",
-      "turned": "it turns the buttons or the wheel of the mouse around"
+      "settings": "this desktop does not tell how it sets up mice",
+      "turned": "it turns the buttons or the wheel of the mouse around",
+      "unheard": "the desktop does not read the emulated devices"
     }
   },
   "home": {
